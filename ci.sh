@@ -654,7 +654,12 @@ for ut in "${UI_TESTS[@]}"; do
     fi
     # Headless explicitly, like Phase 1c: no window is wanted, but GTK still
     # needs a display to initialise, so $LAUNCH_PREFIX stays.
-    if AETHER_UI_HEADLESS=1 $LAUNCH_PREFIX "$bin" > "/tmp/ci_uitest_${ut}.log" 2>&1; then
+    # GTK_A11Y=none: none of these reads accessibility state, and GTK 4.6
+    # (Ubuntu 22.04) gives every widget made with no window realised its own
+    # session-bus connection and org.a11y.Bus round trip. derived_views makes
+    # thousands, so on ae-x64 it ran past 900 s (8 s with this; 6 s on GTK
+    # 4.22, which keeps one connection). The a11y driver specs keep it on.
+    if GTK_A11Y=none AETHER_UI_HEADLESS=1 $LAUNCH_PREFIX "$bin" > "/tmp/ci_uitest_${ut}.log" 2>&1; then
         echo "  OK   $ut ($(tail -1 "/tmp/ci_uitest_${ut}.log"))"
     else
         echo "  FAIL $ut"
