@@ -282,7 +282,12 @@ jobs:
       # v0.951.0 (2026-11-28): tracking-only, no new primitive needed and no source
       # change (0.950.0 only changed the FreeBSD release, 0.951.0 only added
       # contrib.xmp setters). Verified: see the commit.
-      AETHER_REF: ${{ vars.AETHER_REF || 'v0.951.0' }}
+      # v0.958.0 (2026-12-01): tracking-only, no new primitive needed and no source
+      # change (0.958.0 only makes a typed declaration of a module-level slice var's
+      # name inside a function store into the global, as plain assignment does; the
+      # escape check E0900 refuses it where it refuses the assignment). Verified: see
+      # the commit.
+      AETHER_REF: ${{ vars.AETHER_REF || 'v0.958.0' }}
       # v0.297 (2026-09-06), bumped alongside the aether v0.645.0 move and
       # verified building the whole fan-out under it (full matrix green).
       # Strict forward move from v0.296. aeb is not implicated in any of the
