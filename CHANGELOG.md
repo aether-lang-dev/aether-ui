@@ -286,6 +286,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **macOS: a window can be widened past a fixed-size child, and made smaller
+  than it started.** A vstack stretches a container child (a canvas, a
+  stack, a scroll view...) across its width at priority 750, and `width()`
+  pins a widget at 751, so a child that could not stretch pulled the stack,
+  and with it the window, to its own width at 750: above the window's own
+  priorities (stay-put 500, a user's edge drag 510), so the window had no
+  resize handle across and could not be widened at all. sae sizes a page's
+  view with `width()`/`height()`, so a three.js page that follows its window
+  was stuck at its first width. The stretch is now 490: it fills the row
+  whenever the window is wider and never sizes the window. And the window's
+  start size, a REQUIRED floor, kept every window from being made smaller
+  than it opened; only the driver's own resize retracted it. It is now 495:
+  above the stretch, below stay-put, so the start size holds and a user's
+  drag beats it (above 500 the window sprang back when the drag let go).
+  Driver: `POST /window/resize?...&drag=1` (`uidriver.drag_window`) resizes
+  as a user's drag does, at AppKit's drag priority with the floor kept; the
+  plain resize, at 800 with the floor retracted, could not see either bug.
+  The other backends' resize already is a drag and ignore the flag.
+  `examples/fixed_scene_resize` + `tests/fixed_scene_resize` (ci.sh,
+  spec_matrix): fails all three steps on the old priorities, passes on
+  AppKit and GTK4. The driver specs on macOS, headless: 100 of 102 pass, the
+  two others as before (`vg_tooltip` fails on the old backend too;
+  `datagrid_demo`'s row-3 step a timing flake, 87 of 87 in three reruns).
+
 - **macOS: closing the last window, Quit, or the driver's `/shutdown`
   returns from `window()`, as GTK's run does.** AppKit's `terminate:` called
   `exit()` from inside the run loop, so whatever a program did after its

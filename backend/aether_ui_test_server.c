@@ -1457,6 +1457,12 @@ static void handle_request_inner(AeuiReply* out,
         const char* hs = extract_query_param(path, "h");
         ctx.ival = ws ? atoi(ws) : 0;
         ctx.ival2 = hs ? atoi(hs) : 0;
+        // ?drag=1: resize as a user's drag on the window's edge would, not by
+        // the driver's own fiat. AppKit is the backend where the two differ
+        // (a drag is a constraint at priority 510 that ends with the drag);
+        // the others' resize is already what a drag does.
+        const char* ds = extract_query_param(path, "drag");
+        ctx.dval = (ds && atoi(ds)) ? 1.0 : 0.0;
         if (ctx.ival > 0 && ctx.ival2 > 0) {
             h->dispatch_action(&ctx);
             send_http(out, 200, "OK", "application/json", "{\"ok\":true}");

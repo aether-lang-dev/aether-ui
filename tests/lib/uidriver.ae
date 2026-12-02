@@ -16,7 +16,7 @@
 exports(
     url_of, get_body, get_status, post_ok, post_status, post_body,
     text_width, font_ascent,
-    click, click_widget, click_widget_mods, toggle_widget, key, move_to, resize_window, wait_int_field_change,
+    click, click_widget, click_widget_mods, toggle_widget, key, move_to, resize_window, drag_window, wait_int_field_change,
     hover_widget, unhover, press_widget, release_widget,
     window_key, focus_widget, focused_widget, focus_move, focus_move_body, focus_next, focus_prev,
     set_state, state_value_int,
@@ -151,6 +151,9 @@ move_to(x: float, y: float) {
 }
 
 resize_window(w: int, h: int) { post_ok("/window/resize?w=${w}&h=${h}", "POST window resize") }
+// drag_window(w, h): as a user dragging the window's edge (AppKit: priority
+// 510, the start-size floor kept); resize_window is the driver's fiat.
+drag_window(w: int, h: int) { post_ok("/window/resize?w=${w}&h=${h}&drag=1", "POST window drag") }
 
 // ─── Focus + shortcuts (item 9) ──────────────────────────────────
 

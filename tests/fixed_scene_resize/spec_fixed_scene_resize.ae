@@ -1,0 +1,63 @@
+// spec_fixed_scene_resize.ae — a window holding a vg scene sized with
+// width()/height() widens, heightens and narrows, and the scene follows it
+// (examples/fixed_scene_resize, as sae lays out a page that follows its
+// window).
+//
+// On AppKit the window could not be made wider than it started: a vstack
+// stretches a container child (a canvas among them) across its width at a
+// priority above the window's own (500) and a user's edge drag (510), and a
+// canvas pinned by width() (751) cannot stretch, so the stretch pulled the
+// stack, and the window, to the canvas's width instead: no resize handle.
+// And the window could not be made smaller than it started: its start size
+// was a required floor, which only the driver's own resize took away.
+//
+// So this spec resizes as a user does (drag_window: AppKit's drag priority,
+// 510, the floor kept), not with resize_window, whose priority-800 pin and
+// retracted floor hid both.
+//
+// Run via ci.sh, or by hand:
+//   AETHER_UI_TEST_PORT=9222 build/fixed_scene_resize &
+//   UI_SPEC=fixed_scene_resize/spec_fixed_scene_resize tests/run_spec.sh
+import std.spec
+import uidriver
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "a fixed-size vg scene in a resizable window") {
+        spec.it("the window narrows below the size it started at") callback {
+            // 800 to 790: the scene (776, from 800 - 24) still fits, so only
+            // the start-size floor can hold the window, and a user's drag
+            // has to beat it. (A window cannot be dragged narrower than a
+            // child's fixed width on any backend: narrowing from 1000 back
+            // to 600 would be held by the 976-wide scene, as GTK holds it.)
+            uidriver.drag_window(790, 590)
+            ok = uidriver.wait_body_contains("/widgets", "layout: 790x", 30)
+            spec.assert_true(ok, "the root laid out 790 wide")
+        }
+
+        spec.it("the window widens past the size it started at") callback {
+            uidriver.drag_window(1000, 700)
+            ok = uidriver.wait_body_contains("/widgets", "layout: 1000x", 30)
+            spec.assert_true(ok, "the root laid out 1000 wide")
+        }
+
+        spec.it("the scene follows the window's width and height") callback {
+            uidriver.drag_window(1000, 700)
+            _ok = uidriver.wait_body_contains("/widgets", "layout: 1000x", 30)
+            c = uidriver.widget_id_of("canvas", "")
+            spec.assert_gt(c, 0, "the scene's canvas found")
+            // The example keeps 24 across and 190 down beside the scene.
+            w = 0
+            i = 0
+            while i < 30 && w != 976 {
+                w = uidriver.widget_int_field_by_id(c, "w")
+                i = i + 1
+            }
+            spec.assert_eq(w, 976, "the scene 1000 - 24 wide")
+        }
+
+    }
+    return spec.run_summary(fw)
+}

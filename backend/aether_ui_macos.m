@@ -831,6 +831,14 @@ static NSLayoutConstraint* aeui_win_cap_h = nil;
                     constraintGreaterThanOrEqualToConstant:self.wantW];
                 aeui_win_floor_h = [host.heightAnchor
                     constraintGreaterThanOrEqualToConstant:self.wantH];
+                // Below the window's stay-put (500), so a size the user drags
+                // to holds once the drag lets go (a floor above 500 springs
+                // the window back to its birth size); above the row-fill
+                // stretch (490), so the content does not shrink the window on
+                // its own. Required, it was a cage only the driver's resize
+                // could open: no window could be made smaller than it began.
+                aeui_win_floor_w.priority = NSLayoutPriorityWindowSizeStayPut - 5;   /* 495 */
+                aeui_win_floor_h.priority = NSLayoutPriorityWindowSizeStayPut - 5;
                 aeui_win_floor_w.active = YES;
                 aeui_win_floor_h.active = YES;
                 [self.window setContentSize:NSMakeSize(self.wantW, self.wantH)];
@@ -9364,6 +9372,15 @@ void aether_ui_widget_add_child_ctx(void* parent_ctx, int child_handle) {
                 // priority makes it stretch whenever nothing forbids it (which is
                 // what gives the calculator its full-width button rows).
                 //
+                // And that priority has to be BELOW the window's own (stay-put
+                // 500, a user's edge drag 510). At DefaultHigh (750) a child
+                // that cannot stretch, a canvas pinned by width() (751) say,
+                // pulled the stack, and so the window, to its own width at
+                // 750: the window could not be widened by a user at all (no
+                // resize handle across), only by the driver's priority-800
+                // resize (examples/fixed_scene_resize). At 490 it stretches the
+                // child whenever the window is wider and never sizes the window.
+                //
                 // #96: the constants are the parent's edge INSETS. Pinning to
                 // the bare anchors is what made a container child ignore the
                 // padding a leaf child gets for free from NSStackView's own
@@ -9389,7 +9406,7 @@ void aether_ui_widget_add_child_ctx(void* parent_ctx, int child_handle) {
                     [child.trailingAnchor constraintEqualToAnchor:sv.trailingAnchor
                                                          constant:-pins.right];
                 [stretch setIdentifier:@"aeui-inset-trail"];
-                stretch.priority = NSLayoutPriorityDefaultHigh;
+                stretch.priority = NSLayoutPriorityWindowSizeStayPut - 10;   /* 490 */
                 stretch.active = YES;
             }
             if (ct == AUI_SPLITVIEW) {
@@ -10008,7 +10025,33 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
         }
         case AETHER_DRV_WIN_RESIZE: {
             NSWindow* win = primary_window;
-            if (win) {
+            if (win && ctx->dval == 1.0) {
+                // As a user's drag on the window's edge: the window asked for
+                // the new size at AppKit's own drag priority (510), the drag
+                // then let go, and the window left at whatever size the
+                // layout keeps it at with nothing but its own stay-put (500).
+                // The start-size floor stays, as it does for a user. Content
+                // holding the window at above 510 (a stretch, a floor) shows
+                // here as a size that does not change, which is what a user
+                // sees as a window with no resize handle in that direction.
+                NSView* host = [win contentView];
+                NSLayoutConstraint* dw = [host.widthAnchor constraintEqualToConstant:ctx->ival];
+                NSLayoutConstraint* dh = [host.heightAnchor constraintEqualToConstant:ctx->ival2];
+                dw.priority = NSLayoutPriorityDragThatCanResizeWindow;
+                dh.priority = NSLayoutPriorityDragThatCanResizeWindow;
+                dw.active = YES;
+                dh.active = YES;
+                NSRect f = [win frame];
+                NSRect target = [win frameRectForContentRect:
+                    NSMakeRect(0, 0, ctx->ival, ctx->ival2)];
+                f.origin.y += f.size.height - target.size.height;
+                f.size = target.size;
+                [win setFrame:f display:YES];
+                [host layoutSubtreeIfNeeded];
+                dw.active = NO;
+                dh.active = NO;
+                [host layoutSubtreeIfNeeded];
+            } else if (win) {
                 // Retract the start-size floor — an explicit resize outranks
                 // the size the app was born with, in both directions.
                 aeui_win_floor_w.active = NO;

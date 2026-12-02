@@ -113,7 +113,7 @@ typedef enum {
 typedef struct {
     AetherDriverActionKind action;
     int    handle;
-    double dval;
+    double dval;    // WIN_RESIZE: 1 = as a user's drag (?drag=1)
     double dval2;   // CANVAS_CLICK/MOVE: y (dval carries x)
     char   sval[512];
     int    ival;    // WIN_RESIZE: width. SPLIT_POS: px. PICK: x

@@ -1,0 +1,83 @@
+// fixed_scene_resize — can a window grow wider than a fixed-size vg scene?
+//
+// sae lays a page out as this does: a root vstack, a row above, and a vg
+// scene held at its size with width()/height() on the scene's canvas widget
+// (sae's vg.resize). A page following the window (three.js's examples do)
+// sizes its scene from the root's on_layout. On macOS the window could be
+// made taller but never wider than the scene's first width (2026-12-02,
+// three.js's glTF helmet page in sae): the window's width came back as the
+// scene's every time.
+//
+//   ./build.sh examples/fixed_scene_resize/fixed_scene_resize.ae
+//   build/fixed_scene_resize          the scene follows the window, as sae's pages do
+//   FOLLOW=0 build/fixed_scene_resize the scene stays 776x410: does the window still widen?
+//   FOLLOW=0 PIN_W=0 build/fixed_scene_resize  no width() pin at all
+//
+// Each layout prints "layout WxH" (the root's size) and, when following,
+// "scene WxH". Drag the window wider and taller, then narrower and shorter.
+
+import ui
+import ui (root_vstack, window_run, hstack, text, on_layout, canvas_widget, width, height,
+    enable_test_server_root)
+import vg.live (vg)
+import vg
+import vg (view_box, rect, fill, node_scene)
+import std.os (os_getenv)
+
+extern aether_ui_text_set_string(handle: int, text: string)
+
+// What the page keeps beside its view: the row above and the stack's gaps.
+const KEEP_W = 24
+const KEEP_H = 190
+
+main() {
+    follow = 1
+    f = os_getenv("FOLLOW")
+    if f != null && f == "0" { follow = 0 }
+    // PIN_W=0: no width() on the scene, only height(): is the width pin what
+    // holds the window's width?
+    no_row = 0
+    if os_getenv("NO_ROW") != null { no_row = 1 }
+    no_scene = 0
+    if os_getenv("NO_SCENE") != null { no_scene = 1 }
+    pin_w = 1
+    pw = os_getenv("PIN_W")
+    if pw != null && pw == "0" { pin_w = 0 }
+    geo = 0
+    cw = 0
+    root = root_vstack(6) {
+        if no_row == 0 {
+            hstack(4) {
+                _a = text("a row above the scene, as sae's buttons are")
+            }
+        }
+        geo = text("layout: ?")
+        if no_scene == 0 {
+            node = vg(view_box(0, 0, 776, 410), 776, 410) {
+                rect(0, 0, 776, 410) { fill("#3b82f6") }
+            }
+            cw = canvas_widget(vg.scene_canvas(node_scene(node)))
+        }
+        if no_scene == 0 {
+            if pin_w == 1 { _w = width(cw, 776) }
+            _h = height(cw, 410)
+        }
+    }
+    on_layout(root) callback |w: int, h: int| {
+        println("layout ${w}x${h}")
+        aether_ui_text_set_string(geo, "layout: ${w}x${h}")
+        if follow == 1 {
+            sw = w - KEEP_W
+            sh = h - KEEP_H
+            if sw < 64 { sw = 64 }
+            if sh < 48 { sh = 48 }
+            if pin_w == 1 { _w2 = width(cw, sw) }
+            _h2 = height(cw, sh)
+            println("scene ${sw}x${sh}")
+        }
+    }
+    if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server_root(9222, root) }
+    // As sae does: the root stack is the window's content (window_run),
+    // not a stack inside window()'s own.
+    window_run("fixed scene resize", 800, 600, root)
+}
