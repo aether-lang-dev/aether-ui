@@ -52,6 +52,9 @@ public class AetherActivity extends Activity {
     // A key from a hardware (or emulator) keyboard, before the focused View
     // sees it: true = a shortcut consumed it.
     static native boolean nativeKey(int keyCode, int meta, int unicode, int repeat);
+    // The same key, on its way into a textarea (AetherTextArea), for the
+    // program's key filter: true = the program took it.
+    static native boolean nativeTextareaKey(int handle, int keyCode, int meta, int unicode, int repeat);
     // The action bar's options menu is the window's menu bar: native code
     // fills `menu` from the menu bar the app attached; true = there is one.
     static native boolean nativeOptionsMenu(Menu menu);

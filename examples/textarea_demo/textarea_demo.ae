@@ -1,0 +1,92 @@
+// Aether UI textarea example: a textarea as an editor's text view.
+//
+// Its own block sets it up as an editor wants it: a fixed-width face, lines
+// that run on rather than wrap, a gutter of line numbers, its own undo, and
+// the program first to see a key, to see the selection move and to see it
+// scroll. The buttons work it from code: select, replace, colour a run, mark
+// one, scroll, read-only, wrap; Probe writes what its getters say.
+//
+//   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server (9222).
+
+import ui
+import ui (window, vstack, hstack, text, root_vstack, text_editor, onchange, btn, set_text, a11y_label,
+    enable_test_server_root, monospace, nowrap, line_numbers, own_undo, onkey, onselect, onscroll,
+    textarea_get_text, textarea_set_text, textarea_select, textarea_replace, textarea_selection,
+    textarea_color, textarea_mark, textarea_clear_colors, textarea_scroll_to, textarea_read_only,
+    textarea_wrap, textarea_wraps, textarea_is_read_only, textarea_line_count, textarea_line_of,
+    textarea_line_start, textarea_color_at, textarea_mark_at, textarea_insert)
+import std.os (os_getenv)
+import std.string
+
+// An editor's look, its own piece: called in a textarea's block, its _ctx is
+// that textarea, passed on as it is.
+code_view(_ctx: ptr) {
+    monospace(_ctx, 13.0)
+    nowrap(_ctx)
+    line_numbers(_ctx)
+}
+
+main() {
+    keys = 0
+    sel = 0
+    scr = 0
+    probe = 0
+    ta = 0
+    main_root = root_vstack(6) {
+        keys = a11y_label(text("key -"), "key")
+        sel = a11y_label(text("sel -"), "selection")
+        scr = a11y_label(text("first -"), "scroll")
+        probe = a11y_label(text("probe -"), "probe")
+        ta = text_editor("type here") {
+            onchange() callback |v: string| { }
+            code_view()
+            own_undo()
+            // ctrl+k is the program's: the textarea never sees it
+            onkey() callback |k: string, m: int| {
+                _k = set_text(keys, "key ${k} ${m}")
+                if string.equals(k, "k") == 1 && m == 2 { return 1 }
+                return 0
+            }
+            onselect() callback |a: int, b: int| { _s = set_text(sel, "sel ${a} ${b}") }
+            onscroll() callback |f: int| { _f = set_text(scr, "first ${f}") }
+        }
+        _n = a11y_label(ta, "editor")
+        hstack(4) {
+            _fill = btn("Fill") callback {
+                body = ""
+                i = 0
+                while i < 200 {
+                    body = string.concat(body, "line ${i} with some words and a rather long tail that runs on past the edge of the view\n")
+                    i = i + 1
+                }
+                textarea_set_text(ta, string.concat(body, "the end"))
+            }
+            // "with" on line 2: the bytes of the line's start, then its index
+            _select = btn("Select") callback {
+                at = textarea_line_start(ta, 2)
+                _t = textarea_select(ta, at + 7, at + 11)
+            }
+            _replace = btn("Replace") callback {
+                a, b = textarea_selection(ta)
+                _t = textarea_replace(ta, a, b, "WITH")
+            }
+            _insert = btn("Insert") callback { _t = textarea_insert(ta, "é") }
+            _color = btn("Color") callback { _t = textarea_color(ta, 0, 4, 1.0, 0.0, 0.0) }
+            _mark = btn("Mark") callback { _t = textarea_mark(ta, 5, 6, 1.0, 1.0, 0.0, 1.0) }
+            _clear = btn("Clear") callback { _t = textarea_clear_colors(ta) }
+            _scroll = btn("Scroll") callback { _t = textarea_scroll_to(ta, 100) }
+            _ro = btn("ReadOnly") callback { _t = textarea_read_only(ta, !textarea_is_read_only(ta)) }
+            _wrap = btn("Wrap") callback { _t = textarea_wrap(ta, !textarea_wraps(ta)) }
+            _probe = btn("Probe") callback {
+                a, b = textarea_selection(ta)
+                _p = set_text(probe, "lines ${textarea_line_count(ta)} line_of ${textarea_line_of(ta, a)} start2 ${textarea_line_start(ta, 2)} color ${textarea_color_at(ta, 1)} mark ${textarea_mark_at(ta, 5)} plain ${textarea_color_at(ta, 10)}")
+            }
+        }
+    }
+
+    app = ui.app_create("Textarea demo", 680, 700)
+    if os_getenv("AETHER_UI_TEST_PORT") != null {
+        enable_test_server_root(9222, main_root)
+    }
+    ui.app_start(app, main_root)
+}

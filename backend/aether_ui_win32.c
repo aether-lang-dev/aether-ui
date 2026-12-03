@@ -45,6 +45,7 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <commctrl.h>
+#include <richedit.h>   // a textarea is a RichEdit (msftedit.dll, loaded at first use)
 #include <commdlg.h>
 #include <shellapi.h>
 #include <dwmapi.h>
@@ -406,6 +407,9 @@ typedef struct {
     // rounded corners GTK4's .aui-overlay-card gives it (w32_own_ground,
     // the stack's erase, aether_ui_overlay_open_impl).
     int overlay_card;
+    // A textarea's editor state (selection, colour runs, key filter, gutter):
+    // see "a textarea as an editor's text view". NULL for every other kind.
+    struct W32Textarea* ta;
 } Widget;
 static int w32_paint_decor_ground(HWND child, Widget* cw, HDC hdc, COLORREF ground);
 
@@ -554,8 +558,11 @@ static void w32_cache_text(Widget* w, const char* text) {
     w->text_cache = text ? strdup(text) : NULL;
 }
 
+static void w32_ta_cache_text(Widget* w);   // a textarea's whole text, below
+
 static void w32_cache_text_from_window(Widget* w) {
     if (!w || !w->hwnd) return;
+    if (w->kind == WK_TEXTAREA && w->ta) { w32_ta_cache_text(w); return; }
     wchar_t wbuf[1024];
     int n = GetWindowTextW(w->hwnd, wbuf, 1023);
     wbuf[n < 0 ? 0 : n] = L'\0';
@@ -2025,8 +2032,13 @@ static int w32_text_set_depth = 0;
 // ui.set_text puts the same string through all three text setters, and an edit
 // control answers each with its own EN_CHANGE, so one refresh of a field
 // reached the app three times.
+static void w32_ta_set_text(Widget* w, const char* text);   // a textarea's, below
+static void w32_ta_sync(Widget* w, int fire);                // a textarea's, below
+
 static void w32_set_text(Widget* w, const char* text) {
     if (!w || !w->hwnd) return;
+    // A textarea's text is any length, and its runs and selection follow it.
+    if (w->kind == WK_TEXTAREA && w->ta) { w32_ta_set_text(w, text); return; }
     w32_text_set_depth++;
     SetWindowTextW(w->hwnd, utf8_to_wide(text));
     w32_text_set_depth--;
@@ -2530,6 +2542,11 @@ static LRESULT CALLBACK stack_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
                         if (on) w32_radio_enforce(ch);
                         invoke_closure_int(cw->on_change, on);
                     }
+                } else if (cw->kind == WK_TEXTAREA && cw->ta && code == EN_CHANGE) {
+                    // A textarea compares its text with what it last held:
+                    // its runs move with the edit, and on_change hears it once
+                    // however many ways the change was noticed.
+                    w32_ta_sync(cw, 1);
                 } else if ((cw->kind == WK_TEXTFIELD || cw->kind == WK_SECUREFIELD
                             || cw->kind == WK_TEXTAREA) && code == EN_CHANGE) {
                     // Nothing the app wrote itself, only what was typed.
@@ -4939,6 +4956,7 @@ static int w32_fire_submit(Widget* w) {
 const char* aether_ui_textfield_get_text(int handle) {
     Widget* w = widget_at(handle);
     if (!w) return _strdup("");
+    if (w->kind == WK_TEXTAREA && w->ta) return aether_ui_textarea_get_text(handle);
     wchar_t buf[4096];
     GetWindowTextW(w->hwnd, buf, 4096);
     return _strdup(wide_to_utf8(buf));
@@ -5212,11 +5230,649 @@ const char* aether_ui_placeholder_impl(int handle) {
     return (w && w->placeholder_u8) ? w->placeholder_u8 : "";
 }
 
+/* ---- a textarea as an editor's text view ----
+
+   A textarea is a RichEdit (msftedit.dll's RICHEDIT50W): an EDIT has one
+   colour for all its text and no marks, and caps what it holds at what its
+   text limit says. Positions cross the ABI as byte offsets into the UTF-8
+   text; RichEdit counts UTF-16 units, and holds a paragraph break as one
+   '\r' where the program wrote '\n', so a unit there is a unit either way and
+   only the UTF-8 lengths differ.
+
+   Beside the control, each textarea keeps a W32Textarea: the closures, the
+   flags in effect, a copy of the text as the control last held it, and the
+   program's colour runs. The copy is what makes edits visible as edits: each
+   time the control may have changed (a key, a paste, EN_CHANGE, a replace)
+   the text is compared with it, the common head and tail give the range that
+   changed, the runs after it move by its length, and on_change hears it once.
+   The runs are kept here as well as in the control's formatting so that
+   color_at tells a run of the program's from the plain text (whose colour is
+   set too: RichEdit takes no WM_CTLCOLOREDIT, so the ground and the ink of a
+   theme are put on it directly), and text typed or put in next to a run is
+   set plain again, so typing never extends one.
+
+   The selection and the first line shown are compared after every message
+   that can move them, and on_select and on_scroll hear a change. The key
+   filter sits in the control's own window procedure, so a key reaches it
+   after the window's accelerators and on_key, as AppKit's does, and a key it
+   takes never reaches the control, the character it would type included.
+   The gutter of line numbers is a left margin in the control, painted after
+   the control paints. */
+
+typedef struct { LONG a, b; int what; long long argb; } W32TaRun;
+
+typedef struct W32Textarea {
+    AeClosure* on_key;
+    AeClosure* on_select;
+    AeClosure* on_scroll;
+    int flags;              // AETHER_UI_TEXTAREA_* as applied
+    wchar_t* snap;          // the text as the control last held it
+    LONG snap_len;
+    int sel_a, sel_b;       // the selection last reported, in bytes
+    int first_line;         // the first line last reported
+    W32TaRun* runs;         // the program's colour runs, in UTF-16 units
+    int nruns, cap;
+    int eat_char;           // the filter took a key: drop the character it makes
+    int quiet;              // our own selection juggling: report nothing
+    int colors_known;
+    COLORREF ground, ink;   // the plain text's, as last applied
+    int gutter_px;          // the line-number margin applied, 0 none
+    int gutter_by_rect;     // applied with EM_SETRECT (re-applied on WM_SIZE)
+    int gutter_want;        // line numbers asked for (applied once it has a size)
+} W32Textarea;
+
+static void apply_font(Widget* w);
+static const char* w32_concrete_family(const char* family);
+
+static W32Textarea* w32_ta(int handle) {
+    Widget* w = widget_at(handle);
+    return (w && w->kind == WK_TEXTAREA && !w->dead && w->ta) ? w->ta : NULL;
+}
+
+/* UTF-8 to UTF-16 on the heap: a textarea's text is any length, and the
+   rotating buffers stop at 4096. */
+static wchar_t* w32_wide_heap(const char* s, LONG* out_len) {
+    if (!s) s = "";
+    int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
+    if (n <= 0) n = 1;
+    wchar_t* buf = (wchar_t*)malloc(sizeof(wchar_t) * (size_t)n);
+    if (!buf) return NULL;
+    if (MultiByteToWideChar(CP_UTF8, 0, s, -1, buf, n) <= 0) buf[0] = 0;
+    if (out_len) *out_len = (LONG)wcslen(buf);
+    return buf;
+}
+
+// The control's text as it holds it: one '\r' between paragraphs.
+static wchar_t* w32_ta_fetch(HWND h, LONG* out_len) {
+    GETTEXTLENGTHEX gl = { GTL_NUMCHARS | GTL_PRECISE, 1200 };
+    LONG n = (LONG)SendMessageW(h, EM_GETTEXTLENGTHEX, (WPARAM)&gl, 0);
+    if (n < 0) n = 0;
+    wchar_t* buf = (wchar_t*)malloc(sizeof(wchar_t) * ((size_t)n + 2));
+    if (!buf) { *out_len = 0; return NULL; }
+    GETTEXTEX gt;
+    memset(&gt, 0, sizeof(gt));
+    gt.cb = (DWORD)(sizeof(wchar_t) * ((size_t)n + 1));
+    gt.flags = GT_DEFAULT;
+    gt.codepage = 1200;
+    LONG got = (LONG)SendMessageW(h, EM_GETTEXTEX, (WPARAM)&gt, (LPARAM)buf);
+    if (got < 0) got = 0;
+    if (got > n) got = n;
+    buf[got] = 0;
+    *out_len = got;
+    return buf;
+}
+
+// A unit index into the text as a byte offset into its UTF-8, and back (a
+// byte inside a character is that character's start; past the end, the end).
+static int w32_ta_byte_of(const W32Textarea* ta, LONG i) {
+    if (i <= 0 || !ta->snap) return 0;
+    if (i > ta->snap_len) i = ta->snap_len;
+    return WideCharToMultiByte(CP_UTF8, 0, ta->snap, (int)i, NULL, 0, NULL, NULL);
+}
+static LONG w32_ta_unit_of(const W32Textarea* ta, int byte) {
+    if (byte <= 0 || !ta->snap) return 0;
+    LONG i = 0;
+    int at = 0;
+    while (i < ta->snap_len) {
+        wchar_t c = ta->snap[i];
+        int nb = 3, nu = 1;
+        if (c < 0x80) nb = 1;
+        else if (c < 0x800) nb = 2;
+        else if (c >= 0xD800 && c <= 0xDBFF && i + 1 < ta->snap_len
+                 && ta->snap[i + 1] >= 0xDC00 && ta->snap[i + 1] <= 0xDFFF) { nb = 4; nu = 2; }
+        if (at + nb > byte) return i;
+        at += nb;
+        i += nu;
+    }
+    return ta->snap_len;
+}
+
+// The text as UTF-8 with '\n' between lines, as the program wrote it.
+static char* w32_ta_utf8(const W32Textarea* ta) {
+    if (!ta->snap || ta->snap_len == 0) return strdup("");
+    int n = WideCharToMultiByte(CP_UTF8, 0, ta->snap, (int)ta->snap_len, NULL, 0, NULL, NULL);
+    char* out = (char*)malloc((size_t)n + 1);
+    if (!out) return strdup("");
+    WideCharToMultiByte(CP_UTF8, 0, ta->snap, (int)ta->snap_len, out, n, NULL, NULL);
+    out[n] = '\0';
+    for (int k = 0; k < n; k++) if (out[k] == '\r') out[k] = '\n';
+    return out;
+}
+
+static void w32_ta_cache_text(Widget* w) {
+    if (!w || !w->ta) return;
+    free(w->text_cache);
+    w->text_cache = w32_ta_utf8(w->ta);
+}
+
+// The paragraph (the program's line) a unit index is on, and where one starts.
+static int w32_ta_line_of(const W32Textarea* ta, LONG i) {
+    int n = 0;
+    if (i > ta->snap_len) i = ta->snap_len;
+    for (LONG k = 0; k < i; k++) if (ta->snap[k] == '\r') n++;
+    return n;
+}
+static LONG w32_ta_line_start(const W32Textarea* ta, int line) {
+    if (line <= 0) return 0;
+    int n = 0;
+    for (LONG k = 0; k < ta->snap_len; k++)
+        if (ta->snap[k] == '\r' && ++n == line) return k + 1;
+    return ta->snap_len;
+}
+
+static COLORREF w32_mix(COLORREF a, COLORREF b, double t) {
+    return RGB((int)lround(GetRValue(a) + (GetRValue(b) - GetRValue(a)) * t),
+               (int)lround(GetGValue(a) + (GetGValue(b) - GetGValue(a)) * t),
+               (int)lround(GetBValue(a) + (GetBValue(b) - GetBValue(a)) * t));
+}
+
+static COLORREF w32_ta_run_color(const W32Textarea* ta, const W32TaRun* r) {
+    COLORREF c = RGB((r->argb >> 16) & 0xFF, (r->argb >> 8) & 0xFF, r->argb & 0xFF);
+    // A mark with alpha: what it shows over the ground. RichEdit's
+    // background is opaque.
+    double alpha = ((r->argb >> 24) & 0xFF) / 255.0;
+    if (r->what == 1 && alpha < 1.0) c = w32_mix(ta->ground, c, alpha);
+    return c;
+}
+
+/* A format put on [a, b) by selecting it, as RichEdit formats: the
+   selection and the scroll put back after, and nothing reported meanwhile. */
+static void w32_ta_format_range(Widget* w, LONG a, LONG b, CHARFORMAT2W* cf) {
+    W32Textarea* ta = w->ta;
+    if (b <= a) return;
+    ta->quiet++;
+    CHARRANGE was;
+    POINT sp;
+    SendMessageW(w->hwnd, EM_EXGETSEL, 0, (LPARAM)&was);
+    SendMessageW(w->hwnd, EM_GETSCROLLPOS, 0, (LPARAM)&sp);
+    SendMessageW(w->hwnd, WM_SETREDRAW, FALSE, 0);
+    CHARRANGE r = { a, b };
+    SendMessageW(w->hwnd, EM_EXSETSEL, 0, (LPARAM)&r);
+    SendMessageW(w->hwnd, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)cf);
+    SendMessageW(w->hwnd, EM_EXSETSEL, 0, (LPARAM)&was);
+    SendMessageW(w->hwnd, EM_SETSCROLLPOS, 0, (LPARAM)&sp);
+    SendMessageW(w->hwnd, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(w->hwnd, NULL, FALSE);
+    ta->quiet--;
+}
+
+static void w32_ta_plain_format(const W32Textarea* ta, CHARFORMAT2W* cf) {
+    memset(cf, 0, sizeof(*cf));
+    cf->cbSize = sizeof(*cf);
+    cf->dwMask = CFM_COLOR | CFM_BACKCOLOR;
+    cf->dwEffects = CFE_AUTOBACKCOLOR;
+    cf->crTextColor = ta->ink;
+}
+
+static void w32_ta_run_format(const W32Textarea* ta, const W32TaRun* r, CHARFORMAT2W* cf) {
+    memset(cf, 0, sizeof(*cf));
+    cf->cbSize = sizeof(*cf);
+    if (r->what == 0) {
+        cf->dwMask = CFM_COLOR;
+        cf->crTextColor = w32_ta_run_color(ta, r);
+    } else {
+        cf->dwMask = CFM_BACKCOLOR;
+        cf->crBackColor = w32_ta_run_color(ta, r);
+    }
+}
+
+// What is typed at the caret next is plain, whatever is beside it.
+static void w32_ta_plain_caret(Widget* w) {
+    CHARFORMAT2W cf;
+    w32_ta_plain_format(w->ta, &cf);
+    w->ta->quiet++;
+    SendMessageW(w->hwnd, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
+    w->ta->quiet--;
+}
+
+/* The ground and the ink of the plain text, from the widget's own colours or
+   the ground it sits on, as WM_CTLCOLOREDIT gives an EDIT them. Applied when
+   they change (a theme, a sheet, a light/dark flip): the plain text takes the
+   ink and the program's runs are put back over it. A change of colour is an
+   undo step to RichEdit; one made before anything was typed is dropped, so
+   undo never takes the theme back. */
+static void w32_ta_restyle(Widget* w) {
+    W32Textarea* ta = w->ta;
+    COLORREF ground;
+    if (w->bg.has_value) ground = w->bg.color;
+    else if (!w32_ground_behind(w->hwnd, &ground)) ground = w32_system_ground();
+    COLORREF ink = w->fg.has_value ? w->fg.color : w32_legible_text(ground);
+    if (ta->colors_known && ground == ta->ground && ink == ta->ink) return;
+    ta->colors_known = 1;
+    ta->ground = ground;
+    ta->ink = ink;
+    int could_undo = (int)SendMessageW(w->hwnd, EM_CANUNDO, 0, 0);
+    ta->quiet++;
+    SendMessageW(w->hwnd, EM_SETBKGNDCOLOR, 0, (LPARAM)ground);
+    CHARFORMAT2W cf;
+    memset(&cf, 0, sizeof(cf));
+    cf.cbSize = sizeof(cf);
+    cf.dwMask = CFM_COLOR;
+    cf.crTextColor = ink;
+    SendMessageW(w->hwnd, EM_SETCHARFORMAT, SCF_DEFAULT, (LPARAM)&cf);
+    SendMessageW(w->hwnd, EM_SETCHARFORMAT, SCF_ALL, (LPARAM)&cf);
+    for (int i = 0; i < ta->nruns; i++) {
+        CHARFORMAT2W rf;
+        w32_ta_run_format(ta, &ta->runs[i], &rf);
+        w32_ta_format_range(w, ta->runs[i].a, ta->runs[i].b, &rf);
+    }
+    ta->quiet--;
+    if (!could_undo) SendMessageW(w->hwnd, EM_EMPTYUNDOBUFFER, 0, 0);
+}
+
+/* The text compared with the copy: the range that changed is what lies
+   between their common head and tail. Runs after it move by the change in
+   length; a run's start inside what was replaced goes to the end of the new
+   text, its end to the start, so text put in next to a run, or over part of
+   one, is never in it. That text is set plain. */
+static void w32_ta_sync(Widget* w, int fire) {
+    W32Textarea* ta = w ? w->ta : NULL;
+    if (!ta) return;
+    LONG n = 0;
+    wchar_t* cur = w32_ta_fetch(w->hwnd, &n);
+    if (!cur) return;
+    if (ta->snap && n == ta->snap_len && memcmp(cur, ta->snap, sizeof(wchar_t) * (size_t)n) == 0) {
+        free(cur);
+        return;
+    }
+    LONG old_len = ta->snap ? ta->snap_len : 0;
+    LONG lim = n < old_len ? n : old_len;
+    LONG p = 0;
+    while (p < lim && cur[p] == ta->snap[p]) p++;
+    LONG s = 0;
+    while (s < lim - p && cur[n - 1 - s] == ta->snap[old_len - 1 - s]) s++;
+    LONG old_end = old_len - s, new_end = n - s, delta = new_end - old_end;
+    // A run the new text landed inside is cut around it: the text is plain,
+    // as it is where it shows.
+    int touched = 0, k = 0, split = 0;
+    for (int i = 0; i < ta->nruns; i++)
+        if (ta->runs[i].a < p && ta->runs[i].b > old_end && new_end > p) split++;
+    W32TaRun* out = ta->runs;
+    if (split > 0) {
+        out = (W32TaRun*)malloc(sizeof(W32TaRun) * (size_t)(ta->nruns + split));
+        if (!out) { free(cur); return; }
+    }
+    for (int i = 0; i < ta->nruns; i++) {
+        W32TaRun r = ta->runs[i];
+        int inside = r.a < p && r.b > old_end && new_end > p;
+        r.a = r.a < p ? r.a : (r.a >= old_end ? r.a + delta : new_end);
+        r.b = r.b <= p ? r.b : (r.b >= old_end ? r.b + delta : p);
+        if (inside) {
+            W32TaRun head = r, tail = r;
+            head.b = p;
+            tail.a = new_end;
+            out[k++] = head;
+            out[k++] = tail;
+            touched = 1;
+            continue;
+        }
+        if (r.b <= r.a) continue;
+        if (r.a <= new_end && r.b >= p) touched = 1;
+        out[k++] = r;
+    }
+    if (out != ta->runs) {
+        free(ta->runs);
+        ta->runs = out;
+        ta->cap = ta->nruns + split;
+    }
+    ta->nruns = k;
+    free(ta->snap);
+    ta->snap = cur;
+    ta->snap_len = n;
+    if (touched && new_end > p) {
+        CHARFORMAT2W cf;
+        w32_ta_plain_format(ta, &cf);
+        w32_ta_format_range(w, p, new_end, &cf);
+    }
+    w32_ta_cache_text(w);
+    if (!fire || w32_text_set_depth > 0 || w->sealed) return;
+    if (w->on_change && w->on_change->fn) {
+        char* t = w32_ta_utf8(ta);
+        invoke_closure_str(w->on_change, t);
+        free(t);
+    }
+    // Two-way bind_value, as a field's (compare first, so the push back from
+    // the state does not echo).
+    if (w->bound_state > 0 && w->ta) {
+        char* t = w32_ta_utf8(w->ta);
+        StateCell* sc = state_cell(w->bound_state);
+        if (sc && sc->type == AEUI_STATE_STRING && (!sc->str || strcmp(sc->str, t) != 0))
+            aether_ui_state_set_s(w->bound_state, t);
+        free(t);
+    }
+}
+
+// The first paragraph at least partly in view.
+static int w32_ta_first_line(Widget* w) {
+    LONG dl = (LONG)SendMessageW(w->hwnd, EM_GETFIRSTVISIBLELINE, 0, 0);
+    LONG at = (LONG)SendMessageW(w->hwnd, EM_LINEINDEX, (WPARAM)dl, 0);
+    if (at < 0) at = 0;
+    return w32_ta_line_of(w->ta, at);
+}
+
+static int w32_ta_line_height(Widget* w) {
+    LONG l1 = (LONG)SendMessageW(w->hwnd, EM_LINEINDEX, 1, 0);
+    if (l1 > 0) {
+        POINTL a = {0, 0}, b = {0, 0};
+        SendMessageW(w->hwnd, EM_POSFROMCHAR, (WPARAM)&a, 0);
+        SendMessageW(w->hwnd, EM_POSFROMCHAR, (WPARAM)&b, (LPARAM)l1);
+        if (b.y > a.y) return (int)(b.y - a.y);
+    }
+    HDC dc = GetDC(w->hwnd);
+    HGDIOBJ old = SelectObject(dc, w->custom_font ? w->custom_font : w32_ui_font(w->hwnd));
+    TEXTMETRICW tm;
+    GetTextMetricsW(dc, &tm);
+    SelectObject(dc, old);
+    ReleaseDC(w->hwnd, dc);
+    return tm.tmHeight + tm.tmExternalLeading > 0 ? tm.tmHeight + tm.tmExternalLeading : 16;
+}
+
+// The gutter: each paragraph's number at its first line, right-aligned in the
+// left margin, in the control's font, half-way between ground and ink.
+static void w32_ta_paint_gutter(Widget* w) {
+    W32Textarea* ta = w->ta;
+    if (!ta || !ta->gutter_px || !IsWindowVisible(w->hwnd)) return;
+    RECT cr, fr;
+    GetClientRect(w->hwnd, &cr);
+    SendMessageW(w->hwnd, EM_GETRECT, 0, (LPARAM)&fr);
+    RECT g = { 0, 0, fr.left - 2, cr.bottom };
+    if (g.right <= 0) return;
+    HDC dc = GetDC(w->hwnd);
+    COLORREF ground = ta->colors_known ? ta->ground : w32_system_ground();
+    COLORREF ink = ta->colors_known ? ta->ink : w32_legible_text(ground);
+    FillRect(dc, &g, w32_ground_brush(w32_mix(ground, ink, 0.06)));
+    HGDIOBJ old = SelectObject(dc, w->custom_font ? w->custom_font : w32_ui_font(w->hwnd));
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, w32_mix(ground, ink, 0.5));
+    LONG dl = (LONG)SendMessageW(w->hwnd, EM_GETFIRSTVISIBLELINE, 0, 0);
+    LONG at = (LONG)SendMessageW(w->hwnd, EM_LINEINDEX, (WPARAM)dl, 0);
+    int line = at > 0 ? w32_ta_line_of(ta, at) : 0;
+    int lh = w32_ta_line_height(w);
+    for (;; dl++) {
+        LONG idx = (LONG)SendMessageW(w->hwnd, EM_LINEINDEX, (WPARAM)dl, 0);
+        if (idx < 0 || idx > ta->snap_len) break;
+        POINTL pt = {0, 0};
+        SendMessageW(w->hwnd, EM_POSFROMCHAR, (WPARAM)&pt, (LPARAM)idx);
+        if (pt.y > cr.bottom) break;
+        int starts = idx == 0 || ta->snap[idx - 1] == '\r';
+        if (idx > at && starts) line++;
+        at = idx;
+        if (starts) {
+            wchar_t num[16];
+            swprintf(num, 16, L"%d", line + 1);
+            RECT t = { 0, (LONG)pt.y, g.right - 4, (LONG)pt.y + lh };
+            DrawTextW(dc, num, -1, &t, DT_RIGHT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
+        }
+        if (idx >= ta->snap_len) break;
+    }
+    SelectObject(dc, old);
+    ReleaseDC(w->hwnd, dc);
+}
+
+/* The margin the gutter needs (digits for the last line, at least two),
+   applied as a left margin; where the control does not take EM_SETMARGINS
+   the formatting rectangle is narrowed instead, and re-narrowed on each
+   resize. Line numbers are reported on once the text has moved over, or
+   while the control has no size yet to move it in (it is applied, and
+   checked again, at its first WM_SIZE). */
+static void w32_ta_apply_gutter(Widget* w, int on) {
+    W32Textarea* ta = w->ta;
+    ta->gutter_want = on;
+    int px = 0;
+    if (on) {
+        int lines = w32_ta_line_of(ta, ta->snap_len) + 1, digits = 1;
+        while (lines >= 10) { lines /= 10; digits++; }
+        if (digits < 2) digits = 2;
+        HDC dc = GetDC(w->hwnd);
+        HGDIOBJ old = SelectObject(dc, w->custom_font ? w->custom_font : w32_ui_font(w->hwnd));
+        SIZE sz = {0, 0};
+        GetTextExtentPoint32W(dc, L"8888888888", digits, &sz);
+        SelectObject(dc, old);
+        ReleaseDC(w->hwnd, dc);
+        px = sz.cx + 12;
+    }
+    RECT cr;
+    GetClientRect(w->hwnd, &cr);
+    if (cr.right - cr.left <= px || cr.bottom <= cr.top) {
+        // Nothing to lay out in yet: owed until the control is sized.
+        if (on) ta->flags |= AETHER_UI_TEXTAREA_LINE_NUMBERS;
+        else ta->flags &= ~AETHER_UI_TEXTAREA_LINE_NUMBERS;
+        ta->gutter_px = 0;
+        return;
+    }
+    if (px == ta->gutter_px && px > 0) return;
+    // From the control's own rectangle, with no margin of ours in it.
+    SendMessageW(w->hwnd, EM_SETMARGINS, EC_LEFTMARGIN, MAKELPARAM(0, 0));
+    if (ta->gutter_by_rect) SendMessageW(w->hwnd, EM_SETRECT, 0, 0);
+    ta->gutter_by_rect = 0;
+    RECT base;
+    SendMessageW(w->hwnd, EM_GETRECT, 0, (LPARAM)&base);
+    RECT after = base;
+    if (px > 0) {
+        SendMessageW(w->hwnd, EM_SETMARGINS, EC_LEFTMARGIN, MAKELPARAM(px, 0));
+        SendMessageW(w->hwnd, EM_GETRECT, 0, (LPARAM)&after);
+        // Some RichEdits take no margin (Wine's): the rectangle then.
+        if (after.left < base.left + px - 2) {
+            SendMessageW(w->hwnd, EM_SETMARGINS, EC_LEFTMARGIN, MAKELPARAM(0, 0));
+            RECT r = base;
+            r.left = base.left + px;
+            SendMessageW(w->hwnd, EM_SETRECT, 0, (LPARAM)&r);
+            SendMessageW(w->hwnd, EM_GETRECT, 0, (LPARAM)&after);
+            ta->gutter_by_rect = 1;
+        }
+    }
+    // What the text actually moved over by (a control may keep a pixel of
+    // its inset back), so long as that is most of the gutter.
+    ta->gutter_px = (px > 0 && after.left >= base.left + px - 2) ? px : 0;
+    if (ta->gutter_px) ta->flags |= AETHER_UI_TEXTAREA_LINE_NUMBERS;
+    else ta->flags &= ~AETHER_UI_TEXTAREA_LINE_NUMBERS;
+    InvalidateRect(w->hwnd, NULL, TRUE);
+}
+
+/* After anything that may have moved the selection or the view: each told,
+   when it changed. */
+static void w32_ta_poll(Widget* w) {
+    W32Textarea* ta = w->ta;
+    if (!ta || ta->quiet) return;
+    CHARRANGE cr = {0, 0};
+    SendMessageW(w->hwnd, EM_EXGETSEL, 0, (LPARAM)&cr);
+    if (cr.cpMax > ta->snap_len || cr.cpMin > ta->snap_len) w32_ta_sync(w, 1);
+    LONG lo = cr.cpMin < cr.cpMax ? cr.cpMin : cr.cpMax;
+    LONG hi = cr.cpMin < cr.cpMax ? cr.cpMax : cr.cpMin;
+    if (hi < 0) hi = ta->snap_len;
+    int a = w32_ta_byte_of(ta, lo), b = w32_ta_byte_of(ta, hi);
+    int first = w32_ta_first_line(w);
+    int sel_moved = (a != ta->sel_a || b != ta->sel_b);
+    int scrolled = (first != ta->first_line);
+    ta->sel_a = a;
+    ta->sel_b = b;
+    ta->first_line = first;
+    if (sel_moved && lo == hi && ta->nruns > 0) w32_ta_plain_caret(w);
+    if (scrolled && ta->gutter_px) w32_ta_paint_gutter(w);
+    if (sel_moved && ta->on_select && ta->on_select->fn)
+        ((void (*)(void*, intptr_t, intptr_t))ta->on_select->fn)(ta->on_select->env, a, b);
+    if (scrolled && ta->on_scroll && ta->on_scroll->fn)
+        invoke_closure_int(ta->on_scroll, first);
+}
+
+static void w32_ta_free(Widget* w) {
+    W32Textarea* ta = w->ta;
+    if (!ta) return;
+    w32_release_box(&ta->on_key);
+    w32_release_box(&ta->on_select);
+    w32_release_box(&ta->on_scroll);
+    free(ta->snap);
+    free(ta->runs);
+    free(ta);
+    w->ta = NULL;
+}
+
+static LRESULT CALLBACK w32_ta_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+                                    UINT_PTR id, DWORD_PTR ref) {
+    (void)id;
+    Widget* w = widget_at((int)ref);
+    if (!w || w->hwnd != hwnd || !w->ta) return DefSubclassProc(hwnd, msg, wp, lp);
+    W32Textarea* ta = w->ta;
+    int edit = 0, moves = 0;
+    switch (msg) {
+        case WM_NCDESTROY:
+            w32_ta_free(w);
+            RemoveWindowSubclass(hwnd, w32_ta_proc, 7);
+            return DefSubclassProc(hwnd, msg, wp, lp);
+        case WM_KEYDOWN:
+        case WM_SYSKEYDOWN: {
+            ta->eat_char = 0;
+            if (ta->on_key && ta->on_key->fn) {
+                char combo[64], name[64];
+                int mods = w32_key_from_msg(wp, combo, sizeof(combo), name, sizeof(name));
+                if (mods >= 0) {
+                    AeClosure* c = ta->on_key;
+                    int took = ((int (*)(void*, const char*, int))c->fn)(c->env, name, mods);
+                    // The filter may have done anything, the textarea's end
+                    // included.
+                    if (!IsWindow(hwnd) || widget_at((int)ref) != w || w->ta != ta) return 0;
+                    if (took) { ta->eat_char = 1; return 0; }
+                }
+            }
+            int ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+            int shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            int alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+            // The host's undo off: its keys do nothing here.
+            if (!(ta->flags & AETHER_UI_TEXTAREA_HOST_UNDO)
+                && ((ctrl && (wp == 'Z' || wp == 'Y')) || (alt && wp == VK_BACK))) {
+                ta->eat_char = 1;
+                return 0;
+            }
+            // Pasted text is plain text: the runs are the program's alone.
+            if (msg == WM_KEYDOWN && ((ctrl && !shift && wp == 'V') || (shift && wp == VK_INSERT))) {
+                SendMessageW(hwnd, WM_PASTE, 0, 0);
+                ta->eat_char = 1;
+                return 0;
+            }
+            edit = moves = 1;
+            break;
+        }
+        case WM_CHAR:
+        case WM_SYSCHAR:
+            if (ta->eat_char) { ta->eat_char = 0; return 0; }
+            edit = moves = 1;
+            break;
+        case WM_UNDO:
+        case EM_UNDO:
+        case EM_REDO:
+            if (!(ta->flags & AETHER_UI_TEXTAREA_HOST_UNDO)) return 0;
+            edit = moves = 1;
+            break;
+        case WM_PASTE: {
+            if (ta->flags & AETHER_UI_TEXTAREA_READ_ONLY) return 0;
+            SendMessageW(hwnd, EM_PASTESPECIAL, CF_UNICODETEXT, 0);
+            if (w->ta == ta && !ta->quiet) { w32_ta_sync(w, 1); w32_ta_poll(w); }
+            return 0;
+        }
+        case WM_PAINT: {
+            w32_ta_restyle(w);
+            LRESULT r = DefSubclassProc(hwnd, msg, wp, lp);
+            if (w->ta == ta && ta->gutter_px) w32_ta_paint_gutter(w);
+            return r;
+        }
+        case WM_SIZE: {
+            LRESULT r = DefSubclassProc(hwnd, msg, wp, lp);
+            // The gutter owed since before it had a size, or the narrowed
+            // rectangle the resize just put back.
+            if (w->ta == ta && ta->gutter_want) {
+                ta->gutter_px = 0;
+                w32_ta_apply_gutter(w, 1);
+            }
+            if (w->ta == ta) w32_ta_poll(w);
+            return r;
+        }
+        case WM_CUT: case WM_CLEAR: case EM_REPLACESEL: case WM_SETTEXT:
+        case EM_SETTEXTEX: case EM_PASTESPECIAL: case WM_IME_CHAR:
+        case WM_IME_COMPOSITION: case WM_IME_ENDCOMPOSITION: case WM_LBUTTONUP:
+        case WM_DROPFILES:
+            edit = moves = 1;
+            break;
+        case WM_KEYUP: case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_TIMER:
+        case WM_MOUSEWHEEL: case WM_MOUSEHWHEEL: case WM_VSCROLL: case WM_HSCROLL:
+        case EM_SETSEL: case EM_EXSETSEL: case EM_LINESCROLL: case EM_SCROLL:
+        case EM_SCROLLCARET: case EM_SETSCROLLPOS: case EM_SETTARGETDEVICE:
+        case WM_SETFONT: case EM_SETMARGINS: case EM_SETRECT:
+            moves = 1;
+            break;
+        case WM_MOUSEMOVE:
+            moves = (wp & MK_LBUTTON) != 0;
+            break;
+        default:
+            break;
+    }
+    LRESULT r = DefSubclassProc(hwnd, msg, wp, lp);
+    if (w->ta != ta || ta->quiet) return r;
+    if (msg == WM_SETFONT && w->font_size > 0) {
+        // The size in points exactly: WM_SETFONT gives RichEdit the font's
+        // whole-pixel height, 12.75pt for a 13pt face at 96 dpi.
+        int could_undo = (int)SendMessageW(hwnd, EM_CANUNDO, 0, 0);
+        CHARFORMAT2W cf;
+        memset(&cf, 0, sizeof(cf));
+        cf.cbSize = sizeof(cf);
+        cf.dwMask = CFM_SIZE;
+        cf.yHeight = (LONG)lround(w->font_size * 20.0);
+        ta->quiet++;
+        SendMessageW(hwnd, EM_SETCHARFORMAT, SCF_DEFAULT, (LPARAM)&cf);
+        SendMessageW(hwnd, EM_SETCHARFORMAT, SCF_ALL, (LPARAM)&cf);
+        ta->quiet--;
+        if (!could_undo) SendMessageW(hwnd, EM_EMPTYUNDOBUFFER, 0, 0);
+        if (ta->gutter_want) w32_ta_apply_gutter(w, 1);
+    }
+    if (edit) {
+        w32_ta_sync(w, 1);
+        if (w->ta != ta) return r;
+        // A new digit in the last line's number widens the gutter.
+        if (ta->gutter_want) w32_ta_apply_gutter(w, 1);
+    }
+    if (moves) w32_ta_poll(w);
+    return r;
+}
+
+/* msftedit.dll's RichEdit, or riched20's where that is all there is; an
+   EDIT where neither loads (the editor's calls then do nothing). */
+static const wchar_t* w32_richedit_class(void) {
+    static int tried = 0;
+    static const wchar_t* cls = NULL;
+    if (!tried) {
+        tried = 1;
+        if (LoadLibraryW(L"msftedit.dll")) cls = MSFTEDIT_CLASS;
+        else if (LoadLibraryW(L"riched20.dll")) cls = RICHEDIT_CLASSW;
+    }
+    return cls;
+}
+
 int aether_ui_textarea_create(const char* placeholder, void* boxed_closure) {
     ensure_win_init();
-    HWND h = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL
-            | ES_LEFT | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN,
+    const wchar_t* cls = w32_richedit_class();
+    HWND h = CreateWindowExW(WS_EX_CLIENTEDGE, cls ? cls : L"EDIT", L"",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | WS_HSCROLL
+            | ES_LEFT | ES_MULTILINE | ES_AUTOVSCROLL | ES_AUTOHSCROLL
+            | ES_WANTRETURN | ES_NOHIDESEL,
         0, 0, 0, 0, widget_holder, NULL, GetModuleHandleW(NULL), NULL);
     if (!h) return 0;
     SendMessageW(h, WM_SETFONT, (WPARAM)w32_ui_font(h), TRUE);
@@ -5234,8 +5890,51 @@ int aether_ui_textarea_create(const char* placeholder, void* boxed_closure) {
         if (pw) { free(pw->placeholder_u8); pw->placeholder_u8 = _strdup(placeholder); }
     }
     Widget* w = widget_at(handle);
-    if (w) { w->on_change = (AeClosure*)boxed_closure; w->pref_height = 120; }
+    if (!w) return handle;
+    w->on_change = (AeClosure*)boxed_closure;
+    w->pref_height = 120;
+    if (!cls) return handle;
+    W32Textarea* ta = (W32Textarea*)calloc(1, sizeof(W32Textarea));
+    if (!ta) return handle;
+    w->ta = ta;
+    ta->snap = (wchar_t*)calloc(1, sizeof(wchar_t));
+    // The defaults, stated: lines wrapped at its width, the host's undo on,
+    // typed into, no gutter. RichEdit's own text limit is 32K units; an
+    // editor's is what memory allows.
+    SendMessageW(h, EM_EXLIMITTEXT, 0, (LPARAM)0x7FFFFFFE);
+    SendMessageW(h, EM_SETTARGETDEVICE, 0, 0);
+    LRESULT undo = SendMessageW(h, EM_SETUNDOLIMIT, 100, 0);
+    ta->flags = AETHER_UI_TEXTAREA_WRAP | (undo > 0 ? AETHER_UI_TEXTAREA_HOST_UNDO : 0);
+    // EN_CHANGE comes to the parent only when asked for.
+    SendMessageW(h, EM_SETEVENTMASK, 0, ENM_CHANGE);
+    SetWindowSubclass(h, w32_ta_proc, 7, (DWORD_PTR)handle);
     return handle;
+}
+
+static void w32_ta_set_text(Widget* w, const char* text) {
+    W32Textarea* ta = w->ta;
+    LONG n = 0;
+    wchar_t* wt = w32_wide_heap(text, &n);
+    if (!wt) return;
+    w32_text_set_depth++;
+    SETTEXTEX st = { ST_DEFAULT, 1200 };
+    SendMessageW(w->hwnd, EM_SETTEXTEX, (WPARAM)&st, (LPARAM)wt);
+    free(wt);
+    // Text put in whole is plain text: whatever runs there were went with
+    // the text they were on.
+    if (ta->nruns > 0) {
+        ta->nruns = 0;
+        CHARFORMAT2W cf;
+        w32_ta_plain_format(ta, &cf);
+        ta->quiet++;
+        SendMessageW(w->hwnd, EM_SETCHARFORMAT, SCF_ALL, (LPARAM)&cf);
+        ta->quiet--;
+    }
+    w32_ta_sync(w, 0);
+    w32_text_set_depth--;
+    w32_ta_cache_text(w);
+    if (ta->gutter_want) w32_ta_apply_gutter(w, 1);
+    w32_ta_poll(w);
 }
 
 void aether_ui_textarea_set_text(int handle, const char* text) {
@@ -5246,13 +5945,330 @@ void aether_ui_textarea_set_text(int handle, const char* text) {
 char* aether_ui_textarea_get_text(int handle) {
     Widget* w = widget_at(handle);
     if (!w) return strdup("");
+    if (w->ta) {
+        w32_ta_sync(w, 1);
+        return w32_ta_utf8(w->ta);
+    }
     int len = GetWindowTextLengthW(w->hwnd);
     wchar_t* buf = (wchar_t*)malloc(sizeof(wchar_t) * (len + 1));
+    if (!buf) return strdup("");
     GetWindowTextW(w->hwnd, buf, len + 1);
-    char* out = strdup(wide_to_utf8(buf));
+    int n = WideCharToMultiByte(CP_UTF8, 0, buf, -1, NULL, 0, NULL, NULL);
+    char* out = (char*)malloc(n > 0 ? (size_t)n : 1);
+    if (out) {
+        if (n <= 0 || WideCharToMultiByte(CP_UTF8, 0, buf, -1, out, n, NULL, NULL) <= 0) out[0] = '\0';
+    }
     free(buf);
-    return out;
+    return out ? out : strdup("");
 }
+
+int aether_ui_textarea_info_impl(int handle, int what) {
+    W32Textarea* ta = w32_ta(handle);
+    if (!ta) return -1;
+    Widget* w = widget_at(handle);
+    w32_ta_sync(w, 1);
+    CHARRANGE cr = {0, 0};
+    switch (what) {
+        case AETHER_UI_TEXTAREA_SEL_START:
+        case AETHER_UI_TEXTAREA_SEL_END: {
+            SendMessageW(w->hwnd, EM_EXGETSEL, 0, (LPARAM)&cr);
+            LONG lo = cr.cpMin < cr.cpMax ? cr.cpMin : cr.cpMax;
+            LONG hi = cr.cpMin < cr.cpMax ? cr.cpMax : cr.cpMin;
+            if (hi < 0) hi = ta->snap_len;
+            return w32_ta_byte_of(ta, what == AETHER_UI_TEXTAREA_SEL_START ? lo : hi);
+        }
+        case AETHER_UI_TEXTAREA_FIRST_LINE: return w32_ta_first_line(w);
+        case AETHER_UI_TEXTAREA_LINES_SHOWN: {
+            RECT fr;
+            SendMessageW(w->hwnd, EM_GETRECT, 0, (LPARAM)&fr);
+            int lh = w32_ta_line_height(w);
+            return lh > 0 ? (int)((fr.bottom - fr.top) / lh) : 0;
+        }
+        case AETHER_UI_TEXTAREA_FLAGS: {
+            // Read-only and undo as the control has them.
+            int f = ta->flags & ~(AETHER_UI_TEXTAREA_READ_ONLY);
+            LRESULT opts = SendMessageW(w->hwnd, EM_GETOPTIONS, 0, 0);
+            if (opts & ECO_READONLY) f |= AETHER_UI_TEXTAREA_READ_ONLY;
+            return f;
+        }
+    }
+    return -1;
+}
+
+void aether_ui_textarea_select_impl(int handle, int start, int end) {
+    W32Textarea* ta = w32_ta(handle);
+    if (!ta) return;
+    Widget* w = widget_at(handle);
+    w32_ta_sync(w, 1);
+    LONG a = w32_ta_unit_of(ta, start < 0 ? INT_MAX : start);
+    LONG b = w32_ta_unit_of(ta, end < 0 ? INT_MAX : end);
+    if (b < a) { LONG t = a; a = b; b = t; }
+    CHARRANGE cr = { a, b };
+    SendMessageW(w->hwnd, EM_EXSETSEL, 0, (LPARAM)&cr);
+    SendMessageW(w->hwnd, EM_SCROLLCARET, 0, 0);
+    w32_ta_poll(w);
+}
+
+void aether_ui_textarea_replace_impl(int handle, int start, int end, const char* text) {
+    W32Textarea* ta = w32_ta(handle);
+    if (!ta) return;
+    Widget* w = widget_at(handle);
+    w32_ta_sync(w, 1);
+    LONG a = w32_ta_unit_of(ta, start < 0 ? INT_MAX : start);
+    LONG b = w32_ta_unit_of(ta, end < 0 ? INT_MAX : end);
+    if (b < a) { LONG t = a; a = b; b = t; }
+    LONG n = 0;
+    wchar_t* wt = w32_wide_heap(text, &n);
+    if (!wt) return;
+    // A read-only textarea is still the program's to change.
+    LRESULT opts = SendMessageW(w->hwnd, EM_GETOPTIONS, 0, 0);
+    int ro = (opts & ECO_READONLY) != 0;
+    if (ro) SendMessageW(w->hwnd, EM_SETREADONLY, FALSE, 0);
+    ta->quiet++;
+    CHARRANGE cr = { a, b };
+    SendMessageW(w->hwnd, EM_EXSETSEL, 0, (LPARAM)&cr);
+    ta->quiet--;
+    // As typing is: the host's undo records it (when it is on), the text put
+    // in is plain, the caret ends after it, on_change hears it.
+    if (ta->nruns > 0) w32_ta_plain_caret(w);
+    SendMessageW(w->hwnd, EM_REPLACESEL, TRUE, (LPARAM)wt);
+    free(wt);
+    if (ro) SendMessageW(w->hwnd, EM_SETREADONLY, TRUE, 0);
+    w32_ta_sync(w, 1);
+    w32_ta_poll(w);
+}
+
+void aether_ui_textarea_scroll_to_impl(int handle, int line) {
+    W32Textarea* ta = w32_ta(handle);
+    if (!ta) return;
+    Widget* w = widget_at(handle);
+    w32_ta_sync(w, 1);
+    LONG at = w32_ta_line_start(ta, line);
+    POINT sp = {0, 0};
+    POINTL pt = {0, 0};
+    RECT fr;
+    SendMessageW(w->hwnd, EM_GETSCROLLPOS, 0, (LPARAM)&sp);
+    SendMessageW(w->hwnd, EM_POSFROMCHAR, (WPARAM)&pt, (LPARAM)at);
+    SendMessageW(w->hwnd, EM_GETRECT, 0, (LPARAM)&fr);
+    // RichEdit clamps a position past the end to the furthest it scrolls.
+    POINT to = { sp.x, sp.y + (LONG)pt.y - fr.top };
+    if (to.y < 0) to.y = 0;
+    SendMessageW(w->hwnd, EM_SETSCROLLPOS, 0, (LPARAM)&to);
+    // A view that scrolled a pixel short of the line shows the one before it
+    // first: go on a line at a time while that is so.
+    for (int i = 0; i < 4 && w32_ta_first_line(w) < line; i++) {
+        LONG before = (LONG)SendMessageW(w->hwnd, EM_GETFIRSTVISIBLELINE, 0, 0);
+        SendMessageW(w->hwnd, EM_LINESCROLL, 0, 1);
+        if ((LONG)SendMessageW(w->hwnd, EM_GETFIRSTVISIBLELINE, 0, 0) == before) break;
+    }
+    w32_ta_poll(w);
+}
+
+void aether_ui_textarea_color_impl(int handle, int start, int end, int what,
+                                   double r, double g, double b, double a) {
+    W32Textarea* ta = w32_ta(handle);
+    if (!ta) return;
+    Widget* w = widget_at(handle);
+    w32_ta_sync(w, 1);
+    LONG x = w32_ta_unit_of(ta, start < 0 ? 0 : start);
+    LONG y = w32_ta_unit_of(ta, end < 0 ? INT_MAX : end);
+    if (y <= x) return;
+    if (ta->nruns >= ta->cap) {
+        int cap = ta->cap ? ta->cap * 2 : 16;
+        W32TaRun* grown = (W32TaRun*)realloc(ta->runs, sizeof(W32TaRun) * (size_t)cap);
+        if (!grown) return;
+        ta->runs = grown;
+        ta->cap = cap;
+    }
+    #define W32_TA_PART(v) ((long long)lround(((v) < 0 ? 0 : (v) > 1 ? 1 : (v)) * 255.0))
+    W32TaRun run = { x, y, what == 0 ? 0 : 1,
+                     (W32_TA_PART(a) << 24) | (W32_TA_PART(r) << 16)
+                     | (W32_TA_PART(g) << 8) | W32_TA_PART(b) };
+    #undef W32_TA_PART
+    if (!ta->colors_known) w32_ta_restyle(w);
+    ta->runs[ta->nruns++] = run;
+    CHARFORMAT2W cf;
+    w32_ta_run_format(ta, &run, &cf);
+    w32_ta_format_range(w, x, y, &cf);
+}
+
+void aether_ui_textarea_clear_colors_impl(int handle) {
+    W32Textarea* ta = w32_ta(handle);
+    if (!ta) return;
+    Widget* w = widget_at(handle);
+    if (!ta->colors_known) w32_ta_restyle(w);
+    ta->nruns = 0;
+    CHARFORMAT2W cf;
+    w32_ta_plain_format(ta, &cf);
+    ta->quiet++;
+    SendMessageW(w->hwnd, EM_SETCHARFORMAT, SCF_ALL, (LPARAM)&cf);
+    ta->quiet--;
+    InvalidateRect(w->hwnd, NULL, FALSE);
+}
+
+long long aether_ui_textarea_color_at_impl(int handle, int pos, int what) {
+    W32Textarea* ta = w32_ta(handle);
+    if (!ta) return -1;
+    w32_ta_sync(widget_at(handle), 1);
+    LONG i = w32_ta_unit_of(ta, pos);
+    if (i >= ta->snap_len) return -1;
+    // The latest run over it wins, as the latest format put on it shows.
+    for (int k = ta->nruns - 1; k >= 0; k--) {
+        const W32TaRun* r = &ta->runs[k];
+        if (r->what == (what == 0 ? 0 : 1) && r->a <= i && i < r->b) return r->argb;
+    }
+    return -1;
+}
+
+void aether_ui_textarea_set_flag_impl(int handle, int flag, int on) {
+    W32Textarea* ta = w32_ta(handle);
+    if (!ta) return;
+    Widget* w = widget_at(handle);
+    w32_ta_sync(w, 1);
+    switch (flag) {
+        case AETHER_UI_TEXTAREA_WRAP:
+            // Target device 0 wraps at the window's width, 1 lets a line run
+            // on (with the horizontal scroll bar ES_AUTOHSCROLL gives it).
+            if (SendMessageW(w->hwnd, EM_SETTARGETDEVICE, 0, on ? 0 : 1)) {
+                if (on) ta->flags |= AETHER_UI_TEXTAREA_WRAP;
+                else ta->flags &= ~AETHER_UI_TEXTAREA_WRAP;
+            }
+            InvalidateRect(w->hwnd, NULL, TRUE);
+            break;
+        case AETHER_UI_TEXTAREA_READ_ONLY:
+            SendMessageW(w->hwnd, EM_SETREADONLY, on ? TRUE : FALSE, 0);
+            break;
+        case AETHER_UI_TEXTAREA_HOST_UNDO: {
+            // Off: nothing recorded, and the keys and messages that undo do
+            // nothing (w32_ta_proc), so they are the program's.
+            LRESULT lim = SendMessageW(w->hwnd, EM_SETUNDOLIMIT, on ? 100 : 0, 0);
+            if (!on) SendMessageW(w->hwnd, EM_EMPTYUNDOBUFFER, 0, 0);
+            if (on && lim > 0) ta->flags |= AETHER_UI_TEXTAREA_HOST_UNDO;
+            else ta->flags &= ~AETHER_UI_TEXTAREA_HOST_UNDO;
+            break;
+        }
+        case AETHER_UI_TEXTAREA_LINE_NUMBERS:
+            w32_ta_apply_gutter(w, on);
+            break;
+        default:
+            break;
+    }
+    w32_ta_poll(w);
+}
+
+/* The fixed-width face this machine has: the first of Windows' own that is
+   installed, or what GDI picks for "any fixed pitch" where none is. */
+static int CALLBACK w32_face_found(const LOGFONTW* lf, const TEXTMETRICW* tm, DWORD type, LPARAM lp) {
+    (void)lf; (void)tm; (void)type;
+    *(int*)lp = 1;
+    return 0;
+}
+static int w32_face_exists(const wchar_t* face) {
+    LOGFONTW lf;
+    memset(&lf, 0, sizeof(lf));
+    lf.lfCharSet = DEFAULT_CHARSET;
+    wcsncpy(lf.lfFaceName, face, LF_FACESIZE - 1);
+    int found = 0;
+    HDC dc = GetDC(NULL);
+    EnumFontFamiliesExW(dc, &lf, w32_face_found, (LPARAM)&found, 0);
+    ReleaseDC(NULL, dc);
+    return found;
+}
+static const wchar_t* w32_monospace_face(void) {
+    static wchar_t face[LF_FACESIZE];
+    if (face[0]) return face;
+    static const wchar_t* tries[] = { L"Consolas", L"Cascadia Mono", L"Lucida Console",
+                                      L"Courier New", L"DejaVu Sans Mono",
+                                      L"Liberation Mono", L"Courier" };
+    for (size_t i = 0; i < sizeof(tries) / sizeof(tries[0]); i++) {
+        if (w32_face_exists(tries[i])) {
+            wcsncpy(face, tries[i], LF_FACESIZE - 1);
+            return face;
+        }
+    }
+    LOGFONTW lf;
+    memset(&lf, 0, sizeof(lf));
+    lf.lfHeight = -13;
+    lf.lfPitchAndFamily = FIXED_PITCH | FF_MODERN;
+    HFONT f = CreateFontIndirectW(&lf);
+    HDC dc = GetDC(NULL);
+    HGDIOBJ old = SelectObject(dc, f);
+    GetTextFaceW(dc, LF_FACESIZE, face);
+    SelectObject(dc, old);
+    ReleaseDC(NULL, dc);
+    DeleteObject(f);
+    if (!face[0]) wcsncpy(face, L"Courier New", LF_FACESIZE - 1);
+    return face;
+}
+
+void aether_ui_textarea_set_font_impl(int handle, const char* family, double size) {
+    W32Textarea* ta = w32_ta(handle);
+    if (!ta) return;
+    Widget* w = widget_at(handle);
+    // The widget's own font fields, so a DPI change and a sheet re-derive it
+    // as they do every widget's (apply_font).
+    free(w->font_family);
+    free(w->font_family_u8);
+    w->font_family = NULL;
+    w->font_family_u8 = NULL;
+    if (family && *family) {
+        w->font_family = _wcsdup(strcmp(family, "monospace") == 0
+                                 ? w32_monospace_face()
+                                 : utf8_to_wide(w32_concrete_family(family)));
+        w->font_family_u8 = _strdup(family);
+    }
+    w->font_size = size > 0 ? size : 0;
+    apply_font(w);
+    if (!w->font_family && w->font_size <= 0) {
+        // Back to the platform's: apply_font only sets a font it has made.
+        SendMessageW(w->hwnd, WM_SETFONT, (WPARAM)w32_ui_font(w->hwnd), TRUE);
+    }
+}
+
+const char* aether_ui_textarea_font_family_impl(int handle) {
+    W32Textarea* ta = w32_ta(handle);
+    if (!ta) return "";
+    Widget* w = widget_at(handle);
+    // The face GDI chose for the font the text is set in: a face that is
+    // not installed is reported as the one that stood in for it.
+    static char buf[LF_FACESIZE * 4];
+    wchar_t face[LF_FACESIZE] = {0};
+    HDC dc = GetDC(w->hwnd);
+    HGDIOBJ old = SelectObject(dc, w->custom_font ? w->custom_font : w32_ui_font(w->hwnd));
+    GetTextFaceW(dc, LF_FACESIZE, face);
+    SelectObject(dc, old);
+    ReleaseDC(w->hwnd, dc);
+    if (WideCharToMultiByte(CP_UTF8, 0, face, -1, buf, sizeof(buf), NULL, NULL) <= 0) buf[0] = '\0';
+    return buf;
+}
+
+double aether_ui_textarea_font_size_impl(int handle) {
+    W32Textarea* ta = w32_ta(handle);
+    if (!ta) return 0;
+    Widget* w = widget_at(handle);
+    // The size the text is set at, as the control holds it (twips).
+    CHARFORMAT2W cf;
+    memset(&cf, 0, sizeof(cf));
+    cf.cbSize = sizeof(cf);
+    cf.dwMask = CFM_SIZE;
+    SendMessageW(w->hwnd, EM_GETCHARFORMAT, SCF_DEFAULT, (LPARAM)&cf);
+    return cf.yHeight / 20.0;
+}
+
+static void w32_ta_set_closure(int handle, int which, void* boxed) {
+    W32Textarea* ta = w32_ta(handle);
+    AeClosure* c = (AeClosure*)boxed;
+    if (!ta) { w32_release_box(&c); return; }
+    Widget* w = widget_at(handle);
+    AeClosure** slot = which == 0 ? &ta->on_key : which == 1 ? &ta->on_select
+                     : which == 2 ? &ta->on_scroll : &w->on_change;
+    w32_release_box(slot);
+    *slot = c;
+}
+void aether_ui_textarea_on_key_impl(int handle, void* boxed) { w32_ta_set_closure(handle, 0, boxed); }
+void aether_ui_textarea_on_select_impl(int handle, void* boxed) { w32_ta_set_closure(handle, 1, boxed); }
+void aether_ui_textarea_on_scroll_impl(int handle, void* boxed) { w32_ta_set_closure(handle, 2, boxed); }
+void aether_ui_textarea_on_change_impl(int handle, void* boxed) { w32_ta_set_closure(handle, 3, boxed); }
 
 int aether_ui_scrollview_create(void) {
     // Approximation: a stack with scroll styles. Full virtualization would
@@ -14428,7 +15444,10 @@ static LRESULT CALLBACK driver_host_proc(HWND hwnd, UINT msg,
             GetKeyboardState(w32_drv_saved_keys);
             memcpy(ks, w32_drv_saved_keys, sizeof(ks));
             int vk = (int)(lp & 0xFFFF), shift = (int)((lp >> 16) & 1);
+            int ctrl = (int)((lp >> 17) & 1), alt = (int)((lp >> 18) & 1);
             ks[VK_SHIFT] = ks[VK_LSHIFT] = shift ? 0x80 : 0;
+            ks[VK_CONTROL] = ks[VK_LCONTROL] = ctrl ? 0x80 : 0;
+            ks[VK_MENU] = ks[VK_LMENU] = alt ? 0x80 : 0;
             ks[vk] = 0x80;
             SetKeyboardState(ks);
         } else {    /* after it: the keyboard as it was */
@@ -14473,6 +15492,45 @@ static LRESULT CALLBACK driver_host_proc(HWND hwnd, UINT msg,
                 SetWindowPos(apps[0].hwnd, NULL, 0, 0,
                              rc.right - rc.left, rc.bottom - rc.top,
                              SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            ctx->result = 0;
+            ctx->done = 1;
+            return 0;
+        }
+        if (ctx->action == AETHER_DRV_WIN_KEY && aether_ui_driver_real_events_now) {
+            /* ?real=1: the combo as the keyboard sends it -- the keyboard
+               state set to its modifiers, WM_KEYDOWN and WM_KEYUP posted to
+               the window with the focus -- so it goes through the message
+               loop as a typed key does: the accelerators and window_on_key,
+               the dialog manager, TranslateMessage's WM_CHAR, and the focused
+               control's own window procedure (a textarea's key filter). */
+            const char* rest = ctx->sval;
+            int shift = 0, ctrl = 0, alt = 0;
+            for (;;) {
+                if      (strncmp(rest, "Ctrl+",  5) == 0) { ctrl = 1; rest += 5; }
+                else if (strncmp(rest, "Primary+", 8) == 0) { ctrl = 1; rest += 8; }
+                else if (strncmp(rest, "Shift+", 6) == 0) { shift = 1; rest += 6; }
+                else if (strncmp(rest, "Alt+",   4) == 0) { alt = 1; rest += 4; }
+                else break;
+            }
+            char kname[64];
+            snprintf(kname, sizeof(kname), "%s", rest);
+            // "K" in a combo is the K key, not a shifted one.
+            if (kname[0] >= 'A' && kname[0] <= 'Z' && kname[1] == '\0') kname[0] = (char)(kname[0] + 32);
+            int kshift = 0;
+            int vk = w32_drv_vk_for_name(kname, &kshift);
+            HWND target = GetFocus();
+            if (!target && app_count > 0) target = apps[0].hwnd;
+            ctx->retval = 0;
+            if (vk && target) {
+                UINT sc = MapVirtualKeyW((UINT)vk, MAPVK_VK_TO_VSC);
+                LPARAM state = (LPARAM)(vk | ((shift || kshift) << 16) | (ctrl << 17) | (alt << 18));
+                UINT down = alt ? WM_SYSKEYDOWN : WM_KEYDOWN, up = alt ? WM_SYSKEYUP : WM_KEYUP;
+                PostMessageW(driver_host_hwnd, AE_WM_KEYSTATE, 1, state);
+                PostMessageW(target, down, (WPARAM)vk, (LPARAM)(1 | (sc << 16) | (alt ? 0x20000000u : 0)));
+                PostMessageW(target, up, (WPARAM)vk, (LPARAM)(1 | (sc << 16) | 0xC0000000u | (alt ? 0x20000000u : 0)));
+                PostMessageW(driver_host_hwnd, AE_WM_KEYSTATE, 0, 0);
+                ctx->retval = 1;
             }
             ctx->result = 0;
             ctx->done = 1;
@@ -14932,7 +15990,8 @@ static LRESULT CALLBACK driver_host_proc(HWND hwnd, UINT msg,
             case AETHER_DRV_SET_TEXT:
                 if (w->kind == WK_TEXT || w->kind == WK_TEXTFIELD
                     || w->kind == WK_SECUREFIELD || w->kind == WK_TEXTAREA) {
-                    SetWindowTextW(w->hwnd, utf8_to_wide(ctx->sval));
+                    if (w->kind == WK_TEXTAREA && w->ta) w32_ta_set_text(w, ctx->sval);
+                    else SetWindowTextW(w->hwnd, utf8_to_wide(ctx->sval));
                     // SetWindowTextW from CODE does not send EN_CHANGE (only
                     // user edits do), so the app's on_change would never run
                     // and a driver-typed value would be invisible to the app

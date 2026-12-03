@@ -191,6 +191,69 @@ const char* aether_ui_placeholder_impl(int handle);
 void aether_ui_textarea_set_text(int handle, const char* text);
 char* aether_ui_textarea_get_text(int handle);
 
+/* A textarea as an editor's text view. Every position is a BYTE OFFSET into
+   the UTF-8 text aether_ui_textarea_get_text returns, on every backend (a
+   position inside a character is taken as that character's start; one past
+   the text as its end). Lines are 0-based, split at '\n'. Each call on a
+   handle that is not a textarea does nothing, and each getter returns 0. */
+/* What the textarea is now, by what: 0 the selection's start, 1 its end
+   (equal: a caret; a textarea always has one, focused or not), 2 the first
+   line at least partly shown, 3 how many lines the view holds, 4 the flags
+   in effect (below). -1 when the widget is not a textarea. */
+#define AETHER_UI_TEXTAREA_SEL_START  0
+#define AETHER_UI_TEXTAREA_SEL_END    1
+#define AETHER_UI_TEXTAREA_FIRST_LINE 2
+#define AETHER_UI_TEXTAREA_LINES_SHOWN 3
+#define AETHER_UI_TEXTAREA_FLAGS      4
+int aether_ui_textarea_info_impl(int handle, int what);
+/* Select [start, end); start == end is the caret there. Shown, not focused. */
+void aether_ui_textarea_select_impl(int handle, int start, int end);
+/* Text put in place of [start, end) as an edit: the caret ends after it, the
+   on_change hears it, and the host's undo records it when that is on. */
+void aether_ui_textarea_replace_impl(int handle, int start, int end, const char* text);
+/* Scroll so that line is the first shown (clamped: past the end shows the
+   end). */
+void aether_ui_textarea_scroll_to_impl(int handle, int line);
+/* Colour runs over [start, end): what 0 the text's colour, 1 a mark behind
+   it. Runs are the program's, not the user's: typing does not extend them,
+   and an edit moves those after it with the text. */
+void aether_ui_textarea_color_impl(int handle, int start, int end, int what,
+                                   double r, double g, double b, double a);
+void aether_ui_textarea_clear_colors_impl(int handle);
+/* The colour run of what (0 text, 1 mark) at pos as 0xAARRGGBB, each part
+   its 0..1 times 255 rounded; -1 when none covers it. So the driver and a
+   program can see a run: they are otherwise write-only. */
+long long aether_ui_textarea_color_at_impl(int handle, int pos, int what);
+/* What a textarea is, each 0 or 1 (default first): wrap (1) its lines at its
+   width, or scroll across them; read_only (0); line_numbers (0), a gutter of
+   them at its left; host_undo (1), the platform's own undo and its keys,
+   off for a program with an undo of its own. */
+#define AETHER_UI_TEXTAREA_WRAP          1
+#define AETHER_UI_TEXTAREA_READ_ONLY     2
+#define AETHER_UI_TEXTAREA_LINE_NUMBERS  4
+#define AETHER_UI_TEXTAREA_HOST_UNDO     8
+void aether_ui_textarea_set_flag_impl(int handle, int flag, int on);
+/* The flags in effect are info's AETHER_UI_TEXTAREA_FLAGS, the bits above
+   OR'd: what the backend applied, not what was asked. */
+/* The font of its text: family "monospace" is the platform's fixed-width
+   face; size in points, 0 the platform's size. */
+void aether_ui_textarea_set_font_impl(int handle, const char* family, double size);
+/* The font in effect: its family's name as the platform has it (the face
+   "monospace" became; "" when not a textarea), and its size in points. */
+const char* aether_ui_textarea_font_family_impl(int handle);
+double aether_ui_textarea_font_size_impl(int handle);
+/* cb(key: string, mods: int) -> int before the textarea sees a key: 1 and
+   the key is the program's, the textarea never sees it; 0 and it goes on.
+   key and mods as window_on_key's (aether_ui_keynames.h). */
+void aether_ui_textarea_on_key_impl(int handle, void* boxed_closure);
+/* cb(text) when the text changes, by a person or code: as the closure a
+   textarea is created with, for one made without (text_editor). */
+void aether_ui_textarea_on_change_impl(int handle, void* boxed_closure);
+/* cb(start, end) when the selection or caret moves, by a person or code. */
+void aether_ui_textarea_on_select_impl(int handle, void* boxed_closure);
+/* cb(first_line) when the view scrolls, by a person or code. */
+void aether_ui_textarea_on_scroll_impl(int handle, void* boxed_closure);
+
 int aether_ui_scrollview_create(void);
 int aether_ui_progressbar_create(double fraction);
 void aether_ui_progressbar_set_fraction(int handle, double fraction);

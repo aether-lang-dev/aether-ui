@@ -2034,6 +2034,404 @@ void aether_ui_progressbar_set_fraction(int handle, double fraction) {
 }
 
 // --- Text area — UITextView -------------------------------------------------
+// A textarea is an AeuiTextView: a UITextView on TextKit 1 (its layout
+// manager is what finds a line's place, as AppKit's does) that carries its
+// own state as an editor's text view: the program's key filter, selection,
+// scroll and change closures, the line last reported to on_scroll, the
+// gutter of line numbers, and whether the host's undo is on. Each textarea
+// holds its own; nothing is shared between them.
+static void aeui_release_boxed_later(AeClosure* boxed);
+
+// One closure a textarea hears with, owned as the textarea's helper so
+// retiring the widget gives its box back (aeui_unregister_view_tree).
+@interface AeuiTextareaHook : NSObject <AeuiClosureHolder>
+@property (nonatomic, assign) AeClosure* closure;
+@end
+@implementation AeuiTextareaHook
+@end
+
+@class AeuiTextView;
+// The gutter: each line's number beside its first line fragment, in the
+// text's font, right-aligned. A subview of the text view kept at its
+// visible left edge, so the text scrolls under it, not it with the text.
+@interface AeuiLineGutter : UIView
+@property (nonatomic, weak) AeuiTextView* textView;
+@end
+
+// The program's colour runs are text storage attributes marked as its own
+// (AeuiTextRun, AeuiMarkRun): color_at tells a run from the default by the
+// mark, and typing never extends one, because the typing attributes go back
+// to the plain ones whenever the selection moves.
+static NSString* const AeuiTextRun = @"AeuiTextRun";
+static NSString* const AeuiMarkRun = @"AeuiMarkRun";
+
+// The text container of a textarea. While its lines run on, UITextView
+// still puts the container back to its own width now and then (taking the
+// focus, an attribute edit), which wraps them again: this one holds the
+// width it was fitted to (aeui_ta_fit_nowrap) until wrapping is back on.
+@interface AeuiTextContainer : NSTextContainer
+@property (nonatomic, assign) CGFloat nowrapWidth;   // 0 while lines wrap
+@end
+@implementation AeuiTextContainer
+- (void)setSize:(CGSize)size {
+    if (self.nowrapWidth > 0) size.width = self.nowrapWidth;
+    [super setSize:size];
+}
+@end
+
+@interface AeuiTextView : UITextView
+@property (nonatomic, strong) AeuiTextareaHook* onKey;
+@property (nonatomic, strong) AeuiTextareaHook* onSelect;
+@property (nonatomic, strong) AeuiTextareaHook* onScroll;
+@property (nonatomic, strong) AeuiTextareaHook* onChange;
+@property (nonatomic, assign) BOOL hostUndo;
+@property (nonatomic, assign) int lastSelStart, lastSelEnd, lastFirstLine;
+@property (nonatomic, assign) unsigned changeSeq;      // textViewDidChange: calls
+@property (nonatomic, strong) NSDictionary* plainAttrs;
+@property (nonatomic, strong) AeuiLineGutter* gutter;
+@property (nonatomic, assign) CGFloat gutterWidth;
+@property (nonatomic, assign) CGFloat baseInsetLeft, baseInsetRight;
+@property (nonatomic, assign) CGFloat fitWidth;          // the view width last fitted for
+// The TextKit 1 stack it was made with: the storage owns the layout
+// manager, which the container and the view only point at.
+@property (nonatomic, strong) NSTextStorage* ownStorage;
+// While the host's undo is off: an undo manager that records nothing, in
+// place of the responder chain's, so neither the text view nor Cmd+Z nor
+// the shortcut bar has anything to undo.
+@property (nonatomic, strong) NSUndoManager* noUndo;
+// Presses the key filter took: their ends are the program's too.
+@property (nonatomic, strong) NSMutableSet* takenPresses;
+@end
+
+static int aeui_ta_key_taken(AeuiTextView* tv, const char* name, int mods) {
+    AeClosure* c = tv.onKey.closure;
+    if (!c || !c->fn) return 0;
+    return ((int(*)(void*, const char*, int))c->fn)(c->env, name, mods) != 0;
+}
+
+static void aeui_ta_layout_gutter(AeuiTextView* tv);
+static void aeui_ta_fit_nowrap(AeuiTextView* tv);
+
+@implementation AeuiTextView
+- (NSUndoManager*)undoManager {
+    if (self.hostUndo) return [super undoManager];
+    if (!self.noUndo) {
+        self.noUndo = [[NSUndoManager alloc] init];
+        [self.noUndo disableUndoRegistration];
+    }
+    return self.noUndo;
+}
+- (BOOL)canPerformAction:(SEL)action withSender:(id)sender {
+    if (!self.hostUndo && (action == @selector(undo:) || action == @selector(redo:))) return NO;
+    return [super canPerformAction:action withSender:sender];
+}
+// textarea_on_key: a hardware keyboard's press goes to the program first,
+// with the key name and modifiers window_on_key hears; a press it takes
+// never reaches the text view, nor does its release.
+- (void)pressesBegan:(NSSet<UIPress*>*)presses withEvent:(UIPressesEvent*)event {
+    if (@available(iOS 13.4, *)) {
+        if (self.onKey.closure) {
+            NSMutableSet* rest = [NSMutableSet set];
+            for (UIPress* p in presses) {
+                char name[64];
+                int r = aeui_press_key_name(p, name, sizeof(name));
+                if (r && aeui_ta_key_taken(self, name, r >> 1)) {
+                    if (!self.takenPresses) self.takenPresses = [NSMutableSet set];
+                    [self.takenPresses addObject:p];
+                } else {
+                    [rest addObject:p];
+                }
+            }
+            if (rest.count) [super pressesBegan:rest withEvent:event];
+            return;
+        }
+    }
+    [super pressesBegan:presses withEvent:event];
+}
+- (NSSet*)aeuiUntaken:(NSSet*)presses {
+    if (!self.takenPresses.count) return presses;
+    NSMutableSet* rest = [presses mutableCopy];
+    [rest minusSet:self.takenPresses];
+    return rest;
+}
+- (void)pressesChanged:(NSSet<UIPress*>*)presses withEvent:(UIPressesEvent*)event {
+    NSSet* rest = [self aeuiUntaken:presses];
+    if (rest.count) [super pressesChanged:rest withEvent:event];
+}
+- (void)pressesEnded:(NSSet<UIPress*>*)presses withEvent:(UIPressesEvent*)event {
+    NSSet* rest = [self aeuiUntaken:presses];
+    [self.takenPresses minusSet:presses];
+    if (rest.count) [super pressesEnded:rest withEvent:event];
+}
+- (void)pressesCancelled:(NSSet<UIPress*>*)presses withEvent:(UIPressesEvent*)event {
+    NSSet* rest = [self aeuiUntaken:presses];
+    [self.takenPresses minusSet:presses];
+    if (rest.count) [super pressesCancelled:rest withEvent:event];
+}
+// Lines that run on: UITextView sizes its content to its own width, so
+// the width the longest line needs is given here, to scroll across.
+// With a gutter, which sits in the content inset at the left, lines that
+// wrap are as wide as what is shown beside it, so nothing scrolls across.
+- (void)setContentSize:(CGSize)size {
+    CGFloat nw = ((AeuiTextContainer*)self.textContainer).nowrapWidth;
+    if (nw > 0) {
+        UIEdgeInsets in = self.textContainerInset;
+        CGFloat w = ceil(nw + in.left + in.right);
+        if (size.width < w) size.width = w;
+    } else if (self.gutter) {
+        size.width = self.bounds.size.width - self.contentInset.left;
+    }
+    [super setContentSize:size];
+}
+// What UITextView scrolls to show (the selection, the caret) from its
+// start when it is wider than the view: it asks for a whole line run on
+// past the edge, which would bring that line's far end into view.
+- (void)scrollRectToVisible:(CGRect)rect animated:(BOOL)animated {
+    CGFloat shown = self.bounds.size.width - self.contentInset.left;
+    if (rect.size.width > shown) rect.size.width = shown;
+    [super scrollRectToVisible:rect animated:animated];
+}
+// UITextView puts back the place it was scrolled to after its layout
+// changes (wrap on or off) by the x of a line's start, which does not know
+// the gutter in the left content inset: the line's first characters went
+// under it. An offset UIKit sets to a line's start (not a person's drag) is
+// taken as the line shown from its start, right of the gutter.
+- (void)setContentOffset:(CGPoint)o {
+    if (self.gutter && !self.isTracking && !self.isDecelerating) {
+        CGFloat start = self.textContainerInset.left + self.textContainer.lineFragmentPadding;
+        if (o.x > -self.adjustedContentInset.left && o.x <= start)
+            o.x = -self.adjustedContentInset.left;
+    }
+    [super setContentOffset:o];
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    // while lines run on: refitted when the view's width changes, and the
+    // content as wide as the container
+    if (!self.textContainer.widthTracksTextView) {
+        if (self.bounds.size.width != self.fitWidth) {
+            self.fitWidth = self.bounds.size.width;
+            aeui_ta_fit_nowrap(self);
+        }
+        if (self.contentSize.width < self.textContainer.size.width) self.contentSize = self.contentSize;
+        // UITextView draws its text in a view it keeps as wide as itself;
+        // lines that run on past that are drawn only if it is as wide as
+        // the content
+        CGFloat cw = self.contentSize.width;
+        for (UIView* sub in self.subviews) {
+            if (![NSStringFromClass([sub class]) isEqualToString:@"_UITextContainerView"]) continue;
+            CGRect f = sub.frame;
+            if (fabs(f.size.width - cw) > 0.5) { f.size.width = cw; sub.frame = f; [sub setNeedsDisplay]; }
+        }
+    }
+    aeui_ta_layout_gutter(self);
+}
+@end
+
+static AeuiTextView* aeui_textarea_view(int handle) {
+    if (get_widget_type(handle) != AUI_TEXTAREA) return nil;
+    UIView* v = (__bridge UIView*)aether_ui_get_widget(handle);
+    return [v isKindOfClass:[AeuiTextView class]] ? (AeuiTextView*)v : nil;
+}
+
+/* A byte offset into s's UTF-8 as a UTF-16 index (inside a character: its
+   start; past the end: the end), and back. */
+static NSUInteger aeui_ta_u16_of_byte(NSString* s, long byte) {
+    if (byte <= 0) return 0;
+    const char* u = s.UTF8String;
+    size_t len = u ? strlen(u) : 0;
+    if ((size_t)byte >= len) return s.length;
+    size_t b = (size_t)byte;
+    while (b > 0 && (((unsigned char)u[b]) & 0xC0) == 0x80) b--;
+    NSString* head = [[NSString alloc] initWithBytes:u length:b encoding:NSUTF8StringEncoding];
+    return head ? head.length : 0;
+}
+static int aeui_ta_byte_of_u16(NSString* s, NSUInteger i) {
+    if (i > s.length) i = s.length;
+    // a UTF-16 index inside a surrogate pair is taken as the pair's start
+    if (i > 0 && i < s.length && CFStringIsSurrogateLowCharacter([s characterAtIndex:i])) i--;
+    return (int)[[s substringToIndex:i] lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+}
+
+/* The line (0-based) of a UTF-16 index: the '\n's before it; and where a
+   line starts. */
+static int aeui_ta_line_of_u16(NSString* s, NSUInteger i) {
+    int n = 0;
+    if (i > s.length) i = s.length;
+    for (NSUInteger k = 0; k < i; k++) if ([s characterAtIndex:k] == '\n') n++;
+    return n;
+}
+static NSUInteger aeui_ta_u16_of_line(NSString* s, int line) {
+    if (line <= 0) return 0;
+    int n = 0;
+    for (NSUInteger k = 0, len = s.length; k < len; k++)
+        if ([s characterAtIndex:k] == '\n' && ++n == line) return k + 1;
+    return s.length;
+}
+
+/* Where line's first fragment sits in the text container (y), as layout put
+   it: the extra fragment after a final '\n' for the line past it. */
+static CGFloat aeui_ta_line_y(AeuiTextView* tv, NSUInteger at) {
+    NSLayoutManager* lm = tv.layoutManager;
+    NSString* s = tv.textStorage.string;
+    if (s.length == 0) return 0;
+    if (at < s.length) {
+        NSUInteger g = [lm glyphIndexForCharacterAtIndex:at];
+        return [lm lineFragmentRectForGlyphAtIndex:g effectiveRange:NULL].origin.y;
+    }
+    CGRect extra = lm.extraLineFragmentRect;
+    if (!CGRectIsEmpty(extra)) return extra.origin.y;
+    return [lm lineFragmentRectForGlyphAtIndex:lm.numberOfGlyphs - 1 effectiveRange:NULL].origin.y;
+}
+
+static CGFloat aeui_ta_line_height(AeuiTextView* tv) {
+    NSLayoutManager* lm = tv.layoutManager;
+    if (lm.numberOfGlyphs > 0) {
+        CGFloat h = [lm lineFragmentRectForGlyphAtIndex:0 effectiveRange:NULL].size.height;
+        if (h > 0) return h;
+    }
+    UIFont* f = tv.font ?: [UIFont systemFontOfSize:UIFont.systemFontSize];
+    return f.lineHeight;
+}
+
+/* The first line at least partly shown: the line of the glyph at the top
+   of what the view shows of its text container. */
+static int aeui_ta_first_line(AeuiTextView* tv) {
+    NSString* s = tv.textStorage.string;
+    if (s.length == 0) return 0;
+    CGFloat y = tv.contentOffset.y + tv.adjustedContentInset.top - tv.textContainerInset.top;
+    if (y < 0) y = 0;
+    NSLayoutManager* lm = tv.layoutManager;
+    NSUInteger g = [lm glyphIndexForPoint:CGPointMake(0, y + 0.5) inTextContainer:tv.textContainer];
+    return aeui_ta_line_of_u16(s, [lm characterIndexForGlyphAtIndex:g]);
+}
+
+static int aeui_ta_lines_shown(AeuiTextView* tv) {
+    UIEdgeInsets a = tv.adjustedContentInset, t = tv.textContainerInset;
+    CGFloat h = tv.bounds.size.height - a.top - a.bottom - t.top - t.bottom;
+    CGFloat lh = aeui_ta_line_height(tv);
+    if (h <= 0 || lh <= 0) return 0;
+    return (int)floor(h / lh);
+}
+
+static void aeui_ta_report_select(AeuiTextView* tv) {
+    // a run is the program's: what is typed next is plain
+    if (tv.plainAttrs) tv.typingAttributes = tv.plainAttrs;
+    NSString* s = tv.textStorage.string;
+    NSRange r = tv.selectedRange;
+    int a = aeui_ta_byte_of_u16(s, r.location);
+    int b = aeui_ta_byte_of_u16(s, r.location + r.length);
+    if (a == tv.lastSelStart && b == tv.lastSelEnd) return;
+    tv.lastSelStart = a;
+    tv.lastSelEnd = b;
+    AeClosure* c = tv.onSelect.closure;
+    if (c && c->fn) ((void(*)(void*, intptr_t, intptr_t))c->fn)(c->env, (intptr_t)a, (intptr_t)b);
+}
+
+static void aeui_ta_report_scroll(AeuiTextView* tv) {
+    [tv.gutter setNeedsDisplay];
+    int first = aeui_ta_first_line(tv);
+    if (first == tv.lastFirstLine) return;
+    tv.lastFirstLine = first;
+    AeClosure* c = tv.onScroll.closure;
+    if (c && c->fn) ((void(*)(void*, intptr_t))c->fn)(c->env, (intptr_t)first);
+}
+
+/* The gutter's width for the lines the text has (two digits at least), and
+   the text pushed right of it. */
+static void aeui_ta_size_gutter(AeuiTextView* tv) {
+    if (!tv.gutter) return;
+    UIFont* f = tv.font ?: [UIFont systemFontOfSize:UIFont.systemFontSize];
+    int lines = aeui_ta_line_of_u16(tv.textStorage.string, tv.textStorage.length) + 1;
+    int digits = 1;
+    while (lines >= 10) { lines /= 10; digits++; }
+    if (digits < 2) digits = 2;
+    NSString* w = [@"" stringByPaddingToLength:(NSUInteger)digits withString:@"8" startingAtIndex:0];
+    CGFloat width = ceil([w sizeWithAttributes:@{NSFontAttributeName: f}].width) + 10;
+    if (width != tv.gutterWidth) {
+        // The gutter is the scroll view's left content inset, so UIKit's
+        // own scrolling (to the caret, to a selection) shows text right of
+        // it; the container is narrowed by as much on the right, so lines
+        // that wrap still fit what is shown.
+        tv.gutterWidth = width;
+        UIEdgeInsets ci = tv.contentInset;
+        ci.left = width;
+        tv.contentInset = ci;
+        UIEdgeInsets in = tv.textContainerInset;
+        in.left = tv.baseInsetLeft + 4;
+        in.right = tv.baseInsetRight + width;
+        tv.textContainerInset = in;
+        if (tv.textContainer.widthTracksTextView)
+            tv.textContainer.size = CGSizeMake(tv.bounds.size.width - in.left - in.right, CGFLOAT_MAX);
+        else
+            aeui_ta_fit_nowrap(tv);
+        tv.contentOffset = CGPointMake(-width, tv.contentOffset.y);
+        [tv setNeedsLayout];
+    }
+    [tv.gutter setNeedsDisplay];
+}
+
+static void aeui_ta_layout_gutter(AeuiTextView* tv) {
+    AeuiLineGutter* g = tv.gutter;
+    if (!g) return;
+    CGRect want = CGRectMake(tv.contentOffset.x, tv.contentOffset.y,
+                             tv.gutterWidth, tv.bounds.size.height);
+    if (!CGRectEqualToRect(g.frame, want)) {
+        g.frame = want;
+        [g setNeedsDisplay];
+    }
+    if (tv.subviews.lastObject != g) [tv bringSubviewToFront:g];
+}
+
+@implementation AeuiLineGutter
+- (void)drawRect:(CGRect)rect {
+    (void)rect;
+    AeuiTextView* tv = self.textView;
+    if (!tv) return;
+    [[UIColor secondarySystemBackgroundColor] setFill];
+    UIRectFill(self.bounds);
+    NSLayoutManager* lm = tv.layoutManager;
+    NSTextContainer* tc = tv.textContainer;
+    NSString* s = tv.textStorage.string;
+    UIFont* f = tv.font ?: [UIFont systemFontOfSize:UIFont.systemFontSize];
+    NSDictionary* attrs = @{ NSFontAttributeName: f,
+                             NSForegroundColorAttributeName: [UIColor secondaryLabelColor] };
+    // view y = container y + inset; this view's top is the text view's
+    // contentOffset.y
+    CGFloat yoff = tv.textContainerInset.top - tv.contentOffset.y;
+    CGRect vis = CGRectMake(0, tv.contentOffset.y - tv.textContainerInset.top,
+                            tc.size.width, tv.bounds.size.height);
+    NSUInteger at = 0, end = 0;
+    int line = 0;
+    if (s.length) {
+        NSRange glyphs = [lm glyphRangeForBoundingRect:vis inTextContainer:tc];
+        NSRange chars = [lm characterRangeForGlyphRange:glyphs actualGlyphRange:NULL];
+        line = aeui_ta_line_of_u16(s, chars.location);
+        at = aeui_ta_u16_of_line(s, line);
+        end = NSMaxRange(chars);
+    }
+    CGFloat width = self.bounds.size.width;
+    while (at <= end) {
+        CGFloat y;
+        if (at < s.length || s.length == 0) {
+            y = s.length ? aeui_ta_line_y(tv, at) : 0;
+        } else {
+            CGRect extra = lm.extraLineFragmentRect;
+            if (CGRectIsEmpty(extra)) break;
+            y = extra.origin.y;
+        }
+        NSString* label = [NSString stringWithFormat:@"%d", line + 1];
+        CGSize ls = [label sizeWithAttributes:attrs];
+        [label drawAtPoint:CGPointMake(width - ls.width - 4, y + yoff) withAttributes:attrs];
+        if (s.length == 0) break;
+        NSRange nl = [s rangeOfString:@"\n" options:0 range:NSMakeRange(at, s.length - at)];
+        if (nl.location == NSNotFound) break;
+        at = nl.location + 1;
+        line++;
+    }
+}
+@end
+
 @interface AeuiTextViewDelegate : NSObject <UITextViewDelegate, AeuiClosureHolder>
 @property (nonatomic, assign) AeClosure* closure;
 @property (nonatomic, assign) int stateHandle;   // two-way bind_value (0 = none)
@@ -2041,25 +2439,66 @@ void aether_ui_progressbar_set_fraction(int handle, double fraction) {
 @implementation AeuiTextViewDelegate
 - (void)textViewDidChange:(UITextView*)tv {
     const char* cs = tv.text ? tv.text.UTF8String : "";
+    if (!cs) cs = "";
     if (self.closure && self.closure->fn) {
         ((void(*)(void*, const char*))self.closure->fn)(self.closure->env, cs);
     }
     if (self.stateHandle > 0) aether_ui_state_set_s(self.stateHandle, cs);
+    if ([tv isKindOfClass:[AeuiTextView class]]) {
+        AeuiTextView* t = (AeuiTextView*)tv;
+        t.changeSeq++;
+        AeClosure* c = t.onChange.closure;
+        if (c && c->fn) ((void(*)(void*, const char*))c->fn)(c->env, cs);
+        aeui_ta_size_gutter(t);
+        aeui_ta_fit_nowrap(t);
+    }
+}
+- (void)textViewDidChangeSelection:(UITextView*)tv {
+    if ([tv isKindOfClass:[AeuiTextView class]]) aeui_ta_report_select((AeuiTextView*)tv);
+}
+- (void)scrollViewDidScroll:(UIScrollView*)sv {
+    if ([sv isKindOfClass:[AeuiTextView class]]) aeui_ta_report_scroll((AeuiTextView*)sv);
 }
 @end
 
 int aether_ui_textarea_create(const char* placeholder, void* boxed_closure) {
     (void)placeholder;  // UITextView has no native placeholder (pass 3)
-    UITextView* tv = [[UITextView alloc] init];
+    // TextKit 1, as the gutter, the line lookups and the colour runs use it
+    NSTextStorage* storage = [[NSTextStorage alloc] init];
+    NSLayoutManager* lm = [[NSLayoutManager alloc] init];
+    AeuiTextContainer* tc = [[AeuiTextContainer alloc] initWithSize:CGSizeMake(0, CGFLOAT_MAX)];
+    tc.widthTracksTextView = YES;
+    [lm addTextContainer:tc];
+    [storage addLayoutManager:lm];
+    AeuiTextView* tv = [[AeuiTextView alloc] initWithFrame:CGRectZero textContainer:tc];
+    tv.ownStorage = storage;
     tv.translatesAutoresizingMaskIntoConstraints = NO;
     tv.editable = YES;
     tv.font = [UIFont systemFontOfSize:UIFont.systemFontSize];
-    if (boxed_closure) {
-        AeuiTextViewDelegate* d = [[AeuiTextViewDelegate alloc] init];
-        d.closure = (AeClosure*)boxed_closure;
-        tv.delegate = d;
-        aeui_own_helper(tv, d);
-    }
+    // Laid out whole, not just around what is shown: with the layout in
+    // pieces, a view scrolled back to text laid out before its lines
+    // changed width (wrap on and off) drew those lines blank.
+    tv.layoutManager.allowsNonContiguousLayout = NO;
+    // Defaults on every backend: lines wrapped, the host's undo on,
+    // typed into, no gutter.
+    tv.hostUndo = YES;
+    tv.textContainer.widthTracksTextView = YES;
+    tv.baseInsetLeft = tv.textContainerInset.left;
+    tv.baseInsetRight = tv.textContainerInset.right;
+    tv.plainAttrs = @{ NSFontAttributeName: tv.font,
+                       NSForegroundColorAttributeName: tv.textColor ?: [UIColor labelColor] };
+    tv.onKey = [[AeuiTextareaHook alloc] init];
+    tv.onSelect = [[AeuiTextareaHook alloc] init];
+    tv.onScroll = [[AeuiTextareaHook alloc] init];
+    tv.onChange = [[AeuiTextareaHook alloc] init];
+    for (AeuiTextareaHook* h in @[tv.onKey, tv.onSelect, tv.onScroll, tv.onChange])
+        aeui_own_helper(tv, h);
+    // Always a delegate: it reports the selection, the scroll and edits
+    // whether or not the textarea was made with a closure.
+    AeuiTextViewDelegate* d = [[AeuiTextViewDelegate alloc] init];
+    d.closure = (AeClosure*)boxed_closure;
+    tv.delegate = d;
+    aeui_own_helper(tv, d);
     return register_widget_typed((__bridge void*)tv, AUI_TEXTAREA);
 }
 
@@ -2067,6 +2506,12 @@ void aether_ui_textarea_set_text(int handle, const char* text) {
     UIView* v = (__bridge UIView*)aether_ui_get_widget(handle);
     if (v && [v isKindOfClass:[UITextView class]])
         ((UITextView*)v).text = [NSString stringWithUTF8String:text ? text : ""];
+    if ([v isKindOfClass:[AeuiTextView class]]) {
+        AeuiTextView* tv = (AeuiTextView*)v;
+        aeui_ta_size_gutter(tv);
+        aeui_ta_fit_nowrap(tv);
+        aeui_ta_report_select(tv);
+    }
 }
 
 char* aether_ui_textarea_get_text(int handle) {
@@ -2077,6 +2522,372 @@ char* aether_ui_textarea_get_text(int handle) {
         return strdup(cs ? cs : "");   // caller owns (char*, not const char*)
     }
     return strdup("");
+}
+
+/* ---- a textarea as an editor's text view ----
+   Positions cross the ABI as byte offsets into the UTF-8 text; UITextView
+   counts UTF-16 units, so each is converted at the boundary. */
+
+static int aeui_ta_flags(AeuiTextView* tv) {
+    // what is in effect, read off the view, not what was last asked
+    int f = 0;
+    if (tv.textContainer.widthTracksTextView) f |= AETHER_UI_TEXTAREA_WRAP;
+    if (!tv.editable) f |= AETHER_UI_TEXTAREA_READ_ONLY;
+    if (tv.gutter && !tv.gutter.hidden) f |= AETHER_UI_TEXTAREA_LINE_NUMBERS;
+    if (tv.hostUndo) f |= AETHER_UI_TEXTAREA_HOST_UNDO;
+    return f;
+}
+
+int aether_ui_textarea_info_impl(int handle, int what) {
+    AeuiTextView* tv = aeui_textarea_view(handle);
+    if (!tv) return -1;
+    NSString* s = tv.textStorage.string;
+    NSRange r = tv.selectedRange;
+    switch (what) {
+        case AETHER_UI_TEXTAREA_SEL_START: return aeui_ta_byte_of_u16(s, r.location);
+        case AETHER_UI_TEXTAREA_SEL_END: return aeui_ta_byte_of_u16(s, r.location + r.length);
+        case AETHER_UI_TEXTAREA_FIRST_LINE: return aeui_ta_first_line(tv);
+        case AETHER_UI_TEXTAREA_LINES_SHOWN: return aeui_ta_lines_shown(tv);
+        case AETHER_UI_TEXTAREA_FLAGS: return aeui_ta_flags(tv);
+    }
+    return -1;
+}
+
+static void aeui_ta_range(NSString* s, int start, int end, NSUInteger* a, NSUInteger* b) {
+    *a = aeui_ta_u16_of_byte(s, start < 0 ? LONG_MAX : start);
+    *b = aeui_ta_u16_of_byte(s, end < 0 ? LONG_MAX : end);
+    if (*b < *a) { NSUInteger t = *a; *a = *b; *b = t; }
+}
+
+void aether_ui_textarea_select_impl(int handle, int start, int end) {
+    AeuiTextView* tv = aeui_textarea_view(handle);
+    if (!tv) return;
+    NSUInteger a, b;
+    aeui_ta_range(tv.textStorage.string, start, end, &a, &b);
+    tv.selectedRange = NSMakeRange(a, b - a);
+    [tv scrollRangeToVisible:NSMakeRange(b, 0)];
+    aeui_ta_report_select(tv);
+}
+
+void aether_ui_textarea_replace_impl(int handle, int start, int end, const char* text) {
+    AeuiTextView* tv = aeui_textarea_view(handle);
+    if (!tv) return;
+    NSUInteger a, b;
+    aeui_ta_range(tv.textStorage.string, start, end, &a, &b);
+    NSString* with = [NSString stringWithUTF8String:text ? text : ""] ?: @"";
+    NSDictionary* plain = tv.plainAttrs ?: tv.typingAttributes;
+    unsigned seq = tv.changeSeq;
+    if (tv.editable) {
+        // as typing is, through UITextInput: the host's undo records it and
+        // the delegate hears it
+        UITextPosition* p0 = [tv positionFromPosition:tv.beginningOfDocument offset:(NSInteger)a];
+        UITextPosition* p1 = [tv positionFromPosition:tv.beginningOfDocument offset:(NSInteger)b];
+        tv.typingAttributes = plain;
+        [tv replaceRange:[tv textRangeFromPosition:p0 toPosition:p1] withText:with];
+    } else {
+        // a read-only textarea is still the program's to change
+        NSAttributedString* as = [[NSAttributedString alloc] initWithString:with attributes:plain];
+        [tv.textStorage replaceCharactersInRange:NSMakeRange(a, b - a) withAttributedString:as];
+    }
+    // the new text is plain: a run beside it is not extended over it
+    if (with.length && a + with.length <= tv.textStorage.length)
+        [tv.textStorage setAttributes:plain range:NSMakeRange(a, with.length)];
+    if (tv.changeSeq == seq) {
+        id<UITextViewDelegate> d = tv.delegate;
+        if ([d respondsToSelector:@selector(textViewDidChange:)]) [d textViewDidChange:tv];
+    }
+    tv.selectedRange = NSMakeRange(a + with.length, 0);
+    aeui_ta_report_select(tv);
+}
+
+static void aeui_ta_scroll_to_line(AeuiTextView* tv, int line) {
+    [tv layoutIfNeeded];
+    [tv.layoutManager ensureLayoutForTextContainer:tv.textContainer];
+    NSString* s = tv.textStorage.string;
+    CGFloat y = aeui_ta_line_y(tv, aeui_ta_u16_of_line(s, line));
+    UIEdgeInsets a = tv.adjustedContentInset;
+    CGFloat want = y + tv.textContainerInset.top - a.top;
+    CGFloat most = tv.contentSize.height + a.bottom - tv.bounds.size.height;
+    if (want > most) want = most;
+    if (want < -a.top) want = -a.top;
+    [tv setContentOffset:CGPointMake(tv.contentOffset.x, want) animated:NO];
+    aeui_ta_report_scroll(tv);
+}
+
+void aether_ui_textarea_scroll_to_impl(int handle, int line) {
+    AeuiTextView* tv = aeui_textarea_view(handle);
+    if (tv) aeui_ta_scroll_to_line(tv, line);
+}
+
+void aether_ui_textarea_color_impl(int handle, int start, int end, int what,
+                                   double r, double g, double b, double a) {
+    AeuiTextView* tv = aeui_textarea_view(handle);
+    if (!tv) return;
+    NSString* s = tv.textStorage.string;
+    NSUInteger x = aeui_ta_u16_of_byte(s, start < 0 ? 0 : start);
+    NSUInteger y = aeui_ta_u16_of_byte(s, end < 0 ? LONG_MAX : end);
+    if (y <= x) return;
+    UIColor* c = [UIColor colorWithRed:r green:g blue:b alpha:a];
+    NSRange range = NSMakeRange(x, y - x);
+    NSTextStorage* ts = tv.textStorage;
+    [ts beginEditing];
+    if (what == 0) {
+        [ts addAttribute:NSForegroundColorAttributeName value:c range:range];
+        [ts addAttribute:AeuiTextRun value:c range:range];
+    } else {
+        [ts addAttribute:NSBackgroundColorAttributeName value:c range:range];
+        [ts addAttribute:AeuiMarkRun value:c range:range];
+    }
+    [ts endEditing];
+}
+
+void aether_ui_textarea_clear_colors_impl(int handle) {
+    AeuiTextView* tv = aeui_textarea_view(handle);
+    if (!tv) return;
+    NSTextStorage* ts = tv.textStorage;
+    NSRange all = NSMakeRange(0, ts.length);
+    UIColor* ink = tv.plainAttrs[NSForegroundColorAttributeName];
+    [ts beginEditing];
+    [ts removeAttribute:AeuiTextRun range:all];
+    [ts removeAttribute:AeuiMarkRun range:all];
+    [ts removeAttribute:NSBackgroundColorAttributeName range:all];
+    if (ink) [ts addAttribute:NSForegroundColorAttributeName value:ink range:all];
+    else [ts removeAttribute:NSForegroundColorAttributeName range:all];
+    [ts endEditing];
+}
+
+long long aether_ui_textarea_color_at_impl(int handle, int pos, int what) {
+    AeuiTextView* tv = aeui_textarea_view(handle);
+    if (!tv) return -1;
+    NSString* s = tv.textStorage.string;
+    NSUInteger i = aeui_ta_u16_of_byte(s, pos);
+    if (pos < 0 || i >= s.length) return -1;
+    UIColor* c = [tv.textStorage attribute:(what == 0 ? AeuiTextRun : AeuiMarkRun)
+                                   atIndex:i effectiveRange:NULL];
+    CGFloat R, G, B, A;
+    if (!c || ![c getRed:&R green:&G blue:&B alpha:&A]) return -1;
+    return ((long long)lround(A * 255.0) << 24) | ((long long)lround(R * 255.0) << 16)
+         | ((long long)lround(G * 255.0) << 8) | (long long)lround(B * 255.0);
+}
+
+/* While lines run on, the text container is as wide as the longest line
+   (and at least the view): not "unbounded", because UITextView draws its
+   text into one view as wide as the container, and one far wider than a
+   layer can be draws nothing at all. Measured line by line in the text's
+   font, which is the one font a textarea's text has (colour runs change
+   only colours). */
+static void aeui_ta_fit_nowrap(AeuiTextView* tv) {
+    NSTextContainer* tc = tv.textContainer;
+    if (tc.widthTracksTextView) return;
+    NSDictionary* attrs = @{ NSFontAttributeName: tv.font ?: [UIFont systemFontOfSize:UIFont.systemFontSize] };
+    __block CGFloat widest = 0;
+    [tv.textStorage.string enumerateLinesUsingBlock:^(NSString* line, BOOL* stop) {
+        (void)stop;
+        CGFloat w = [line sizeWithAttributes:attrs].width;
+        if (w > widest) widest = w;
+    }];
+    UIEdgeInsets in = tv.textContainerInset;
+    CGFloat view = tv.bounds.size.width - tv.contentInset.left - in.left - in.right;
+    // a little over the measure, so a line is never wrapped by rounding
+    CGFloat w = ceil(widest + 2 * tc.lineFragmentPadding + 8);
+    if (w < view) w = view;
+    ((AeuiTextContainer*)tc).nowrapWidth = w;
+    if (fabs(tc.size.width - w) > 0.5) tc.size = CGSizeMake(w, CGFLOAT_MAX);
+}
+
+static void aeui_ta_scroll_to_line(AeuiTextView* tv, int line);
+
+static void aeui_ta_apply_wrap(AeuiTextView* tv, int on) {
+    NSTextContainer* tc = tv.textContainer;
+    int first = aeui_ta_first_line(tv);
+    if (on) {
+        // tracking the view's width takes hold only when the view resizes:
+        // the width is put back now
+        tc.widthTracksTextView = YES;
+        ((AeuiTextContainer*)tc).nowrapWidth = 0;
+        UIEdgeInsets in = tv.textContainerInset;
+        tc.size = CGSizeMake(tv.bounds.size.width - in.left - in.right, CGFLOAT_MAX);
+        tv.showsHorizontalScrollIndicator = NO;
+    } else {
+        // a container as wide as the longest line, the view scrolling
+        // across it (its content width set in -layoutSubviews)
+        tc.widthTracksTextView = NO;
+        tv.showsHorizontalScrollIndicator = YES;
+        tv.alwaysBounceHorizontal = NO;
+        aeui_ta_fit_nowrap(tv);
+    }
+    // every line's fragments move: laid out and drawn afresh, the text
+    // view's own drawing views included
+    NSRange all = NSMakeRange(0, tv.textStorage.length);
+    [tv.layoutManager invalidateLayoutForCharacterRange:all actualCharacterRange:NULL];
+    [tv.layoutManager ensureLayoutForTextContainer:tc];
+    [tv.layoutManager invalidateDisplayForCharacterRange:all];
+    for (UIView* sub in tv.subviews) [sub setNeedsDisplay];
+    [tv setNeedsLayout];
+    [tv layoutIfNeeded];
+    // the same line stays first in view, shown from its start
+    tv.contentOffset = CGPointMake(-tv.adjustedContentInset.left, tv.contentOffset.y);
+    aeui_ta_scroll_to_line(tv, first);
+}
+
+static void aeui_ta_apply_line_numbers(AeuiTextView* tv, int on) {
+    if (on) {
+        if (!tv.gutter) {
+            AeuiLineGutter* g = [[AeuiLineGutter alloc] initWithFrame:CGRectZero];
+            g.textView = tv;
+            g.contentMode = UIViewContentModeRedraw;
+            g.userInteractionEnabled = NO;
+            tv.gutter = g;
+            [tv addSubview:g];
+        }
+        tv.gutter.hidden = NO;
+        tv.gutterWidth = 0;   // sized afresh below
+        aeui_ta_size_gutter(tv);
+    } else if (tv.gutter) {
+        [tv.gutter removeFromSuperview];
+        tv.gutter = nil;
+        tv.gutterWidth = 0;
+        UIEdgeInsets ci = tv.contentInset;
+        ci.left = 0;
+        tv.contentInset = ci;
+        UIEdgeInsets in = tv.textContainerInset;
+        in.left = tv.baseInsetLeft;
+        in.right = tv.baseInsetRight;
+        tv.textContainerInset = in;
+        if (tv.textContainer.widthTracksTextView)
+            tv.textContainer.size = CGSizeMake(tv.bounds.size.width - in.left - in.right, CGFLOAT_MAX);
+        else
+            aeui_ta_fit_nowrap(tv);
+        tv.contentOffset = CGPointMake(0, tv.contentOffset.y);
+    }
+    [tv setNeedsLayout];
+}
+
+static void aeui_ta_apply_host_undo(AeuiTextView* tv, int on) {
+    if (on == (tv.hostUndo ? 1 : 0)) return;
+    if (!on) {
+        // what the host recorded for this text goes too: the program's undo
+        // starts from here
+        NSUndoManager* um = [tv undoManager];
+        [um removeAllActionsWithTarget:tv];
+        [um removeAllActionsWithTarget:tv.textStorage];
+    }
+    tv.hostUndo = on ? YES : NO;
+}
+
+void aether_ui_textarea_set_flag_impl(int handle, int flag, int on) {
+    AeuiTextView* tv = aeui_textarea_view(handle);
+    if (!tv) return;
+    if (flag & AETHER_UI_TEXTAREA_WRAP) aeui_ta_apply_wrap(tv, on);
+    if (flag & AETHER_UI_TEXTAREA_READ_ONLY) tv.editable = on ? NO : YES;
+    if (flag & AETHER_UI_TEXTAREA_LINE_NUMBERS) aeui_ta_apply_line_numbers(tv, on);
+    if (flag & AETHER_UI_TEXTAREA_HOST_UNDO) aeui_ta_apply_host_undo(tv, on);
+}
+
+void aether_ui_textarea_set_font_impl(int handle, const char* family, double size) {
+    AeuiTextView* tv = aeui_textarea_view(handle);
+    if (!tv) return;
+    CGFloat pt = size > 0 ? size : UIFont.systemFontSize;
+    UIFont* f = nil;
+    if (family && strcmp(family, "monospace") == 0)
+        f = [UIFont monospacedSystemFontOfSize:pt weight:UIFontWeightRegular];
+    else if (family && *family)
+        f = [UIFont fontWithName:[NSString stringWithUTF8String:family] size:pt];
+    if (!f) f = [UIFont systemFontOfSize:pt];
+    tv.font = f;
+    NSMutableDictionary* plain = [tv.plainAttrs mutableCopy] ?: [NSMutableDictionary dictionary];
+    plain[NSFontAttributeName] = f;
+    tv.plainAttrs = plain;
+    tv.typingAttributes = plain;
+    if (tv.gutter) { tv.gutterWidth = 0; aeui_ta_size_gutter(tv); }
+    aeui_ta_fit_nowrap(tv);
+}
+
+const char* aether_ui_textarea_font_family_impl(int handle) {
+    AeuiTextView* tv = aeui_textarea_view(handle);
+    if (!tv) return "";
+    UIFont* f = tv.font ?: [UIFont systemFontOfSize:UIFont.systemFontSize];
+    static char buf[256];   // the server copies it at once, on the main queue
+    snprintf(buf, sizeof(buf), "%s", f.familyName.UTF8String ?: "");
+    return buf;
+}
+
+double aether_ui_textarea_font_size_impl(int handle) {
+    AeuiTextView* tv = aeui_textarea_view(handle);
+    if (!tv) return 0;
+    UIFont* f = tv.font ?: [UIFont systemFontOfSize:UIFont.systemFontSize];
+    return f.pointSize;
+}
+
+static void aeui_ta_set_hook(AeuiTextareaHook* h, void* boxed) {
+    if (!h) { aeui_release_boxed_later((AeClosure*)boxed); return; }
+    aeui_release_boxed_later(h.closure);
+    h.closure = (AeClosure*)boxed;
+}
+void aether_ui_textarea_on_key_impl(int handle, void* boxed) {
+    aeui_ta_set_hook(aeui_textarea_view(handle).onKey, boxed);
+}
+void aether_ui_textarea_on_select_impl(int handle, void* boxed) {
+    aeui_ta_set_hook(aeui_textarea_view(handle).onSelect, boxed);
+}
+void aether_ui_textarea_on_scroll_impl(int handle, void* boxed) {
+    aeui_ta_set_hook(aeui_textarea_view(handle).onScroll, boxed);
+}
+void aether_ui_textarea_on_change_impl(int handle, void* boxed) {
+    aeui_ta_set_hook(aeui_textarea_view(handle).onChange, boxed);
+}
+
+/* The driver's /window/key?real=1 while a textarea is the first responder.
+   A UIPress cannot be made, so a key reaches the textarea the nearest real
+   way there is: its key filter first, with the name and modifiers a
+   hardware press of it would carry (aeui_press_key_name), then, when the
+   filter lets it go, the text system's own entry for what the key types
+   (UIKeyInput insertText:/deleteBackward, as the keyboard sends them).
+   -1 when no textarea has the focus; else whether the key was used. A key
+   that types nothing (an arrow, a combo with Ctrl, Alt or Command) goes on
+   to the window's key handlers: the text view's own bindings for those
+   (Ctrl+K's kill to the line's end) are not reached from the driver. */
+static int aeui_textarea_real_key(const char* key, int mods) {
+    AeuiTextView* tv = nil;
+    for (int i = 1; i <= widget_count; i++) {
+        AeuiTextView* t = aeui_textarea_view(i);
+        if (t && t.isFirstResponder) { tv = t; break; }
+    }
+    if (!tv) return -1;
+    // the name a press would carry: a letter is lower case unless Shift
+    // alone made it a capital; punctuation by its GDK name
+    char name[64];
+    snprintf(name, sizeof(name), "%s", key);
+    if (key[0] && !key[1] && (unsigned char)key[0] < 0x80) {
+        int c = (unsigned char)key[0];
+        int typed_mods = mods & (2 | 4 | 8);
+        if (c >= 'A' && c <= 'Z' && !((mods & 1) && !typed_mods)) c = c - 'A' + 'a';
+        if (c >= 'a' && c <= 'z' && (mods & 1) && !typed_mods) c = c - 'a' + 'A';
+        aeui_keyname_for_char(c, name, sizeof(name));
+    }
+    if (aeui_ta_key_taken(tv, name, mods)) return 1;
+    if (mods & (2 | 4 | 8)) return aether_ui_window_key_deliver(name, mods);
+    NSString* typed = nil;
+    if (strcmp(name, "BackSpace") == 0) {
+        if (!tv.editable) return 0;
+        [tv deleteBackward];
+        return 1;
+    }
+    if (strcmp(name, "Return") == 0) typed = @"\n";
+    else if (strcmp(name, "Tab") == 0) typed = @"\t";
+    else if (!name[1]) typed = [NSString stringWithUTF8String:name];
+    else {
+        // a GDK name ("comma", "space") back to the character it types
+        for (int c = 0x20; c < 0x7f && !typed; c++) {
+            char n2[32];
+            if (aeui_keyname_for_char(c, n2, sizeof(n2)) && strcmp(n2, name) == 0)
+                typed = [NSString stringWithFormat:@"%c", (char)c];
+        }
+    }
+    if (!typed) return aether_ui_window_key_deliver(name, mods);
+    if (!tv.editable) return 0;
+    [tv insertText:typed];
+    return 1;
 }
 
 // --- Scroll view — UIScrollView ---------------------------------------------
@@ -7043,6 +7854,12 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
             if (aether_ui_accel_fire(ctx->sval)) { ctx->retval = 1; ctx->result = 0; return; }
             char key[64];
             int mods = aeui_driver_split_combo(ctx->sval, key, sizeof(key));
+            // ?real=1 with a textarea focused: to it, as a press would go
+            // (see aeui_textarea_real_key for how near that is on iOS).
+            if (aether_ui_driver_real_events_now) {
+                int used = aeui_textarea_real_key(key, mods);
+                if (used >= 0) { ctx->retval = used; ctx->result = 0; return; }
+            }
             ctx->retval = aether_ui_window_key_deliver(key, mods);
             ctx->result = 0;
             return;

@@ -500,7 +500,34 @@ static int widget_to_json(const AetherDriverHooks* h, int handle,
         }
     }
 
-    if (strcmp(type, "text") == 0) {
+    if (strcmp(type, "textarea") == 0) {
+        /* What the textarea is, as its backend applied it: the selection
+           (byte offsets into its UTF-8 text), the view, its flags, its
+           font. The same fields as GTK4's own server writes. */
+        int fl = aether_ui_textarea_info_impl(handle, AETHER_UI_TEXTAREA_FLAGS);
+        if (fl < 0) fl = 0;
+        const char* fam = aether_ui_textarea_font_family_impl(handle);
+        char fe[128]; int j = 0;
+        for (const unsigned char* q = (const unsigned char*)(fam ? fam : "");
+             *q && j < (int)sizeof(fe) - 2; q++) {
+            if (*q == '"' || *q == '\\') fe[j++] = '\\';
+            fe[j++] = (char)*q;
+        }
+        fe[j] = '\0';
+        n += snprintf(buf + n, bufsize - n,
+            ",\"sel_start\":%d,\"sel_end\":%d,\"first_line\":%d,\"lines_shown\":%d"
+            ",\"wrap\":%s,\"read_only\":%s,\"line_numbers\":%s,\"host_undo\":%s"
+            ",\"font_family\":\"%s\",\"font_size\":%.1f",
+            aether_ui_textarea_info_impl(handle, AETHER_UI_TEXTAREA_SEL_START),
+            aether_ui_textarea_info_impl(handle, AETHER_UI_TEXTAREA_SEL_END),
+            aether_ui_textarea_info_impl(handle, AETHER_UI_TEXTAREA_FIRST_LINE),
+            aether_ui_textarea_info_impl(handle, AETHER_UI_TEXTAREA_LINES_SHOWN),
+            (fl & AETHER_UI_TEXTAREA_WRAP) ? "true" : "false",
+            (fl & AETHER_UI_TEXTAREA_READ_ONLY) ? "true" : "false",
+            (fl & AETHER_UI_TEXTAREA_LINE_NUMBERS) ? "true" : "false",
+            (fl & AETHER_UI_TEXTAREA_HOST_UNDO) ? "true" : "false",
+            fe, aether_ui_textarea_font_size_impl(handle));
+    } else if (strcmp(type, "text") == 0) {
         static const char* an[] = {"start", "middle", "end"};
         static const char* tr[] = {"none", "head", "middle", "tail"};
         int a = aether_ui_text_get_anchor(handle);

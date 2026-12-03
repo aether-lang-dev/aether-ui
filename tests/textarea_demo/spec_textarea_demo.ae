@@ -1,0 +1,151 @@
+// spec_textarea_demo.ae — a textarea as an editor's text view, on every
+// backend: what its own block set it up as, its selection and edits by byte
+// offsets into its UTF-8 text, colour runs and marks that a program reads
+// back, scrolling to a line with on_scroll told, read-only and wrap, and a
+// key filter that sees a key first and can keep it from the textarea.
+//
+// Every fact is read back from the driver's /widgets (sel_start, sel_end,
+// first_line, lines_shown, wrap, read_only, line_numbers, host_undo,
+// font_family, font_size), which is the backend's effective state, or from
+// the demo's labels, which its getters and callbacks write.
+//
+//   AETHER_UI_TEST_PORT=9222 ./build/textarea_demo &
+//   UI_SPEC=textarea_demo/spec_textarea_demo tests/run_spec.sh
+import std.spec
+import uidriver
+import std.string
+
+editor() -> int { return uidriver.widget_id_of("textarea", "") }
+
+field(name: string) -> int { return uidriver.widget_int_field_by_id(editor(), name) }
+
+flag(name: string) -> int { return uidriver.widget_bool_by_id(editor(), name) }
+
+press(caption: string) {
+    uidriver.click_widget(uidriver.widget_id_of("button", caption))
+}
+
+// the label that starts with prefix: its text once it has changed from was
+label_after(prefix: string, was: string, tries: int) -> string {
+    t = 0
+    while t < tries {
+        now = label_of(prefix)
+        if string.equals(now, was) == 0 { return now }
+        sleep(100)
+        t = t + 1
+    }
+    return label_of(prefix)
+}
+
+label_of(prefix: string) -> string {
+    body = uidriver.get_body("/widgets")
+    at = string.index_of(body, "\"text\":\"${prefix}")
+    if at < 0 { return "" }
+    rest = string.substring(body, at + 8, string.length(body))
+    end = string.index_of(rest, "\"")
+    return string.substring(rest, 0, end)
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "a textarea as an editor's text view") {
+        spec.it("its block set it up: fixed-width, no wrap, line numbers, its own undo") callback {
+            spec.assert_gt(editor(), 0, "the textarea is there")
+            spec.assert_eq(flag("wrap"), 0, "nowrap(): lines run on")
+            spec.assert_eq(flag("line_numbers"), 1, "line_numbers(): a gutter")
+            spec.assert_eq(flag("host_undo"), 0, "own_undo(): the host's undo off")
+            spec.assert_eq(flag("read_only"), 0, "typed into, by default")
+            fam = uidriver.widget_str_field_by_id(editor(), "font_family")
+            spec.assert_gt(string.length(fam), 0, "a font family in effect")
+            spec.assert_eq(field("font_size"), 13, "monospace(13.0): its size")
+        }
+
+        spec.it("selects by byte offsets, and on_select hears it") callback {
+            press("Fill")
+            sleep(200)
+            press("Select")
+            _w = uidriver.wait_int_field_change(editor(), "sel_end", 0, 20)
+            spec.assert_eq(field("sel_start"), 177, "line 2's \"with\": 2 lines of 85 bytes, then 7")
+            spec.assert_eq(field("sel_end"), 181, "four bytes on")
+            spec.assert_contains(label_of("sel "), "sel 177 181", "on_select told the same")
+        }
+
+        spec.it("replaces a range as an edit, the caret after it") callback {
+            press("Replace")
+            sleep(200)
+            spec.assert_eq(field("sel_start"), 181, "caret after the new text")
+            spec.assert_eq(field("sel_end"), 181, "a caret, not a selection")
+            spec.assert_contains(uidriver.widget_text_by_id(editor()), "line 2 WITH some", "the text replaced")
+        }
+
+        spec.it("counts lines and positions in bytes, past a two-byte character") callback {
+            press("Insert")
+            sleep(200)
+            spec.assert_eq(field("sel_start"), 183, "an é is two bytes: the caret two on")
+            press("Probe")
+            p = label_after("lines", "probe -", 20)
+            spec.assert_contains(p, "lines 201", "200 lines and the end")
+            spec.assert_contains(p, "line_of 2", "the caret on line 2")
+            spec.assert_contains(p, "start2 170", "line 2 starts at byte 170")
+        }
+
+        spec.it("colours a run and marks one, each read back, and clears them") callback {
+            press("Color")
+            press("Mark")
+            press("Probe")
+            sleep(200)
+            p = label_of("lines")
+            spec.assert_contains(p, "color 4294901760", "text 0..4 red, 0xFFFF0000")
+            spec.assert_contains(p, "mark 4294967040", "a mark 5..6 yellow, 0xFFFFFF00")
+            spec.assert_contains(p, "plain -1", "no run past them")
+            press("Clear")
+            press("Probe")
+            sleep(200)
+            q = label_of("lines")
+            spec.assert_contains(q, "color -1", "the run gone")
+            spec.assert_contains(q, "mark -1", "the mark gone")
+        }
+
+        spec.it("scrolls to a line, and on_scroll hears it") callback {
+            press("Scroll")
+            sleep(300)
+            spec.assert_eq(field("first_line"), 100, "line 100 first in view")
+            spec.assert_gt(field("lines_shown"), 3, "the view holds lines")
+            spec.assert_contains(label_of("first "), "first 100", "on_scroll told")
+        }
+
+        spec.it("read-only and wrap switch, and say what is in effect") callback {
+            press("ReadOnly")
+            sleep(200)
+            spec.assert_eq(flag("read_only"), 1, "read-only on")
+            press("ReadOnly")
+            sleep(200)
+            spec.assert_eq(flag("read_only"), 0, "and off")
+            press("Wrap")
+            sleep(200)
+            spec.assert_eq(flag("wrap"), 1, "wrapping")
+            press("Wrap")
+            sleep(200)
+            spec.assert_eq(flag("wrap"), 0, "and running on")
+        }
+
+        spec.it("sees a key first, and keeps the one it takes") callback {
+            ta = editor()
+            uidriver.focus_widget(ta)
+            sleep(200)
+            before = uidriver.widget_text_by_id(ta)
+            _f = uidriver.post_body("/window/key?combo=Ctrl%2BK&real=1")
+            sleep(300)
+            spec.assert_contains(label_of("key "), "key k 2", "the filter saw Ctrl+K")
+            spec.assert_eq(string.equals(uidriver.widget_text_by_id(ta), before), 1, "and kept it: the text as it was")
+            at = field("sel_end")
+            _x = uidriver.post_body("/window/key?combo=x&real=1")
+            sleep(300)
+            spec.assert_contains(label_of("key "), "key x 0", "the filter saw x")
+            spec.assert_eq(field("sel_end"), at + 1, "and let it go on: typed")
+        }
+    }
+    return spec.run_summary(fw)
+}

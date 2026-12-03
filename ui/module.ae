@@ -41,6 +41,16 @@ exports (
     on_cell_edit_change, toggle, toggle_group, slider, picker, picker_add,
     scrollbar, scrollbar_set, scrollbar_steps, scrollbar_value, scrollbar_page, scrollbar_min, scrollbar_max,
     textarea, textarea_bound, textarea_set_text, textarea_get_text, progressbar,
+    textarea_selection, textarea_caret, textarea_select, textarea_set_caret,
+    textarea_replace, textarea_insert, textarea_line_count, textarea_line_of,
+    textarea_line_start, textarea_first_line, textarea_lines_in_view, textarea_scroll_to,
+    textarea_color, textarea_mark, textarea_clear_colors, textarea_color_at, textarea_mark_at,
+    textarea_wrap, textarea_read_only, textarea_line_numbers, textarea_host_undo,
+    textarea_wraps, textarea_is_read_only, textarea_has_line_numbers, textarea_has_host_undo,
+    textarea_font, textarea_font_family, textarea_font_size,
+    textarea_on_key, textarea_on_select, textarea_on_scroll,
+    text_editor, textarea_on_change, onchange,
+    nowrap, read_only, line_numbers, own_undo, monospace, onkey, onselect, onscroll,
     ui_state, ui_get, ui_set, text_bound,
     ui_state_s, ui_get_s, ui_set_s, ui_state_i, ui_get_i, ui_set_i,
     ui_state_b, ui_get_b, ui_set_b,
@@ -338,6 +348,21 @@ extern aether_ui_picker_get_selected(handle: int) -> int
 extern aether_ui_textarea_create(placeholder: string, boxed_closure: ptr) -> int
 extern aether_ui_textarea_set_text(handle: int, text: string)
 extern aether_ui_textarea_get_text(handle: int) -> string @heap
+extern aether_ui_textarea_info_impl(handle: int, what: int) -> int
+extern aether_ui_textarea_select_impl(handle: int, start: int, end: int)
+extern aether_ui_textarea_replace_impl(handle: int, start: int, end: int, text: string)
+extern aether_ui_textarea_scroll_to_impl(handle: int, line: int)
+extern aether_ui_textarea_color_impl(handle: int, start: int, end: int, what: int, r: float, g: float, b: float, a: float)
+extern aether_ui_textarea_clear_colors_impl(handle: int)
+extern aether_ui_textarea_color_at_impl(handle: int, pos: int, what: int) -> long
+extern aether_ui_textarea_set_flag_impl(handle: int, flag: int, on: int)
+extern aether_ui_textarea_set_font_impl(handle: int, family: string, size: float)
+extern aether_ui_textarea_font_family_impl(handle: int) -> string
+extern aether_ui_textarea_font_size_impl(handle: int) -> float
+extern aether_ui_textarea_on_key_impl(handle: int, boxed_closure: ptr)
+extern aether_ui_textarea_on_select_impl(handle: int, boxed_closure: ptr)
+extern aether_ui_textarea_on_change_impl(handle: int, boxed_closure: ptr)
+extern aether_ui_textarea_on_scroll_impl(handle: int, boxed_closure: ptr)
 
 extern aether_ui_scrollview_create() -> int
 extern aether_ui_progressbar_create(fraction: float) -> int
@@ -1773,6 +1798,235 @@ textarea_set_text(handle: int, text: string) {
 textarea_get_text(handle: int) -> string {
     return aether_ui_textarea_get_text(handle)
 }
+
+// ---- a textarea as an editor's text view ----
+//
+// Every position is a byte offset into the UTF-8 text textarea_get_text
+// gives, on every backend: what string.substring and string.index_of count
+// in, so a program finds a word and selects it with the same numbers. Lines
+// are 0-based, split at '\n'. The handle forms return the handle, so they
+// chain (`ta.textarea_select(0, 4).textarea_scroll_to(0)`); the forms
+// without the prefix are for the textarea's own block, the ambient one, as
+// onsubmit is for a field's:
+//
+//   ta = text_editor("") {
+//       onchange() callback |text: string| { dirty(text) }
+//       monospace(12.0)
+//       nowrap()
+//       line_numbers()
+//       own_undo()
+//       onkey() callback |key: string, mods: int| -> int { return keys(key, mods) }
+//       onselect() callback |from: int, to: int| { status(from, to) }
+//   }
+//
+// A handle that is not a textarea is left as it is, and its getters say -1
+// (or "", or false).
+
+const TEXTAREA_WRAP = 1
+const TEXTAREA_READ_ONLY = 2
+const TEXTAREA_LINE_NUMBERS = 4
+const TEXTAREA_HOST_UNDO = 8
+
+// The selection, (start, end); start == end is the caret.
+textarea_selection(handle: int) -> (int, int) {
+    return aether_ui_textarea_info_impl(handle, 0), aether_ui_textarea_info_impl(handle, 1)
+}
+
+// Where the caret is: the selection's end.
+textarea_caret(handle: int) -> int {
+    return aether_ui_textarea_info_impl(handle, 1)
+}
+
+textarea_select(handle: int, start: int, end: int) -> int {
+    aether_ui_textarea_select_impl(handle, start, end)
+    return handle
+}
+
+textarea_set_caret(handle: int, pos: int) -> int {
+    aether_ui_textarea_select_impl(handle, pos, pos)
+    return handle
+}
+
+// text in place of [start, end), as an edit: the caret after it, on_change
+// told, the host's undo recording it while that is on.
+textarea_replace(handle: int, start: int, end: int, text: string) -> int {
+    aether_ui_textarea_replace_impl(handle, start, end, text)
+    return handle
+}
+
+// text in place of the selection, or at the caret.
+textarea_insert(handle: int, text: string) -> int {
+    s, e = textarea_selection(handle)
+    if s < 0 { return handle }
+    aether_ui_textarea_replace_impl(handle, s, e, text)
+    return handle
+}
+
+// The lines of the text: one more than its '\n's.
+textarea_line_count(handle: int) -> int {
+    t = aether_ui_textarea_get_text(handle)
+    n = 1
+    i = 0
+    len = string.length(t)
+    while i < len {
+        if string.char_at(t, i) == 10 { n = n + 1 }
+        i = i + 1
+    }
+    return n
+}
+
+// The line pos is on.
+textarea_line_of(handle: int, pos: int) -> int {
+    t = aether_ui_textarea_get_text(handle)
+    len = string.length(t)
+    end = pos
+    if end > len { end = len }
+    n = 0
+    i = 0
+    while i < end {
+        if string.char_at(t, i) == 10 { n = n + 1 }
+        i = i + 1
+    }
+    return n
+}
+
+// Where line starts; past the last line, the text's end.
+textarea_line_start(handle: int, line: int) -> int {
+    t = aether_ui_textarea_get_text(handle)
+    len = string.length(t)
+    if line <= 0 { return 0 }
+    n = 0
+    i = 0
+    while i < len {
+        if string.char_at(t, i) == 10 {
+            n = n + 1
+            if n == line { return i + 1 }
+        }
+        i = i + 1
+    }
+    return len
+}
+
+// The first line at least partly in view, and how many lines the view holds.
+textarea_first_line(handle: int) -> int { return aether_ui_textarea_info_impl(handle, 2) }
+textarea_lines_in_view(handle: int) -> int { return aether_ui_textarea_info_impl(handle, 3) }
+
+// Scroll so line is the first shown.
+textarea_scroll_to(handle: int, line: int) -> int {
+    aether_ui_textarea_scroll_to_impl(handle, line)
+    return handle
+}
+
+// The text of [start, end) in a colour: a run of the program's, which an
+// edit moves with the text and typing does not extend.
+textarea_color(handle: int, start: int, end: int, r: float, g: float, b: float) -> int {
+    aether_ui_textarea_color_impl(handle, start, end, 0, r, g, b, 1.0)
+    return handle
+}
+
+// A mark behind [start, end): a find's match, a selection of the program's.
+textarea_mark(handle: int, start: int, end: int, r: float, g: float, b: float, a: float) -> int {
+    aether_ui_textarea_color_impl(handle, start, end, 1, r, g, b, a)
+    return handle
+}
+
+// Every colour run and mark gone.
+textarea_clear_colors(handle: int) -> int {
+    aether_ui_textarea_clear_colors_impl(handle)
+    return handle
+}
+
+// The colour of the text at pos as 0xAARRGGBB, or of the mark behind it;
+// -1 where there is no run.
+textarea_color_at(handle: int, pos: int) -> long { return aether_ui_textarea_color_at_impl(handle, pos, 0) }
+textarea_mark_at(handle: int, pos: int) -> long { return aether_ui_textarea_color_at_impl(handle, pos, 1) }
+
+_textarea_flag(handle: int, flag: int, on: bool) -> int {
+    v = 0
+    if on { v = 1 }
+    aether_ui_textarea_set_flag_impl(handle, flag, v)
+    return handle
+}
+
+_textarea_has(handle: int, flag: int) -> bool {
+    f = aether_ui_textarea_info_impl(handle, 4)
+    return f >= 0 && (f & flag) != 0
+}
+
+// Lines wrapped at its width (the default), or run on, scrolled across.
+textarea_wrap(handle: int, on: bool) -> int { return _textarea_flag(handle, TEXTAREA_WRAP, on) }
+// Shown and selectable, not typed into.
+textarea_read_only(handle: int, on: bool) -> int { return _textarea_flag(handle, TEXTAREA_READ_ONLY, on) }
+// A gutter of line numbers at its left.
+textarea_line_numbers(handle: int, on: bool) -> int { return _textarea_flag(handle, TEXTAREA_LINE_NUMBERS, on) }
+// The platform's own undo and its keys (the default); off for a program
+// with an undo of its own.
+textarea_host_undo(handle: int, on: bool) -> int { return _textarea_flag(handle, TEXTAREA_HOST_UNDO, on) }
+
+// What is in effect, as the backend applied it.
+textarea_wraps(handle: int) -> bool { return _textarea_has(handle, TEXTAREA_WRAP) }
+textarea_is_read_only(handle: int) -> bool { return _textarea_has(handle, TEXTAREA_READ_ONLY) }
+textarea_has_line_numbers(handle: int) -> bool { return _textarea_has(handle, TEXTAREA_LINE_NUMBERS) }
+textarea_has_host_undo(handle: int) -> bool { return _textarea_has(handle, TEXTAREA_HOST_UNDO) }
+
+// Its text's font: family "monospace" the platform's fixed-width face,
+// size in points (0 the platform's).
+textarea_font(handle: int, family: string, size: float) -> int {
+    aether_ui_textarea_set_font_impl(handle, family, size)
+    return handle
+}
+// The font in effect: the family's name as the platform has it, its size.
+textarea_font_family(handle: int) -> string { return aether_ui_textarea_font_family_impl(handle) }
+textarea_font_size(handle: int) -> float { return aether_ui_textarea_font_size_impl(handle) }
+
+// cb(key, mods) -> int before the textarea sees a key: 1 and the key is the
+// program's, the textarea never sees it. key and mods as window_on_key's.
+textarea_on_key(handle: int, cb: fn) -> int {
+    aether_ui_textarea_on_key_impl(handle, box_closure(cb))
+    return handle
+}
+// cb(text) when its text changes.
+textarea_on_change(handle: int, cb: fn) -> int {
+    aether_ui_textarea_on_change_impl(handle, box_closure(cb))
+    return handle
+}
+// cb(start, end) when the selection or the caret moves.
+textarea_on_select(handle: int, cb: fn) -> int {
+    aether_ui_textarea_on_select_impl(handle, box_closure(cb))
+    return handle
+}
+// cb(first_line) when it scrolls.
+textarea_on_scroll(handle: int, cb: fn) -> int {
+    aether_ui_textarea_on_scroll_impl(handle, box_closure(cb))
+    return handle
+}
+
+// text_editor(placeholder) { ... }: a textarea made for its block, which
+// says what it is and what it hears; its change handler is an onchange in
+// the block, not a closure it is made with.
+text_editor(_ctx: ptr, placeholder: string) {
+    handle = aether_ui_textarea_create(placeholder, null)
+    if _ctx != 0 {
+        aether_ui_widget_add_child_ctx(_ctx, handle)
+    }
+    _style_on_create(handle)   // use_styles: arrive themed
+    return handle
+}
+
+// The same, for the textarea whose block this is.
+_ambient(_ctx: ptr) -> int {
+    if _ctx == null { return 0 }
+    return aether_mem_ptr_to_long(_ctx) as int
+}
+nowrap(_ctx: ptr) { _h = textarea_wrap(_ambient(_ctx), false) }
+read_only(_ctx: ptr) { _h = textarea_read_only(_ambient(_ctx), true) }
+line_numbers(_ctx: ptr) { _h = textarea_line_numbers(_ambient(_ctx), true) }
+own_undo(_ctx: ptr) { _h = textarea_host_undo(_ambient(_ctx), false) }
+monospace(_ctx: ptr, size: float) { _h = textarea_font(_ambient(_ctx), "monospace", size) }
+onkey(_ctx: ptr, cb: fn) { _h = textarea_on_key(_ambient(_ctx), cb) }
+onchange(_ctx: ptr, cb: fn) { _h = textarea_on_change(_ambient(_ctx), cb) }
+onselect(_ctx: ptr, cb: fn) { _h = textarea_on_select(_ambient(_ctx), cb) }
+onscroll(_ctx: ptr, cb: fn) { _h = textarea_on_scroll(_ambient(_ctx), cb) }
 
 progressbar(_ctx: ptr, fraction: float) {
     handle = aether_ui_progressbar_create(fraction)

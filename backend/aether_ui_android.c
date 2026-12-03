@@ -730,6 +730,14 @@ typedef struct {
     int split_pos;             // splitview: pane 1's size (dp), -1 none yet
     int split_vertical;
     int nav_depth;             // navstack: pages pushed above the root
+
+    // --- a textarea as an editor's text view (AetherTextArea) ---
+    int is_ta;                 // the view is an AetherTextArea (else a plain EditText)
+    AeClosure* ta_key;         // cb(key, mods) -> int, before the text sees the key
+    AeClosure* ta_select;      // cb(start, end) in bytes
+    AeClosure* ta_scroll;      // cb(first_line)
+    int ta_sel_a, ta_sel_b;    // the selection last reported, so a repeat is not
+    int ta_first;              // the first line last reported
 } AeuiWidget;
 
 typedef struct AeuiCtxItem { char* label; char* accel; AeClosure* closure; } AeuiCtxItem;
@@ -1705,7 +1713,8 @@ enum { AEUI_EV_CLICK = 1, AEUI_EV_TEXT = 2, AEUI_EV_CHECK = 3, AEUI_EV_SEEK = 4,
        AEUI_EV_SURFACE = 17, AEUI_EV_MENU_OPEN = 18, AEUI_EV_ROW_DRAG = 19, AEUI_EV_ROW_DROP = 20,
        AEUI_EV_FILE_DRAG = 21, AEUI_EV_FILE_DROP = 22, AEUI_EV_SUBMIT = 23,
        AEUI_EV_WDRAG = 24, AEUI_EV_FOCUS = 25,
-       AEUI_EV_STACK_DRAG = 26, AEUI_EV_STACK_DROP = 27 };
+       AEUI_EV_STACK_DRAG = 26, AEUI_EV_STACK_DROP = 27,
+       AEUI_EV_TA_SELECT = 28, AEUI_EV_TA_SCROLL = 29 };   // AetherTextArea.EV_*
 
 static jobject aeui_listener(JNIEnv* env, int handle, int kind) {
     jobject l = (*env)->NewObject(env, J.Listener, J.Listener_init, (jint)handle, (jint)kind);
@@ -2050,11 +2059,24 @@ void aether_ui_textfield_on_submit_impl(int handle, void* boxed_closure) {
     aeui_unframe(env);
 }
 
+// A textarea is an AetherTextArea (an EditText that is also an editor's
+// text view, see that section below); a plain EditText where the shim's
+// class is not there.
+JCLASS(C_TextArea, "dev/aether/ui/AetherTextArea");
+JMETHOD(M_TA_init, C_TextArea, "<init>", "(Landroid/content/Context;)V");
+JMETHOD(M_TA_bind, C_TextArea, "bind", "(I)V");
+
 static int make_edit(const char* placeholder, void* boxed_closure, int type) {
     JNIEnv* env = aeui_frame(8);
     if (!env) return 0;
     int h = 0;
-    jobject et = g_activity ? JNEW(M_ET_init, g_activity) : NULL;
+    int is_ta = 0;
+    jobject et = NULL;
+    if (g_activity && type == AUI_TEXTAREA && C_TextArea.cls) {
+        et = JNEW(M_TA_init, g_activity);
+        is_ta = et != NULL;
+    }
+    if (!et && g_activity) et = JNEW(M_ET_init, g_activity);
     if (et) {
         if (type == AUI_TEXTAREA) {
             JV(et, M_TV_setInputType, (jint)IT_MULTILINE);
@@ -2074,6 +2096,14 @@ static int make_edit(const char* placeholder, void* boxed_closure, int type) {
         if (w) {
             w->change = (AeClosure*)boxed_closure;
             if (placeholder && *placeholder) w->placeholder = strdup(placeholder);
+            if (type == AUI_TEXTAREA) {
+                // It takes the slack both ways, as GTK4's textarea (a
+                // scrolled window, hexpand + vexpand) does: its text scrolls
+                // inside it, so it is as tall as there is room for.
+                w->own_hexp = w->own_vexp = w->hexp = w->vexp = 1;
+                w->is_ta = is_ta;
+                if (is_ta) JV(et, M_TA_bind, (jint)h);
+            }
         }
         aeui_watch_text(env, h);
     }
@@ -2173,6 +2203,206 @@ void aether_ui_textarea_set_text(int handle, const char* text) {
     aether_ui_textfield_set_text(handle, text);
 }
 char* aether_ui_textarea_get_text(int handle) { return aeui_edit_text_dup(handle); }
+
+/* ---- a textarea as an editor's text view ----
+
+   The work is in the shim's AetherTextArea (backend/android/src), where the
+   text is: positions cross the ABI as byte offsets into the UTF-8 text and
+   Java counts UTF-16 units, so it converts them there rather than copying
+   the text across JNI for each one. Colour runs are spans of its own
+   classes (the program's, so color_at tells them from the default), each
+   SPAN_EXCLUSIVE_EXCLUSIVE so typing beside one does not extend it; an edit
+   moves them with the text, as spans do. This side keeps the closures and
+   what was last reported, and turns its events into calls.
+
+   The flags read back are what the view has: wrap is the view not
+   scrolling horizontally, read-only its key listener gone, line numbers its
+   gutter, host undo whether EditText's own undo (API 24 on: Ctrl+Z, Ctrl+Y
+   and the text menu's Undo / Redo) is let through. A textarea made where the
+   shim's class is missing is a plain EditText: it reads -1 / nothing here,
+   as a handle that is not a textarea does. */
+static unsigned int aeui_argb(double r, double g, double b, double a);
+JMETHOD(M_TA_info, C_TextArea, "info", "(I)I");
+JMETHOD(M_TA_select, C_TextArea, "selectBytes", "(II)V");
+JMETHOD(M_TA_replace, C_TextArea, "replaceBytes", "(IILjava/lang/String;)V");
+JMETHOD(M_TA_scrollTo, C_TextArea, "scrollToLine", "(I)V");
+JMETHOD(M_TA_color, C_TextArea, "color", "(IIII)V");
+JMETHOD(M_TA_clearColors, C_TextArea, "clearColors", "()V");
+JMETHOD(M_TA_colorAt, C_TextArea, "colorAt", "(II)J");
+JMETHOD(M_TA_setFlag, C_TextArea, "setFlag", "(IZ)V");
+JMETHOD(M_TA_fontFamily, C_TextArea, "fontFamily", "(Ljava/lang/String;)Ljava/lang/String;");
+JSTATIC(M_TA_sendKey, C_TextArea, "sendKey", "(Landroid/app/Activity;II)Z");
+
+static AeuiWidget* aeui_ta(int handle) {
+    AeuiWidget* w = live_widget(handle);
+    return (w && w->type == AUI_TEXTAREA && w->is_ta) ? w : NULL;
+}
+
+int aether_ui_textarea_info_impl(int handle, int what) {
+    AeuiWidget* w = aeui_ta(handle);
+    if (!w || what < 0 || what > AETHER_UI_TEXTAREA_FLAGS) return -1;
+    JNIEnv* env = aeui_frame(8);
+    if (!env) return -1;
+    int r = JI(w->view, M_TA_info, (jint)what);
+    aeui_unframe(env);
+    return r;
+}
+
+void aether_ui_textarea_select_impl(int handle, int start, int end) {
+    AeuiWidget* w = aeui_ta(handle);
+    if (!w) return;
+    JNIEnv* env = aeui_frame(8);
+    if (!env) return;
+    JV(w->view, M_TA_select, (jint)start, (jint)end);
+    aeui_unframe(env);
+}
+
+// As an edit: not under g_programmatic, so on_change hears it as it hears
+// typing (and a bound state is written back), and EditText's undo, which
+// watches every change to its text, records it.
+void aether_ui_textarea_replace_impl(int handle, int start, int end, const char* text) {
+    AeuiWidget* w = aeui_ta(handle);
+    if (!w) return;
+    JNIEnv* env = aeui_frame(8);
+    if (!env) return;
+    jstring s = aeui_jstring(env, text ? text : "");
+    JV(w->view, M_TA_replace, (jint)start, (jint)end, s);
+    aeui_unframe(env);
+}
+
+void aether_ui_textarea_scroll_to_impl(int handle, int line) {
+    AeuiWidget* w = aeui_ta(handle);
+    if (!w) return;
+    JNIEnv* env = aeui_frame(8);
+    if (!env) return;
+    JV(w->view, M_TA_scrollTo, (jint)line);
+    aeui_unframe(env);
+}
+
+void aether_ui_textarea_color_impl(int handle, int start, int end, int what,
+                                   double r, double g, double b, double a) {
+    AeuiWidget* w = aeui_ta(handle);
+    if (!w) return;
+    JNIEnv* env = aeui_frame(8);
+    if (!env) return;
+    JV(w->view, M_TA_color, (jint)start, (jint)end, (jint)(what == 0 ? 0 : 1),
+       (jint)aeui_argb(r, g, b, a));
+    aeui_unframe(env);
+}
+
+void aether_ui_textarea_clear_colors_impl(int handle) {
+    AeuiWidget* w = aeui_ta(handle);
+    if (!w) return;
+    JNIEnv* env = aeui_frame(8);
+    if (!env) return;
+    JV(w->view, M_TA_clearColors);
+    aeui_unframe(env);
+}
+
+long long aether_ui_textarea_color_at_impl(int handle, int pos, int what) {
+    AeuiWidget* w = aeui_ta(handle);
+    if (!w) return -1;
+    JNIEnv* env = aeui_frame(8);
+    if (!env) return -1;
+    long long out = -1;
+    jmethodID id = (jmethodID)jmem(env, &M_TA_colorAt);
+    if (id) {
+        out = (long long)(*env)->CallLongMethod(env, w->view, id, (jint)pos, (jint)(what == 0 ? 0 : 1));
+        if (aeui_check(env, "AetherTextArea.colorAt")) out = -1;
+    }
+    aeui_unframe(env);
+    return out;
+}
+
+void aether_ui_textarea_set_flag_impl(int handle, int flag, int on) {
+    AeuiWidget* w = aeui_ta(handle);
+    if (!w) return;
+    if (flag != AETHER_UI_TEXTAREA_WRAP && flag != AETHER_UI_TEXTAREA_READ_ONLY &&
+        flag != AETHER_UI_TEXTAREA_LINE_NUMBERS && flag != AETHER_UI_TEXTAREA_HOST_UNDO) return;
+    JNIEnv* env = aeui_frame(8);
+    if (!env) return;
+    JV(w->view, M_TA_setFlag, (jint)flag, on ? JNI_TRUE : JNI_FALSE);
+    aeui_unframe(env);
+}
+
+// Through the widget's own typeface and size (set_font_family and
+// set_font_size), so the styled_* readbacks agree with it: "monospace" is
+// Android's fixed-width family by that name, "" the default face, a size of
+// 0 the theme's.
+void aether_ui_textarea_set_font_impl(int handle, const char* family, double size) {
+    AeuiWidget* w = aeui_ta(handle);
+    if (!w) return;
+    aether_ui_set_font_family(handle, family ? family : "");
+    aether_ui_set_font_size(handle, size > 0 ? size : 0);
+}
+
+// The family in effect, as Android names it: the one asked for when the
+// face it gave is that family's, else whichever system family the face is
+// ("sans-serif" for the default). A name Android does not have falls back to
+// the default face, and so reads "sans-serif", not the name asked for.
+const char* aether_ui_textarea_font_family_impl(int handle) {
+    static char buf[128];
+    AeuiWidget* w = aeui_ta(handle);
+    if (!w) return "";
+    JNIEnv* env = aeui_frame(8);
+    if (!env) return "";
+    buf[0] = '\0';
+    jstring asked = aeui_jstring(env, w->family ? w->family : "");
+    jobject fam = JO(w->view, M_TA_fontFamily, asked);
+    aeui_charseq_into(env, fam, buf, (int)sizeof(buf));
+    aeui_unframe(env);
+    return buf;
+}
+
+// Its size in dp, the unit set_font_size takes (points on AppKit and UIKit).
+double aether_ui_textarea_font_size_impl(int handle) {
+    AeuiWidget* w = aeui_ta(handle);
+    if (!w) return 0;
+    JNIEnv* env = aeui_frame(4);
+    if (!env) return 0;
+    double px = JF(w->view, M_TV_getTextSize);
+    aeui_unframe(env);
+    return g_density > 0 ? floor(px / g_density * 10.0 + 0.5) / 10.0 : px;
+}
+
+void aether_ui_textarea_on_key_impl(int handle, void* boxed_closure) {
+    AeuiWidget* w = aeui_ta(handle);
+    if (w) w->ta_key = (AeClosure*)boxed_closure;
+}
+
+// The textarea's change closure: the one textarea_create takes, set later
+// (a text_editor is made without one).
+void aether_ui_textarea_on_change_impl(int handle, void* boxed_closure) {
+    AeuiWidget* w = live_widget(handle);
+    if (w && w->type == AUI_TEXTAREA) w->change = (AeClosure*)boxed_closure;
+}
+
+void aether_ui_textarea_on_select_impl(int handle, void* boxed_closure) {
+    AeuiWidget* w = aeui_ta(handle);
+    if (w) w->ta_select = (AeClosure*)boxed_closure;
+}
+
+void aether_ui_textarea_on_scroll_impl(int handle, void* boxed_closure) {
+    AeuiWidget* w = aeui_ta(handle);
+    if (w) w->ta_scroll = (AeClosure*)boxed_closure;
+}
+
+// AetherTextArea's events: the selection moved (bytes), the view scrolled
+// (its first line). Each closure hears a change once.
+static void aeui_ta_event(AeuiWidget* w, int kind, int a, int b) {
+    if (kind == AEUI_EV_TA_SELECT) {
+        if (a == w->ta_sel_a && b == w->ta_sel_b) return;
+        w->ta_sel_a = a;
+        w->ta_sel_b = b;
+        AeClosure* c = w->ta_select;
+        if (c && c->fn) ((void (*)(void*, intptr_t, intptr_t))c->fn)(c->env, (intptr_t)a, (intptr_t)b);
+    } else {
+        if (a == w->ta_first) return;
+        w->ta_first = a;
+        AeClosure* c = w->ta_scroll;
+        if (c && c->fn) ((void (*)(void*, intptr_t))c->fn)(c->env, (intptr_t)a);
+    }
+}
 
 // ===========================================================================
 // Toggle -- CheckBox, labelled (GTK's check button, AppKit's checkbox).
@@ -6478,27 +6708,30 @@ static const char* aeui_key_name(int code) {
     }
 }
 
-static jboolean JNICALL native_key(JNIEnv* env, jclass cls, jint code, jint meta, jint unicode, jint repeat) {
-    (void)cls; (void)repeat;
+// A key as the DSL names it: name (what the any-key handlers get), base
+// (what a combo names: a letter's key, shift kept as a modifier) and the
+// modifiers as KM_* bits. 0 for a key the app does not hear about (a
+// modifier on its own, a key that types nothing and has no name).
+static int aeui_key_describe(int code, int meta, int unicode, char* name, char* base, int* kmods) {
     // A modifier on its own is not a key the app hears about.
     if ((code >= 57 && code <= 60) || code == 113 || code == 114 || code == 117 || code == 118 ||
-        code == 115 || code == 119) return JNI_FALSE;
+        code == 115 || code == 119) return 0;
     int km = ((meta & 0x1000) ? KM_CTRL : 0) | ((meta & 0x2) ? KM_ALT : 0) |
              ((meta & 0x1) ? KM_SHIFT : 0) | ((meta & 0x10000) ? KM_CMD : 0);
-    char name[16] = "", base[16] = "";
+    name[0] = base[0] = '\0';
     const char* named = aeui_key_name(code);
     if (named) {
-        snprintf(name, sizeof(name), "%s", named);
-        snprintf(base, sizeof(base), "%s", named);
+        snprintf(name, 16, "%s", named);
+        snprintf(base, 16, "%s", named);
     } else if (code >= 131 && code <= 142) {
-        snprintf(name, sizeof(name), "F%d", code - 130);
-        snprintf(base, sizeof(base), "%s", name);
+        snprintf(name, 16, "F%d", code - 130);
+        snprintf(base, 16, "%s", name);
     } else if (code >= 29 && code <= 54) {
         // A letter: the combo names the key (shift stays a modifier, so
         // Ctrl+Shift+C is not Ctrl+C); the handler gets the character typed.
-        snprintf(base, sizeof(base), "%c", 'a' + (code - 29));
-        if (unicode > 0 && unicode < 128) snprintf(name, sizeof(name), "%c", (char)unicode);
-        else snprintf(name, sizeof(name), "%s", base);
+        snprintf(base, 16, "%c", 'a' + (code - 29));
+        if (unicode > 0 && unicode < 128) snprintf(name, 16, "%c", (char)unicode);
+        else snprintf(name, 16, "%s", base);
     } else if (unicode > 0) {
         // Anything else printable is its character, shift folded into it.
         char u[16] = "";
@@ -6508,12 +6741,21 @@ static jboolean JNICALL native_key(JNIEnv* env, jclass cls, jint code, jint meta
         else if (unicode < 0x80) { u[0] = (char)unicode; }
         else if (unicode < 0x800) { u[0] = (char)(0xC0 | (unicode >> 6)); u[1] = (char)(0x80 | (unicode & 63)); }
         else { u[0] = (char)(0xE0 | (unicode >> 12)); u[1] = (char)(0x80 | ((unicode >> 6) & 63)); u[2] = (char)(0x80 | (unicode & 63)); }
-        snprintf(name, sizeof(name), "%s", u);
-        snprintf(base, sizeof(base), "%s", u);
+        snprintf(name, 16, "%s", u);
+        snprintf(base, 16, "%s", u);
         km &= ~KM_SHIFT;
     } else {
-        return JNI_FALSE;
+        return 0;
     }
+    *kmods = km;
+    return 1;
+}
+
+static jboolean JNICALL native_key(JNIEnv* env, jclass cls, jint code, jint meta, jint unicode, jint repeat) {
+    (void)cls; (void)repeat;
+    char name[16], base[16];
+    int km = 0;
+    if (!aeui_key_describe(code, meta, unicode, name, base, &km)) return JNI_FALSE;
     char canonical[64];
     combo_canonical(km, base, canonical, (int)sizeof(canonical));
     int consumed = 0;
@@ -6523,6 +6765,79 @@ static jboolean JNICALL native_key(JNIEnv* env, jclass cls, jint code, jint meta
     if (!consumed && code == 111 && aeui_escape_overlays()) consumed = 1;
     (*env)->PopLocalFrame(env, NULL);
     return consumed ? JNI_TRUE : JNI_FALSE;
+}
+
+// A key on its way into a textarea (AetherTextArea.dispatchKeyEvent), after
+// the window's shortcuts and handlers have passed it: the textarea's key
+// filter, with the key named and its modifiers as window_on_key's handlers
+// get them. JNI_TRUE = the program took it, and the text never sees it.
+static jboolean JNICALL native_textarea_key(JNIEnv* env, jclass cls, jint handle, jint code,
+                                            jint meta, jint unicode, jint repeat) {
+    (void)cls; (void)repeat;
+    AeuiWidget* w = aeui_ta(handle);
+    if (!w || !w->ta_key || !w->ta_key->fn) return JNI_FALSE;
+    char name[16], base[16];
+    int km = 0;
+    if (!aeui_key_describe(code, meta, unicode, name, base, &km)) return JNI_FALSE;
+    AeClosure* c = w->ta_key;
+    if ((*env)->PushLocalFrame(env, 16) != 0) return JNI_FALSE;
+    int taken = ((int (*)(void*, const char*, int))c->fn)(c->env, name, aeui_abi_mods(km));
+    (*env)->PopLocalFrame(env, NULL);
+    return taken ? JNI_TRUE : JNI_FALSE;
+}
+
+// A key name the DSL speaks back to its Android key code; 0 for one this
+// does not know.
+static int aeui_key_code(const char* name) {
+    if (!name || !name[0]) return 0;
+    if (!name[1]) {
+        int ch = (unsigned char)name[0];
+        if (ch >= 'a' && ch <= 'z') return 29 + (ch - 'a');
+        if (ch >= 'A' && ch <= 'Z') return 29 + (ch - 'A');
+        if (ch >= '0' && ch <= '9') return 7 + (ch - '0');
+    }
+    for (int code = 1; code < 200; code++) {
+        const char* n = aeui_key_name(code);
+        if (n && strcmp(n, name) == 0) return code;
+    }
+    if ((name[0] == 'F' || name[0] == 'f') && name[1] >= '1' && name[1] <= '9') {
+        int n = atoi(name + 1);
+        if (n >= 1 && n <= 12) return 130 + n;
+    }
+    static const struct { const char* name; int code; } punct[] = {
+        { "comma", 55 }, { "period", 56 }, { "grave", 68 }, { "minus", 69 },
+        { "equal", 70 }, { "bracketleft", 71 }, { "bracketright", 72 },
+        { "backslash", 73 }, { "semicolon", 74 }, { "apostrophe", 75 },
+        { "slash", 76 }, { "at", 77 }, { "plus", 81 },
+    };
+    for (size_t i = 0; i < sizeof(punct) / sizeof(punct[0]); i++)
+        if (strcmp(punct[i].name, name) == 0) return punct[i].code;
+    return 0;
+}
+
+// The driver's real key (/window/key?real=1) with a textarea focused: a
+// KeyEvent down and up through the activity, as a hardware keyboard's keys
+// arrive -- the window's shortcuts and key handlers (AetherActivity), then
+// the textarea's key filter, then EditText's own typing. -1 when no textarea
+// has the focus or the key has no key code here (the caller then routes it
+// as an unreal key).
+static int aeui_textarea_real_key(JNIEnv* env, const char* combo) {
+    jobject f = g_activity ? JO(g_activity, M_Act_getCurrentFocus) : NULL;
+    if (!f) return -1;
+    if (!aeui_ta(aether_ui_handle_for_widget(f))) return -1;
+    char canonical[64], name[64];
+    combo_normalize(combo, canonical, (int)sizeof(canonical));
+    int mods = aeui_combo_split(canonical, name, (int)sizeof(name));
+    int code = aeui_key_code(name);
+    if (!code) return -1;
+    // KeyEvent's META_*_ON with its LEFT_ON, as a left-hand key sets them.
+    int meta = ((mods & 1) ? 0x41 : 0) | ((mods & 2) ? 0x3000 : 0) |
+               ((mods & 4) ? 0x12 : 0) | ((mods & 8) ? 0x30000 : 0);
+    jmethodID id = (jmethodID)jmem(env, &M_TA_sendKey);
+    if (!id) return -1;
+    jboolean ok = (*env)->CallStaticBooleanMethod(env, C_TextArea.cls, id, g_activity, (jint)code, (jint)meta);
+    if (aeui_check(env, "AetherTextArea.sendKey")) return -1;
+    return ok ? 1 : 0;
 }
 
 // The driver's /window/key?combo=: the same route, then the window's own
@@ -9546,7 +9861,12 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
             // A menu item's accelerator runs its item first.
             if (aether_ui_accel_fire(ctx->sval)) { ctx->retval = 1; ctx->result = 0; return; }
             JNIEnv* env = aeui_frame(32);
-            ctx->retval = env ? aeui_driver_key(env, ctx->sval) : 0;
+            int used = -1;
+            // ?real=1 with a textarea focused: a real key, through the
+            // activity to it (aeui_textarea_real_key).
+            if (env && aether_ui_driver_real_events_now) used = aeui_textarea_real_key(env, ctx->sval);
+            if (used >= 0) ctx->retval = used;
+            else ctx->retval = env ? aeui_driver_key(env, ctx->sval) : 0;
             if (env) aeui_unframe(env);
             ctx->result = 0;
             return;
@@ -10101,6 +10421,10 @@ static void JNICALL native_event(JNIEnv* env, jclass cls, jint handle, jint kind
             }
             break;
         }
+        case AEUI_EV_TA_SELECT:
+        case AEUI_EV_TA_SCROLL:
+            aeui_ta_event(w, kind, a, b);
+            break;
         case AEUI_EV_TEXT: {
             char* text = aeui_charseq_dup(env, s);
             if (w->bound_state && !g_seeding) aether_ui_state_set_s(w->bound_state, text);
@@ -10247,6 +10571,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
         return JNI_ERR;
     C_A11y.cls = J.A11y;
     C_CellDecor.cls = aeui_find_class(env, "dev/aether/ui/AetherCellDecor");
+    C_TextArea.cls = aeui_find_class(env, "dev/aether/ui/AetherTextArea");
 
 #define M(cls, name, sig) (*env)->GetMethodID(env, cls, name, sig)
     J.View_init                = M(J.View, "<init>", "(Landroid/content/Context;)V");
@@ -10384,6 +10709,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
         { "nativeLifecycle", "(IZ)V", (void*)native_lifecycle },
         { "nativeEvent", "(IIIILjava/lang/String;)V", (void*)native_event },
         { "nativeKey", "(IIII)Z", (void*)native_key },
+        { "nativeTextareaKey", "(IIIII)Z", (void*)native_textarea_key },
         { "nativeOptionsMenu", "(Landroid/view/Menu;)Z", (void*)native_options_menu },
         { "nativeNotificationTap", "(I)V", (void*)native_notification_tap },
     };

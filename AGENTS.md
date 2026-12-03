@@ -36,9 +36,10 @@ nobody looks. What replaces branch review is `./ci.sh` green BEFORE the push.
 - `backend/aether_ui_backend.h`: The backend ABI.
 - `backend/aether_ui_<platform>.c/m`: The native platform implementations.
 - `backend/aether_ui_test_server.c/h`: The shared HTTP test server — used by
-  **win32 AND macOS**. GTK4 has its own embedded one inside `aether_ui_gtk4.c`.
-  A route added to only one of the two is a spec that goes red on the other
-  platforms for no reason (this is the "both-servers rule").
+  **every backend**. GTK4's own embedded server is gone
+  (docs/design/one-driver-not-two.md); a route or a `/widgets` field goes in
+  this one file and every platform has it. (`widget_to_json` in
+  `aether_ui_gtk4.c` is what is left of the old server: it has no callers.)
 - `ci.sh`: The canonical source of truth for the CI test pipeline.
 - `tests/spec_matrix.sh`: Runs every Aeocha suite and tabulates. The platform
   parity baseline in one command — `./tests/spec_matrix.sh [suite...]`.

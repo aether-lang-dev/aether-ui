@@ -17,6 +17,8 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <math.h>
+#include <dlfcn.h>        /* a real key for the driver: XTEST, loaded when asked for */
+#include <pango/pangocairo.h>   /* a textarea's line numbers */
 #include <epoxy/gl.h>   /* gpuview (#92): GTK4 already links epoxy for its own GL */
 
 #ifdef AEUI_HAVE_LIBNOTIFY
@@ -2760,12 +2762,283 @@ static void on_textbuffer_changed(GtkTextBuffer* buffer, gpointer data) {
     }
 }
 
+/* ---- a textarea as an editor's text view ----
+
+   Positions cross the ABI as byte offsets into the UTF-8 text; a GtkTextIter
+   counts characters, so each is converted at the boundary. A textarea's
+   state beyond GtkTextView's own is an AeuiTa on its text view: the
+   closures, the selection and first line last reported, the line-number
+   gutter while it is on. Colour runs are tags of the buffer, one per kind and
+   colour, each marked as the program's ("aeui-run") so color_at tells a run
+   from the default and clear_colors finds them all. GTK inserts typed text
+   with no tags, so typing never extends a run, and an edit moves the tags
+   with the text. */
+typedef struct {
+    GtkWidget* tv;
+    GtkWidget* gutter;      // the line numbers, while they are on
+    int tv_handle;          // the text view's handle: its CSS class
+    AeClosure* on_key;
+    AeClosure* on_select;
+    AeClosure* on_scroll;
+    AeClosure* on_change;
+    int last_a, last_b;     // the selection last told to on_select
+    int last_first;         // the first line last told to on_scroll
+    int quiet;              // inside an edit of ours: told once, after it
+} AeuiTa;
+
+static AeuiTa* aeui_ta_of(GtkWidget* tv) {
+    return tv ? (AeuiTa*)g_object_get_data(G_OBJECT(tv), "aeui-ta") : NULL;
+}
+
+static void aeui_ta_free(gpointer p) {
+    AeuiTa* st = (AeuiTa*)p;
+    aeui_release_boxed(st->on_key, NULL);
+    aeui_release_boxed(st->on_select, NULL);
+    aeui_release_boxed(st->on_scroll, NULL);
+    aeui_release_boxed(st->on_change, NULL);
+    g_free(st);
+}
+
+static GtkTextBuffer* aeui_ta_buf(AeuiTa* st) {
+    return gtk_text_view_get_buffer(GTK_TEXT_VIEW(st->tv));
+}
+
+/* The iter at a byte offset into the text: inside a character, its start;
+   past the end, the end. */
+static void aeui_ta_iter_at_byte(GtkTextBuffer* buf, int byte, GtkTextIter* it) {
+    if (byte <= 0) { gtk_text_buffer_get_start_iter(buf, it); return; }
+    GtkTextIter a, z;
+    gtk_text_buffer_get_bounds(buf, &a, &z);
+    char* t = gtk_text_buffer_get_text(buf, &a, &z, FALSE);
+    size_t len = t ? strlen(t) : 0;
+    if ((size_t)byte >= len) { g_free(t); *it = z; return; }
+    size_t b = (size_t)byte;
+    while (b > 0 && (((unsigned char)t[b]) & 0xC0) == 0x80) b--;
+    glong off = g_utf8_pointer_to_offset(t, t + b);
+    g_free(t);
+    gtk_text_buffer_get_iter_at_offset(buf, it, (gint)off);
+}
+
+// The byte offset of an iter: the length of the text before it.
+static int aeui_ta_byte_of_iter(GtkTextBuffer* buf, const GtkTextIter* it) {
+    GtkTextIter a;
+    gtk_text_buffer_get_start_iter(buf, &a);
+    char* t = gtk_text_buffer_get_text(buf, &a, it, FALSE);
+    int n = t ? (int)strlen(t) : 0;
+    g_free(t);
+    return n;
+}
+
+static void aeui_ta_selection(AeuiTa* st, int* a, int* b) {
+    GtkTextBuffer* buf = aeui_ta_buf(st);
+    GtkTextIter s, e;
+    gtk_text_buffer_get_selection_bounds(buf, &s, &e);   // a caret: both at it
+    *a = aeui_ta_byte_of_iter(buf, &s);
+    *b = aeui_ta_byte_of_iter(buf, &e);
+}
+
+// The first line at least partly shown: the one at the view's top edge.
+static int aeui_ta_first_line(AeuiTa* st) {
+    GdkRectangle vis;
+    gtk_text_view_get_visible_rect(GTK_TEXT_VIEW(st->tv), &vis);
+    GtkTextIter it;
+    // a pixel in, so a line whose top is the edge counts and not the one
+    // before it, which a rounded scroll value can leave a sliver of
+    gtk_text_view_get_line_at_y(GTK_TEXT_VIEW(st->tv), &it, vis.y + 1, NULL);
+    return gtk_text_iter_get_line(&it);
+}
+
+// How many lines of the view's height fit, at its first line's height.
+static int aeui_ta_lines_shown(AeuiTa* st) {
+    GdkRectangle vis, loc;
+    gtk_text_view_get_visible_rect(GTK_TEXT_VIEW(st->tv), &vis);
+    GtkTextIter it;
+    gtk_text_view_get_line_at_y(GTK_TEXT_VIEW(st->tv), &it, vis.y + 1, NULL);
+    gtk_text_view_get_iter_location(GTK_TEXT_VIEW(st->tv), &it, &loc);
+    if (loc.height <= 0) return 0;
+    return vis.height / loc.height;
+}
+
+static void aeui_ta_report_select(AeuiTa* st) {
+    if (st->quiet) return;
+    int a, b;
+    aeui_ta_selection(st, &a, &b);
+    if (a == st->last_a && b == st->last_b) return;
+    st->last_a = a;
+    st->last_b = b;
+    AeClosure* c = st->on_select;
+    if (c && c->fn) ((void(*)(void*, intptr_t, intptr_t))c->fn)(c->env, (intptr_t)a, (intptr_t)b);
+}
+
+static void aeui_ta_report_scroll(AeuiTa* st) {
+    int first = aeui_ta_first_line(st);
+    if (first == st->last_first) return;
+    st->last_first = first;
+    AeClosure* c = st->on_scroll;
+    if (c && c->fn) ((void(*)(void*, intptr_t))c->fn)(c->env, (intptr_t)first);
+}
+
+// The gutter's width: the widest line number (at least two digits) and room.
+static int aeui_ta_gutter_width(AeuiTa* st) {
+    int lines = gtk_text_buffer_get_line_count(aeui_ta_buf(st));
+    int digits = 1;
+    while (lines >= 10) { lines /= 10; digits++; }
+    if (digits < 2) digits = 2;
+    char w[16];
+    memset(w, '8', (size_t)digits);
+    w[digits] = '\0';
+    PangoLayout* lay = gtk_widget_create_pango_layout(st->tv, w);
+    int pw = 0, ph = 0;
+    pango_layout_get_pixel_size(lay, &pw, &ph);
+    g_object_unref(lay);
+    return pw + 10;
+}
+
+static gboolean aeui_ta_gutter_resize_idle(gpointer data) {
+    GtkWidget* tv = GTK_WIDGET(data);
+    AeuiTa* st = aeui_ta_of(tv);
+    if (st && st->gutter) {
+        int want = aeui_ta_gutter_width(st);
+        int have = 0;
+        gtk_widget_get_size_request(st->gutter, &have, NULL);
+        if (want != have) gtk_widget_set_size_request(st->gutter, want, -1);
+    }
+    g_object_unref(tv);
+    return G_SOURCE_REMOVE;
+}
+
+/* The gutter: each line's number beside its first display line, in the
+   view's font, right-aligned. Lines from the one at the view's top to the
+   one at its bottom. */
+static void aeui_ta_gutter_draw(GtkDrawingArea* da, cairo_t* cr, int w, int h, gpointer data) {
+    (void)da; (void)h;
+    AeuiTa* st = (AeuiTa*)data;
+    GtkTextView* tv = GTK_TEXT_VIEW(st->tv);
+    // the font may have changed since the width was set (a CSS font lands
+    // after the call that asked for it): put the width right, after this draw
+    int have = 0;
+    gtk_widget_get_size_request(st->gutter, &have, NULL);
+    if (aeui_ta_gutter_width(st) != have) g_idle_add(aeui_ta_gutter_resize_idle, g_object_ref(st->tv));
+    GdkRectangle vis;
+    gtk_text_view_get_visible_rect(tv, &vis);
+    GtkTextIter it;
+    gtk_text_view_get_line_at_y(tv, &it, vis.y, NULL);
+    PangoLayout* lay = gtk_widget_create_pango_layout(st->tv, NULL);
+    cairo_set_source_rgba(cr, 0.5, 0.5, 0.5, 1.0);
+    for (;;) {
+        int y = 0, lh = 0;
+        gtk_text_view_get_line_yrange(tv, &it, &y, &lh);
+        if (y > vis.y + vis.height) break;
+        int wx = 0, wy = 0;
+        gtk_text_view_buffer_to_window_coords(tv, GTK_TEXT_WINDOW_LEFT, 0, y, &wx, &wy);
+        char num[16];
+        snprintf(num, sizeof(num), "%d", gtk_text_iter_get_line(&it) + 1);
+        pango_layout_set_text(lay, num, -1);
+        int lw = 0, lhh = 0;
+        pango_layout_get_pixel_size(lay, &lw, &lhh);
+        cairo_move_to(cr, w - lw - 4, wy);
+        pango_cairo_show_layout(cr, lay);
+        if (!gtk_text_iter_forward_line(&it)) break;
+    }
+    g_object_unref(lay);
+}
+
+static void aeui_ta_on_changed(GtkTextBuffer* buf, gpointer data) {
+    AeuiTa* st = aeui_ta_of(GTK_WIDGET(data));
+    if (!st) return;
+    if (st->gutter) gtk_widget_queue_draw(st->gutter);
+    if (st->quiet) return;
+    AeClosure* c = st->on_change;
+    if (c && c->fn) {
+        GtkTextIter a, z;
+        gtk_text_buffer_get_bounds(buf, &a, &z);
+        char* t = gtk_text_buffer_get_text(buf, &a, &z, FALSE);
+        ((void(*)(void*, const char*))c->fn)(c->env, t ? t : "");
+        g_free(t);
+    }
+}
+
+static void aeui_ta_on_mark_set(GtkTextBuffer* buf, const GtkTextIter* loc, GtkTextMark* m, gpointer data) {
+    (void)loc;
+    if (m != gtk_text_buffer_get_insert(buf) && m != gtk_text_buffer_get_selection_bound(buf)) return;
+    AeuiTa* st = aeui_ta_of(GTK_WIDGET(data));
+    if (st) aeui_ta_report_select(st);
+}
+
+// The caret moved with the text (typing, an edit before it): no mark-set.
+static void aeui_ta_on_cursor(GObject* o, GParamSpec* p, gpointer data) {
+    (void)o; (void)p;
+    AeuiTa* st = aeui_ta_of(GTK_WIDGET(data));
+    if (st) aeui_ta_report_select(st);
+}
+
+static void aeui_ta_on_vscroll(GtkAdjustment* adj, gpointer data) {
+    (void)adj;
+    AeuiTa* st = aeui_ta_of(GTK_WIDGET(data));
+    if (!st) return;
+    if (st->gutter) gtk_widget_queue_draw(st->gutter);
+    aeui_ta_report_scroll(st);
+}
+
+// The program's say over a key, before the text view: 1 and it is kept.
+static int aeui_ta_filter(AeuiTa* st, const char* name, int mods) {
+    AeClosure* c = st->on_key;
+    if (!c || !c->fn) return 0;
+    return ((int(*)(void*, const char*, int))c->fn)(c->env, name ? name : "", mods) != 0;
+}
+
+static int aeui_ta_mods_of(GdkModifierType state) {
+    int mods = 0;
+    if (state & GDK_SHIFT_MASK)   mods |= 1;
+    if (state & GDK_CONTROL_MASK) mods |= 2;
+    if (state & GDK_ALT_MASK)     mods |= 4;
+    if (state & GDK_SUPER_MASK)   mods |= 8;
+    return mods;
+}
+
+/* In the capture phase on the text view, so the program sees a key before
+   the view's own key handling (its input method, its bindings) does. Key
+   name and mods as window_on_key's. A modifier pressed alone is not a key
+   to the filter, as on AppKit, where it never reaches keyDown. */
+static gboolean aeui_ta_on_key(GtkEventControllerKey* ctl, guint keyval, guint keycode,
+                               GdkModifierType state, gpointer data) {
+    (void)keycode;
+    AeuiTa* st = (AeuiTa*)data;
+    if (!st->on_key) return FALSE;
+    GdkEvent* ev = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(ctl));
+    if (ev && gdk_key_event_is_modifier(ev)) return FALSE;
+    return aeui_ta_filter(st, gdk_keyval_name(keyval), aeui_ta_mods_of(state)) ? TRUE : FALSE;
+}
+
+/* Made with each textarea: lines wrapped and the host's undo on (GTK's
+   defaults, and the ABI's), the handlers that report the text, the
+   selection and the scroll. */
+static void aeui_ta_setup(GtkWidget* tv, GtkWidget* scrolled, int tv_handle) {
+    AeuiTa* st = g_new0(AeuiTa, 1);
+    st->tv = tv;
+    st->tv_handle = tv_handle;
+    g_object_set_data_full(G_OBJECT(tv), "aeui-ta", st, aeui_ta_free);
+    GtkTextBuffer* buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(tv));
+    gtk_text_buffer_set_enable_undo(buf, TRUE);
+    // each handler finds the state through the view, and goes with it
+    g_signal_connect_object(buf, "changed", G_CALLBACK(aeui_ta_on_changed), tv, 0);
+    g_signal_connect_object(buf, "mark-set", G_CALLBACK(aeui_ta_on_mark_set), tv, 0);
+    g_signal_connect_object(buf, "notify::cursor-position", G_CALLBACK(aeui_ta_on_cursor), tv, 0);
+    GtkAdjustment* vadj = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scrolled));
+    g_signal_connect_object(vadj, "value-changed", G_CALLBACK(aeui_ta_on_vscroll), tv, 0);
+    GtkEventController* key = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(key, GTK_PHASE_CAPTURE);
+    g_signal_connect(key, "key-pressed", G_CALLBACK(aeui_ta_on_key), st);
+    gtk_widget_add_controller(tv, key);
+}
+
 /* GtkTextView has no placeholder-text property -- that is GtkEntry's, and the
-   textarea is a text VIEW. The idiomatic GTK4 substitute is an overlay: a
-   dimmed label sitting on top of the view, hidden the moment the buffer is
-   non-empty. Kept in sync from the buffer's own "changed" signal, so it is
-   correct however the text arrives (typed, pasted, or set by the app through
-   textarea_set_text). */
+   textarea is a text VIEW. The GTK4 substitute is a dimmed label laid over
+   the text (gtk_text_view_add_overlay, so it scrolls and clips with the
+   content and the view stays the scrolled window's own child, scrolling
+   itself), hidden the moment the buffer is non-empty. Kept in sync from the
+   buffer's own "changed" signal, so it is correct however the text arrives
+   (typed, pasted, or set by the app through textarea_set_text). */
 static void aeui_textarea_sync_placeholder(GtkTextBuffer* buf, gpointer data) {
     GtkWidget* label = GTK_WIDGET(data);
     if (!GTK_IS_WIDGET(label)) return;
@@ -2788,29 +3061,24 @@ int aether_ui_textarea_create(const char* placeholder, void* boxed_closure) {
     gtk_text_view_set_top_margin(GTK_TEXT_VIEW(textview), 4);
     gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(textview), 4);
 
-    // Wrap in a scrolled window
+    // Wrap in a scrolled window. The text view is its child itself, not
+    // through a viewport: a text view scrolls itself, so its caret stays in
+    // view as it moves, and only its shown lines are laid out.
     GtkWidget* scrolled = gtk_scrolled_window_new();
     gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(scrolled), 80);
     gtk_widget_set_vexpand(scrolled, TRUE);
     gtk_widget_set_hexpand(scrolled, TRUE);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scrolled), textview);
 
     if (placeholder && *placeholder) {
-        /* The overlay wraps the TEXT VIEW, not the scrolled window, so the
-           hint scrolls and clips with the content instead of floating over
-           the frame. The label must not take input, or it would eat clicks
-           meant for the view underneath it. */
-        GtkWidget* ov = gtk_overlay_new();
-        gtk_overlay_set_child(GTK_OVERLAY(ov), textview);
+        /* The label must not take input, or it would eat clicks meant for
+           the view underneath it. At the text's own start: the overlay's
+           place is in the text's coordinates, margins inside them. */
         GtkWidget* hint = gtk_label_new(placeholder);
-        gtk_widget_set_halign(hint, GTK_ALIGN_START);
-        gtk_widget_set_valign(hint, GTK_ALIGN_START);
-        gtk_widget_set_margin_start(hint, 6);
-        gtk_widget_set_margin_top(hint, 4);
         gtk_widget_set_can_target(hint, FALSE);
         gtk_widget_set_can_focus(hint, FALSE);
         gtk_widget_add_css_class(hint, "dim-label");
-        gtk_overlay_add_overlay(GTK_OVERLAY(ov), hint);
-        gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scrolled), ov);
+        gtk_text_view_add_overlay(GTK_TEXT_VIEW(textview), hint, 0, 0);
 
         GtkTextBuffer* pbuf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(textview));
         g_signal_connect(pbuf, "changed",
@@ -2829,8 +3097,6 @@ int aether_ui_textarea_create(const char* placeholder, void* boxed_closure) {
                                g_strdup(placeholder), g_free);
         g_object_set_data_full(G_OBJECT(textview), "aeui-placeholder",
                                g_strdup(placeholder), g_free);
-    } else {
-        gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scrolled), textview);
     }
 
     if (boxed_closure) {
@@ -2844,7 +3110,8 @@ int aether_ui_textarea_create(const char* placeholder, void* boxed_closure) {
     // Register the scrolled window as the visible widget
     int scroll_handle = aether_ui_register_widget(scrolled);
     // Also register the textview for direct text access
-    aether_ui_register_widget(textview);
+    int tv_handle = aether_ui_register_widget(textview);
+    aeui_ta_setup(textview, scrolled, tv_handle);
     // The textview handle is scroll_handle + 1
     return scroll_handle;
 }
@@ -2857,9 +3124,18 @@ void aether_ui_textarea_set_text(int handle, const char* text) {
         // Connected to the BUFFER, not the view, so block it there.
         g_signal_handlers_block_matched(buf, G_SIGNAL_MATCH_FUNC, 0, 0, NULL,
                                         (gpointer)on_textbuffer_changed, NULL);
+        // set_text deletes then inserts: the text and the selection are
+        // told once, as they end up, not the empty text between
+        AeuiTa* st = aeui_ta_of(w);
+        if (st) st->quiet++;
         gtk_text_buffer_set_text(buf, text ? text : "", -1);
+        if (st) st->quiet--;
         g_signal_handlers_unblock_matched(buf, G_SIGNAL_MATCH_FUNC, 0, 0, NULL,
                                           (gpointer)on_textbuffer_changed, NULL);
+        if (st) {
+            aeui_ta_on_changed(buf, w);
+            aeui_ta_report_select(st);
+        }
     }
 }
 
@@ -2874,6 +3150,284 @@ char* aether_ui_textarea_get_text(int handle) {
     }
     return strdup("");
 }
+
+static void aether_ui_apply_css(int handle, GtkWidget* widget, const char* property_css);
+
+/* The textarea a handle names: the one textarea_create returned (its
+   scrolled window) or its text view, the widget the driver lists as
+   "textarea" on this backend (handle + 1). NULL for anything else. */
+static AeuiTa* aeui_ta_resolve(int handle) {
+    GtkWidget* tv = aeui_textarea_view(handle);
+    if (!tv && handle > 1) {
+        GtkWidget* w = aether_ui_get_widget(handle);
+        if (w && GTK_IS_TEXT_VIEW(w) && aeui_textarea_view(handle - 1) == w) tv = w;
+    }
+    return aeui_ta_of(tv);
+}
+
+int aether_ui_textarea_info_impl(int handle, int what) {
+    AeuiTa* st = aeui_ta_resolve(handle);
+    if (!st) return -1;
+    int a, b;
+    switch (what) {
+        case AETHER_UI_TEXTAREA_SEL_START: aeui_ta_selection(st, &a, &b); return a;
+        case AETHER_UI_TEXTAREA_SEL_END: aeui_ta_selection(st, &a, &b); return b;
+        case AETHER_UI_TEXTAREA_FIRST_LINE: return aeui_ta_first_line(st);
+        case AETHER_UI_TEXTAREA_LINES_SHOWN: return aeui_ta_lines_shown(st);
+        case AETHER_UI_TEXTAREA_FLAGS: {
+            // read back from the view, as GTK has it: what is in effect
+            GtkTextView* tv = GTK_TEXT_VIEW(st->tv);
+            int f = 0;
+            if (gtk_text_view_get_wrap_mode(tv) != GTK_WRAP_NONE) f |= AETHER_UI_TEXTAREA_WRAP;
+            if (!gtk_text_view_get_editable(tv)) f |= AETHER_UI_TEXTAREA_READ_ONLY;
+            if (gtk_text_view_get_gutter(tv, GTK_TEXT_WINDOW_LEFT)) f |= AETHER_UI_TEXTAREA_LINE_NUMBERS;
+            if (gtk_text_buffer_get_enable_undo(aeui_ta_buf(st))) f |= AETHER_UI_TEXTAREA_HOST_UNDO;
+            return f;
+        }
+    }
+    return -1;
+}
+
+// A negative start or end is the text's end, as on AppKit.
+static void aeui_ta_range(AeuiTa* st, int start, int end, GtkTextIter* a, GtkTextIter* b) {
+    GtkTextBuffer* buf = aeui_ta_buf(st);
+    aeui_ta_iter_at_byte(buf, start < 0 ? INT_MAX : start, a);
+    aeui_ta_iter_at_byte(buf, end < 0 ? INT_MAX : end, b);
+    gtk_text_iter_order(a, b);
+}
+
+void aether_ui_textarea_select_impl(int handle, int start, int end) {
+    AeuiTa* st = aeui_ta_resolve(handle);
+    if (!st) return;
+    GtkTextIter a, b;
+    aeui_ta_range(st, start, end, &a, &b);
+    GtkTextBuffer* buf = aeui_ta_buf(st);
+    // the caret (the insert mark) at the end, the selection's other edge at
+    // the start; one call, so on_select hears the selection, not a step to it
+    gtk_text_buffer_select_range(buf, &b, &a);
+    gtk_text_view_scroll_mark_onscreen(GTK_TEXT_VIEW(st->tv), gtk_text_buffer_get_insert(buf));
+}
+
+void aether_ui_textarea_replace_impl(int handle, int start, int end, const char* text) {
+    AeuiTa* st = aeui_ta_resolve(handle);
+    if (!st) return;
+    GtkTextBuffer* buf = aeui_ta_buf(st);
+    GtkTextIter a, b;
+    aeui_ta_range(st, start, end, &a, &b);
+    // One user action, as typing is: the host's undo takes it as one step.
+    // Not the _interactive calls: a read-only textarea is still the
+    // program's to change. The text goes in plain, with no run's tags.
+    st->quiet++;
+    gtk_text_buffer_begin_user_action(buf);
+    gtk_text_buffer_delete(buf, &a, &b);    // a is revalidated to the gap
+    gtk_text_buffer_insert(buf, &a, text ? text : "", -1);   // a after it
+    gtk_text_buffer_end_user_action(buf);
+    gtk_text_buffer_place_cursor(buf, &a);
+    st->quiet--;
+    aeui_ta_on_changed(buf, st->tv);
+    aeui_ta_report_select(st);
+}
+
+void aether_ui_textarea_scroll_to_impl(int handle, int line) {
+    AeuiTa* st = aeui_ta_resolve(handle);
+    if (!st) return;
+    GtkTextBuffer* buf = aeui_ta_buf(st);
+    GtkTextIter it;
+    if (line < 0) line = 0;
+    if (line >= gtk_text_buffer_get_line_count(buf)) gtk_text_buffer_get_end_iter(buf, &it);
+    else gtk_text_buffer_get_iter_at_line(buf, &it, line);
+    // Through a mark: GTK scrolls to one once its lines are laid out, where
+    // an iter is placed by line heights it may only have estimated. At the
+    // top, as far as the text goes: past the end shows the end.
+    GtkTextMark* m = gtk_text_buffer_get_mark(buf, "aeui-scroll-to");
+    if (m) gtk_text_buffer_move_mark(buf, m, &it);
+    else m = gtk_text_buffer_create_mark(buf, "aeui-scroll-to", &it, TRUE);
+    gtk_text_view_scroll_to_mark(GTK_TEXT_VIEW(st->tv), m, 0.0, TRUE, 0.0, 0.0);
+    aeui_ta_report_scroll(st);
+}
+
+static unsigned aeui_ta_argb(double r, double g, double b, double a) {
+    double c[4] = { a, r, g, b };
+    unsigned v = 0;
+    for (int i = 0; i < 4; i++) {
+        long x = lround((c[i] < 0 ? 0 : c[i] > 1 ? 1 : c[i]) * 255.0);
+        v = (v << 8) | (unsigned)x;
+    }
+    return v;
+}
+
+typedef struct { GPtrArray* tags; int what; } AeuiTaTagScan;
+
+// The run tags of one kind (what 0 text, 1 mark), or of both (what -1).
+static void aeui_ta_tag_scan(GtkTextTag* tag, gpointer data) {
+    AeuiTaTagScan* sc = (AeuiTaTagScan*)data;
+    int kind = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(tag), "aeui-run"));
+    if (kind && (sc->what < 0 || kind == sc->what + 1)) g_ptr_array_add(sc->tags, tag);
+}
+
+static void aeui_ta_remove_runs(GtkTextBuffer* buf, int what, const GtkTextIter* a, const GtkTextIter* b) {
+    AeuiTaTagScan sc = { g_ptr_array_new(), what };
+    gtk_text_tag_table_foreach(gtk_text_buffer_get_tag_table(buf), aeui_ta_tag_scan, &sc);
+    for (guint i = 0; i < sc.tags->len; i++)
+        gtk_text_buffer_remove_tag(buf, GTK_TEXT_TAG(g_ptr_array_index(sc.tags, i)), a, b);
+    g_ptr_array_free(sc.tags, TRUE);
+}
+
+void aether_ui_textarea_color_impl(int handle, int start, int end, int what,
+                                   double r, double g, double b, double a) {
+    AeuiTa* st = aeui_ta_resolve(handle);
+    if (!st) return;
+    what = what ? 1 : 0;
+    GtkTextBuffer* buf = aeui_ta_buf(st);
+    GtkTextIter x, y;
+    aeui_ta_iter_at_byte(buf, start < 0 ? 0 : start, &x);
+    aeui_ta_iter_at_byte(buf, end < 0 ? INT_MAX : end, &y);
+    if (gtk_text_iter_compare(&y, &x) <= 0) return;
+    // One tag per kind and colour, shared by every run of it. A run takes
+    // the place of the same kind's under it, so one run covers each place.
+    unsigned argb = aeui_ta_argb(r, g, b, a);
+    char name[48];
+    snprintf(name, sizeof(name), "aeui-run-%d-%08x", what, argb);
+    GtkTextTag* tag = gtk_text_tag_table_lookup(gtk_text_buffer_get_tag_table(buf), name);
+    if (!tag) {
+        GdkRGBA c = { (float)r, (float)g, (float)b, (float)a };
+        tag = gtk_text_buffer_create_tag(buf, name,
+                  what == 0 ? "foreground-rgba" : "background-rgba", &c, NULL);
+        g_object_set_data(G_OBJECT(tag), "aeui-run", GINT_TO_POINTER(what + 1));
+        g_object_set_data(G_OBJECT(tag), "aeui-argb", GUINT_TO_POINTER(argb));
+    }
+    aeui_ta_remove_runs(buf, what, &x, &y);
+    gtk_text_buffer_apply_tag(buf, tag, &x, &y);
+}
+
+void aether_ui_textarea_clear_colors_impl(int handle) {
+    AeuiTa* st = aeui_ta_resolve(handle);
+    if (!st) return;
+    GtkTextBuffer* buf = aeui_ta_buf(st);
+    GtkTextIter a, z;
+    gtk_text_buffer_get_bounds(buf, &a, &z);
+    aeui_ta_remove_runs(buf, -1, &a, &z);
+}
+
+long long aether_ui_textarea_color_at_impl(int handle, int pos, int what) {
+    AeuiTa* st = aeui_ta_resolve(handle);
+    if (!st) return -1;
+    GtkTextBuffer* buf = aeui_ta_buf(st);
+    GtkTextIter it;
+    aeui_ta_iter_at_byte(buf, pos, &it);
+    if (gtk_text_iter_is_end(&it)) return -1;
+    // the tags there, lowest priority first: the last run of the kind is the
+    // one drawn
+    GSList* tags = gtk_text_iter_get_tags(&it);
+    long long v = -1;
+    for (GSList* l = tags; l; l = l->next) {
+        int kind = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(l->data), "aeui-run"));
+        if (kind == (what ? 2 : 1))
+            v = (long long)GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(l->data), "aeui-argb"));
+    }
+    g_slist_free(tags);
+    return v;
+}
+
+void aether_ui_textarea_set_flag_impl(int handle, int flag, int on) {
+    AeuiTa* st = aeui_ta_resolve(handle);
+    if (!st) return;
+    GtkTextView* tv = GTK_TEXT_VIEW(st->tv);
+    if (flag == AETHER_UI_TEXTAREA_WRAP) {
+        // run on: the scrolled window scrolls across (its policy is
+        // automatic both ways from creation)
+        gtk_text_view_set_wrap_mode(tv, on ? GTK_WRAP_WORD_CHAR : GTK_WRAP_NONE);
+    } else if (flag == AETHER_UI_TEXTAREA_READ_ONLY) {
+        gtk_text_view_set_editable(tv, on ? FALSE : TRUE);
+    } else if (flag == AETHER_UI_TEXTAREA_HOST_UNDO) {
+        // off forgets what it held, and Ctrl+Z / Ctrl+Shift+Z do nothing
+        gtk_text_buffer_set_enable_undo(aeui_ta_buf(st), on ? TRUE : FALSE);
+    } else if (flag == AETHER_UI_TEXTAREA_LINE_NUMBERS) {
+        if (on && !st->gutter) {
+            GtkWidget* g = gtk_drawing_area_new();
+            gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(g), aeui_ta_gutter_draw, st, NULL);
+            st->gutter = g;
+            gtk_widget_set_size_request(g, aeui_ta_gutter_width(st), -1);
+            gtk_text_view_set_gutter(tv, GTK_TEXT_WINDOW_LEFT, g);
+        } else if (!on && st->gutter) {
+            gtk_text_view_set_gutter(tv, GTK_TEXT_WINDOW_LEFT, NULL);
+            st->gutter = NULL;
+        }
+    }
+}
+
+void aether_ui_textarea_set_font_impl(int handle, const char* family, double size) {
+    AeuiTa* st = aeui_ta_resolve(handle);
+    if (!st) return;
+    // Per-widget CSS, the backend's way to style one widget: its family, or
+    // the inherited one for ""; "monospace" is fontconfig's fixed-width face.
+    char prop[192];
+    if (!family || !*family) {
+        snprintf(prop, sizeof(prop), "font-family: inherit;");
+    } else if (strcmp(family, "monospace") == 0) {
+        snprintf(prop, sizeof(prop), "font-family: monospace;");
+    } else {
+        char clean[128];
+        int j = 0;
+        for (const char* q = family; *q && j < (int)sizeof(clean) - 1; q++)
+            if (*q != '"' && *q != '\\' && *q != ';' && *q != '}') clean[j++] = *q;
+        clean[j] = '\0';
+        snprintf(prop, sizeof(prop), "font-family: \"%s\";", clean);
+    }
+    aether_ui_apply_css(st->tv_handle, st->tv, prop);
+    if (size > 0) snprintf(prop, sizeof(prop), "font-size: %.2fpt;", size);
+    else snprintf(prop, sizeof(prop), "font-size: inherit;");
+    aether_ui_apply_css(st->tv_handle, st->tv, prop);
+}
+
+/* The font the view's text is laid out in: its description as GTK's style
+   gave it, resolved through Pango to the face it loads ("monospace" becomes
+   the fixed-width family fontconfig picks). */
+const char* aether_ui_textarea_font_family_impl(int handle) {
+    AeuiTa* st = aeui_ta_resolve(handle);
+    if (!st) return "";
+    static char fam[256];
+    fam[0] = '\0';
+    PangoContext* pc = gtk_widget_get_pango_context(st->tv);
+    const PangoFontDescription* d = pango_context_get_font_description(pc);
+    PangoFont* f = d ? pango_context_load_font(pc, d) : NULL;
+    if (f) {
+        PangoFontDescription* real = pango_font_describe(f);
+        const char* n = real ? pango_font_description_get_family(real) : NULL;
+        snprintf(fam, sizeof(fam), "%s", n ? n : "");
+        if (real) pango_font_description_free(real);
+        g_object_unref(f);
+    }
+    if (!fam[0] && d && pango_font_description_get_family(d))
+        snprintf(fam, sizeof(fam), "%s", pango_font_description_get_family(d));
+    return fam;
+}
+
+// Its size in points. GTK's style gives Pango an absolute size in pixels
+// (CSS's 96 to the inch): back to points at that ratio.
+double aether_ui_textarea_font_size_impl(int handle) {
+    AeuiTa* st = aeui_ta_resolve(handle);
+    if (!st) return 0;
+    const PangoFontDescription* d = pango_context_get_font_description(gtk_widget_get_pango_context(st->tv));
+    if (!d) return 0;
+    double sz = (double)pango_font_description_get_size(d) / PANGO_SCALE;
+    if (pango_font_description_get_size_is_absolute(d)) sz = sz * 72.0 / 96.0;
+    return sz;
+}
+
+static void aeui_ta_set_closure(int handle, int which, void* boxed) {
+    AeuiTa* st = aeui_ta_resolve(handle);
+    AeClosure* c = (AeClosure*)boxed;
+    if (!st) { aeui_release_boxed(c, NULL); return; }
+    AeClosure** slot = which == 0 ? &st->on_key : which == 1 ? &st->on_select
+                     : which == 2 ? &st->on_scroll : &st->on_change;
+    aeui_release_boxed(*slot, NULL);
+    *slot = c;
+}
+void aether_ui_textarea_on_key_impl(int handle, void* boxed) { aeui_ta_set_closure(handle, 0, boxed); }
+void aether_ui_textarea_on_select_impl(int handle, void* boxed) { aeui_ta_set_closure(handle, 1, boxed); }
+void aether_ui_textarea_on_scroll_impl(int handle, void* boxed) { aeui_ta_set_closure(handle, 2, boxed); }
+void aether_ui_textarea_on_change_impl(int handle, void* boxed) { aeui_ta_set_closure(handle, 3, boxed); }
 
 // Scrollview container
 int aether_ui_scrollview_create(void) {
@@ -9915,6 +10469,97 @@ typedef struct {
 
 static gboolean test_action_idle_body(gpointer data);
 
+/* The driver's /window/key?real=1 with a textarea focused: the key as a
+   person's, through the platform's own event path, so the textarea's key
+   filter sees it in the capture phase and, if the filter lets it go, the
+   text view types it, its bindings and input method and all.
+
+   GTK4 has no public way to make an input event, so on X11 (Xvfb under
+   ci.sh) the key is pressed and released through the X server with XTEST,
+   after the window is given the X input focus. libXtst is loaded when first
+   asked for, and the X11 calls are looked up in what GTK already loaded, so
+   the backend links nothing more and runs where neither is present. Where
+   that cannot be done (Wayland, no libXtst), the key goes the nearest way
+   in process: the filter first, then a printable key without Ctrl, Alt or
+   Super typed at the caret as the input method would commit it. */
+typedef void* (*AeuiXDisplayFn)(GdkDisplay*);
+typedef unsigned long (*AeuiXidFn)(GdkSurface*);
+typedef void (*AeuiTrapFn)(GdkDisplay*);
+typedef int (*AeuiXFakeKeyFn)(void*, unsigned int, int, unsigned long);
+typedef unsigned char (*AeuiXKeycodeFn)(void*, unsigned long);
+typedef int (*AeuiXFocusFn)(void*, unsigned long, int, unsigned long);
+typedef int (*AeuiXSyncFn)(void*, int);
+
+static int aeui_x11_real_key(GtkWidget* target, const char* key, int mods) {
+    GdkDisplay* d = gtk_widget_get_display(target);
+    if (!d || strcmp(G_OBJECT_TYPE_NAME(d), "GdkX11Display") != 0) return 0;
+    static void* self = NULL;
+    static void* xtst = NULL;
+    static int tried = 0;
+    if (!tried) {
+        tried = 1;
+        self = dlopen(NULL, RTLD_LAZY);
+        xtst = dlopen("libXtst.so.6", RTLD_LAZY | RTLD_LOCAL);
+    }
+    if (!self || !xtst) return 0;
+    AeuiXDisplayFn xdisplay = (AeuiXDisplayFn)dlsym(self, "gdk_x11_display_get_xdisplay");
+    AeuiXidFn xid_of = (AeuiXidFn)dlsym(self, "gdk_x11_surface_get_xid");
+    AeuiTrapFn trap_push = (AeuiTrapFn)dlsym(self, "gdk_x11_display_error_trap_push");
+    AeuiTrapFn trap_pop = (AeuiTrapFn)dlsym(self, "gdk_x11_display_error_trap_pop_ignored");
+    AeuiXKeycodeFn keycode_of = (AeuiXKeycodeFn)dlsym(self, "XKeysymToKeycode");
+    AeuiXFocusFn set_focus = (AeuiXFocusFn)dlsym(self, "XSetInputFocus");
+    AeuiXSyncFn xsync = (AeuiXSyncFn)dlsym(self, "XSync");
+    AeuiXFakeKeyFn fake = (AeuiXFakeKeyFn)dlsym(xtst, "XTestFakeKeyEvent");
+    if (!xdisplay || !xid_of || !trap_push || !trap_pop || !keycode_of || !set_focus || !xsync || !fake)
+        return 0;
+    GtkNative* native = gtk_widget_get_native(target);
+    GdkSurface* surface = native ? gtk_native_get_surface(native) : NULL;
+    void* dpy = xdisplay(d);
+    if (!surface || !dpy) return 0;
+    // GDK keyvals are X keysyms
+    guint keysym = gdk_keyval_from_name(key);
+    if (keysym == GDK_KEY_VoidSymbol || keysym == 0) return 0;
+    unsigned int kc = keycode_of(dpy, keysym);
+    if (!kc) return 0;
+    static const guint modsyms[4] = { GDK_KEY_Shift_L, GDK_KEY_Control_L, GDK_KEY_Alt_L, GDK_KEY_Super_L };
+    unsigned int modkc[4] = { 0, 0, 0, 0 };
+    for (int i = 0; i < 4; i++) {
+        if (!(mods & (1 << i))) continue;
+        modkc[i] = keycode_of(dpy, modsyms[i]);
+        if (!modkc[i]) return 0;
+    }
+    trap_push(d);
+    // the keys go where the X focus is: the window the textarea is in
+    set_focus(dpy, xid_of(surface), 2 /* RevertToParent */, 0 /* CurrentTime */);
+    for (int i = 0; i < 4; i++) if (modkc[i]) fake(dpy, modkc[i], 1, 0);
+    fake(dpy, kc, 1, 0);
+    fake(dpy, kc, 0, 0);
+    for (int i = 3; i >= 0; i--) if (modkc[i]) fake(dpy, modkc[i], 0, 0);
+    xsync(dpy, 0);
+    trap_pop(d);
+    return 1;
+}
+
+static int aeui_textarea_real_key(AeuiTa* st, const char* combo) {
+    char* want = aeui_normalize_combo(combo);
+    char kname[64];
+    int kmods = aeui_trigger_split(want, kname, sizeof(kname));
+    free(want);
+    if (aeui_x11_real_key(st->tv, kname, kmods)) return 1;
+    if (aeui_ta_filter(st, kname, kmods)) return 1;
+    guint32 ch = gdk_keyval_to_unicode(gdk_keyval_from_name(kname));
+    if (ch >= 0x20 && ch != 0x7f && !(kmods & (2 | 4 | 8))) {
+        char u[8];
+        int n = g_unichar_to_utf8((gunichar)ch, u);
+        u[n] = '\0';
+        GtkTextBuffer* buf = aeui_ta_buf(st);
+        gtk_text_buffer_insert_interactive_at_cursor(buf, u, n,
+            gtk_text_view_get_editable(GTK_TEXT_VIEW(st->tv)));
+        return 1;
+    }
+    return 0;
+}
+
 // A driver action runs the widget's own handler, and the handler may throw
 // the widget away (ticking a task re-renders the whole task list, the
 // checkbox just ticked included). gtk_check_button_set_active goes on to
@@ -9953,6 +10598,18 @@ static gboolean test_action_idle_body(gpointer data) {
     }
 
     if (ta->action == 9) {
+        // ?real=1 into a focused textarea: the key as a person's, so its key
+        // filter and the text view each see it as they would (see
+        // aeui_textarea_real_key).
+        if (aether_ui_driver_real_events_now && primary_window) {
+            AeuiTa* fst = aeui_ta_of(gtk_root_get_focus(GTK_ROOT(primary_window)));
+            if (fst) {
+                ta->retval = aeui_textarea_real_key(fst, ta->sval);
+                ta->result = 0;
+                ta->done = 1;
+                return G_SOURCE_REMOVE;
+            }
+        }
         // Window key — not a widget action; fire the combo through the
         // shortcut dispatch (or Tab/Escape special handling).
         // A menu item's accelerator runs its item first, as GTK's own
