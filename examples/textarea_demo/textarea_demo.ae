@@ -14,7 +14,7 @@ import ui (window, vstack, hstack, text, root_vstack, text_editor, onchange, btn
     textarea_get_text, textarea_set_text, textarea_select, textarea_replace, textarea_selection,
     textarea_color, textarea_mark, textarea_clear_colors, textarea_scroll_to, textarea_read_only,
     textarea_wrap, textarea_wraps, textarea_is_read_only, textarea_line_count, textarea_line_of,
-    textarea_line_start, textarea_color_at, textarea_mark_at, textarea_insert)
+    textarea_line_start, textarea_color_at, textarea_mark_at, textarea_insert, textarea_on_click)
 import std.os (os_getenv)
 import std.string
 
@@ -31,12 +31,14 @@ main() {
     sel = 0
     scr = 0
     probe = 0
+    presses = 0
     ta = 0
     main_root = root_vstack(6) {
         keys = a11y_label(text("key -"), "key")
         sel = a11y_label(text("sel -"), "selection")
         scr = a11y_label(text("first -"), "scroll")
         probe = a11y_label(text("probe -"), "probe")
+        presses = a11y_label(text("press -"), "press")
         ta = text_editor("type here") {
             onchange() callback |v: string| { }
             code_view()
@@ -82,6 +84,19 @@ main() {
                 _p = set_text(probe, "lines ${textarea_line_count(ta)} line_of ${textarea_line_of(ta, a)} start2 ${textarea_line_start(ta, 2)} color ${textarea_color_at(ta, 1)} mark ${textarea_mark_at(ta, 5)} plain ${textarea_color_at(ta, 10)}")
             }
         }
+    }
+
+    // a press is the program's first: a double click selects the line it is
+    // on, a secondary press is taken (no menu), the rest go on as usual
+    textarea_on_click(ta) callback |at: int, clicks: int, button: int| {
+        _p = set_text(presses, "press ${at} ${clicks} ${button}")
+        if button == 2 { return 1 }
+        if clicks == 2 {
+            line = textarea_line_of(ta, at)
+            _s = textarea_select(ta, textarea_line_start(ta, line), textarea_line_start(ta, line + 1) - 1)
+            return 1
+        }
+        return 0
     }
 
     app = ui.app_create("Textarea demo", 680, 700)

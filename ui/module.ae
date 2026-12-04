@@ -50,7 +50,8 @@ exports (
     textarea_font, textarea_font_family, textarea_font_size,
     textarea_on_key, textarea_on_select, textarea_on_scroll,
     text_editor, textarea_on_change, onchange,
-    nowrap, read_only, line_numbers, own_undo, monospace, onkey, onselect, onscroll,
+    nowrap, read_only, line_numbers, own_undo, monospace, onkey, onselect, onscroll, onpress,
+    textarea_on_click,
     ui_state, ui_get, ui_set, text_bound,
     ui_state_s, ui_get_s, ui_set_s, ui_state_i, ui_get_i, ui_set_i,
     ui_state_b, ui_get_b, ui_set_b,
@@ -360,6 +361,7 @@ extern aether_ui_textarea_set_font_impl(handle: int, family: string, size: float
 extern aether_ui_textarea_font_family_impl(handle: int) -> string
 extern aether_ui_textarea_font_size_impl(handle: int) -> float
 extern aether_ui_textarea_on_key_impl(handle: int, boxed_closure: ptr)
+extern aether_ui_textarea_on_click_impl(handle: int, boxed_closure: ptr)
 extern aether_ui_textarea_on_select_impl(handle: int, boxed_closure: ptr)
 extern aether_ui_textarea_on_change_impl(handle: int, boxed_closure: ptr)
 extern aether_ui_textarea_on_scroll_impl(handle: int, boxed_closure: ptr)
@@ -1817,6 +1819,9 @@ textarea_get_text(handle: int) -> string {
 //       own_undo()
 //       onkey() callback |key: string, mods: int| -> int { return keys(key, mods) }
 //       onselect() callback |from: int, to: int| { status(from, to) }
+//       onpress() callback |at: int, clicks: int, button: int| -> int {
+//           return clicked(at, clicks, button)
+//       }
 //   }
 //
 // A handle that is not a textarea is left as it is, and its getters say -1
@@ -1985,6 +1990,14 @@ textarea_on_key(handle: int, cb: fn) -> int {
     aether_ui_textarea_on_key_impl(handle, box_closure(cb))
     return handle
 }
+// cb(at, clicks, button) -> int when a press starts, before the textarea
+// handles it: at the byte offset under the pointer, clicks 1, 2, 3... for a
+// run of clicks, button 1 primary, 2 secondary, 3 middle. 1 and the press is
+// the program's (no caret moved, no word selected, no menu).
+textarea_on_click(handle: int, cb: fn) -> int {
+    aether_ui_textarea_on_click_impl(handle, box_closure(cb))
+    return handle
+}
 // cb(text) when its text changes.
 textarea_on_change(handle: int, cb: fn) -> int {
     aether_ui_textarea_on_change_impl(handle, box_closure(cb))
@@ -2027,6 +2040,7 @@ onkey(_ctx: ptr, cb: fn) { _h = textarea_on_key(_ambient(_ctx), cb) }
 onchange(_ctx: ptr, cb: fn) { _h = textarea_on_change(_ambient(_ctx), cb) }
 onselect(_ctx: ptr, cb: fn) { _h = textarea_on_select(_ambient(_ctx), cb) }
 onscroll(_ctx: ptr, cb: fn) { _h = textarea_on_scroll(_ambient(_ctx), cb) }
+onpress(_ctx: ptr, cb: fn) { _h = textarea_on_click(_ambient(_ctx), cb) }
 
 progressbar(_ctx: ptr, fraction: float) {
     handle = aether_ui_progressbar_create(fraction)

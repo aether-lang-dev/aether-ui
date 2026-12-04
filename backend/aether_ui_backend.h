@@ -253,6 +253,12 @@ void aether_ui_textarea_on_change_impl(int handle, void* boxed_closure);
 void aether_ui_textarea_on_select_impl(int handle, void* boxed_closure);
 /* cb(first_line) when the view scrolls, by a person or code. */
 void aether_ui_textarea_on_scroll_impl(int handle, void* boxed_closure);
+/* cb(at, clicks, button) -> int when a press starts in the textarea, before
+   the textarea handles it: at the byte offset under the pointer, clicks
+   which press of a run of them this is (2 a double click, 3 a triple), the
+   button 1 primary, 2 secondary, 3 middle. 1 and the press is the
+   program's: no caret moved, no word selected, no menu; 0 and it goes on. */
+void aether_ui_textarea_on_click_impl(int handle, void* boxed_closure);
 
 int aether_ui_scrollview_create(void);
 int aether_ui_progressbar_create(double fraction);

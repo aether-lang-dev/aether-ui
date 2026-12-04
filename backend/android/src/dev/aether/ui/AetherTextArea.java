@@ -34,6 +34,8 @@ import android.text.method.KeyListener;
 import android.text.style.BackgroundColorSpan;
 import android.text.style.ForegroundColorSpan;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.ViewConfiguration;
 import android.widget.EditText;
 
 final class AetherTextArea extends EditText {
@@ -391,6 +393,48 @@ final class AetherTextArea extends EditText {
             return true;
         }
         return super.dispatchKeyEvent(e);
+    }
+
+    // ---- presses: the program first -----------------------------------------
+
+    private boolean ownedGesture;       // the program took this gesture's press
+    private long lastDownTime;
+    private float lastDownX, lastDownY;
+    private int tapRun;
+
+    // A press is the program's first (on_click): its offset in bytes, which
+    // tap of a run it is, which button. One it takes is its own, and the
+    // rest of that gesture (move, up, long press) goes nowhere.
+    @Override public boolean onTouchEvent(MotionEvent e) {
+        int act = e.getActionMasked();
+        if (act == MotionEvent.ACTION_DOWN && handle != 0) {
+            ownedGesture = false;
+            float x = e.getX(), y = e.getY();
+            long now = e.getEventTime();
+            ViewConfiguration vc = ViewConfiguration.get(getContext());
+            int slop = vc.getScaledDoubleTapSlop();
+            boolean again = tapRun > 0 && now - lastDownTime <= ViewConfiguration.getDoubleTapTimeout()
+                && Math.abs(x - lastDownX) <= slop && Math.abs(y - lastDownY) <= slop;
+            tapRun = again ? tapRun + 1 : 1;
+            lastDownTime = now; lastDownX = x; lastDownY = y;
+            int bs = e.getButtonState();
+            int button = (bs & MotionEvent.BUTTON_SECONDARY) != 0 ? 2
+                       : (bs & MotionEvent.BUTTON_TERTIARY) != 0 ? 3 : 1;
+            int at = byteOf(getText(), offsetAt(x, y));
+            if ((AetherActivity.nativeTextareaPress(handle, at, tapRun, button) & 2) != 0) {
+                ownedGesture = true;
+                return true;
+            }
+        } else if (ownedGesture) {
+            if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) ownedGesture = false;
+            return true;
+        }
+        return super.onTouchEvent(e);
+    }
+
+    private int offsetAt(float x, float y) {
+        if (getLayout() == null) return 0;
+        return getOffsetForPosition(x, y);
     }
 
     // The host's undo off: EditText's undo and redo, from its keys and its

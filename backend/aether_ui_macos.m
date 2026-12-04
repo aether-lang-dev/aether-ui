@@ -3702,12 +3702,27 @@ int aether_ui_picker_get_selected(int handle) {
 @property (copy) NSString* aeuiPlaceholder;
 @end
 static int aeui_textarea_key_filter(NSTextView* tv, NSEvent* ev);
+static int aeui_textarea_press_event(NSTextView* tv, NSEvent* ev, int button);
 static void aeui_textarea_setup(NSTextView* tv, NSScrollView* sv);
 @implementation AetherPlaceholderTextView
 - (void)keyDown:(NSEvent*)ev {
     // textarea_on_key: the program's first, and a key it takes is its own
     if (aeui_textarea_key_filter(self, ev)) return;
     [super keyDown:ev];
+}
+// textarea_on_click: a press is the program's first, and one it takes
+// never reaches the text view (no caret moved, no word selected, no menu)
+- (void)mouseDown:(NSEvent*)ev {
+    if (aeui_textarea_press_event(self, ev, 1) & 2) return;
+    [super mouseDown:ev];
+}
+- (void)rightMouseDown:(NSEvent*)ev {
+    if (aeui_textarea_press_event(self, ev, 2) & 2) return;
+    [super rightMouseDown:ev];
+}
+- (void)otherMouseDown:(NSEvent*)ev {
+    if (aeui_textarea_press_event(self, ev, 3) & 2) return;
+    [super otherMouseDown:ev];
 }
 - (void)drawRect:(NSRect)dirty {
     [super drawRect:dirty];
@@ -3803,6 +3818,7 @@ static NSString* const AeuiMarkRun = @"AeuiMarkRun";
 @property (assign) AeClosure* onSelect;
 @property (assign) AeClosure* onScroll;
 @property (assign) AeClosure* onChange;
+@property (assign) AeClosure* onClick;
 @property (assign) int flags;
 @property (assign) int lastFirstLine;
 @property (assign) int lastSelStart;
@@ -3815,6 +3831,7 @@ static NSString* const AeuiMarkRun = @"AeuiMarkRun";
     aeui_release_boxed(self.onSelect);
     aeui_release_boxed(self.onScroll);
     aeui_release_boxed(self.onChange);
+    aeui_release_boxed(self.onClick);
 }
 @end
 
@@ -4267,6 +4284,29 @@ static void aeui_textarea_set_closure(int handle, int which, void* boxed) {
     if (which == 1) { aeui_release_boxed(st.onSelect); st.onSelect = c; }
     if (which == 2) { aeui_release_boxed(st.onScroll); st.onScroll = c; }
     if (which == 3) { aeui_release_boxed(st.onChange); st.onChange = c; }
+    if (which == 4) { aeui_release_boxed(st.onClick); st.onClick = c; }
+}
+void aether_ui_textarea_on_click_impl(int handle, void* boxed) { aeui_textarea_set_closure(handle, 4, boxed); }
+
+/* A press at byte offset `at`, the program's on_click asked: 1 it heard it,
+   3 it took it (0 no on_click). One path for a person's press and the
+   driver's. */
+static int aeui_textarea_press(NSTextView* tv, int at, int clicks, int button) {
+    AeuiTextareaState* st = aeui_textarea_state(tv);
+    AeClosure* c = st ? st.onClick : NULL;
+    if (!c || !c->fn) return 0;
+    int r = ((int(*)(void*, int, int, int))c->fn)(c->env, at, clicks, button);
+    return r ? 3 : 1;
+}
+
+static int aeui_textarea_press_event(NSTextView* tv, NSEvent* ev, int button) {
+    AeuiTextareaState* st = aeui_textarea_state(tv);
+    if (!st || !st.onClick) return 0;
+    NSPoint p = [tv convertPoint:[ev locationInWindow] fromView:nil];
+    NSUInteger i = [tv characterIndexForInsertionAtPoint:p];
+    NSString* s = [tv string];
+    if (i > [s length]) i = [s length];
+    return aeui_textarea_press(tv, aeui_byte_of_u16(s, i), (int)[ev clickCount], button);
 }
 void aether_ui_textarea_on_change_impl(int handle, void* boxed) { aeui_textarea_set_closure(handle, 3, boxed); }
 void aether_ui_textarea_on_key_impl(int handle, void* boxed) { aeui_textarea_set_closure(handle, 0, boxed); }
@@ -10976,6 +11016,21 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
         case AETHER_DRV_SCROLLBAR_SET:
             aether_ui_scrollbar_user_set(ctx->handle, ctx->dval);
             break;
+        case AETHER_DRV_TEXT_CLICK: {
+            NSTextView* tv = aeui_textarea_view(ctx->handle);
+            if (!tv) { ctx->result = 3; return; }
+            int button = (int)ctx->dval;
+            ctx->retval = aeui_textarea_press(tv, ctx->ival, ctx->ival2, button);
+            // not taken: the text view's own press, a primary one the caret
+            if (!(ctx->retval & 2) && button == 1) {
+                NSString* s = [tv string];
+                NSUInteger u = aeui_u16_of_byte(s, ctx->ival);
+                [[tv window] makeFirstResponder:tv];
+                [tv setSelectedRange:NSMakeRange(u, 0)];
+            }
+            ctx->result = 0;
+            return;
+        }
         case AETHER_DRV_SECONDARY:
             ctx->retval = aether_ui_secondary_drive(ctx->handle, ctx->dval, ctx->dval2);
             break;

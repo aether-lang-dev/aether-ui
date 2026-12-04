@@ -146,6 +146,30 @@ main() {
             spec.assert_contains(label_of("key "), "key x 0", "the filter saw x")
             spec.assert_eq(field("sel_end"), at + 1, "and let it go on: typed")
         }
+
+        spec.it("hears a press first: one it leaves moves the caret, one it takes is its own") callback {
+            press("Fill")
+            sleep(300)
+            ta = editor()
+            // "line 1 with ..." starts at byte 85; a press at "with"
+            r = uidriver.post_body("/widget/${ta}/text_click?at=92&count=1&button=1")
+            spec.assert_contains(r, "\"heard\":true,\"taken\":false", "heard, and left to the textarea")
+            sleep(200)
+            spec.assert_contains(label_of("press "), "press 92 1 1", "at, clicks and button as pressed")
+            spec.assert_eq(field("sel_start"), 92, "the caret where it was pressed")
+            spec.assert_eq(field("sel_end"), 92, "and no selection")
+            r2 = uidriver.post_body("/widget/${ta}/text_click?at=92&count=2&button=1")
+            spec.assert_contains(r2, "\"taken\":true", "a double click taken")
+            sleep(200)
+            spec.assert_contains(label_of("press "), "press 92 2 1", "the second of a run")
+            spec.assert_eq(field("sel_start"), 85, "the program selected the line")
+            spec.assert_eq(field("sel_end"), 169, "to its end")
+            r3 = uidriver.post_body("/widget/${ta}/text_click?at=10&count=1&button=2")
+            spec.assert_contains(r3, "\"taken\":true", "a secondary press taken")
+            sleep(200)
+            spec.assert_contains(label_of("press "), "press 10 1 2", "the secondary button")
+            spec.assert_eq(field("sel_start"), 85, "taken: the selection as it was")
+        }
     }
     return spec.run_summary(fw)
 }

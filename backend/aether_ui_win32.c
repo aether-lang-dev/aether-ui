@@ -5265,6 +5265,11 @@ typedef struct W32Textarea {
     AeClosure* on_key;
     AeClosure* on_select;
     AeClosure* on_scroll;
+    AeClosure* on_click;    // a press, heard before the control sees it
+    DWORD click_time;       // the press that began the current run of clicks
+    POINT click_pt;
+    int click_button, click_run;
+    int swallow_up;         // button whose release (and menu) the program took, 0 none
     int flags;              // AETHER_UI_TEXTAREA_* as applied
     wchar_t* snap;          // the text as the control last held it
     LONG snap_len;
@@ -5721,10 +5726,44 @@ static void w32_ta_free(Widget* w) {
     w32_release_box(&ta->on_key);
     w32_release_box(&ta->on_select);
     w32_release_box(&ta->on_scroll);
+    w32_release_box(&ta->on_click);
     free(ta->snap);
     free(ta->runs);
     free(ta);
     w->ta = NULL;
+}
+
+/* A press at byte offset `at`, the program's on_click asked: 1 it heard it,
+   3 it took it (0 no on_click). One path for a person's press and the
+   driver's. */
+static int w32_ta_press(W32Textarea* ta, int at, int clicks, int button) {
+    AeClosure* c = ta->on_click;
+    if (!c || !c->fn) return 0;
+    return ((int (*)(void*, int, int, int))c->fn)(c->env, at, clicks, button) ? 3 : 1;
+}
+
+/* A mouse press message: which press of a run it is (Windows only reports
+   doubles, so runs are counted here: same button, inside the double-click
+   time and distance), the byte offset under the pointer, then the press. */
+static int w32_ta_press_msg(Widget* w, UINT msg, LPARAM lp) {
+    W32Textarea* ta = w->ta;
+    int button = (msg == WM_RBUTTONDOWN || msg == WM_RBUTTONDBLCLK) ? 2
+               : (msg == WM_MBUTTONDOWN || msg == WM_MBUTTONDBLCLK) ? 3 : 1;
+    POINT pt = { (short)LOWORD(lp), (short)HIWORD(lp) };
+    DWORD now = (DWORD)GetMessageTime();
+    int dx = GetSystemMetrics(SM_CXDOUBLECLK) / 2, dy = GetSystemMetrics(SM_CYDOUBLECLK) / 2;
+    if (ta->click_run > 0 && button == ta->click_button
+        && (DWORD)(now - ta->click_time) <= GetDoubleClickTime()
+        && abs(pt.x - ta->click_pt.x) <= dx && abs(pt.y - ta->click_pt.y) <= dy)
+        ta->click_run++;
+    else ta->click_run = 1;
+    ta->click_time = now;
+    ta->click_pt = pt;
+    ta->click_button = button;
+    POINTL pl = { pt.x, pt.y };
+    LRESULT idx = SendMessageW(w->hwnd, EM_CHARFROMPOS, 0, (LPARAM)&pl);
+    if (idx < 0) idx = 0;
+    return w32_ta_press(ta, w32_ta_byte_of(ta, (LONG)idx), ta->click_run, button);
 }
 
 static LRESULT CALLBACK w32_ta_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
@@ -5739,6 +5778,35 @@ static LRESULT CALLBACK w32_ta_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
             w32_ta_free(w);
             RemoveWindowSubclass(hwnd, w32_ta_proc, 7);
             return DefSubclassProc(hwnd, msg, wp, lp);
+        case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK:
+        case WM_RBUTTONDOWN: case WM_RBUTTONDBLCLK:
+        case WM_MBUTTONDOWN: case WM_MBUTTONDBLCLK:
+            ta->swallow_up = 0;
+            if (ta->on_click) {
+                int r = w32_ta_press_msg(w, msg, lp);
+                // The program may have done anything, the textarea's end included.
+                if (!IsWindow(hwnd) || widget_at((int)ref) != w || w->ta != ta) return 0;
+                if (r & 2) {
+                    // Its own: the control never sees the press, nor the
+                    // release and menu that follow it.
+                    ta->swallow_up = ta->click_button;
+                    return 0;
+                }
+            }
+            if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) { moves = 1; break; }
+            break;
+        case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_MBUTTONUP: {
+            int b = msg == WM_RBUTTONUP ? 2 : msg == WM_MBUTTONUP ? 3 : 1;
+            if (ta->swallow_up == b) {
+                if (b == 1) ta->swallow_up = 0;
+                return 0;
+            }
+            if (msg == WM_LBUTTONUP) { edit = moves = 1; }
+            break;
+        }
+        case WM_CONTEXTMENU:
+            if (ta->swallow_up == 2) { ta->swallow_up = 0; return 0; }
+            break;
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN: {
             ta->eat_char = 0;
@@ -5808,11 +5876,11 @@ static LRESULT CALLBACK w32_ta_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
         }
         case WM_CUT: case WM_CLEAR: case EM_REPLACESEL: case WM_SETTEXT:
         case EM_SETTEXTEX: case EM_PASTESPECIAL: case WM_IME_CHAR:
-        case WM_IME_COMPOSITION: case WM_IME_ENDCOMPOSITION: case WM_LBUTTONUP:
+        case WM_IME_COMPOSITION: case WM_IME_ENDCOMPOSITION:
         case WM_DROPFILES:
             edit = moves = 1;
             break;
-        case WM_KEYUP: case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_TIMER:
+        case WM_KEYUP: case WM_TIMER:
         case WM_MOUSEWHEEL: case WM_MOUSEHWHEEL: case WM_VSCROLL: case WM_HSCROLL:
         case EM_SETSEL: case EM_EXSETSEL: case EM_LINESCROLL: case EM_SCROLL:
         case EM_SCROLLCARET: case EM_SETSCROLLPOS: case EM_SETTARGETDEVICE:
@@ -6261,7 +6329,8 @@ static void w32_ta_set_closure(int handle, int which, void* boxed) {
     if (!ta) { w32_release_box(&c); return; }
     Widget* w = widget_at(handle);
     AeClosure** slot = which == 0 ? &ta->on_key : which == 1 ? &ta->on_select
-                     : which == 2 ? &ta->on_scroll : &w->on_change;
+                     : which == 2 ? &ta->on_scroll : which == 4 ? &ta->on_click
+                     : &w->on_change;
     w32_release_box(slot);
     *slot = c;
 }
@@ -6269,6 +6338,7 @@ void aether_ui_textarea_on_key_impl(int handle, void* boxed) { w32_ta_set_closur
 void aether_ui_textarea_on_select_impl(int handle, void* boxed) { w32_ta_set_closure(handle, 1, boxed); }
 void aether_ui_textarea_on_scroll_impl(int handle, void* boxed) { w32_ta_set_closure(handle, 2, boxed); }
 void aether_ui_textarea_on_change_impl(int handle, void* boxed) { w32_ta_set_closure(handle, 3, boxed); }
+void aether_ui_textarea_on_click_impl(int handle, void* boxed) { w32_ta_set_closure(handle, 4, boxed); }
 
 int aether_ui_scrollview_create(void) {
     // Approximation: a stack with scroll styles. Full virtualization would
@@ -15987,6 +16057,19 @@ static LRESULT CALLBACK driver_host_proc(HWND hwnd, UINT msg,
                     ctx->retval = 1;
                 }
                 break;
+            case AETHER_DRV_TEXT_CLICK: {
+                if (w->kind != WK_TEXTAREA || !w->ta) { ctx->result = 3; break; }
+                W32Textarea* ta = w->ta;
+                int button = (int)ctx->dval;
+                ctx->retval = w32_ta_press(ta, ctx->ival, ctx->ival2, button);
+                // not taken: the control's own press, a primary one the caret
+                if (!(ctx->retval & 2) && button == 1 && w->ta == ta) {
+                    LONG u = w32_ta_unit_of(ta, ctx->ival);
+                    SetFocus(w->hwnd);
+                    SendMessageW(w->hwnd, EM_SETSEL, (WPARAM)u, (LPARAM)u);
+                }
+                break;
+            }
             case AETHER_DRV_SET_TEXT:
                 if (w->kind == WK_TEXT || w->kind == WK_TEXTFIELD
                     || w->kind == WK_SECUREFIELD || w->kind == WK_TEXTAREA) {

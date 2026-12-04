@@ -736,6 +736,7 @@ typedef struct {
     AeClosure* ta_key;         // cb(key, mods) -> int, before the text sees the key
     AeClosure* ta_select;      // cb(start, end) in bytes
     AeClosure* ta_scroll;      // cb(first_line)
+    AeClosure* ta_click;       // cb(at, clicks, button) -> int, a press before the text sees it
     int ta_sel_a, ta_sel_b;    // the selection last reported, so a repeat is not
     int ta_first;              // the first line last reported
 } AeuiWidget;
@@ -2385,6 +2386,20 @@ void aether_ui_textarea_on_select_impl(int handle, void* boxed_closure) {
 void aether_ui_textarea_on_scroll_impl(int handle, void* boxed_closure) {
     AeuiWidget* w = aeui_ta(handle);
     if (w) w->ta_scroll = (AeClosure*)boxed_closure;
+}
+
+void aether_ui_textarea_on_click_impl(int handle, void* boxed_closure) {
+    AeuiWidget* w = aeui_ta(handle);
+    if (w) w->ta_click = (AeClosure*)boxed_closure;
+}
+
+// A press at byte offset `at`, the program's on_click asked: 1 it heard it,
+// 3 it took it (0 no on_click). One path for a person's touch
+// (native_textarea_press, from AetherTextArea.onTouchEvent) and the driver's.
+static int aeui_ta_press(AeuiWidget* w, int at, int clicks, int button) {
+    AeClosure* c = w->ta_click;
+    if (!c || !c->fn) return 0;
+    return ((int (*)(void*, int, int, int))c->fn)(c->env, at, clicks, button) ? 3 : 1;
 }
 
 // AetherTextArea's events: the selection moved (bytes), the view scrolled
@@ -6786,6 +6801,20 @@ static jboolean JNICALL native_textarea_key(JNIEnv* env, jclass cls, jint handle
     return taken ? JNI_TRUE : JNI_FALSE;
 }
 
+// A press on its way into a textarea (AetherTextArea.onTouchEvent): the
+// program's on_click, with the offset in bytes. Returns 0 no on_click, 1
+// heard, 3 taken (the view then ignores the whole gesture).
+static jint JNICALL native_textarea_press(JNIEnv* env, jclass cls, jint handle, jint at,
+                                          jint clicks, jint button) {
+    (void)cls;
+    AeuiWidget* w = aeui_ta(handle);
+    if (!w || !w->ta_click || !w->ta_click->fn) return 0;
+    if ((*env)->PushLocalFrame(env, 16) != 0) return 0;
+    int r = aeui_ta_press(w, at, clicks, button);
+    (*env)->PopLocalFrame(env, NULL);
+    return r;
+}
+
 // A key name the DSL speaks back to its Android key code; 0 for one this
 // does not know.
 static int aeui_key_code(const char* name) {
@@ -9935,6 +9964,19 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
             ctx->result = 0;
             return;
         }
+        case AETHER_DRV_TEXT_CLICK: {
+            AeuiWidget* w = aeui_ta(ctx->handle);
+            if (!w) { ctx->result = 3; return; }
+            int button = (int)ctx->dval;
+            ctx->retval = aeui_ta_press(w, ctx->ival, ctx->ival2, button);
+            // not taken: the view's own press, a primary one the caret
+            if (!(ctx->retval & 2) && button == 1) {
+                aether_ui_focus_impl(ctx->handle);
+                aether_ui_textarea_select_impl(ctx->handle, ctx->ival, ctx->ival);
+            }
+            ctx->result = 0;
+            return;
+        }
         case AETHER_DRV_CANVAS_CLICK:
         case AETHER_DRV_CANVAS_RIGHT_CLICK:
         case AETHER_DRV_CANVAS_DOUBLE_CLICK:
@@ -10710,6 +10752,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
         { "nativeEvent", "(IIIILjava/lang/String;)V", (void*)native_event },
         { "nativeKey", "(IIII)Z", (void*)native_key },
         { "nativeTextareaKey", "(IIIII)Z", (void*)native_textarea_key },
+        { "nativeTextareaPress", "(IIII)I", (void*)native_textarea_press },
         { "nativeOptionsMenu", "(Landroid/view/Menu;)Z", (void*)native_options_menu },
         { "nativeNotificationTap", "(I)V", (void*)native_notification_tap },
     };

@@ -1261,6 +1261,35 @@ static void handle_request_inner(AeuiReply* out,
         }
         dispatch_and_reply(out, h, &ctx, "dragged");
     } else if (method == 1 && strncmp(path, "/widget/", 8) == 0
+               && strstr(path, "/text_click")) {
+        // POST /widget/{id}/text_click?at=N[&count=K][&button=B] -- a press
+        // in a textarea at byte offset N, the K-th of a run of clicks, with
+        // button B (1 primary, 2 secondary, 3 middle): the program's
+        // textarea_on_click first, then the textarea's own press if the
+        // program did not take it. {"heard":bool,"taken":bool}
+        AetherDriverActionCtx ctx = {0};
+        ctx.action = AETHER_DRV_TEXT_CLICK;
+        ctx.handle = extract_id_from_path(path, "/widget/");
+        const char* at = extract_query_param(path, "at");
+        const char* cs = extract_query_param(path, "count");
+        const char* bs = extract_query_param(path, "button");
+        ctx.ival = at ? atoi(at) : 0;
+        ctx.ival2 = cs ? atoi(cs) : 1;
+        ctx.dval = bs ? atof(bs) : 1.0;
+        if (!h->dispatch_action) {
+            send_http(out, 404, "Not Found", "application/json", "{\"error\":\"no action dispatcher\"}");
+        } else {
+            h->dispatch_action(&ctx);
+            if (ctx.result == 3) {
+                send_http(out, 404, "Not Found", "application/json", "{\"error\":\"not a textarea\"}");
+            } else {
+                char body[64];
+                snprintf(body, sizeof(body), "{\"heard\":%s,\"taken\":%s}",
+                         (ctx.retval & 1) ? "true" : "false", (ctx.retval & 2) ? "true" : "false");
+                send_http(out, 200, "OK", "application/json", body);
+            }
+        }
+    } else if (method == 1 && strncmp(path, "/widget/", 8) == 0
                && strstr(path, "/secondary_click")) {
         // POST /widget/{id}/secondary_click[?x=&y=] -- a right click (a long
         // press on touch) at widget-local (x, y), the centre by default:

@@ -105,6 +105,13 @@ typedef enum {
        backend that can delivers it through the platform's own text path
        (Win32 WM_CHAR code units, AppKit insertText: by way of keyDown:). */
     AETHER_DRV_CANVAS_TEXT = 34,
+    /* A press in a textarea, as a person's (textarea_on_click): handle the
+       textarea, ival the byte offset pressed at, ival2 the click count,
+       dval the button (1 primary, 2 secondary, 3 middle). The backend runs
+       the press as its own event handler does: the program's on_click asked
+       first, and a press it does not take is the textarea's (button 1: the
+       caret to the offset). retval: 1 the program heard it, 3 it took it. */
+    AETHER_DRV_TEXT_CLICK = 35,
     AETHER_DRV_WIN_FRONT = 32,   /* the window brought to the front and made key: retval 1 key, 2 key and the app active */   /* a widget's secondary click at (dval, dval2): retval 1 if it had one */
 } AetherDriverActionKind;
 

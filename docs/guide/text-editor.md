@@ -39,7 +39,7 @@ ta = text_editor("") {
 ```
 
 The ambient forms (`monospace`, `nowrap`, `read_only`, `line_numbers`,
-`own_undo`, `onkey`, `onchange`, `onselect`, `onscroll`) work on the textarea
+`own_undo`, `onkey`, `onchange`, `onselect`, `onscroll`, `onpress`) work on the textarea
 whose block they are in. Outside a block, the same is had on a handle, and the
 handle forms return it so they chain:
 
@@ -87,6 +87,27 @@ on, typed into, with no gutter, in the platform's face.
 control, 4 option or alt, 8 command). Returning 1 keeps the key from the
 textarea: an editor's own bindings, and its own undo with `own_undo()` so the
 host's keys for undo do not fight it.
+
+## Presses
+
+`onpress` hears a press of the pointer (or a touch) before the textarea
+does: the byte offset under it, which click of a run it is (2 a double
+click, 3 a triple), and the button (1 primary, 2 secondary, 3 middle).
+Returning 1 takes the press: no caret moved, no word selected, no menu. An
+editor with its own idea of a word, a line or a paragraph takes the runs of
+clicks and leaves single ones to the textarea, whose selection `onselect`
+then reports:
+
+```aether
+onpress() callback |at: int, clicks: int, button: int| {
+    if button == 1 && clicks < 2 { return 0 }
+    select_unit(at, clicks)
+    return 1
+}
+```
+
+`textarea_on_click(ta, cb)` is the handle form. The driver presses as a
+person does with `POST /widget/{id}/text_click?at=N&count=K&button=B`.
 
 `examples/textarea_demo` and `tests/textarea_demo/spec_textarea_demo.ae` work
 each of these on every backend.

@@ -2781,6 +2781,7 @@ typedef struct {
     AeClosure* on_select;
     AeClosure* on_scroll;
     AeClosure* on_change;
+    AeClosure* on_click;
     int last_a, last_b;     // the selection last told to on_select
     int last_first;         // the first line last told to on_scroll
     int quiet;              // inside an edit of ours: told once, after it
@@ -2796,6 +2797,7 @@ static void aeui_ta_free(gpointer p) {
     aeui_release_boxed(st->on_select, NULL);
     aeui_release_boxed(st->on_scroll, NULL);
     aeui_release_boxed(st->on_change, NULL);
+    aeui_release_boxed(st->on_click, NULL);
     g_free(st);
 }
 
@@ -3010,6 +3012,33 @@ static gboolean aeui_ta_on_key(GtkEventControllerKey* ctl, guint keyval, guint k
     return aeui_ta_filter(st, gdk_keyval_name(keyval), aeui_ta_mods_of(state)) ? TRUE : FALSE;
 }
 
+/* A press at byte offset `at`, the program's on_click asked: 1 it heard it,
+   3 it took it (0 no on_click). One path for a person's press and the
+   driver's. */
+static int aeui_ta_press(AeuiTa* st, int at, int clicks, int button) {
+    AeClosure* c = st->on_click;
+    if (!c || !c->fn) return 0;
+    return ((int(*)(void*, int, int, int))c->fn)(c->env, at, clicks, button) ? 3 : 1;
+}
+
+/* In the capture phase on the text view, any button, so the program hears a
+   press before the view's own gestures do; one it takes is claimed, and the
+   view never sees it. n_press is which press of a run this is. */
+static void aeui_ta_on_pressed(GtkGestureClick* g, int n_press, double x, double y, gpointer data) {
+    AeuiTa* st = (AeuiTa*)data;
+    if (!st->on_click) return;
+    int bx = 0, by = 0;
+    gtk_text_view_window_to_buffer_coords(GTK_TEXT_VIEW(st->tv), GTK_TEXT_WINDOW_WIDGET,
+                                          (int)x, (int)y, &bx, &by);
+    GtkTextIter it;
+    gtk_text_view_get_iter_at_location(GTK_TEXT_VIEW(st->tv), &it, bx, by);
+    int at = aeui_ta_byte_of_iter(aeui_ta_buf(st), &it);
+    guint b = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(g));
+    int button = b == GDK_BUTTON_SECONDARY ? 2 : b == GDK_BUTTON_MIDDLE ? 3 : 1;
+    if (aeui_ta_press(st, at, n_press, button) & 2)
+        gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
+}
+
 /* Made with each textarea: lines wrapped and the host's undo on (GTK's
    defaults, and the ABI's), the handlers that report the text, the
    selection and the scroll. */
@@ -3030,6 +3059,11 @@ static void aeui_ta_setup(GtkWidget* tv, GtkWidget* scrolled, int tv_handle) {
     gtk_event_controller_set_propagation_phase(key, GTK_PHASE_CAPTURE);
     g_signal_connect(key, "key-pressed", G_CALLBACK(aeui_ta_on_key), st);
     gtk_widget_add_controller(tv, key);
+    GtkGesture* click = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), 0);
+    gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(click), GTK_PHASE_CAPTURE);
+    g_signal_connect(click, "pressed", G_CALLBACK(aeui_ta_on_pressed), st);
+    gtk_widget_add_controller(tv, GTK_EVENT_CONTROLLER(click));
 }
 
 /* GtkTextView has no placeholder-text property -- that is GtkEntry's, and the
@@ -3420,7 +3454,7 @@ static void aeui_ta_set_closure(int handle, int which, void* boxed) {
     AeClosure* c = (AeClosure*)boxed;
     if (!st) { aeui_release_boxed(c, NULL); return; }
     AeClosure** slot = which == 0 ? &st->on_key : which == 1 ? &st->on_select
-                     : which == 2 ? &st->on_scroll : &st->on_change;
+                     : which == 2 ? &st->on_scroll : which == 4 ? &st->on_click : &st->on_change;
     aeui_release_boxed(*slot, NULL);
     *slot = c;
 }
@@ -3428,6 +3462,7 @@ void aether_ui_textarea_on_key_impl(int handle, void* boxed) { aeui_ta_set_closu
 void aether_ui_textarea_on_select_impl(int handle, void* boxed) { aeui_ta_set_closure(handle, 1, boxed); }
 void aether_ui_textarea_on_scroll_impl(int handle, void* boxed) { aeui_ta_set_closure(handle, 2, boxed); }
 void aether_ui_textarea_on_change_impl(int handle, void* boxed) { aeui_ta_set_closure(handle, 3, boxed); }
+void aether_ui_textarea_on_click_impl(int handle, void* boxed) { aeui_ta_set_closure(handle, 4, boxed); }
 
 // Scrollview container
 int aether_ui_scrollview_create(void) {
@@ -11583,6 +11618,22 @@ static void hook_dispatch_action(AetherDriverActionCtx* ctx) {
        directly rather than through test_action_idle's numeric table. */
     if (ctx->action == AETHER_DRV_MENU_ACTIVATE) {
         ctx->retval = aether_ui_menu_item_invoke(ctx->handle, ctx->sval);
+        ctx->result = 0;
+        ctx->done = 1;
+        return;
+    }
+    if (ctx->action == AETHER_DRV_TEXT_CLICK) {
+        AeuiTa* st = aeui_ta_resolve(ctx->handle);
+        if (!st) { ctx->result = 3; ctx->done = 1; return; }
+        int button = (int)ctx->dval;
+        ctx->retval = aeui_ta_press(st, ctx->ival, ctx->ival2, button);
+        // not taken: the text view's own press, a primary one the caret
+        if (!(ctx->retval & 2) && button == 1) {
+            GtkTextIter it;
+            aeui_ta_iter_at_byte(aeui_ta_buf(st), ctx->ival, &it);
+            gtk_widget_grab_focus(st->tv);
+            gtk_text_buffer_place_cursor(aeui_ta_buf(st), &it);
+        }
         ctx->result = 0;
         ctx->done = 1;
         return;

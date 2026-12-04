@@ -2084,6 +2084,7 @@ static NSString* const AeuiMarkRun = @"AeuiMarkRun";
 @property (nonatomic, strong) AeuiTextareaHook* onSelect;
 @property (nonatomic, strong) AeuiTextareaHook* onScroll;
 @property (nonatomic, strong) AeuiTextareaHook* onChange;
+@property (nonatomic, strong) AeuiTextareaHook* onClick;
 @property (nonatomic, assign) BOOL hostUndo;
 @property (nonatomic, assign) int lastSelStart, lastSelEnd, lastFirstLine;
 @property (nonatomic, assign) unsigned changeSeq;      // textViewDidChange: calls
@@ -2108,6 +2109,54 @@ static int aeui_ta_key_taken(AeuiTextView* tv, const char* name, int mods) {
     if (!c || !c->fn) return 0;
     return ((int(*)(void*, const char*, int))c->fn)(c->env, name, mods) != 0;
 }
+
+static int aeui_ta_byte_of_u16(NSString* s, NSUInteger i);
+
+/* textarea_on_click: a press at byte offset `at`, the program's on_click
+   asked: 1 it heard it, 3 it took it (0 no on_click). One path for a
+   person's touch and the driver's. */
+static int aeui_ta_press(AeuiTextView* tv, int at, int clicks, int button) {
+    AeClosure* c = tv.onClick.closure;
+    if (!c || !c->fn) return 0;
+    return ((int(*)(void*, int, int, int))c->fn)(c->env, at, clicks, button) ? 3 : 1;
+}
+
+/* Hears a touch before the text view's own recognisers do. It fails at once
+   when the program lets the press go (they were only held for that moment);
+   when the program takes it, it recognises, and they, required to fail for
+   it, never act: no caret, no word selected, no menu. */
+@interface AeuiPressRecognizer : UIGestureRecognizer <UIGestureRecognizerDelegate>
+@end
+@implementation AeuiPressRecognizer
+- (instancetype)initWithTarget:(id)t action:(SEL)a {
+    self = [super initWithTarget:t action:a];
+    if (self) { self.delegate = self; self.cancelsTouchesInView = NO; }
+    return self;
+}
+- (void)touchesBegan:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)ev {
+    AeuiTextView* tv = (AeuiTextView*)self.view;
+    UITouch* t = touches.anyObject;
+    if (!tv.onClick.closure || self.numberOfTouches > 1 || !t) { self.state = UIGestureRecognizerStateFailed; return; }
+    UITextPosition* pos = [tv closestPositionToPoint:[t locationInView:tv]];
+    NSInteger u = pos ? [tv offsetFromPosition:tv.beginningOfDocument toPosition:pos] : 0;
+    int button = (ev.buttonMask & UIEventButtonMaskSecondary) ? 2 : 1;
+    int r = aeui_ta_press(tv, aeui_ta_byte_of_u16(tv.text ?: @"", (NSUInteger)(u < 0 ? 0 : u)),
+                          (int)MAX(t.tapCount, 1), button);
+    self.state = (r & 2) ? UIGestureRecognizerStateBegan : UIGestureRecognizerStateFailed;
+}
+- (void)touchesMoved:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)ev {}
+- (void)touchesEnded:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)ev {
+    if (self.state == UIGestureRecognizerStateBegan || self.state == UIGestureRecognizerStateChanged)
+        self.state = UIGestureRecognizerStateEnded;
+}
+- (void)touchesCancelled:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)ev {
+    if (self.state == UIGestureRecognizerStateBegan || self.state == UIGestureRecognizerStateChanged)
+        self.state = UIGestureRecognizerStateCancelled;
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer*)g shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer*)o {
+    return o.view == g.view;
+}
+@end
 
 static void aeui_ta_layout_gutter(AeuiTextView* tv);
 static void aeui_ta_fit_nowrap(AeuiTextView* tv);
@@ -2491,8 +2540,10 @@ int aether_ui_textarea_create(const char* placeholder, void* boxed_closure) {
     tv.onSelect = [[AeuiTextareaHook alloc] init];
     tv.onScroll = [[AeuiTextareaHook alloc] init];
     tv.onChange = [[AeuiTextareaHook alloc] init];
-    for (AeuiTextareaHook* h in @[tv.onKey, tv.onSelect, tv.onScroll, tv.onChange])
+    tv.onClick = [[AeuiTextareaHook alloc] init];
+    for (AeuiTextareaHook* h in @[tv.onKey, tv.onSelect, tv.onScroll, tv.onChange, tv.onClick])
         aeui_own_helper(tv, h);
+    [tv addGestureRecognizer:[[AeuiPressRecognizer alloc] initWithTarget:nil action:NULL]];
     // Always a delegate: it reports the selection, the scroll and edits
     // whether or not the textarea was made with a closure.
     AeuiTextViewDelegate* d = [[AeuiTextViewDelegate alloc] init];
@@ -2835,6 +2886,10 @@ void aether_ui_textarea_on_scroll_impl(int handle, void* boxed) {
 }
 void aether_ui_textarea_on_change_impl(int handle, void* boxed) {
     aeui_ta_set_hook(aeui_textarea_view(handle).onChange, boxed);
+}
+
+void aether_ui_textarea_on_click_impl(int handle, void* boxed) {
+    aeui_ta_set_hook(aeui_textarea_view(handle).onClick, boxed);
 }
 
 /* The driver's /window/key?real=1 while a textarea is the first responder.
@@ -8058,6 +8113,19 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
                 aether_ui_text_set_string(ctx->handle, ctx->sval);
             }
             break;
+        case AETHER_DRV_TEXT_CLICK: {
+            AeuiTextView* tv = aeui_textarea_view(ctx->handle);
+            if (!tv) { ctx->result = 3; break; }
+            int button = (int)ctx->dval;
+            ctx->retval = aeui_ta_press(tv, ctx->ival, ctx->ival2, button);
+            // not taken: the text view's own press, a primary one the caret
+            if (!(ctx->retval & 2) && button == 1) {
+                NSUInteger u = aeui_ta_u16_of_byte(tv.text ?: @"", ctx->ival);
+                [tv becomeFirstResponder];
+                tv.selectedRange = NSMakeRange(u, 0);
+            }
+            break;
+        }
         case AETHER_DRV_TOGGLE:
             if ([v isKindOfClass:[UISwitch class]]) {
                 [(UISwitch*)v setOn:![(UISwitch*)v isOn] animated:NO];
