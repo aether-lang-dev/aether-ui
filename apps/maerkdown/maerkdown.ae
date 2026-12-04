@@ -30,6 +30,13 @@
 // Render-on-demand: a static scene, one refresh per edit. An idle editor
 // costs nothing.
 //
+// Two views, chosen at launch. The words view above is the default; the
+// source view (mdsource.ae) is the markdown itself in a text_editor,
+// coloured as it is typed, the same toolbar styling and retyping the text:
+//   maerkdown [--view=words|--view=text] [file.md]
+// or MAERKDOWN_VIEW=text in the environment. Files open and save the same
+// in both.
+//
 // Run: DISPLAY=:0 ./target/build/apps/maerkdown/bin/maerkdown
 
 import ui (
@@ -39,7 +46,9 @@ import ui (
     ui_state_s, ui_set_s, bind_text,
     menu_bar, menu, menu_item, menu_item_accel, menu_separator, menu_bar_add,
     attach_menu_bar_to_window, open_file, save_file,
-    style_bg_color, is_dark_mode
+    style_bg_color, is_dark_mode,
+    text_editor, onchange, onselect, onkey, monospace, line_numbers,
+    textarea_get_text, textarea_set_text, textarea_caret, textarea_color_at, textarea_mark_at
 )
 import vg.live (vg, canvas_region, region_set_animated)
 import vg (
@@ -48,6 +57,7 @@ import vg (
 )
 import mdown
 import wordflow
+import mdsource
 import std.list
 import std.string
 import std.fs
@@ -60,6 +70,9 @@ extern string_retain(s: string)
 
 const SC_W: int = 560
 const SC_H: int = 430
+
+// the Sample button's document
+const SAMPLE = "# Maerkdown\n\nEvery word here is an object with a box. Click one to select it, then restyle it.\n\n- point at words\n- type new ones\n- **bold** is the stroker at work\n\nItalic is a *shear* on the glyph outlines. Also: ++insertion++ ==highlight== ^raised^ ~lowered~ and a ||spoiler|| (click it)."
 
 struct Ed {
     doc: ptr
@@ -84,6 +97,7 @@ struct Ed {
     tb_spoil: int
     tb_sup: int
     tb_sub: int
+    ta: int            // the source view's text_editor; 0 in the words view
 }
 
 // ---- publishing ------------------------------------------------------------
@@ -260,6 +274,59 @@ backspace(ed: *Ed) {
     }
 }
 
+// The markers of a style, as the source view puts them on.
+marker_of(bit: int) -> string {
+    if bit == mdown.MD_BOLD { return "**" }
+    if bit == mdown.MD_ITALIC { return "*" }
+    if bit == mdown.MD_UNDER { return "++" }
+    if bit == mdown.MD_CODEW { return "`" }
+    if bit == mdown.MD_MARK { return "==" }
+    if bit == mdown.MD_SPOIL { return "||" }
+    if bit == mdown.MD_SUP { return "^" }
+    return "~"
+}
+
+// A style's button or key, in whichever view is open: in the source view,
+// its markers round the selection or the word at the caret.
+style(ed: *Ed, bit: int, other: int) {
+    if ed.ta != 0 {
+        mdsource.md_toggle_marker(ed.ta, marker_of(bit))
+        return
+    }
+    if other == 0 { toggle_flag(ed, bit) } else { toggle_excl(ed, bit, other) }
+}
+
+// A block kind's button, in whichever view is open.
+kind(ed: *Ed, k: int) {
+    if ed.ta != 0 {
+        mdsource.md_set_line_kind(ed.ta, k)
+        return
+    }
+    set_kind(ed, k)
+}
+
+// The source view's labels: what the model makes of the text, and the caret.
+publish_source(ed: *Ed) {
+    d = mdown.md_parse(textarea_get_text(ed.ta))
+    nb = mdown.md_doc_blocks(d)
+    nw = 0
+    i = 0
+    while i < nb {
+        nw = nw + mdown.md_block_words(mdown.md_doc_block(d, i))
+        i = i + 1
+    }
+    mdown.md_doc_free(d)
+    _a = ui_set_s(ed.st_stat, "blocks: ${nb} words: ${nw}")
+    _b = ui_set_s(ed.st_caret, mdsource.md_caret_text(ed.ta))
+}
+
+// The source view's text, from a file or the sample, coloured.
+set_source(ed: *Ed, text: string) {
+    textarea_set_text(ed.ta, text)
+    mdsource.md_recolour(ed.ta)
+    publish_source(ed)
+}
+
 // Queue a style toggle: XORed into the buffer's word at commit. On an
 // expanded word this means toggle; on a fresh word, apply.
 toggle_flag(ed: *Ed, bit: int) {
@@ -310,6 +377,14 @@ load_doc(ed: *Ed, path: string) -> string {
 }
 
 load_path(ed: *Ed, path: string) -> string {
+    if ed.ta != 0 {
+        src, rerr = fs.read(path)
+        if rerr != "" { return rerr }
+        set_source(ed, src)
+        string_retain(path)
+        ed.cur_path = path
+        return ""
+    }
     err = load_doc(ed, path)
     if err != "" { return err }
     relayout(ed)
@@ -319,6 +394,14 @@ load_path(ed: *Ed, path: string) -> string {
 // Commits the in-flight word first, or the word being typed is missing from
 // what lands on disk.
 save_path(ed: *Ed, path: string) -> string {
+    if ed.ta != 0 {
+        // the source view saves the text as it is
+        werr = fs.write(path, textarea_get_text(ed.ta))
+        if werr != "" { return werr }
+        string_retain(path)
+        ed.cur_path = path
+        return ""
+    }
     if string.length(ed.buf) > 0 {
         commit_word(ed)
         relayout(ed)
@@ -590,10 +673,33 @@ main() {
     ed.tb_spoil = 0
     ed.tb_sup = 0
     ed.tb_sub = 0
+    ed.ta = 0
 
-    if args_count() > 1 {
-        arg_path = args_get(1)
-        if string.length(arg_path) > 0 {
+    // which view: --view=text or --view=words, else MAERKDOWN_VIEW, else words
+    text_view = false
+    ev = os_getenv("MAERKDOWN_VIEW")
+    if ev != null && string.equals(ev, "text") == 1 { text_view = true }
+    arg_path = ""
+    ai = 1
+    while ai < args_count() {
+        a = args_get(ai)
+        if string.equals(a, "--view=text") == 1 { text_view = true }
+        else if string.equals(a, "--view=words") == 1 { text_view = false }
+        else if string.length(a) > 0 { arg_path = a }
+        ai = ai + 1
+    }
+    src_text = ""
+    if string.length(arg_path) > 0 {
+        if text_view {
+            stext, serr = fs.read(arg_path)
+            if serr != "" {
+                println("maerkdown: cannot open ${arg_path}: ${serr}")
+                exit(1)
+            }
+            src_text = stext
+            string_retain(arg_path)
+            ed.cur_path = arg_path
+        } else {
             aerr = load_doc(ed, arg_path)
             if aerr != "" {
                 println("maerkdown: cannot open ${arg_path}: ${aerr}")
@@ -613,28 +719,28 @@ main() {
     window("Maerkdown", 600, 660) {
         vstack(6) {
             hstack(6) {
-                ed.tb_bold = btn("B") callback { toggle_flag(ed, mdown.MD_BOLD) }
-                ed.tb_italic = btn("I") callback { toggle_flag(ed, mdown.MD_ITALIC) }
-                ed.tb_under = btn("U") callback { toggle_flag(ed, mdown.MD_UNDER) }
-                ed.tb_code = btn("Code") callback { toggle_flag(ed, mdown.MD_CODEW) }
-                ed.tb_mark = btn("Mark") callback { toggle_flag(ed, mdown.MD_MARK) }
-                ed.tb_spoil = btn("Spoil") callback { toggle_flag(ed, mdown.MD_SPOIL) }
-                ed.tb_sup = btn("Sup") callback {
-                    toggle_excl(ed, mdown.MD_SUP, mdown.MD_SUB)
-                }
-                ed.tb_sub = btn("Sub") callback {
-                    toggle_excl(ed, mdown.MD_SUB, mdown.MD_SUP)
-                }
+                ed.tb_bold = btn("B") callback { style(ed, mdown.MD_BOLD, 0) }
+                ed.tb_italic = btn("I") callback { style(ed, mdown.MD_ITALIC, 0) }
+                ed.tb_under = btn("U") callback { style(ed, mdown.MD_UNDER, 0) }
+                ed.tb_code = btn("Code") callback { style(ed, mdown.MD_CODEW, 0) }
+                ed.tb_mark = btn("Mark") callback { style(ed, mdown.MD_MARK, 0) }
+                ed.tb_spoil = btn("Spoil") callback { style(ed, mdown.MD_SPOIL, 0) }
+                ed.tb_sup = btn("Sup") callback { style(ed, mdown.MD_SUP, mdown.MD_SUB) }
+                ed.tb_sub = btn("Sub") callback { style(ed, mdown.MD_SUB, mdown.MD_SUP) }
             }
             hstack(6) {
-                btn("H1") callback { set_kind(ed, mdown.MD_H1) }
-                btn("H2") callback { set_kind(ed, mdown.MD_H2) }
-                btn("H3") callback { set_kind(ed, mdown.MD_H3) }
-                btn("P") callback { set_kind(ed, mdown.MD_PARA) }
-                btn("List") callback { set_kind(ed, mdown.MD_BULLET) }
+                btn("H1") callback { kind(ed, mdown.MD_H1) }
+                btn("H2") callback { kind(ed, mdown.MD_H2) }
+                btn("H3") callback { kind(ed, mdown.MD_H3) }
+                btn("P") callback { kind(ed, mdown.MD_PARA) }
+                btn("List") callback { kind(ed, mdown.MD_BULLET) }
                 btn("Sample") callback {
+                    if ed.ta != 0 {
+                        set_source(ed, SAMPLE)
+                        return
+                    }
                     mdown.md_doc_free(ed.doc)
-                    ed.doc = mdown.md_parse("# Maerkdown\n\nEvery word here is an object with a box. Click one to select it, then restyle it.\n\n- point at words\n- type new ones\n- **bold** is the stroker at work\n\nItalic is a *shear* on the glyph outlines. Also: ++insertion++ ==highlight== ^raised^ ~lowered~ and a ||spoiler|| (click it).")
+                    ed.doc = mdown.md_parse(SAMPLE)
                     ed.cb = 0
                     ed.cg = 1
                     set_buf(ed, "")
@@ -643,42 +749,81 @@ main() {
                     relayout(ed)
                 }
                 btn("Source") callback {
+                    // the source view's: what the model makes of the text
+                    if ed.ta != 0 {
+                        d = mdown.md_parse(textarea_get_text(ed.ta))
+                        _t = ui_set_s(ed.st_src, mdown.md_serialize(d))
+                        mdown.md_doc_free(d)
+                        return
+                    }
                     _s = ui_set_s(ed.st_src, mdown.md_serialize(ed.doc))
                 }
                 btn("Probe") callback {
+                    // the source view's: the colour runs at the caret
+                    if ed.ta != 0 {
+                        cp = textarea_caret(ed.ta)
+                        _q = ui_set_s(inkl, "at: ${cp} color ${textarea_color_at(ed.ta, cp)} mark ${textarea_mark_at(ed.ta, cp)}")
+                        return
+                    }
                     _p = ui_set_s(inkl, "dark: ${probe(ed)}")
                 }
             }
-            vg(view_box(0, 0, 560, 430), SC_W, SC_H) {
-                anchor = rect(0.0, 0.0, 0.0, 0.0)
-                root_node = vg_root(node_scene(anchor))
-                ed.scene = node_scene(root_node)
-                ed.canvas = scene_canvas(node_scene(root_node))
-                _w = width(canvas_widget(ed.canvas), SC_W)
-                _h = height(canvas_widget(ed.canvas), SC_H)
-                reg = canvas_region(root_node, 0.0, 0.0, SC_W * 1.0, SC_H * 1.0)
-                    callback |rn: ptr, tt: float| {
-                        draw_page(ed, rn)
+            if text_view {
+                ed.ta = text_editor("Write markdown") {
+                    monospace(13.0)
+                    line_numbers()
+                    onchange() callback |t: string| {
+                        mdsource.md_recolour(ed.ta)
+                        publish_source(ed)
                     }
-                region_set_animated(reg, 0)
-                ed.lo = wordflow.wf_layout(ed.doc, SC_W * 1.0, 0, 0, "", 0)
+                    onselect() callback |a: int, b: int| {
+                        _c = ui_set_s(ed.st_caret, mdsource.md_caret_text(ed.ta))
+                    }
+                    // Ctrl (or Command) with B, I or U: the style, the key the program's
+                    onkey() callback |k: string, m: int| {
+                        if m == 2 || m == 8 {
+                            if string.equals(k, "b") == 1 { style(ed, mdown.MD_BOLD, 0) ; return 1 }
+                            if string.equals(k, "i") == 1 { style(ed, mdown.MD_ITALIC, 0) ; return 1 }
+                            if string.equals(k, "u") == 1 { style(ed, mdown.MD_UNDER, 0) ; return 1 }
+                        }
+                        return 0
+                    }
+                }
+                _tw = width(ed.ta, SC_W)
+                _th = height(ed.ta, SC_H)
+                set_source(ed, src_text)
+            } else {
+                vg(view_box(0, 0, 560, 430), SC_W, SC_H) {
+                    anchor = rect(0.0, 0.0, 0.0, 0.0)
+                    root_node = vg_root(node_scene(anchor))
+                    ed.scene = node_scene(root_node)
+                    ed.canvas = scene_canvas(node_scene(root_node))
+                    _w = width(canvas_widget(ed.canvas), SC_W)
+                    _h = height(canvas_widget(ed.canvas), SC_H)
+                    reg = canvas_region(root_node, 0.0, 0.0, SC_W * 1.0, SC_H * 1.0)
+                        callback |rn: ptr, tt: float| {
+                            draw_page(ed, rn)
+                        }
+                    region_set_animated(reg, 0)
+                    ed.lo = wordflow.wf_layout(ed.doc, SC_W * 1.0, 0, 0, "", 0)
 
-                cid = scene_canvas(node_scene(root_node))
-                canvas_on_click(cid) callback |px: float, py: float| {
-                    on_click(ed, scene_px_to_vb_x(ed.scene, px),
-                                 scene_px_to_vb_y(ed.scene, py))
-                }
-                canvas_on_key(cid) callback |k: string| {
-                    on_key(ed, k)
-                }
-                widget_shortcut(canvas_widget(cid), "Ctrl+B") callback {
-                    toggle_flag(ed, mdown.MD_BOLD)
-                }
-                widget_shortcut(canvas_widget(cid), "Ctrl+I") callback {
-                    toggle_flag(ed, mdown.MD_ITALIC)
-                }
-                widget_shortcut(canvas_widget(cid), "Ctrl+U") callback {
-                    toggle_flag(ed, mdown.MD_UNDER)
+                    cid = scene_canvas(node_scene(root_node))
+                    canvas_on_click(cid) callback |px: float, py: float| {
+                        on_click(ed, scene_px_to_vb_x(ed.scene, px),
+                                     scene_px_to_vb_y(ed.scene, py))
+                    }
+                    canvas_on_key(cid) callback |k: string| {
+                        on_key(ed, k)
+                    }
+                    widget_shortcut(canvas_widget(cid), "Ctrl+B") callback {
+                        toggle_flag(ed, mdown.MD_BOLD)
+                    }
+                    widget_shortcut(canvas_widget(cid), "Ctrl+I") callback {
+                        toggle_flag(ed, mdown.MD_ITALIC)
+                    }
+                    widget_shortcut(canvas_widget(cid), "Ctrl+U") callback {
+                        toggle_flag(ed, mdown.MD_UNDER)
+                    }
                 }
             }
             t_s = text("blocks: 1 words: 0")

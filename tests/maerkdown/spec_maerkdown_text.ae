@@ -1,0 +1,137 @@
+// spec_maerkdown_text.ae — maerkdown's source view (MAERKDOWN_VIEW=text),
+// driven end to end over AetherUIDriver.
+//
+// The same editor and toolbar as spec_maerkdown's words view, the document
+// now the markdown text itself in a text_editor:
+//   1. structure — the source view opens with no canvas, an empty document
+//      the model reads as one empty paragraph, the caret on line 1;
+//   2. the toolbar's styles put a word's markers on and take them off, and
+//      its block kinds retype the caret's line;
+//   3. colour — the text is coloured from its markdown as it changes: a
+//      heading blue, its hashes and a style's markers grey (read back at the
+//      caret by Probe);
+//   4. keys — Ctrl+B is the program's: it bolds the word, and does not type;
+//   5. the model — Sample loads a document the model reads as it reads it in
+//      the words view, and Source shows the model's markdown of the text.
+//
+// Run via tests/spec_matrix.sh maerkdown_text, or by hand:
+//   MAERKDOWN_VIEW=text AETHER_UI_TEST_PORT=9222 ./target/build/apps/maerkdown/bin/maerkdown &
+//   UI_SPEC=maerkdown/spec_maerkdown_text tests/run_spec.sh
+import std.spec
+import uidriver
+import std.string
+
+editor() -> int { return uidriver.widget_id_of("textarea", "") }
+
+text_of() -> string { return uidriver.widget_text_by_id(editor()) }
+
+press(caption: string) { uidriver.click_widget(uidriver.widget_id_of("button", caption)) }
+
+// a real key to the focused editor
+type_key(combo: string) { _b = uidriver.post_body("/window/key?combo=${combo}&real=1") }
+
+// the text of the label that starts with prefix
+label_of(prefix: string) -> string {
+    body = uidriver.get_body("/widgets")
+    at = string.index_of(body, "\"text\":\"${prefix}")
+    if at < 0 { return "" }
+    rest = string.substring(body, at + 8, string.length(body))
+    end = string.index_of(rest, "\"")
+    return string.substring(rest, 0, end)
+}
+
+// a fresh one-word document, "word", the caret after it
+fresh_word() {
+    ta = editor()
+    uidriver.post_ok("/widget/${ta}/set_text?text=", "clear the editor")
+    uidriver.focus_widget(ta)
+    sleep(200)
+    type_key("w")
+    type_key("o")
+    type_key("r")
+    type_key("d")
+    sleep(200)
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "maerkdown's source view over AetherUIDriver") {
+        spec.it("opens as a text editor on an empty document") callback {
+            spec.assert_gt(editor(), 0, "the source view's editor")
+            body = uidriver.get_body("/widgets")
+            spec.assert_eq(string.contains(body, "\"type\":\"canvas\""), 0, "no page canvas")
+            spec.assert_contains(body, "blocks: 1 words: 0", "one empty paragraph to the model")
+            spec.assert_eq(uidriver.widget_bool_by_id(editor(), "line_numbers"), 1, "a gutter of line numbers")
+        }
+
+        spec.it("B puts a word's markers on, and takes them off") callback {
+            fresh_word()
+            spec.assert_eq(string.equals(text_of(), "word"), 1, "typed")
+            press("B")
+            sleep(200)
+            spec.assert_eq(string.equals(text_of(), "**word**"), 1, "bold markers round the word")
+            spec.assert_eq(uidriver.widget_int_field_by_id(editor(), "sel_start"), 2, "the word selected inside them")
+            press("B")
+            sleep(200)
+            spec.assert_eq(string.equals(text_of(), "word"), 1, "and off again")
+            press("Mark")
+            sleep(200)
+            spec.assert_eq(string.equals(text_of(), "==word=="), 1, "a highlight's markers")
+            press("Mark")
+            sleep(200)
+        }
+
+        spec.it("H1 retypes the caret's line; List twice makes it a paragraph") callback {
+            press("H1")
+            sleep(200)
+            spec.assert_eq(string.equals(text_of(), "# word"), 1, "a heading")
+            press("H2")
+            sleep(200)
+            spec.assert_eq(string.equals(text_of(), "## word"), 1, "a smaller one")
+            press("List")
+            sleep(200)
+            spec.assert_eq(string.equals(text_of(), "- word"), 1, "a list item")
+            press("List")
+            sleep(200)
+            spec.assert_eq(string.equals(text_of(), "word"), 1, "and a paragraph again")
+        }
+
+        spec.it("colours the text from its markdown: a heading blue, markers grey") callback {
+            press("H1")
+            sleep(200)
+            // the caret sits after "# ", on the heading's first letter
+            press("Probe")
+            sleep(200)
+            p = label_of("at: ")
+            spec.assert_contains(p, "at: 2 color 4280706802", "the heading's words blue, 0xFF2666F2")
+            press("B")
+            sleep(200)
+            spec.assert_eq(string.equals(text_of(), "# **word**"), 1, "bold inside a heading")
+            // the word selected inside its markers: the caret on the closing **
+            press("Probe")
+            sleep(200)
+            q = label_of("at: ")
+            spec.assert_contains(q, "at: 8 color 4287401113", "the closing marker grey, 0xFF8C8C99")
+        }
+
+        spec.it("Ctrl+B is the program's: it bolds, and types nothing") callback {
+            fresh_word()
+            type_key("Ctrl%2BB")
+            sleep(300)
+            spec.assert_eq(string.equals(text_of(), "**word**"), 1, "bolded by the key")
+        }
+
+        spec.it("Sample loads a document the model reads; Source shows it") callback {
+            press("Sample")
+            ok = uidriver.wait_body_contains("/widgets", "blocks: 6", 20)
+            spec.assert_true(ok, "six blocks, as the words view reads the sample")
+            spec.assert_eq(string.index_of(text_of(), "# Maerkdown"), 0, "the text is the sample's markdown")
+            press("Source")
+            ok2 = uidriver.wait_body_contains("/widgets", "**bold**", 20)
+            spec.assert_true(ok2, "the model's markdown of the text")
+        }
+    }
+    return spec.run_summary(fw)
+}

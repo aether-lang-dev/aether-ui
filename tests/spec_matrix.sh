@@ -196,6 +196,7 @@ SUITES=(
   # app demonstrates the region path and is not a portability claim.
   "video_frame|apps/video_frame|video_frame/spec_video_frame|"
   "maerkdown|apps/maerkdown|maerkdown/spec_maerkdown|"
+  "maerkdown_text|apps/maerkdown|maerkdown/spec_maerkdown_text|MAERKDOWN_VIEW=text"
   "falling_blocks|apps/falling_blocks|falling_blocks/spec_falling_blocks|"
   "svg_tetris|apps/svg_tetris|svg_tetris/spec_svg_tetris|"
   "rubiks_cube|apps/rubiks_cube|rubiks_cube/spec_rubiks_cube|"

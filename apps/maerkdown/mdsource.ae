@@ -1,0 +1,194 @@
+// mdsource.ae — maerkdown's source view: the markdown itself in a
+// text_editor, coloured as it is typed, with the toolbar's styles and block
+// kinds done on the text.
+//
+// The other view (wordflow.ae) makes each word an object; this one keeps the
+// text as it is and shows its structure: a heading's line, the markers of a
+// style in a quiet grey and what they style in its colour, code in green,
+// a highlight or a spoiler marked behind it. The colours are runs of the
+// program's (textarea_color, textarea_mark): an edit moves them, and they
+// are laid again from the text after every change.
+//
+// A style is toggled on the selection, or on the word at the caret when there
+// is none: markers round it are taken off, otherwise put on. Markers wrap
+// whole words, as the model reads them (mdown.ae).
+
+import ui (
+    textarea_get_text, textarea_set_text, textarea_selection, textarea_select,
+    textarea_replace, textarea_color, textarea_mark, textarea_clear_colors,
+    textarea_line_of, textarea_line_start
+)
+import std.string
+
+exports (md_recolour, md_toggle_marker, md_set_line_kind, md_caret_text)
+
+// what a style's markers are, as mdown.ae reads them
+const KIND_PARA = 0
+const KIND_H1 = 1
+const KIND_H2 = 2
+const KIND_H3 = 3
+const KIND_BULLET = 4
+
+at(t: string, i: int) -> int {
+    if i < 0 || i >= string.length(t) { return 0 }
+    return string.char_at(t, i)
+}
+
+starts_at(t: string, i: int, m: string) -> bool {
+    n = string.length(m)
+    if i < 0 || i + n > string.length(t) { return false }
+    return string.equals(string.substring(t, i, i + n), m) == 1
+}
+
+is_space(c: int) -> bool { return c == 0 || c == 32 || c == 10 || c == 9 || c == 13 }
+
+// The end of the line that starts at i: its '\n', or the text's end.
+line_end(t: string, i: int) -> int {
+    n = string.length(t)
+    j = i
+    while j < n && at(t, j) != 10 { j = j + 1 }
+    return j
+}
+
+// ---- colouring ----
+
+grey(ta: int, a: int, b: int) { _t = textarea_color(ta, a, b, 0.55, 0.55, 0.6) }
+
+// The inline styles of one line [a, e): each pair of markers that opens at a
+// word's start and closes at a word's end, its markers grey and what is
+// between them in the style's colour (or marked behind).
+inline_runs(ta: int, t: string, a: int, e: int) {
+    markers = ["**", "++", "==", "||", "*", "^", "~", "`"]
+    i = a
+    while i < e {
+        found = false
+        k = 0
+        while k < markers.len && !found {
+            m = markers[k]
+            n = string.length(m)
+            opens = starts_at(t, i, m) && (i == a || is_space(at(t, i - 1)))
+            if opens {
+                // its close: the same marker at a word's end, on this line
+                j = i + n
+                close = -1
+                while j + n <= e && close < 0 {
+                    if starts_at(t, j, m) && j > i + n && !is_space(at(t, j - 1)) && (is_space(at(t, j + n)) || j + n == e || string.index_of(".,;:!?)", string.substring(t, j + n, j + n + 1)) >= 0) {
+                        close = j
+                    }
+                    j = j + 1
+                }
+                if close > 0 {
+                    grey(ta, i, i + n)
+                    grey(ta, close, close + n)
+                    if string.equals(m, "**") == 1 { _c = textarea_color(ta, i + n, close, 0.85, 0.35, 0.1) }
+                    if string.equals(m, "*") == 1 { _c = textarea_color(ta, i + n, close, 0.6, 0.3, 0.75) }
+                    if string.equals(m, "++") == 1 { _c = textarea_color(ta, i + n, close, 0.2, 0.5, 0.85) }
+                    if string.equals(m, "`") == 1 { _c = textarea_color(ta, i + n, close, 0.1, 0.55, 0.3) }
+                    if string.equals(m, "^") == 1 || string.equals(m, "~") == 1 { _c = textarea_color(ta, i + n, close, 0.45, 0.45, 0.85) }
+                    if string.equals(m, "==") == 1 { _c = textarea_mark(ta, i + n, close, 1.0, 0.9, 0.2, 0.45) }
+                    if string.equals(m, "||") == 1 { _c = textarea_mark(ta, i + n, close, 0.5, 0.5, 0.5, 0.45) }
+                    i = close + n
+                    found = true
+                }
+            }
+            k = k + 1
+        }
+        if !found { i = i + 1 }
+    }
+}
+
+// Every run laid again from the text: code fences and what is in them,
+// headings, list bullets, then each line's inline styles.
+md_recolour(ta: int) {
+    _c = textarea_clear_colors(ta)
+    t = textarea_get_text(ta)
+    n = string.length(t)
+    in_code = false
+    a = 0
+    while a <= n {
+        e = line_end(t, a)
+        if starts_at(t, a, "```") {
+            _f = textarea_color(ta, a, e, 0.1, 0.55, 0.3)
+            in_code = !in_code
+        } else if in_code {
+            _f = textarea_color(ta, a, e, 0.1, 0.55, 0.3)
+        } else if at(t, a) == 35 {
+            // # ## ###: the hashes grey, the heading's words in blue
+            h = a
+            while h < e && at(t, h) == 35 { h = h + 1 }
+            grey(ta, a, h)
+            _h = textarea_color(ta, h, e, 0.15, 0.4, 0.95)
+            inline_runs(ta, t, h, e)
+        } else {
+            if starts_at(t, a, "- ") { _b = textarea_color(ta, a, a + 1, 0.9, 0.5, 0.1) }
+            inline_runs(ta, t, a, e)
+        }
+        a = e + 1
+    }
+}
+
+// ---- styles ----
+
+// The word at pos: [start, end) of the run of non-spaces it is in or ends.
+word_at(t: string, pos: int) -> (int, int) {
+    s = pos
+    while s > 0 && !is_space(at(t, s - 1)) { s = s - 1 }
+    e = pos
+    while e < string.length(t) && !is_space(at(t, e)) { e = e + 1 }
+    return s, e
+}
+
+// The style's markers round the selection, or the word at the caret, taken
+// off if they are there (outside it or just inside it), otherwise put on;
+// what they wrap is selected after.
+md_toggle_marker(ta: int, m: string) {
+    t = textarea_get_text(ta)
+    n = string.length(m)
+    a, b = textarea_selection(ta)
+    if a == b { a, b = word_at(t, a) }
+    if starts_at(t, a - n, m) && starts_at(t, b, m) {
+        _r = textarea_replace(ta, b, b + n, "")
+        _l = textarea_replace(ta, a - n, a, "")
+        _s = textarea_select(ta, a - n, b - n)
+    } else if b - a >= 2 * n && starts_at(t, a, m) && starts_at(t, b - n, m) {
+        _r = textarea_replace(ta, b - n, b, "")
+        _l = textarea_replace(ta, a, a + n, "")
+        _s = textarea_select(ta, a, b - 2 * n)
+    } else {
+        _r = textarea_replace(ta, b, b, m)
+        _l = textarea_replace(ta, a, a, m)
+        _s = textarea_select(ta, a + n, b + n)
+    }
+    md_recolour(ta)
+}
+
+// The caret's line made a heading, a paragraph or a list item: what begins
+// it (#, ##, ###, -) put as the kind says. A list item made a list item
+// again is a paragraph, as the other view does.
+md_set_line_kind(ta: int, kind: int) {
+    t = textarea_get_text(ta)
+    _a, caret = textarea_selection(ta)
+    s = textarea_line_start(ta, textarea_line_of(ta, caret))
+    p = s
+    was_bullet = starts_at(t, s, "- ")
+    if was_bullet { p = s + 2 }
+    else {
+        while at(t, p) == 35 { p = p + 1 }
+        if p > s && at(t, p) == 32 { p = p + 1 }
+    }
+    prefix = ""
+    if kind == KIND_H1 { prefix = "# " }
+    if kind == KIND_H2 { prefix = "## " }
+    if kind == KIND_H3 { prefix = "### " }
+    if kind == KIND_BULLET && !was_bullet { prefix = "- " }
+    _r = textarea_replace(ta, s, p, prefix)
+    md_recolour(ta)
+}
+
+// What the caret label says: its line and column, and the selection.
+md_caret_text(ta: int) -> string {
+    a, b = textarea_selection(ta)
+    line = textarea_line_of(ta, b)
+    col = b - textarea_line_start(ta, line)
+    return "line: ${line + 1} col: ${col + 1} sel: ${a} ${b}"
+}
