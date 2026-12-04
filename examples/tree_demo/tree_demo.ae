@@ -1,7 +1,8 @@
 // Aether UI tree — hierarchical rows with expand/collapse.
 import ui
 import ui (content_inset, window, vstack, text, btn,
-    tree, tree_node, tree_add_child, tree_refresh, tree_visible_count,
+    tree, tree_node, tree_add_child, tree_refresh, tree_visible_count, tree_select,
+    tree_set_expanded,
     enable_test_server)
 import std.os (os_getenv)
 import std.string
@@ -15,7 +16,8 @@ main() {
     tree_add_child(docs, tree_node("report.pdf"))
     tree_add_child(docs, tree_node("notes.txt"))
     pics = tree_node("Pictures")
-    tree_add_child(pics, tree_node("vacation.jpg"))
+    vacation = tree_node("vacation.jpg")
+    tree_add_child(pics, vacation)
 
     roots = list.new()
     _ = list.add(roots, docs as ptr)
@@ -30,6 +32,13 @@ main() {
                 aether_ui_text_set_string(status,
                     string.concat("visible rows: ",
                         string.from_int(tree_visible_count(t))))
+            }
+            // A selection made by the program, as an app restoring the file
+            // it shows: the node's folder opened and the node selected.
+            _p = btn("pick vacation") callback {
+                tree_set_expanded(pics, 1)
+                tree_refresh(t)
+                tree_select(t, vacation)
             }
         }
         // The standard window gutter: content not flush against the frame.

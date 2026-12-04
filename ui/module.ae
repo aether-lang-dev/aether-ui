@@ -5542,17 +5542,30 @@ on_row_double_click(lbp: ptr, cb: @keep fn) {
 // Write the current row index without firing on_select, for callers that are
 // re-establishing a selection they already had rather than making a new one.
 // -1 clears. listbox_set_selected is the multi-only public sibling.
+//
+// The row's class follows, as it does for a click: a tree re-placing its
+// selected node after an expand, or an app restoring a selection, must show
+// the row it selected, not leave the highlight where it was (or nowhere).
 _listbox_set_selected_index(lbp: ptr, i: int) {
     lb = lbp as *ListBox
+    n = listbox_count(lbp)
     if lb.multi == 1 {
         if lb.sel_flags != null {
-            n = listbox_count(lbp)
             k = 0
             while k < n {
-                intarr_set_raw(lb.sel_flags, k, 0)
+                _listbox_write_flag(lb, k, 0)
                 k = k + 1
             }
-            if i >= 0 { intarr_set_raw(lb.sel_flags, i, 1) }
+            if i >= 0 && i < n { _listbox_write_flag(lb, i, 1) }
+        }
+    } else if lb.rows != null {
+        if lb.selected >= 0 && lb.selected < n {
+            oldh = intarr_get_raw(lb.rows, lb.selected)
+            if oldh > 0 { aether_ui_widget_remove_css_class_impl(oldh, "aui-row-selected") }
+        }
+        if i >= 0 && i < n {
+            newh = intarr_get_raw(lb.rows, i)
+            if newh > 0 { aether_ui_widget_add_css_class_impl(newh, "aui-row-selected") }
         }
     }
     lb.selected = i

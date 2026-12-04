@@ -111,6 +111,15 @@ main() {
             uidriver.window_key("Up")
             spec.assert_eq(selected_row_id(), first, "Up came back")
         }
+
+        spec.it("a node selected by the program shows on its row") callback {
+            uidriver.click_widget(uidriver.widget_id_by_text("pick vacation"))
+            sleep(200)
+            row = selected_row_id()
+            spec.assert_gt(row, 0, "a row carries the selection")
+            lbl = uidriver.widget_id_by_text("vacation.jpg")
+            spec.assert_eq(uidriver.widget_int_field_by_id(lbl, "parent"), row, "and it is vacation.jpg's row")
+        }
     }
     return spec.run_summary(fw)
 }
