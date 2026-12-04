@@ -3937,6 +3937,9 @@ static int aeui_textarea_key_filter(NSTextView* tv, NSEvent* ev) {
     if (!tv) return;
     [[NSColor controlBackgroundColor] set];
     NSRectFill([self bounds]);
+    // only within the ruler: a label for a line below the view's bottom is
+    // not drawn over what is under the textarea
+    [NSBezierPath clipRect:[self bounds]];
     NSLayoutManager* lm = [tv layoutManager];
     NSTextContainer* tc = [tv textContainer];
     NSString* s = [tv string];
@@ -3962,6 +3965,7 @@ static int aeui_textarea_key_filter(NSTextView* tv, NSEvent* ev) {
             if (NSIsEmptyRect(extra)) break;
             y = extra.origin.y;
         }
+        if (y + yoff > NSMaxY([self bounds])) break;
         NSString* label = [NSString stringWithFormat:@"%d", line + 1];
         NSSize ls = [label sizeWithAttributes:attrs];
         [label drawAtPoint:NSMakePoint(width - ls.width - 4, y + yoff) withAttributes:attrs];
