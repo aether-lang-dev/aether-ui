@@ -4058,6 +4058,57 @@ int aether_ui_textarea_info_impl(int handle, int what) {
     return -1;
 }
 
+// The place before byte offset at, laid out: x and its line from the
+// layout manager, through the clip view's scroll to the content view, the
+// overlay host, its top left the origin.
+int aether_ui_textarea_point_impl(int handle, int at, int what) {
+    NSTextView* tv = aeui_textarea_view(handle);
+    if (!tv) return -1;
+    NSView* content = [[tv window] contentView];
+    if (!content) content = [primary_window contentView];
+    if (!content) return -1;
+    NSString* s = [tv string];
+    NSUInteger n = [s length];
+    NSUInteger u = aeui_u16_of_byte(s, at < 0 ? INT_MAX : at);
+    if (u > n) u = n;
+    NSLayoutManager* lm = [tv layoutManager];
+    NSTextContainer* tc = [tv textContainer];
+    [lm ensureLayoutForTextContainer:tc];
+    NSRect line;
+    CGFloat x;
+    if (u < n) {
+        NSUInteger g = [lm glyphIndexForCharacterAtIndex:u];
+        line = [lm lineFragmentRectForGlyphAtIndex:g effectiveRange:NULL];
+        x = line.origin.x + [lm locationForGlyphAtIndex:g].x;
+    } else if (n == 0 || [s characterAtIndex:n - 1] == '\n') {
+        // the empty line after the last newline, or no text at all
+        line = [lm extraLineFragmentRect];
+        if (NSIsEmptyRect(line) && n > 0) {
+            NSUInteger g = [lm glyphIndexForCharacterAtIndex:n - 1];
+            NSRect last = [lm lineFragmentRectForGlyphAtIndex:g effectiveRange:NULL];
+            line = NSMakeRect(last.origin.x, NSMaxY(last), last.size.width, last.size.height);
+        }
+        if (line.size.height <= 0) {
+            line.size.height = [lm defaultLineHeightForFont:[tv font] ? [tv font] : [NSFont systemFontOfSize:0]];
+        }
+        x = line.origin.x + [tc lineFragmentPadding];
+    } else {
+        NSUInteger g = [lm glyphIndexForCharacterAtIndex:n - 1];
+        line = [lm lineFragmentRectForGlyphAtIndex:g effectiveRange:NULL];
+        x = NSMaxX([lm boundingRectForGlyphRange:NSMakeRange(g, 1) inTextContainer:tc]);
+    }
+    NSPoint o = [tv textContainerOrigin];
+    NSRect r = [tv convertRect:NSMakeRect(x + o.x, line.origin.y + o.y, 0, line.size.height)
+                        toView:content];
+    switch (what) {
+        case AETHER_UI_TEXTAREA_POINT_X: return (int)lround(NSMinX(r));
+        case AETHER_UI_TEXTAREA_POINT_Y:
+            return (int)lround([content isFlipped] ? NSMinY(r) : [content bounds].size.height - NSMaxY(r));
+        case AETHER_UI_TEXTAREA_POINT_H: return (int)lround(r.size.height);
+    }
+    return -1;
+}
+
 void aether_ui_textarea_select_impl(int handle, int start, int end) {
     NSTextView* tv = aeui_textarea_view(handle);
     if (!tv) return;

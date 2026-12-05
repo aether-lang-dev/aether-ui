@@ -109,5 +109,21 @@ onpress() callback |at: int, clicks: int, button: int| {
 `textarea_on_click(ta, cb)` is the handle form. The driver presses as a
 person does with `POST /widget/{id}/text_click?at=N&count=K&button=B`.
 
+## Where a place is shown
+
+`textarea_point(ta, at)` says where the place before byte offset `at` is on
+the screen: its x, the top of its line and the line's height, the view's
+scroll taken into account, in the coordinates `overlay()` places in (from
+the top left of the window's content, as `"top-start"`'s margins are). A
+list of completions goes under the caret:
+
+```aether
+x, y, h = textarea_point(ta, textarea_caret(ta))
+ov = overlay(0, list, "top-start", x, y + h)
+```
+
+Overlaying the same content again moves it, so one list can follow the
+caret, hidden with `set_hidden` while it is not wanted.
+
 `examples/textarea_demo` and `tests/textarea_demo/spec_textarea_demo.ae` work
 each of these on every backend.

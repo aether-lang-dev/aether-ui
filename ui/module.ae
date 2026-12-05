@@ -51,7 +51,7 @@ exports (
     textarea_on_key, textarea_on_select, textarea_on_scroll,
     text_editor, textarea_on_change, onchange,
     nowrap, read_only, line_numbers, own_undo, monospace, onkey, onselect, onscroll, onpress,
-    textarea_on_click,
+    textarea_on_click, textarea_point,
     ui_state, ui_get, ui_set, text_bound,
     ui_state_s, ui_get_s, ui_set_s, ui_state_i, ui_get_i, ui_set_i,
     ui_state_b, ui_get_b, ui_set_b,
@@ -350,6 +350,7 @@ extern aether_ui_textarea_create(placeholder: string, boxed_closure: ptr) -> int
 extern aether_ui_textarea_set_text(handle: int, text: string)
 extern aether_ui_textarea_get_text(handle: int) -> string @heap
 extern aether_ui_textarea_info_impl(handle: int, what: int) -> int
+extern aether_ui_textarea_point_impl(handle: int, at: int, what: int) -> int
 extern aether_ui_textarea_select_impl(handle: int, start: int, end: int)
 extern aether_ui_textarea_replace_impl(handle: int, start: int, end: int, text: string)
 extern aether_ui_textarea_scroll_to_impl(handle: int, line: int)
@@ -1840,6 +1841,18 @@ textarea_selection(handle: int) -> (int, int) {
 // Where the caret is: the selection's end.
 textarea_caret(handle: int) -> int {
     return aether_ui_textarea_info_impl(handle, 1)
+}
+
+// Where the place before byte offset at is shown: (x, y, height), x and the
+// top of its line in the coordinates overlay() places in (from the top left
+// of the window's content), the line's height, the view's scroll taken into
+// account. A negative at, or one past the text, is the text's end. A list
+// of completions under the caret:
+//     x, y, h = textarea_point(ta, textarea_caret(ta))
+//     ov = overlay(0, list, "top-start", x, y + h)
+textarea_point(handle: int, at: int) -> (int, int, int) {
+    return aether_ui_textarea_point_impl(handle, at, 0), aether_ui_textarea_point_impl(handle, at, 1),
+        aether_ui_textarea_point_impl(handle, at, 2)
 }
 
 textarea_select(handle: int, start: int, end: int) -> int {

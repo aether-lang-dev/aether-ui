@@ -3222,6 +3222,33 @@ int aether_ui_textarea_info_impl(int handle, int what) {
     return -1;
 }
 
+// The place before byte offset at: the view's own location of it and its
+// line's extent, from buffer to widget coordinates (the scroll taken off),
+// then into the window's child, the overlay host (or what it will wrap).
+int aether_ui_textarea_point_impl(int handle, int at, int what) {
+    AeuiTa* st = aeui_ta_resolve(handle);
+    if (!st) return -1;
+    GtkTextView* tv = GTK_TEXT_VIEW(st->tv);
+    GtkTextIter it;
+    aeui_ta_iter_at_byte(aeui_ta_buf(st), at < 0 ? INT_MAX : at, &it);
+    GdkRectangle r;
+    gtk_text_view_get_iter_location(tv, &it, &r);
+    int ly = 0, lh = 0;
+    gtk_text_view_get_line_yrange(tv, &it, &ly, &lh);
+    int wx = 0, wy = 0;
+    gtk_text_view_buffer_to_window_coords(tv, GTK_TEXT_WINDOW_WIDGET, r.x, ly, &wx, &wy);
+    graphene_point_t in = GRAPHENE_POINT_INIT((float)wx, (float)wy), out = in;
+    GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(tv));
+    GtkWidget* host = (root && GTK_IS_WINDOW(root)) ? gtk_window_get_child(GTK_WINDOW(root)) : NULL;
+    if (host && !gtk_widget_compute_point(GTK_WIDGET(tv), host, &in, &out)) out = in;
+    switch (what) {
+        case AETHER_UI_TEXTAREA_POINT_X: return (int)lroundf(out.x);
+        case AETHER_UI_TEXTAREA_POINT_Y: return (int)lroundf(out.y);
+        case AETHER_UI_TEXTAREA_POINT_H: return lh;
+    }
+    return -1;
+}
+
 // A negative start or end is the text's end, as on AppKit.
 static void aeui_ta_range(AeuiTa* st, int start, int end, GtkTextIter* a, GtkTextIter* b) {
     GtkTextBuffer* buf = aeui_ta_buf(st);

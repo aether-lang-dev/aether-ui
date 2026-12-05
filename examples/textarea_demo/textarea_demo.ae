@@ -14,7 +14,8 @@ import ui (window, vstack, hstack, text, root_vstack, text_editor, onchange, btn
     textarea_get_text, textarea_set_text, textarea_select, textarea_replace, textarea_selection,
     textarea_color, textarea_mark, textarea_clear_colors, textarea_scroll_to, textarea_read_only,
     textarea_wrap, textarea_wraps, textarea_is_read_only, textarea_line_count, textarea_line_of,
-    textarea_line_start, textarea_color_at, textarea_mark_at, textarea_insert, textarea_on_click)
+    textarea_line_start, textarea_color_at, textarea_mark_at, textarea_insert, textarea_on_click,
+    textarea_point, textarea_caret)
 import std.os (os_getenv)
 import std.string
 
@@ -32,6 +33,9 @@ main() {
     scr = 0
     probe = 0
     presses = 0
+    point = 0
+    pointer = 0
+    origin = 0
     ta = 0
     main_root = root_vstack(6) {
         keys = a11y_label(text("key -"), "key")
@@ -39,6 +43,12 @@ main() {
         scr = a11y_label(text("first -"), "scroll")
         probe = a11y_label(text("probe -"), "probe")
         presses = a11y_label(text("press -"), "press")
+        point = a11y_label(text("point -"), "point")
+        // Point puts this under the caret, as an editor's list of
+        // completions goes
+        pointer = a11y_label(text("pointer"), "pointer")
+        // and this at the overlay layer's own origin, where a spec reads it
+        origin = a11y_label(text("origin"), "origin")
         ta = text_editor("type here") {
             onchange() callback |v: string| { }
             code_view()
@@ -77,8 +87,15 @@ main() {
             _mark = btn("Mark") callback { _t = textarea_mark(ta, 5, 6, 1.0, 1.0, 0.0, 1.0) }
             _clear = btn("Clear") callback { _t = textarea_clear_colors(ta) }
             _scroll = btn("Scroll") callback { _t = textarea_scroll_to(ta, 100) }
+            _top = btn("Top") callback { _t = textarea_scroll_to(ta, 0) }
             _ro = btn("ReadOnly") callback { _t = textarea_read_only(ta, !textarea_is_read_only(ta)) }
             _wrap = btn("Wrap") callback { _t = textarea_wrap(ta, !textarea_wraps(ta)) }
+            _point = btn("Point") callback {
+                px, py, ph = textarea_point(ta, textarea_caret(ta))
+                _p = set_text(point, "point ${px} ${py} ${ph}")
+                _o = ui.overlay(0, pointer, "top-start", px, py + ph)
+                _z = ui.overlay(0, origin, "top-start", 0, 0)
+            }
             _probe = btn("Probe") callback {
                 a, b = textarea_selection(ta)
                 _p = set_text(probe, "lines ${textarea_line_count(ta)} line_of ${textarea_line_of(ta, a)} start2 ${textarea_line_start(ta, 2)} color ${textarea_color_at(ta, 1)} mark ${textarea_mark_at(ta, 5)} plain ${textarea_color_at(ta, 10)}")

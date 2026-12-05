@@ -2225,6 +2225,9 @@ char* aether_ui_textarea_get_text(int handle) { return aeui_edit_text_dup(handle
 static unsigned int aeui_argb(double r, double g, double b, double a);
 JMETHOD(M_TA_info, C_TextArea, "info", "(I)I");
 JMETHOD(M_TA_select, C_TextArea, "selectBytes", "(II)V");
+JMETHOD(M_TA_point, C_TextArea, "point", "(II)I");
+JMETHOD(M_View_getPaddingLeft, C_View, "getPaddingLeft", "()I");
+JMETHOD(M_View_getPaddingTop, C_View, "getPaddingTop", "()I");
 JMETHOD(M_TA_replace, C_TextArea, "replaceBytes", "(IILjava/lang/String;)V");
 JMETHOD(M_TA_scrollTo, C_TextArea, "scrollToLine", "(I)V");
 JMETHOD(M_TA_color, C_TextArea, "color", "(IIII)V");
@@ -5528,6 +5531,44 @@ static jobject aeui_window_host(int win_handle) {
     if (win_handle <= 1) return g_host;
     AeuiWinRec* r = win_rec(win_handle);
     return (r && r->live) ? r->host : NULL;
+}
+
+// The place before byte offset at: the view's own layout of it (Java's
+// point, px from its top left), moved by where the view is in the window
+// less where the overlay host's content starts (the host fits the system
+// bars with padding, and its margins count from inside it), in dp as
+// overlay margins are.
+static void aeui_loc_px(JNIEnv* env, jobject v, jint xy[2]) {
+    xy[0] = xy[1] = 0;
+    jintArray loc = (*env)->NewIntArray(env, 2);
+    if (!loc) { aeui_check(env, "NewIntArray"); return; }
+    JV(v, M_View_getLocationInWindow, loc);
+    (*env)->GetIntArrayRegion(env, loc, 0, 2, xy);
+    (*env)->DeleteLocalRef(env, loc);
+}
+
+int aether_ui_textarea_point_impl(int handle, int at, int what) {
+    AeuiWidget* w = aeui_ta(handle);
+    if (!w || what < AETHER_UI_TEXTAREA_POINT_X || what > AETHER_UI_TEXTAREA_POINT_H) return -1;
+    JNIEnv* env = aeui_frame(8);
+    if (!env) return -1;
+    int r = JI(w->view, M_TA_point, (jint)at, (jint)what);
+    if (what != AETHER_UI_TEXTAREA_POINT_H) {
+        jint v[2], h[2] = { 0, 0 };
+        aeui_loc_px(env, w->view, v);
+        jobject host = aeui_window_host(aether_ui_widget_window_impl(handle));
+        if (host) {
+            aeui_loc_px(env, host, h);
+            h[0] += JI(host, M_View_getPaddingLeft);
+            h[1] += JI(host, M_View_getPaddingTop);
+        }
+        int axis = what == AETHER_UI_TEXTAREA_POINT_X ? 0 : 1;
+        r = aeui_px_to_dp((double)(v[axis] - h[axis] + r));
+    } else {
+        r = aeui_px_to_dp((double)r);
+    }
+    aeui_unframe(env);
+    return r;
 }
 
 // A real backdrop blur where the platform has one: from API 31 a View can

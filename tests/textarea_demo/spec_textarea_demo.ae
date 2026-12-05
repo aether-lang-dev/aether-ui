@@ -46,6 +46,22 @@ label_of(prefix: string) -> string {
     return string.substring(rest, 0, end)
 }
 
+// the n-th of the label's space-separated words, a number
+word_int(label: string, n: int) -> int {
+    rest = label
+    i = 0
+    while i < n {
+        at = string.index_of(rest, " ")
+        if at < 0 { return -1 }
+        rest = string.substring(rest, at + 1, string.length(rest))
+        i = i + 1
+    }
+    e = string.index_of(rest, " ")
+    if e >= 0 { rest = string.substring(rest, 0, e) }
+    v, _err = string.to_int(rest)
+    return v
+}
+
 main() {
     fw = spec.init()
     uidriver.wait_server()
@@ -169,6 +185,68 @@ main() {
             sleep(200)
             spec.assert_contains(label_of("press "), "press 10 1 2", "the secondary button")
             spec.assert_eq(field("sel_start"), 85, "taken: the selection as it was")
+        }
+
+        spec.it("says where a place is shown: an overlay put there lands under the caret") callback {
+            press("Fill")
+            sleep(300)
+            press("Top")
+            sleep(300)
+            ta = editor()
+            // the first Point takes the pointer and the origin out of the
+            // column into the overlay layer, and the textarea moves up:
+            // read after that
+            press("Point")
+            pw = label_after("point ", "point -", 20)
+            sleep(300)
+            _t = uidriver.post_body("/widget/${ta}/text_click?at=85&count=1&button=1")
+            sleep(200)
+            press("Point")
+            p0 = label_after("point ", pw, 20)
+            x0 = word_int(p0, 1)
+            y0 = word_int(p0, 2)
+            h0 = word_int(p0, 3)
+            spec.assert_gt(h0, 4, "a line has a height")
+            // the overlay layer's origin as the driver sees it: a point is
+            // in that layer's coordinates (on most backends the window's,
+            // on Android inside the system bars)
+            oid = uidriver.widget_id_of("text", "origin")
+            ox = uidriver.widget_int_field_by_id(oid, "x")
+            oy = uidriver.widget_int_field_by_id(oid, "y")
+            tx = field("x")
+            ty = field("y")
+            spec.assert_gt(ox + x0, tx, "line 1's start is right of the textarea's edge, past its gutter")
+            spec.assert_gt(oy + y0, ty + h0 / 2, "and below its top: line 1, not line 0")
+            spec.assert_gt(ty + h0 * 3, oy + y0, "but not far below")
+            pid = uidriver.widget_id_of("text", "pointer")
+            spec.assert_eq(uidriver.widget_int_field_by_id(pid, "x"), ox + x0, "the overlay at the point's x")
+            spec.assert_eq(uidriver.widget_int_field_by_id(pid, "y"), oy + y0 + h0, "and under its line")
+            // "with" on line 1, seven chars along: right of its start, same line
+            _t2 = uidriver.post_body("/widget/${ta}/text_click?at=92&count=1&button=1")
+            sleep(200)
+            press("Point")
+            p1 = label_after("point ", p0, 20)
+            spec.assert_gt(word_int(p1, 1), x0 + 20, "seven chars along is further right")
+            spec.assert_eq(word_int(p1, 2), y0, "on the same line")
+            // line 2's start: a line down (a line's pitch need not be a
+            // whole number of points: within one)
+            _t3 = uidriver.post_body("/widget/${ta}/text_click?at=170&count=1&button=1")
+            sleep(200)
+            press("Point")
+            p2 = label_after("point ", p1, 20)
+            spec.assert_eq(word_int(p2, 1), x0, "line 2 starts where line 1 does")
+            d2 = word_int(p2, 2) - (y0 + h0)
+            spec.assert_gt(2, d2 * d2, "a line further down")
+            // scrolled to line 100: its start near the top, not 99 lines down
+            press("Scroll")
+            sleep(300)
+            _t4 = uidriver.post_body("/widget/${ta}/text_click?at=${85 * 10 + 86 * 90}&count=1&button=1")
+            sleep(200)
+            press("Point")
+            p3 = label_after("point ", p2, 20)
+            y3 = word_int(p3, 2)
+            spec.assert_gt(y0 + h0, y3, "the scroll taken into account: line 100 near the top")
+            spec.assert_gt(y3, y0 - h0 * 2, "and in view")
         }
     }
     return spec.run_summary(fw)

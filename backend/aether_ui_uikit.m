@@ -2079,7 +2079,7 @@ static NSString* const AeuiMarkRun = @"AeuiMarkRun";
 }
 @end
 
-@interface AeuiTextView : UITextView
+@interface AeuiTextView : UITextView <NSLayoutManagerDelegate>
 @property (nonatomic, strong) AeuiTextareaHook* onKey;
 @property (nonatomic, strong) AeuiTextareaHook* onSelect;
 @property (nonatomic, strong) AeuiTextareaHook* onScroll;
@@ -2087,6 +2087,7 @@ static NSString* const AeuiMarkRun = @"AeuiMarkRun";
 @property (nonatomic, strong) AeuiTextareaHook* onClick;
 @property (nonatomic, assign) BOOL hostUndo;
 @property (nonatomic, assign) int lastSelStart, lastSelEnd, lastFirstLine;
+@property (nonatomic, assign) unsigned scrollSeq;      // scroll_to calls
 @property (nonatomic, assign) unsigned changeSeq;      // textViewDidChange: calls
 @property (nonatomic, strong) NSDictionary* plainAttrs;
 @property (nonatomic, strong) AeuiLineGutter* gutter;
@@ -2652,6 +2653,9 @@ void aether_ui_textarea_replace_impl(int handle, int start, int end, const char*
 }
 
 static void aeui_ta_scroll_to_line(AeuiTextView* tv, int line) {
+    // a scroll UIKit animates (to a caret just set) would run on to its end and
+    // undo this one: stop it where it is first
+    [tv setContentOffset:tv.contentOffset animated:NO];
     [tv layoutIfNeeded];
     [tv.layoutManager ensureLayoutForTextContainer:tv.textContainer];
     NSString* s = tv.textStorage.string;
@@ -2661,7 +2665,27 @@ static void aeui_ta_scroll_to_line(AeuiTextView* tv, int line) {
     CGFloat most = tv.contentSize.height + a.bottom - tv.bounds.size.height;
     if (want > most) want = most;
     if (want < -a.top) want = -a.top;
-    [tv setContentOffset:CGPointMake(tv.contentOffset.x, want) animated:NO];
+    // as a view scrolled to show a screenful there: UIKit records that place
+    // as the one to keep, which a plain offset it does not
+    CGRect page = CGRectMake(tv.contentOffset.x, want, tv.bounds.size.width, tv.bounds.size.height);
+    [tv scrollRectToVisible:page animated:NO];
+    if (tv.contentOffset.y != want)
+        [tv setContentOffset:CGPointMake(tv.contentOffset.x, want) animated:NO];
+    // UIKit puts the place it recorded back when the container's size next
+    // changes (as the text is laid out again): this one is the place now
+    [tv layoutIfNeeded];
+    if (tv.contentOffset.y != want)
+        [tv setContentOffset:CGPointMake(tv.contentOffset.x, want) animated:NO];
+    // ... and it can do so a turn of the run loop later: once more then, if
+    // nothing has scrolled it since
+    unsigned seq = ++tv.scrollSeq;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (tv.scrollSeq != seq || tv.isTracking || tv.isDecelerating) return;
+        [tv setContentOffset:tv.contentOffset animated:NO];   // and any scroll it animates
+        if (fabs(tv.contentOffset.y - want) > 0.01)
+            [tv setContentOffset:CGPointMake(tv.contentOffset.x, want) animated:NO];
+        aeui_ta_report_scroll(tv);
+    });
     aeui_ta_report_scroll(tv);
 }
 
@@ -5930,6 +5954,33 @@ static UIWindow* aeui_key_window(void) {
     }
     return nil;
 }
+// The place before byte offset at: the text view's caret rect there (its
+// scroll in it), into the key window, which overlays are subviews of.
+int aether_ui_textarea_point_impl(int handle, int at, int what) {
+    AeuiTextView* tv = aeui_textarea_view(handle);
+    if (!tv) return -1;
+    NSString* s = tv.textStorage.string;
+    NSUInteger u = aeui_ta_u16_of_byte(s, at < 0 ? LONG_MAX : at);
+    if (u > s.length) u = s.length;
+    UITextPosition* p = [tv positionFromPosition:tv.beginningOfDocument offset:(NSInteger)u];
+    if (!p) p = tv.endOfDocument;
+    // x from the caret; the line's top and height from the layout, not the
+    // caret rect, which is taller than a line and sits above its top.
+    CGRect cr = [tv caretRectForPosition:p];
+    [tv layoutIfNeeded];
+    [tv.layoutManager ensureLayoutForTextContainer:tv.textContainer];
+    cr.origin.y = aeui_ta_line_y(tv, u) + tv.textContainerInset.top;
+    cr.size.height = aeui_ta_line_height(tv);
+    UIView* host = aeui_key_window();
+    CGRect r = host ? [tv convertRect:cr toView:host] : cr;
+    switch (what) {
+        case AETHER_UI_TEXTAREA_POINT_X: return (int)lround(r.origin.x);
+        case AETHER_UI_TEXTAREA_POINT_Y: return (int)lround(r.origin.y);
+        case AETHER_UI_TEXTAREA_POINT_H: return (int)lround(r.size.height);
+    }
+    return -1;
+}
+
 static UIViewController* aeui_top_vc(void) {
     UIViewController* vc = aeui_key_window().rootViewController;
     while (vc.presentedViewController) vc = vc.presentedViewController;
@@ -6354,6 +6405,10 @@ int aether_ui_overlay_open_impl(int win_handle, int content_handle,
             e->scrim = scrim;
         }
         content.translatesAutoresizingMaskIntoConstraints = NO;
+        // A widget put in an overlay again (the same text moved under a new
+        // point) leaves its last placement: removing it from its superview
+        // takes the old constraints with it, else they fight the new ones.
+        [content removeFromSuperview];
         [w addSubview:content];
         UILayoutGuide* g = w.safeAreaLayoutGuide;
         if (anchor == 0) {   // absolute top-left placement (tooltips at a point)
@@ -8121,8 +8176,28 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
             // not taken: the text view's own press, a primary one the caret
             if (!(ctx->retval & 2) && button == 1) {
                 NSUInteger u = aeui_ta_u16_of_byte(tv.text ?: @"", ctx->ival);
+                // a press on a place already shown does not scroll the view
+                // (UIKit would bring the caret to the top): put it back
+                CGPoint was = tv.contentOffset;
+                UITextPosition* tp = [tv positionFromPosition:tv.beginningOfDocument offset:(NSInteger)u];
+                CGRect shown = UIEdgeInsetsInsetRect(tv.bounds, tv.adjustedContentInset);
+                CGRect line = tp ? [tv caretRectForPosition:tp] : CGRectZero;
+                line.origin.y = aeui_ta_line_y(tv, u) + tv.textContainerInset.top;
+                line.size.height = aeui_ta_line_height(tv);
+                BOOL visible = tp && CGRectContainsRect(shown, line);
                 [tv becomeFirstResponder];
                 tv.selectedRange = NSMakeRange(u, 0);
+                if (visible) {
+                    // UIKit animates a scroll to the caret a turn later: stop it too
+                    [tv setContentOffset:was animated:NO];
+                    unsigned seq = ++tv.scrollSeq;
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        if (tv.scrollSeq != seq || tv.isTracking || tv.isDecelerating) return;
+                        [tv setContentOffset:tv.contentOffset animated:NO];
+                        if (fabs(tv.contentOffset.y - was.y) > 0.01)
+                            [tv setContentOffset:was animated:NO];
+                    });
+                }
             }
             break;
         }

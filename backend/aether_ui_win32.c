@@ -6106,6 +6106,29 @@ void aether_ui_textarea_replace_impl(int handle, int start, int end, const char*
     w32_ta_poll(w);
 }
 
+// The place before byte offset at: RichEdit's own position of it (the
+// furthest place for the text's end), mapped from the control's client
+// area to its top window's, which the overlays are children of.
+int aether_ui_textarea_point_impl(int handle, int at, int what) {
+    W32Textarea* ta = w32_ta(handle);
+    if (!ta) return -1;
+    Widget* w = widget_at(handle);
+    w32_ta_sync(w, 1);
+    LONG i = (at < 0) ? ta->snap_len : w32_ta_unit_of(ta, at);
+    if (i > ta->snap_len) i = ta->snap_len;
+    POINTL pt = {0, 0};
+    SendMessageW(w->hwnd, EM_POSFROMCHAR, (WPARAM)&pt, (LPARAM)i);
+    POINT p = { (LONG)pt.x, (LONG)pt.y };
+    HWND top = GetAncestor(w->hwnd, GA_ROOT);
+    if (top) MapWindowPoints(w->hwnd, top, &p, 1);
+    switch (what) {
+        case AETHER_UI_TEXTAREA_POINT_X: return (int)p.x;
+        case AETHER_UI_TEXTAREA_POINT_Y: return (int)p.y;
+        case AETHER_UI_TEXTAREA_POINT_H: return w32_ta_line_height(w);
+    }
+    return -1;
+}
+
 void aether_ui_textarea_scroll_to_impl(int handle, int line) {
     W32Textarea* ta = w32_ta(handle);
     if (!ta) return;

@@ -206,6 +206,17 @@ char* aether_ui_textarea_get_text(int handle);
 #define AETHER_UI_TEXTAREA_LINES_SHOWN 3
 #define AETHER_UI_TEXTAREA_FLAGS      4
 int aether_ui_textarea_info_impl(int handle, int what);
+/* Where the place before byte offset at is shown, by what: 0 its x, 1 the
+   top of its line, 2 the line's height, in the coordinates an overlay of
+   the textarea's window is placed in (from the top left of the window's
+   content, as overlay()'s "top-start" margins are), the view's scroll
+   taken into account: where a list of completions under the caret goes.
+   A negative at, or one past the text, is the text's end. -1 when the
+   widget is not a textarea. */
+#define AETHER_UI_TEXTAREA_POINT_X 0
+#define AETHER_UI_TEXTAREA_POINT_Y 1
+#define AETHER_UI_TEXTAREA_POINT_H 2
+int aether_ui_textarea_point_impl(int handle, int at, int what);
 /* Select [start, end); start == end is the caret there. Shown, not focused. */
 void aether_ui_textarea_select_impl(int handle, int start, int end);
 /* Text put in place of [start, end) as an edit: the caret ends after it, the

@@ -126,6 +126,23 @@ final class AetherTextArea extends EditText {
         return -1;
     }
 
+    /** Where the place before byte offset at is drawn, in px from the view's
+     *  top left, its padding (the gutter) in and its scroll out: 0 x, 1 the
+     *  top of its line, 2 the line's height. A negative at is the end. */
+    int point(int at, int what) {
+        CharSequence t = getText();
+        int u = at < 0 ? t.length() : Math.min(u16Of(t, at), t.length());
+        android.text.Layout l = getLayout();
+        if (l == null) return what == 2 ? getLineHeight() : 0;
+        int line = l.getLineForOffset(u);
+        switch (what) {
+            case 0: return Math.round(l.getPrimaryHorizontal(u)) + getTotalPaddingLeft() - getScrollX();
+            case 1: return l.getLineTop(line) + getTotalPaddingTop() - getScrollY();
+            case 2: return l.getLineBottom(line) - l.getLineTop(line);
+        }
+        return -1;
+    }
+
     /** What is in effect, read off the view where the view says it. */
     int flags() {
         int f = 0;
