@@ -4,7 +4,8 @@ import aether (source, output, no_closure_regen, link_flag)
 import std.string
 import std.os (platform)
 import build_support.aetherui (ui_backend)
-main() {
+// declares os: it asks std.os which platform it builds for
+aeb(cap, os) {
     bldr.build() {
         root = _get("root")
         aether.program() {

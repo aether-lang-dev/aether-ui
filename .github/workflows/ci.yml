@@ -287,7 +287,15 @@ jobs:
       # name inside a function store into the global, as plain assignment does; the
       # escape check E0900 refuses it where it refuses the assignment). Verified: see
       # the commit.
-      AETHER_REF: ${{ vars.AETHER_REF || 'v0.958.0' }}
+      # v0.972.0 (2026-12-06): tracking-only, no new primitive needed. Source
+      # change: the three example build files that ask std.os for the platform
+      # declare it, aeb(cap, os), as aeb v0.351 seals build files and Aether 0.960.0
+      # makes a sealed bare name E0304. 0.959.0-0.964.0 tighten type rules (E0304 hidden bare names,
+      # E0902 module vars); 0.965.0-0.967.0 move the legacy hashes out of
+      # std.cryptography and drop cryptography.sha256_file, which aeb called till
+      # v0.351, so AEB_REF below moves with it; 0.972.0
+      # publishes what a closure's captured struct holds. Verified: see the commit.
+      AETHER_REF: ${{ vars.AETHER_REF || 'v0.972.0' }}
       # v0.297 (2026-09-06), bumped alongside the aether v0.645.0 move and
       # verified building the whole fan-out under it (full matrix green).
       # Strict forward move from v0.296. aeb is not implicated in any of the
@@ -371,7 +379,11 @@ jobs:
       # test can no longer pass silently (nib-code's suite had done so).
       # Verified: ./ci.sh, all phases, on macOS arm64 with a get.sh install
       # of v0.347.
-      AEB_REF: ${{ vars.AEB_REF || 'v0.347' }}
+      # v0.351 (2026-12-06): needed by the Aether v0.972.0 move above. aeb before
+      # v0.351 hashes files with cryptography.sha256_file, which Aether 0.966.0
+      # removed, so every node failed to compile (E0303); v0.351 hashes them
+      # with cache.hash_file. Verified: see the commit.
+      AEB_REF: ${{ vars.AEB_REF || 'v0.351' }}
     # A hung step otherwise runs until the 6 hour default. Linux runs the full
     # pipeline in about 25 minutes; 45 leaves room without letting a hang sit.
     # The macOS runner rebuilt every aeb node cold and was still passing
