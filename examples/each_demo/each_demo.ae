@@ -19,7 +19,6 @@ import std.os (os_getenv)
 import std.string
 import std.list
 
-extern aether_ui_text_set_string(handle: int, text: string)
 extern malloc(size: int) -> ptr
 
 struct Row { name: string }
@@ -44,7 +43,7 @@ main() {
                 r = item as *Row
                 nm = r.name
                 _b = btn(parent, string.concat(nm, " (click me)")) callback {
-                    aether_ui_text_set_string(status, string.concat("clicked ", nm))
+                    ui.set_text(status, string.concat("clicked ", nm))
                 }
             }
             divider()
@@ -54,7 +53,7 @@ main() {
                     next_n = next_n + 1
                     list.add(items, mk_row(next_n))
                     each_update(rows, items)
-                    aether_ui_text_set_string(counter,
+                    ui.set_text(counter,
                         string.concat("items: ", string.from_int(each_count(rows))))
                 }
                 _r = btn("Remove last") callback {
@@ -63,14 +62,14 @@ main() {
                         list.remove(items, n - 1)
                         each_update(rows, items)
                     }
-                    aether_ui_text_set_string(counter,
+                    ui.set_text(counter,
                         string.concat("items: ", string.from_int(each_count(rows))))
                 }
                 _z = btn("Reset") callback {
                     list.clear(items)
                     each_update(rows, items)
-                    aether_ui_text_set_string(counter, "items: 0")
-                    aether_ui_text_set_string(status, "reset")
+                    ui.set_text(counter, "items: 0")
+                    ui.set_text(status, "reset")
                 }
             }
         }

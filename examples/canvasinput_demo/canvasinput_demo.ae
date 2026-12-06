@@ -26,7 +26,6 @@ import ui (window, vstack, hstack, text, root_vstack, canvas_create,
 import std.os (os_getenv)
 import std.string
 
-extern aether_ui_text_set_string(handle: int, text: string)
 main() {
     keys = "keys:"
     ups = "up:"
@@ -57,15 +56,15 @@ main() {
 
     canvas_on_key(input) callback |k: string| {
         keys = "${keys} ${k}"
-        aether_ui_text_set_string(keys_label, keys)
+        ui.set_text(keys_label, keys)
     }
     canvas_on_key_release(input) callback |k: string| {
         ups = "${ups} ${k}"
-        aether_ui_text_set_string(ups_label, ups)
+        ui.set_text(ups_label, ups)
     }
     canvas_on_text(input) callback |t: string| {
         typed = "${typed}${t}"
-        aether_ui_text_set_string(text_label, typed)
+        ui.set_text(text_label, typed)
     }
     canvas_on_key(other) callback |k: string| { }
 

@@ -106,8 +106,6 @@ import gp_scan (start_rescan, scan_step, stop_scan, scan_buttons)
 import gp_fileops
 import gp_fileops (do_open, do_reveal, do_delete, disarm_delete, DEL_CONFIRM_SECS)
 
-extern aether_ui_text_set_string(handle: int, text: string)  // update a label's text
-extern aether_ui_canvas_get_widget(canvas_id: int) -> int    // canvas id → widget handle
 
 // The app's heartbeat (30Hz timer): pump the incremental scan, poll the
 // fs.watch, and repaint ONLY when dirty. A static treemap costs nothing;
@@ -224,7 +222,7 @@ main() {
             seg = btn(parent, nm) callback { jump_to(st, i) }
             context_menu_item(seg, "Copy path") callback {
                 clipboard_write(st.current.path)
-                aether_ui_text_set_string(st.status, string.concat("Copied: ", st.current.path))
+                ui.set_text(st.status, string.concat("Copied: ", st.current.path))
             }
         }
         // The crumb row sits 10px further in than the row above.
@@ -339,7 +337,7 @@ main() {
             // Right-click menu on the map: acts on the selection, else the
             // tile under the pointer at right-click time. NB: menus attach to
             // WIDGET handles; scene_canvas is a canvas id (its own space).
-            cwid = aether_ui_canvas_get_widget(cid)
+            cwid = ui.canvas_widget(cid)
             context_menu_item(cwid, "Open") callback { do_open(st) }
             context_menu_item(cwid, "Reveal in file manager") callback { do_reveal(st) }
             _mt = context_menu_item_accel(cwid, "Move to Trash", "Delete") callback {
@@ -353,7 +351,7 @@ main() {
                 tgt = op_target(st)
                 if tgt != null {
                     clipboard_write(tgt.path)
-                    aether_ui_text_set_string(st.status, string.concat("Copied: ", tgt.path))
+                    ui.set_text(st.status, string.concat("Copied: ", tgt.path))
                 }
             }
             // Hover → hit-test → show name + size + %-of-parent in the status
@@ -370,7 +368,7 @@ main() {
                              vg.scene_px_to_vb_y(st.scene, pmy))
                 st.hovered = he
                 if he == null {
-                    aether_ui_text_set_string(st.status, "—")
+                    ui.set_text(st.status, "—")
                 } else {
                     kindw = "File"
                     if he.is_dir == 1 { kindw = "Folder" }
@@ -378,7 +376,7 @@ main() {
                     msg = string.concat(kindw, string.concat(": ", he.name))
                     msg = string.concat(msg, string.concat("   ", fmt_size(he.total_size)))
                     msg = string.concat(msg, "   (${hpct}% of parent)")
-                    aether_ui_text_set_string(st.status, msg)
+                    ui.set_text(st.status, msg)
                 }
             }
         }

@@ -36,7 +36,6 @@ import tetris_engine (Game, mk_game, start_game, toggle_pause,
     COLS, ROWS)
 
 extern malloc(size: int) -> ptr
-extern aether_ui_text_set_string(handle: int, text: string)
 
 // ─── Layout (viewBox px) ─────────────────────────────────────────────────────
 const BLOCK: float = 24.0
@@ -76,13 +75,13 @@ refresh_labels(g: *Game, v: *View) {
         s = string.concat(s, string.from_int(g.score))
         s = string.concat(s, "   Lines ")
         s = string.concat(s, string.from_int(g.lines))
-        aether_ui_text_set_string(v.score_lbl, s)
+        ui.set_text(v.score_lbl, s)
     }
     if v.status_lbl != 0 {
         st = "Arrows move, Up rotates, Space drops, P pause, R restart"
         if g.phase == 2 { st = "PAUSED — P to resume" }
         if g.phase == 3 { st = "Game Over — R or New Game to restart" }
-        aether_ui_text_set_string(v.status_lbl, st)
+        ui.set_text(v.status_lbl, st)
     }
 }
 

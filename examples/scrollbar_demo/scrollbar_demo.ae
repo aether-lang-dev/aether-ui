@@ -20,7 +20,6 @@ import vg (view_box, rect, fill)
 import std.os (os_getenv)
 import std.string
 
-extern aether_ui_text_set_string(handle: int, text: string)
 
 main() {
     hs = 0
@@ -40,12 +39,12 @@ main() {
                     }
                     hs = scrollbar(0, 0.0, 100.0, 10.0, 0.0) callback |v: float| {
                         iv = v as int
-                        aether_ui_text_set_string(hstat, "columns from ${iv}")
+                        ui.set_text(hstat, "columns from ${iv}")
                     }
                 }
                 vs = scrollbar(1, 0.0, 1000.0, 50.0, 0.0) callback |v: float| {
                     iv = v as int
-                    aether_ui_text_set_string(vstat, "rows from ${iv}")
+                    ui.set_text(vstat, "rows from ${iv}")
                 }
             }
             divider()
@@ -63,7 +62,7 @@ main() {
                     hm = scrollbar_max(hs) as int
                     vv = scrollbar_value(vs) as int
                     vp = scrollbar_page(vs) as int
-                    aether_ui_text_set_string(readout, "read: h ${hv}/${hm} v ${vv}+${vp}")
+                    ui.set_text(readout, "read: h ${hv}/${hm} v ${vv}+${vp}")
                 }
             }
         }

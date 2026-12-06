@@ -27,7 +27,6 @@ import ui (window, vstack, hstack, text, btn, divider,
     enable_test_server)
 import std.os (os_getenv)
 
-extern aether_ui_text_set_string(handle: int, text: string)
 
 main() {
     fires = 0
@@ -45,7 +44,7 @@ main() {
             // ONE command, wired to a keystroke here and to a button below.
             save = command("Save", "Ctrl+S") callback {
                 fires = fires + 1
-                aether_ui_text_set_string(counter, "fired: ${fires}")
+                ui.set_text(counter, "fired: ${fires}")
             }
 
             // A button surface. Greys automatically when the command does.
@@ -67,7 +66,7 @@ main() {
                 action("Reload", "Ctrl+R") {
                     does() callback {
                         fires = fires + 1
-                        aether_ui_text_set_string(counter, "fired: ${fires}")
+                        ui.set_text(counter, "fired: ${fires}")
                     }
                     on_button()
                 }
@@ -81,7 +80,7 @@ main() {
             copied = text("copied: 0")
             copy = command("Copy", "Ctrl+Shift+C") callback {
                 copies = copies + 1
-                aether_ui_text_set_string(copied, "copied: ${copies}")
+                ui.set_text(copied, "copied: ${copies}")
             }
             km = keymap(null)
             keymap_register(km, "edit.copy", copy)
@@ -102,11 +101,11 @@ main() {
                 // Disabling must take the BUTTON and the KEYSTROKE together.
                 _d = btn("Disable") callback {
                     command_set_enabled(save, 0)
-                    aether_ui_text_set_string(status, "save: disabled")
+                    ui.set_text(status, "save: disabled")
                 }
                 _e = btn("Enable") callback {
                     command_set_enabled(save, 1)
-                    aether_ui_text_set_string(status, "save: enabled")
+                    ui.set_text(status, "save: enabled")
                 }
             }
         }

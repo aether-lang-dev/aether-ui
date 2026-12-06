@@ -24,7 +24,6 @@ import vg
 import vg (view_box, rect, fill, node_scene)
 import std.os (os_getenv)
 
-extern aether_ui_text_set_string(handle: int, text: string)
 
 // What the page keeps beside its view: the row above and the stack's gaps.
 const KEEP_W = 24
@@ -65,7 +64,7 @@ main() {
     }
     on_layout(root) callback |w: int, h: int| {
         println("layout ${w}x${h}")
-        aether_ui_text_set_string(geo, "layout: ${w}x${h}")
+        ui.set_text(geo, "layout: ${w}x${h}")
         if follow == 1 {
             sw = w - KEEP_W
             sh = h - KEEP_H

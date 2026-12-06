@@ -9,7 +9,6 @@ import std.os (os_getenv)
 import std.string
 import std.list
 
-extern aether_ui_text_set_string(handle: int, text: string)
 extern malloc(size: int) -> ptr
 
 struct Item { name: string }

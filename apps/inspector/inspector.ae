@@ -30,7 +30,6 @@ import std.os (os_getenv)
 
 extern println(s: string)
 extern malloc(size: int) -> ptr
-extern aether_ui_text_set_string(handle: int, text: string)
 extern aether_args_count() -> int
 extern aether_args_get(i: int) -> string
 
@@ -214,7 +213,7 @@ main() {
                     if i < list.size(nodes) {
                         np2, _ok = list.get(nodes, i)
                         nd = np2 as *Node
-                        aether_ui_text_set_string(detail, nd.detail)
+                        ui.set_text(detail, nd.detail)
                     }
                 }
             }
@@ -224,12 +223,12 @@ main() {
                 _r = btn("Refresh") callback {
                     body = driver_get(port, "/widgets")
                     if string.length(body) == 0 {
-                        aether_ui_text_set_string(status,
+                        ui.set_text(status,
                             "no app on that port — start one with AETHER_UI_TEST_PORT set")
                     } else {
                         root, jerr = json.parse(body)
                         if jerr != "" {
-                            aether_ui_text_set_string(status, "bad JSON from driver")
+                            ui.set_text(status, "bad JSON from driver")
                         } else {
                             list.clear(nodes)
                             n = json.json_array_size(root)
@@ -240,16 +239,16 @@ main() {
                                 i = i + 1
                             }
                             listbox_update(tree, nodes)
-                            aether_ui_text_set_string(status,
+                            ui.set_text(status,
                                 string.concat(string.from_int(n), " widgets"))
                         }
                     }
                 }
                 _w = btn("Windows") callback {
-                    aether_ui_text_set_string(detail, driver_get(port, "/windows"))
+                    ui.set_text(detail, driver_get(port, "/windows"))
                 }
                 _o = btn("Overlays") callback {
-                    aether_ui_text_set_string(detail, driver_get(port, "/overlays"))
+                    ui.set_text(detail, driver_get(port, "/overlays"))
                 }
                 spacer()
                 _n = text("read-only — never mutates the target")

@@ -73,7 +73,7 @@ exports (
     // and the same three from anywhere later, by the node image() returned.
     image, image_pixels, image_bytes, image_bytes_str, image_fit, image_rendering,
     image_set_pixels, image_set_bytes, image_set_fit, image_pixel_w, image_pixel_h, image_box,
-    use_font, typeface, text_paths, text_paths_width, text_paths_ascent, text_paths_descent,
+    use_font, typeface, outline_font, text_paths, text_paths_width, text_paths_ascent, text_paths_descent,
     font_open, text_paths_in, text_path_in, text_paths_width_in, text_paths_ascent_in, text_paths_descent_in, text_path, text_path_anchored,
     text_polypath, text_polypath_in,
     fill, stroke, opacity, transform, linecap, linejoin,
@@ -865,6 +865,13 @@ _tp_font_candidate(i: int) -> string {
     if i == 8 { return "/Library/Fonts/Arial.ttf" }
     if i == 9 { return "C:/Windows/Fonts/arialbd.ttf" }                          // Windows
     return "C:/Windows/Fonts/arial.ttf"
+}
+
+// The current outline font, as use_font set it (or the first one found,
+// as text_paths would use), for vg.font's questions about it; null when no
+// font could be loaded.
+outline_font() -> ptr {
+    return _tp_font()
 }
 
 // The current outline font's full face name ("DejaVu Sans Bold"), or ""

@@ -12,7 +12,7 @@ exports (
     ALIGN_LEADING, ALIGN_CENTER, ALIGN_FILL, ALIGN_TOP, ALIGN_BOTTOM, ALIGN_CENTER_Y,
     DIST_FILL, DIST_FILL_EQUALLY,
     root_vstack, root_hstack,
-    window, window_run, render_to, record, surface_diagnostics,
+    window, window_run, render_to, record, surface_diagnostics, flush_deferred,
     register_deferred_flush, canvas_on_resize, canvas_on_click, canvas_on_right_click, canvas_on_double_click, canvas_on_move, canvas_on_key,
     canvas_on_key_release, canvas_on_text, canvas_on_release,
     _surface_window_factory, _surface_render_factory, _surface_record_factory,
@@ -1043,6 +1043,14 @@ builder render_to(target: ptr, w: int, h: int) with _surface_render_factory {
     // are built (with final colours) before the single render pass to target.
     aether_ui_surface_flush_deferred_impl()
     _u = target
+}
+
+// flush_deferred() builds every vg scene still waiting for its command
+// buffer, now, as render_to and record do before their one pass. A scene
+// made in a callback (a float over a grid, a popup) otherwise waits for the
+// next frame's flush; call this when it must be whole before then.
+flush_deferred() {
+    aether_ui_surface_flush_deferred_impl()
 }
 
 // record — a bounded test surface. Children draw into a recording; the body

@@ -16,7 +16,6 @@ import std.os (os_getenv)
 import std.string
 import std.list
 
-extern aether_ui_text_set_string(handle: int, text: string)
 extern malloc(size: int) -> ptr
 
 struct Person { name: string, kb: int }
@@ -90,13 +89,13 @@ main() {
                 return p.name
             }
             table_on_select(t) callback |i: int| {
-                aether_ui_text_set_string(status,
+                ui.set_text(status,
                     string.concat("selected row ", string.from_int(i)))
             }
             on_sort(t) callback |c: int| {
                 sort_by(items, c)
                 table_update(t, items)
-                aether_ui_text_set_string(status,
+                ui.set_text(status,
                     string.concat("sorted by col ", string.from_int(c)))
             }
             table_update(t, items)
@@ -127,7 +126,7 @@ main() {
             on_sort(st) callback |c: int| {
                 d = "asc"
                 if table_sort_dir(st) < 0 { d = "desc" }
-                aether_ui_text_set_string(sstatus,
+                ui.set_text(sstatus,
                     "sorted: col ${table_sort_col(st)} ${d}")
             }
             // Selection under a filter: the row index is a VIEW index, and
@@ -138,7 +137,7 @@ main() {
                 ip = table_item_at(st, i)
                 if ip != null {
                     p = ip as *Person
-                    aether_ui_text_set_string(sstatus, "picked ${p.name}")
+                    ui.set_text(sstatus, "picked ${p.name}")
                 }
             }
             table_update(st, sitems)
@@ -150,7 +149,7 @@ main() {
             fstatus = text("showing 4 of 4")
             _fbox = textfield("filter…") callback |val: string| {
                 table_filter_text(st, val)
-                aether_ui_text_set_string(fstatus,
+                ui.set_text(fstatus,
                     "showing ${table_count(st)} of ${list.size(sitems)}")
             }
         }

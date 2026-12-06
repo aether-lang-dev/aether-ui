@@ -30,7 +30,6 @@ import cube_engine (Cube, mk_cube, reset, is_solved, cell,
 
 extern malloc(size: int) -> ptr
 extern lrint(x: float) -> long
-extern aether_ui_text_set_string(handle: int, text: string)
 
 // ─── Isometric projection ─────────────────────────────────────────────────────
 const ISO_COS: float = 0.86602540378  // cos(30°)
@@ -332,12 +331,12 @@ refresh_labels(c: *Cube, view: *View) {
     if view.moves_lbl != 0 {
         m = "Moves: "
         m = string.concat(m, string.from_int(c.hist_len))
-        aether_ui_text_set_string(view.moves_lbl, m)
+        ui.set_text(view.moves_lbl, m)
     }
     if view.status_lbl != 0 {
         st = "Scrambled"
         if is_solved(c) == 1 { st = "Solved!" }
-        aether_ui_text_set_string(view.status_lbl, st)
+        ui.set_text(view.status_lbl, st)
     }
 }
 

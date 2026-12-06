@@ -19,7 +19,6 @@ import ui
 import ui (text, btn, root_vstack, timer, enable_test_server_root)
 import std.os (os_getenv)
 
-extern aether_ui_text_set_string(handle: int, text: string)
 
 main() {
     frames = 0
@@ -38,7 +37,7 @@ main() {
         if slow == 1 {
             sleep(120)
             frames = frames + 1
-            aether_ui_text_set_string(label, "frames: ${frames}")
+            ui.set_text(label, "frames: ${frames}")
         }
     }
 

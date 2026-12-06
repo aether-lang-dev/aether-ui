@@ -20,7 +20,6 @@ import ui (window, vstack, text, root_vstack, window_on_key,
     enable_test_server_root)
 import std.os (os_getenv)
 
-extern aether_ui_text_set_string(handle: int, text: string)
 
 main() {
     a = 0
@@ -36,11 +35,11 @@ main() {
 
     window_on_key(|k: string, m: int| {
         a = a + 1
-        aether_ui_text_set_string(la, "a: ${a}")
+        ui.set_text(la, "a: ${a}")
     })
     window_on_key(|k: string, m: int| {
         b = b + 1
-        aether_ui_text_set_string(lb, "b: ${b}")
+        ui.set_text(lb, "b: ${b}")
     })
 
     app = ui.app_create("Multi-handler key demo", 320, 200)

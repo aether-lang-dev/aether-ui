@@ -19,7 +19,6 @@ import ui (window, vstack, text, divider, shortcut, window_on_key,
 import std.os (os_getenv)
 import std.string
 
-extern aether_ui_text_set_string(handle: int, text: string)
 
 main() {
     typed = ""
@@ -37,12 +36,12 @@ main() {
 
             shortcut("Ctrl+R") callback {
                 fired = fired + 1
-                aether_ui_text_set_string(hits,
+                ui.set_text(hits,
                     "shortcut fired: ${fired}")
             }
 
             window_on_key(|k: string, m: int| {
-                aether_ui_text_set_string(last, "last key: ${k} mods: ${m}")
+                ui.set_text(last, "last key: ${k} mods: ${m}")
                 if string.equals(k, "BackSpace") == 1 {
                     typed = ""
                 } else {
@@ -51,9 +50,9 @@ main() {
                     }
                 }
                 if string.length(typed) == 0 {
-                    aether_ui_text_set_string(ahead, "type-ahead: (empty)")
+                    ui.set_text(ahead, "type-ahead: (empty)")
                 } else {
-                    aether_ui_text_set_string(ahead, "type-ahead: ${typed}")
+                    ui.set_text(ahead, "type-ahead: ${typed}")
                 }
             })
         }

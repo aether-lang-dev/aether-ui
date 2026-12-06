@@ -15,7 +15,6 @@ import ui (window, vstack, text, btn, divider, on_file_drop, draggable,
 import std.os (os_getenv)
 import std.string
 
-extern aether_ui_text_set_string(handle: int, text: string)
 
 main() {
     drops = 0
@@ -51,14 +50,14 @@ main() {
             on_file_drop(|paths: ptr, n: int| {
                 drops = drops + 1
                 if on_ui_thread() == 1 {
-                    aether_ui_text_set_string(thread, "handler thread: ui")
+                    ui.set_text(thread, "handler thread: ui")
                 } else {
-                    aether_ui_text_set_string(thread, "handler thread: NOT the ui thread")
+                    ui.set_text(thread, "handler thread: NOT the ui thread")
                 }
-                aether_ui_text_set_string(count, "drops: ${drops}")
-                aether_ui_text_set_string(total, "files in last drop: ${n}")
+                ui.set_text(count, "drops: ${drops}")
+                ui.set_text(total, "files in last drop: ${n}")
                 if n > 0 {
-                    aether_ui_text_set_string(first,
+                    ui.set_text(first,
                         string.concat("first path: ",
                                       string.string_array_get(paths, 0)))
                 }

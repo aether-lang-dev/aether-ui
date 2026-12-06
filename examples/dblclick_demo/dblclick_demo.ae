@@ -7,7 +7,6 @@ import std.os (os_getenv)
 import std.string
 import std.list
 
-extern aether_ui_text_set_string(handle: int, text: string)
 extern malloc(size: int) -> ptr
 
 struct Item { name: string }
@@ -33,7 +32,7 @@ main() {
                 _t = text(row, it.name)
             }
             on_row_double_click(rows) callback |i: int| {
-                aether_ui_text_set_string(status,
+                ui.set_text(status,
                     string.concat("dbl: ", string.from_int(i)))
             }
             listbox_update(rows, items)

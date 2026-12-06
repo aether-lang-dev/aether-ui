@@ -16,7 +16,6 @@ import std.os (os_getenv)
 import std.string
 import std.list
 
-extern aether_ui_text_set_string(handle: int, text: string)
 extern malloc(size: int) -> ptr
 
 struct Person { name: string, size: string }
@@ -44,12 +43,12 @@ main() {
                 _t2 = text(row, p.size)
             }
             on_select(people) callback |i: int| {
-                aether_ui_text_set_string(status,
+                ui.set_text(status,
                     string.concat("selected index ", string.from_int(i)))
             }
             // Activation: a double-click, or Enter on the selected row.
             on_row_double_click(people) callback |i: int| {
-                aether_ui_text_set_string(status,
+                ui.set_text(status,
                     string.concat("opened index ", string.from_int(i)))
             }
             divider()
@@ -59,7 +58,7 @@ main() {
                     next_n = next_n + 1
                     list.add(items, mk_person(next_n))
                     listbox_update(people, items)
-                    aether_ui_text_set_string(counter,
+                    ui.set_text(counter,
                         string.concat("rows: ", string.from_int(listbox_count(people))))
                 }
                 _s2 = btn("Select #2") callback {
@@ -71,7 +70,7 @@ main() {
                         list.remove(items, n - 1)
                         listbox_update(people, items)
                     }
-                    aether_ui_text_set_string(counter,
+                    ui.set_text(counter,
                         string.concat("rows: ", string.from_int(listbox_count(people))))
                 }
                 _big = btn("Add 200") callback {
@@ -82,7 +81,7 @@ main() {
                         k = k + 1
                     }
                     listbox_update(people, items)
-                    aether_ui_text_set_string(counter,
+                    ui.set_text(counter,
                         string.concat("rows: ", string.from_int(listbox_count(people))))
                 }
             }

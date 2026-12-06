@@ -16,7 +16,6 @@ import vg
 import vg (view_box, rect, fill, on_right_click)
 import std.os (os_getenv)
 
-extern aether_ui_text_set_string(handle: int, text: string)
 
 main() {
     status = 0
@@ -32,8 +31,8 @@ main() {
                     opens = opens + 1
                     n = opens
                     menu_clear(m)
-                    menu_item(m, "Copy") callback { aether_ui_text_set_string(status, "chose: Copy") }
-                    menu_item(m, "Opened ${n}") callback { aether_ui_text_set_string(status, "chose: Opened ${n}") }
+                    menu_item(m, "Copy") callback { ui.set_text(status, "chose: Copy") }
+                    menu_item(m, "Opened ${n}") callback { ui.set_text(status, "chose: Opened ${n}") }
                     menu_separator(m)
                     menu_item_disabled(m, "Paste")
                     menu_popup(m, target)
@@ -43,7 +42,7 @@ main() {
                         fill("#c8d8f0")
                         on_right_click() callback |x: float, y: float| {
                             menu_clear(m)
-                            menu_item(m, "Shape item") callback { aether_ui_text_set_string(status, "chose: Shape item") }
+                            menu_item(m, "Shape item") callback { ui.set_text(status, "chose: Shape item") }
                             menu_popup(m, target)
                         }
                     }
@@ -52,7 +51,7 @@ main() {
             }
             on_secondary_click(panel) callback |x: float, y: float| {
                 menu_clear(m)
-                menu_item(m, "Panel item") callback { aether_ui_text_set_string(status, "chose: Panel item") }
+                menu_item(m, "Panel item") callback { ui.set_text(status, "chose: Panel item") }
                 menu_popup(m, panel)
             }
         }

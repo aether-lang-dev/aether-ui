@@ -17,7 +17,6 @@ import ui (window, vstack, text, btn, root_vstack, timer, timer_cancel,
     enable_test_server_root)
 import std.os (os_getenv)
 
-extern aether_ui_text_set_string(handle: int, text: string)
 
 main() {
     frames = 0
@@ -62,13 +61,13 @@ main() {
         if frames == 1 { t0 = t }
         if frames > 1 && t <= last {
             backwards = backwards + 1
-            aether_ui_text_set_string(order_label, "order: backwards ${backwards}")
+            ui.set_text(order_label, "order: backwards ${backwards}")
         }
         last = t
         span = (t - t0) as int
-        aether_ui_text_set_string(frames_label, "frames: ${frames}")
-        aether_ui_text_set_string(span_label, "span: ${span}")
-        aether_ui_text_set_string(source_label, "source: ${frame_source()}")
+        ui.set_text(frames_label, "frames: ${frames}")
+        ui.set_text(span_label, "span: ${span}")
+        ui.set_text(source_label, "source: ${frame_source()}")
     }
 
     // Cancels itself in its fifth frame, from inside that frame.
@@ -82,13 +81,13 @@ main() {
             // value, it would still be the 0 it held when the closure was made.
             self_id = 0
         }
-        aether_ui_text_set_string(self_label, "self: ${self_n}")
+        ui.set_text(self_label, "self: ${self_n}")
     }
 
     // Frames delivered by anyone, read on a plain timer, so the spec can see
     // the clock STOP when the last subscriber goes.
     _total = timer(50) callback {
-        aether_ui_text_set_string(total_label, "total: ${frame_count()}")
+        ui.set_text(total_label, "total: ${frame_count()}")
     }
 
     // One-shots. once: plain. slow: its block takes far longer than its delay,
@@ -96,16 +95,16 @@ main() {
     // runs, cancelled before its time.
     _once = timer_once(30) callback {
         once_n = once_n + 1
-        aether_ui_text_set_string(once_label, "once: ${once_n}")
+        ui.set_text(once_label, "once: ${once_n}")
     }
     _slow = timer_once(5) callback {
         slow_n = slow_n + 1
         sleep(120)
-        aether_ui_text_set_string(slow_label, "slow: ${slow_n}")
+        ui.set_text(slow_label, "slow: ${slow_n}")
     }
     doomed = timer_once(150) callback {
         cancelled_n = cancelled_n + 1
-        aether_ui_text_set_string(cancelled_label, "cancelled: ${cancelled_n}")
+        ui.set_text(cancelled_label, "cancelled: ${cancelled_n}")
     }
     timer_cancel(doomed)
 
@@ -116,7 +115,7 @@ main() {
     _restart = btn(main_root, "restart frames") callback {
         _again = on_frame() callback |t: float| {
             restart_n = restart_n + 1
-            aether_ui_text_set_string(restart_label, "restart: ${restart_n}")
+            ui.set_text(restart_label, "restart: ${restart_n}")
         }
     }
 

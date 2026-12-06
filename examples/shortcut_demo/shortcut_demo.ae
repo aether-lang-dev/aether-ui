@@ -10,7 +10,6 @@ import ui (window, vstack, text, btn, shortcut_when, shortcut_chord,
 import std.os (os_getenv)
 import std.string
 
-extern aether_ui_text_set_string(handle: int, text: string)
 
 main() {
     edit_on = ui_state_b(0)
@@ -27,24 +26,24 @@ main() {
                 _ = ui_set_b(edit_on, nv)
                 lbl = "edit mode: off"
                 if nv == 1 { lbl = "edit mode: on" }
-                aether_ui_text_set_string(mode, lbl)
+                ui.set_text(mode, lbl)
             }
 
             // Conditional: Ctrl+E only when edit mode is on.
             shortcut_when("Ctrl+E", || { return ui_get_b(edit_on) }) callback {
-                aether_ui_text_set_string(status, "status: edit fired")
+                ui.set_text(status, "status: edit fired")
             }
 
             // Chord: Ctrl+K Ctrl+S → save.
             shortcut_chord("Ctrl+K", "Ctrl+S") callback {
-                aether_ui_text_set_string(status, "status: saved")
+                ui.set_text(status, "status: saved")
             }
 
             // A chord written with Primary (Command on macOS, Ctrl elsewhere):
             // the driver's keys say "Primary+J" and every backend must take it
             // for the platform's own key.
             shortcut_chord("Primary+J", "Primary+B") callback {
-                aether_ui_text_set_string(status, "status: primary chord")
+                ui.set_text(status, "status: primary chord")
             }
         }
         if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }

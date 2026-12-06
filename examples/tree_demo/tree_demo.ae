@@ -8,7 +8,6 @@ import std.os (os_getenv)
 import std.string
 import std.list
 
-extern aether_ui_text_set_string(handle: int, text: string)
 
 main() {
     // Documents/ (report.pdf, notes.txt)  +  Pictures/ (vacation.jpg)
@@ -29,7 +28,7 @@ main() {
             t = tree(roots)
             // Refresh the count readout for the spec.
             _r = btn("count") callback {
-                aether_ui_text_set_string(status,
+                ui.set_text(status,
                     string.concat("visible rows: ",
                         string.from_int(tree_visible_count(t))))
             }

@@ -19,7 +19,6 @@ import ui (content_inset, window, vstack, hstack, text, btn, divider, navstack,
 import std.os (os_getenv)
 import std.string
 
-extern aether_ui_text_set_string(handle: int, text: string)
 
 main() {
     // Depth is tracked here rather than read back from the stack: no backend
@@ -54,10 +53,10 @@ main() {
                         _t = text(title)
                         _h = text("pushed onto the navigation stack")
                     }
-                    aether_ui_text_set_string(crumb, title)
-                    aether_ui_text_set_string(status,
+                    ui.set_text(crumb, title)
+                    ui.set_text(status,
                         string.concat("depth: ", string.from_int(depth)))
-                    aether_ui_text_set_string(backend_depth,
+                    ui.set_text(backend_depth,
                         string.concat("pages: ", string.from_int(nav_depth(nav))))
                 }
                 _back = btn("Back") callback {
@@ -68,10 +67,10 @@ main() {
                         if depth > 1 {
                             crumb_text = string.concat("Page ", string.from_int(depth))
                         }
-                        aether_ui_text_set_string(crumb, crumb_text)
-                        aether_ui_text_set_string(status,
+                        ui.set_text(crumb, crumb_text)
+                        ui.set_text(status,
                             string.concat("depth: ", string.from_int(depth)))
-                        aether_ui_text_set_string(backend_depth,
+                        ui.set_text(backend_depth,
                             string.concat("pages: ", string.from_int(nav_depth(nav))))
                     }
                 }

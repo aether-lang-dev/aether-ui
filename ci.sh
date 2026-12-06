@@ -387,6 +387,24 @@ else
 fi
 
 echo
+# Examples and apps are what people copy, so they reach aether-ui through the
+# ui module (set_text, style_*, the builders), never by declaring the
+# backend's C functions (backend/aether_ui_backend.h) themselves. The ABI is
+# the module's to call: ui.set_text exists because the bare text setter does
+# nothing for a label on GTK4, which an app calling it from macOS never sees.
+# 54 files had copied the extern before this check.
+echo "=== Phase 0b: examples and apps use the ui module, not the backend ABI ==="
+abi_externs=$(grep -rn --include='*.ae' -E '^[[:space:]]*extern[[:space:]]+aether_ui_' \
+                   "$ROOT/examples" "$ROOT/apps" 2>/dev/null || true)
+if [ -n "$abi_externs" ]; then
+    echo "  FAIL: these declare backend functions; call the ui (or vg) module instead:"
+    echo "$abi_externs" | sed 's/^/       /'
+    FAIL=$((FAIL + 1))
+else
+    echo "  OK   no example or app declares an aether_ui_ extern"
+fi
+
+echo
 echo "=== Phase 0: AeVG unit tests (pure Aether) ==="
 for t in "${AEVG_TESTS[@]}"; do
     src="vg/test/${t}.ae"

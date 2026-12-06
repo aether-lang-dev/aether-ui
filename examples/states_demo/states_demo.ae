@@ -14,7 +14,6 @@ import ui (content_inset, window, vstack, hstack, text, btn, divider, add_css_cl
 import std.os (os_getenv)
 import std.string
 
-extern aether_ui_text_set_string(handle: int, text: string)
 
 collapsed_sheet() -> ptr {
     s = create_styles()
@@ -75,12 +74,12 @@ main() {
             hstack(8) {
                 _c = btn("Collapse") callback {
                     _s1 = set_state(ws, "collapsed")
-                    aether_ui_text_set_string(status,
+                    ui.set_text(status,
                         string.concat("st: ", current_state(ws)))
                 }
                 _e = btn("Expand") callback {
                     _s2 = set_state(ws, "expanded")
-                    aether_ui_text_set_string(status,
+                    ui.set_text(status,
                         string.concat("st: ", current_state(ws)))
                 }
             }

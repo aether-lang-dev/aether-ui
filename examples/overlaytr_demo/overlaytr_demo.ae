@@ -27,7 +27,6 @@ import ui (window, vstack, hstack, text, btn, divider,
 import std.os (os_getenv)
 import std.string
 
-extern aether_ui_text_set_string(handle: int, text: string)
 
 main() {
     modal_handle = 0
@@ -45,17 +44,17 @@ main() {
                     _ = btn(card, "Close") callback {
                         dismiss_overlay(modal_handle)
                         modal_handle = 0
-                        aether_ui_text_set_string(status, "status: closing")
+                        ui.set_text(status, "status: closing")
                     }
                     modal_handle = overlay_modal(0, card, "center", 0, 0) callback {
                         // scrim clicked → the layer closes it; drop our handle.
                         modal_handle = 0
-                        aether_ui_text_set_string(status, "status: dismissed")
+                        ui.set_text(status, "status: dismissed")
                     }
                     // Declare the enter/exit transition for THIS entry. 200ms
                     // slide-up on enter; slide-down on exit before removal.
                     transition_overlay(modal_handle, "slide-up", 200)
-                    aether_ui_text_set_string(status, "status: open")
+                    ui.set_text(status, "status: open")
                 }
             }
             divider()

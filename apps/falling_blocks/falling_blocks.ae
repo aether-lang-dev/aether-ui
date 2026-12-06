@@ -35,7 +35,6 @@ import fb_engine (Game, mk_game, start_game, toggle_pause,
     BOARD_W, BOARD_H)
 
 extern malloc(size: int) -> ptr
-extern aether_ui_text_set_string(handle: int, text: string)
 
 // ─── Render geometry ─────────────────────────────────────────────────────────
 const BLOCK: float = 28.0  // px per cell in the vg viewBox
@@ -64,13 +63,13 @@ refresh_labels(g: *Game, view: *View) {
         s = string.concat(s, string.from_int(g.lines))
         s = string.concat(s, "   Level ")
         s = string.concat(s, string.from_int(g.level))
-        aether_ui_text_set_string(view.score_lbl, s)
+        ui.set_text(view.score_lbl, s)
     }
     if view.status_lbl != 0 {
         msg = "Arrows / WASD to move, Up to rotate, Space to drop, P to pause"
         if g.phase == 2 { msg = "Paused — P or Esc to resume" }
         if g.phase == 3 { msg = "Game over — press any key to play again" }
-        aether_ui_text_set_string(view.status_lbl, msg)
+        ui.set_text(view.status_lbl, msg)
     }
 }
 

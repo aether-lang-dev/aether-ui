@@ -13,7 +13,6 @@ import ui (content_inset, window, vstack, hstack, text, btn, divider,
 import std.os (os_getenv)
 import std.string
 
-extern aether_ui_text_set_string(handle: int, text: string)
 extern malloc(size: int) -> ptr
 
 // Mutable state captured across NESTED closures must live on the heap
@@ -32,19 +31,19 @@ main() {
                 _a = btn("Add 5") callback {
                     undoable("add 5", || {
                         cnt.v = cnt.v + 5
-                        aether_ui_text_set_string(total,
+                        ui.set_text(total,
                             string.concat("total: ", string.from_int(cnt.v)))
                     }, || {
                         cnt.v = cnt.v - 5
-                        aether_ui_text_set_string(total,
+                        ui.set_text(total,
                             string.concat("total: ", string.from_int(cnt.v)))
                     })
                 }
                 _r = btn("Rename") callback {
                     undoable("rename", || {
-                        aether_ui_text_set_string(name, "name: Ripley")
+                        ui.set_text(name, "name: Ripley")
                     }, || {
-                        aether_ui_text_set_string(name, "name: Ellen")
+                        ui.set_text(name, "name: Ellen")
                     })
                 }
                 _u = btn("Undo") callback { _du = undo() }

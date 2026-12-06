@@ -20,6 +20,7 @@ import std.list
 import std.string
 import std.fs
 import std.dir
+import ui
 import gp_model
 import gp_model (FileEntry, TypeStat, mk_entry, bump_ancestors, join_path,
     fmt_size, walk_stats, sort_tstats, palette_hue)
@@ -28,9 +29,6 @@ import gp_state (AppState)
 import gp_nav
 import gp_nav (relayout, clear_selection, update_crumbs, retarget_watch)
 
-extern aether_ui_text_set_string(handle: int, text: string)
-extern aether_ui_set_enabled(handle: int, enabled: int)
-extern aether_ui_state_set_b(handle: int, value: int)
 
 // expand_dir: read ONE directory — file sizes stream up the parent chain
 // immediately; subdirectories are queued onto `pending`. Returns the number
@@ -129,7 +127,7 @@ scan_step(s: *AppState, budget: int) {
     else {
         if s.status != 0 {
             msg = "Scanning…   ${s.dirs_done} folders   ${s.files_seen} files   "
-            aether_ui_text_set_string(s.status, string.concat(msg, fmt_size(s.root.total_size)))
+            ui.set_text(s.status, string.concat(msg, fmt_size(s.root.total_size)))
         }
     }
 }
@@ -165,7 +163,7 @@ finish_scan(s: *AppState) {
     scan_buttons(s)
     if s.status != 0 {
         msg = "Scan complete: ${s.dirs_done} folders, ${s.files_seen} files, "
-        aether_ui_text_set_string(s.status, string.concat(msg, fmt_size(s.root.total_size)))
+        ui.set_text(s.status, string.concat(msg, fmt_size(s.root.total_size)))
     }
 }
 
@@ -181,7 +179,7 @@ stop_scan(s: *AppState) {
     retarget_watch(s)
     scan_buttons(s)
     if s.status != 0 {
-        aether_ui_text_set_string(s.status, "Scan stopped — sizes are partial; Rescan to redo")
+        ui.set_text(s.status, "Scan stopped — sizes are partial; Rescan to redo")
     }
 }
 
@@ -191,5 +189,5 @@ stop_scan(s: *AppState) {
 // (No-op before the toolbar is built — the initial scan starts ahead of
 // the window; handle 0 is a safe no-op in the state ABI.)
 scan_buttons(s: *AppState) {
-    aether_ui_state_set_b(s.scan_state, s.scanning)
+    ui.ui_set_b(s.scan_state, s.scanning)
 }

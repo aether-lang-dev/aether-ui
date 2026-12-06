@@ -10,7 +10,6 @@ import std.os (os_getenv)
 import std.string
 import std.list
 
-extern aether_ui_text_set_string(handle: int, text: string)
 extern malloc(size: int) -> ptr
 
 struct Item { n: int }
@@ -53,17 +52,17 @@ main() {
             // Buttons scroll the window so a spec can drive it too.
             _top = btn("top") callback {
                 vlist_scroll_to(v, 0)
-                aether_ui_text_set_string(first_lbl,
+                ui.set_text(first_lbl,
                     string.concat("first: ", string.from_int(vlist_window_first(v))))
             }
             _mid = btn("to 500") callback {
                 vlist_scroll_to(v, 500)
-                aether_ui_text_set_string(first_lbl,
+                ui.set_text(first_lbl,
                     string.concat("first: ", string.from_int(vlist_window_first(v))))
             }
             _end = btn("to end") callback {
                 vlist_scroll_to(v, 999)
-                aether_ui_text_set_string(first_lbl,
+                ui.set_text(first_lbl,
                     string.concat("first: ", string.from_int(vlist_window_first(v))))
             }
         }

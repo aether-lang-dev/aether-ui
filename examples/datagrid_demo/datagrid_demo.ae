@@ -31,7 +31,6 @@ import std.map
 
 // What the enclosing block does at its end for the vg scenes made in it (their
 // shapes are drawn then): run here, for a scene made by a button.
-extern aether_ui_surface_flush_deferred_impl()
 
 // What a cell shows for what was typed into it: "=2+3" is a formula, shown
 // as its sum; anything else as itself.
@@ -276,7 +275,7 @@ main() {
                 if ui_get_i(vgf) == 0 {
                     nf = datagrid_float(g, 7, 2, 2, 2, 32, 20)
                     float_scene(nf)
-                    aether_ui_surface_flush_deferred_impl()
+                    ui.flush_deferred()
                     _vs = ui_set_i(vgf, nf)
                 } else {
                     _vr = datagrid_float_remove(g, ui_get_i(vgf))

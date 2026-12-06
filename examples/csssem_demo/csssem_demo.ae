@@ -13,7 +13,6 @@ import ui (window, vstack, hstack, text, btn, divider, add_css_class,
 import std.os (os_getenv)
 import std.string
 
-extern aether_ui_text_set_string(handle: int, text: string)
 
 main() {
     window("AeCS semantics", 460, 320) {
@@ -37,7 +36,7 @@ main() {
                     st_color(s, "b", 0x884422)        // bare class beats type
                     st_color(s, "#g", 0x0A6E3C)       // id beats class
                     apply_styles(0, s)
-                    aether_ui_text_set_string(status, "state: s1")
+                    ui.set_text(status, "state: s1")
                 }
                 _s2 = btn("S2") callback {
                     // PINNED DIVERGENCE: no inheritance. Colouring the
@@ -45,7 +44,7 @@ main() {
                     s2 = create_styles()
                     st_color(s2, "container", 0xAA00AA)
                     apply_styles(0, s2)
-                    aether_ui_text_set_string(status, "state: s2")
+                    ui.set_text(status, "state: s2")
                 }
                 _s3 = btn("S3") callback {
                     // PINNED DIVERGENCE: overwrite-never-unset. A sheet with
@@ -53,7 +52,7 @@ main() {
                     s3 = create_styles()
                     st_font_size(s3, "root", 13.0)
                     apply_styles(0, s3)
-                    aether_ui_text_set_string(status, "state: s3")
+                    ui.set_text(status, "state: s3")
                 }
             }
         }

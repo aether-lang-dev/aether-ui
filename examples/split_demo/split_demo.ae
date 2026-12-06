@@ -17,7 +17,6 @@ import ui (content_inset, window, vstack, hstack, text, btn, divider, splitview,
 import std.os (os_getenv)
 import std.string
 
-extern aether_ui_text_set_string(handle: int, text: string)
 
 main() {
     geo = 0
@@ -66,7 +65,7 @@ main() {
             }
             _b = btn("Read position") callback {
                 p = split_position(sv)
-                aether_ui_text_set_string(status, "position: ${p}")
+                ui.set_text(status, "position: ${p}")
             }
             _c = btn("Center") callback {
                 split_set_position(sv, 320)
@@ -80,7 +79,7 @@ main() {
         // (window resizes included). D2's driver spec resizes the window
         // and reads this label.
         on_layout(root) callback |w: int, h: int| {
-            aether_ui_text_set_string(geo, "geometry: ${w}x${h}")
+            ui.set_text(geo, "geometry: ${w}x${h}")
         }
         if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
     }

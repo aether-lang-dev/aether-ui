@@ -9,7 +9,6 @@ import ui (window, vstack, text, btn,
     attach_menu_bar_to_window, enable_test_server_root)
 import std.os (os_getenv)
 
-extern aether_ui_text_set_string(handle: int, text: string)
 
 main() {
     win2 = 0
@@ -26,7 +25,7 @@ main() {
             bar = menu_bar()
             fmenu = menu("W2File")
             menu_item(fmenu, "W2Save") callback {
-                aether_ui_text_set_string(status_h, "saved: w2")
+                ui.set_text(status_h, "saved: w2")
             }
             menu_bar_add(bar, fmenu)
             attach_menu_bar_to_window(2, bar)

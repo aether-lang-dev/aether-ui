@@ -27,7 +27,6 @@ import ui (window, vstack, text, btn, root_vstack,
     enable_test_server_root)
 import std.os (os_getenv)
 
-extern aether_ui_text_set_string(handle: int, text: string)
 
 main() {
     sheet = 0
@@ -44,14 +43,14 @@ main() {
             sheet = sheet_create("Settings", 300, 200)
             sheet_set_body(sheet, body)
             sheet_present(sheet)
-            aether_ui_text_set_string(status, "status: open")
+            ui.set_text(status, "status: open")
         }
 
         _close = btn("close sheet") callback {
             if sheet > 0 {
                 sheet_dismiss(sheet)
                 sheet = 0
-                aether_ui_text_set_string(status, "status: dismissed")
+                ui.set_text(status, "status: dismissed")
             }
         }
     }

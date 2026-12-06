@@ -25,7 +25,6 @@ import ui (window, vstack, hstack, text, btn, divider,
 import std.os (os_getenv)
 import std.string
 
-extern aether_ui_text_set_string(handle: int, text: string)
 
 main() {
     count = 0
@@ -43,7 +42,7 @@ main() {
                     count = count + 1
                     s = "count: "
                     s2 = string.concat(s, string.from_int(count))
-                    aether_ui_text_set_string(count_lbl, s2)
+                    ui.set_text(count_lbl, s2)
                 }
 
                 show_toast = btn("Show toast") callback {

@@ -19,7 +19,7 @@ import std.list
 import std.string
 import std.math
 import std.fs
-import ui (set_button_label, set_hidden, set_toggle, each_update,
+import ui (set_text, set_button_label, set_hidden, set_toggle, each_update,
     table_update, table_select, table_selected)
 import gp_model
 import gp_model (FileEntry, TypeStat, to_float, clip_name, ext_label, fmt_size, one_dp,
@@ -32,7 +32,6 @@ import gp_state (AppState)
 extern malloc(size: int) -> ptr
 extern lrint(x: float) -> long
 extern string_retain(s: string)
-extern aether_ui_text_set_string(handle: int, text: string)
 
 relayout(s: *AppState) {
     s.rects = list.new()
@@ -60,7 +59,7 @@ relayout(s: *AppState) {
 clear_selection(s: *AppState) {
     s.selected = null as *FileEntry
     s.dirty = 1
-    if s.status != 0 { aether_ui_text_set_string(s.status, "—") }
+    if s.status != 0 { set_text(s.status, "—") }
 }
 
 // Select an entry: outline in the treemap + a WinDirStat-style status line
@@ -74,7 +73,7 @@ select_entry(s: *AppState, e: *FileEntry) {
     msg = string.concat(kindw, string.concat(": ", e.path))
     msg = string.concat(msg, string.concat("   ", fmt_size(e.total_size)))
     msg = string.concat(msg, "   (${pct}% of parent)")
-    if s.status != 0 { aether_ui_text_set_string(s.status, msg) }
+    if s.status != 0 { set_text(s.status, msg) }
     // Sync the list-pane table's selection (map clicks / keyboard arrive
     // here first). table_select records the index BEFORE firing on_select,
     // whose handler re-enters select_entry — the equality check below stops
@@ -119,10 +118,10 @@ crumb_base(s: *AppState) -> int {
 // after relayout rebuilt s.lrows; no-op before the window is built.
 sync_list(s: *AppState) {
     if s.table == null { return }
-    aether_ui_text_set_string(s.hdr_name, clip_name(s.current.name))
+    set_text(s.hdr_name, clip_name(s.current.name))
     sub0 = fmt_size(s.current.total_size)
     sub = "${sub0}   ${s.current.file_count} files"
-    aether_ui_text_set_string(s.hdr_sub, sub)
+    set_text(s.hdr_sub, sub)
     info = ""
     if s.scan_secs > 0.0 {
         secs = one_dp(s.scan_secs)
@@ -133,7 +132,7 @@ sync_list(s: *AppState) {
         if string.length(info) > 0 { info = string.concat(info, "   ") }
         info = string.concat(info, string.concat("freed ", fr))
     }
-    aether_ui_text_set_string(s.hdr_info, info)
+    set_text(s.hdr_info, info)
     up_hidden = 1
     if list.size(s.stack) > 1 { up_hidden = 0 }
     _ = set_hidden(s.up_btn, up_hidden)
@@ -246,7 +245,7 @@ legend_click(s: *AppState, cx: float, cy: float) {
         s.hl_on = 0
         s.hl_ext = ""
         s.dirty = 1
-        if s.status != 0 { aether_ui_text_set_string(s.status, "Highlight off") }
+        if s.status != 0 { set_text(s.status, "Highlight off") }
         return
     }
     it, _ = list.get(s.tstats, row)
@@ -256,7 +255,7 @@ legend_click(s: *AppState, cx: float, cy: float) {
             s.hl_on = 0
             s.hl_ext = ""
             s.dirty = 1
-            if s.status != 0 { aether_ui_text_set_string(s.status, "Highlight off") }
+            if s.status != 0 { set_text(s.status, "Highlight off") }
             return
         }
     }
@@ -268,7 +267,7 @@ legend_click(s: *AppState, cx: float, cy: float) {
     if s.status != 0 {
         el = ext_label(t.ext)
         msg = "Highlighting ${el}   ${t.files} files   "
-        aether_ui_text_set_string(s.status, string.concat(msg, fmt_size(t.bytes)))
+        set_text(s.status, string.concat(msg, fmt_size(t.bytes)))
     }
 }
 

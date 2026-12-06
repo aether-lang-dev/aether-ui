@@ -20,7 +20,6 @@ import std.os (os_getenv)
 import std.string
 import std.list
 
-extern aether_ui_text_set_string(handle: int, text: string)
 extern malloc(size: int) -> ptr
 
 struct Row { label: string }
@@ -65,7 +64,7 @@ main() {
             listbox_update(rows, items)
 
             on_reorder(rows) callback |from: int, to: int| {
-                aether_ui_text_set_string(order,
+                ui.set_text(order,
                     string.concat("order: ", order_string(listbox_items(rows))))
             }
 

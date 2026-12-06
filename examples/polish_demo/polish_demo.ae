@@ -6,7 +6,6 @@ import ui (window, vstack, hstack, text, btn, rtl,
 import std.os (os_getenv)
 import std.string
 
-extern aether_ui_text_set_string(handle: int, text: string)
 
 main() {
     saves = 0
@@ -31,7 +30,7 @@ main() {
     file_menu = menu("File")
     menu_item_accel(file_menu, "Save", "Primary+S") callback {
         saves = saves + 1
-        aether_ui_text_set_string(status_h,
+        ui.set_text(status_h,
             string.concat("saves: ", string.from_int(saves)))
     }
     menu_bar_add(bar, file_menu)

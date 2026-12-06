@@ -56,7 +56,6 @@ import std.string
 import std.os (os_getenv)
 
 extern malloc(size: int) -> ptr
-extern aether_ui_text_set_string(handle: int, text: string)
 
 CANVAS_W() -> float { return 520.0 }
 CANVAS_H() -> float { return 360.0 }
@@ -127,8 +126,8 @@ main() {
                 st.n_rotate = 0
                 st.n_drag = 0
                 st.n_raw = 0
-                aether_ui_text_set_string(st.log, "(cleared)")
-                aether_ui_text_set_string(st.counts, "scroll:0  zoom:0  rotate:0  drag:0  raw:0")
+                ui.set_text(st.log, "(cleared)")
+                ui.set_text(st.counts, "scroll:0  zoom:0  rotate:0  drag:0  raw:0")
             }
         }
         ui.margin_of(root, 12, 12, 12, 12)
@@ -152,8 +151,8 @@ main() {
             // everything, which is what you want when comparing permutations.
             print("GESTURE ${line}\n")
             st.lines = tail_lines(string.concat(st.lines, string.concat(line, "\n")), MAX_LINES())
-            aether_ui_text_set_string(st.log, st.lines)
-            aether_ui_text_set_string(st.counts,
+            ui.set_text(st.log, st.lines)
+            ui.set_text(st.counts,
                 "scroll:${st.n_scroll}  zoom:${st.n_zoom}  rotate:${st.n_rotate}  drag:${st.n_drag}  raw:${st.n_raw}")
         }
 

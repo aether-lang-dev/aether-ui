@@ -54,6 +54,7 @@ nobody looks. What replaces branch review is `./ci.sh` green BEFORE the push.
 - **Widget Registry**: Native widgets (GtkWidget*, NSView*) are registered in a flat global array and referenced via 1-based integers (`handle`). Never leak these handles.
 - **Sealing**: Use `ui.seal_widget()` and `ui.seal_subtree()` to protect widgets from automation in test environments.
 - **Imports**: All examples must use `import ui`.
+- **Apps call the `ui` module, never the backend ABI.** An example or app reaches aether-ui through `ui` (and `vg`): `ui.set_text`, `ui.style_*`, the builders. It never declares `extern aether_ui_...` itself: those are the backends' C functions, for `ui/module.ae` to call, and the module often does more than the bare call (`set_text` covers labels, which the bare text setter skips on GTK4). If a function an app needs is missing, add a thin one to the module. `ci.sh` Phase 0b fails on such an extern.
 - **CSS**: In the GTK4 backend, avoid global CSS. Apply styling using `aether_ui_apply_css` which scopes rules to a specific widget via a handle-derived class name (`.aui-{handle}`).
 - **CSS is a back-channel, not just styling.** `ui.transition()` and
   `ui.style_opacity()` both travel to the backend as CSS declarations

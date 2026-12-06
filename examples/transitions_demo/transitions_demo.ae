@@ -11,7 +11,6 @@ import ui (window, vstack, hstack, text, btn, divider,
 import std.os (os_getenv)
 import std.string
 
-extern aether_ui_text_set_string(handle: int, text: string)
 
 main() {
     faded = 0
@@ -27,11 +26,11 @@ main() {
                 if faded == 0 {
                     _o1 = style_opacity(target, 0.15)
                     faded = 1
-                    aether_ui_text_set_string(status, "state: faded")
+                    ui.set_text(status, "state: faded")
                 } else {
                     _o2 = style_opacity(target, 1.0)
                     faded = 0
-                    aether_ui_text_set_string(status, "state: opaque")
+                    ui.set_text(status, "state: opaque")
                 }
             }
 
@@ -49,11 +48,11 @@ main() {
                 if sfaded == 0 {
                     _s1 = style_opacity(starget, 0.15)
                     sfaded = 1
-                    aether_ui_text_set_string(sstatus, "spring: faded")
+                    ui.set_text(sstatus, "spring: faded")
                 } else {
                     _s2 = style_opacity(starget, 1.0)
                     sfaded = 0
-                    aether_ui_text_set_string(sstatus, "spring: opaque")
+                    ui.set_text(sstatus, "spring: opaque")
                 }
             }
         }

@@ -24,7 +24,6 @@ import std.os (os_getenv)
 import std.string
 import std.list
 
-extern aether_ui_text_set_string(handle: int, text: string)
 extern malloc(size: int) -> ptr
 
 struct Row { label: string }
@@ -96,16 +95,16 @@ main() {
             hstack(10) {
                 _b = btn("Blue theme") callback {
                     apply_styles(0, blue_theme())
-                    aether_ui_text_set_string(status, "theme: blue")
+                    ui.set_text(status, "theme: blue")
                 }
                 _g = btn("Green theme") callback {
                     apply_styles(0, green_theme())
-                    aether_ui_text_set_string(status, "theme: green")
+                    ui.set_text(status, "theme: green")
                 }
                 _a = btn("Auto (mode)") callback {
                     // The dark/light pair: blue when light, green when dark.
                     apply_styles(0, styles_for_mode(blue_theme(), green_theme()))
-                    aether_ui_text_set_string(status, "theme: auto")
+                    ui.set_text(status, "theme: auto")
                 }
             }
             hstack(10) {
@@ -113,7 +112,7 @@ main() {
                 // (Add row) arrive already themed, no re-apply choreography.
                 _u = btn("Use blue (live)") callback {
                     use_styles(blue_theme())
-                    aether_ui_text_set_string(status, "theme: blue-live")
+                    ui.set_text(status, "theme: blue-live")
                 }
                 _r2 = btn("Add row") callback {
                     _added = list.add(items, mk_row("Deanna Troi — 004-5678901-23"))
@@ -125,17 +124,17 @@ main() {
                     fsheet = load_styles("examples/themes_demo/theme/purple.aecs")
                     if fsheet != null {
                         apply_styles(0, fsheet)
-                        aether_ui_text_set_string(status, "theme: purple")
+                        ui.set_text(status, "theme: purple")
                     }
                     if fsheet == null {
-                        aether_ui_text_set_string(status, "theme: file-error")
+                        ui.set_text(status, "theme: file-error")
                     }
                 }
                 // The whole dark/light story: applies the mode pick AND
                 // re-themes on every OS (or driver /appearance) flip.
                 _p = btn("Pair (auto)") callback {
                     use_styles_pair(blue_theme(), green_theme())
-                    aether_ui_text_set_string(status, "theme: pair")
+                    ui.set_text(status, "theme: pair")
                 }
             }
             hint = text("Themes cascade: id, class.kind, class, kind, container, root.")

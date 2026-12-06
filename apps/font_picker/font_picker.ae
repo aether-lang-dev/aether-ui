@@ -41,7 +41,7 @@ import vg.font
 import vg (scene_canvas)
 import vg.live (vg, canvas_region, region_set_animated)
 import vg (
-    view_box, rect, fill, use_font, typeface, text_paths_width, text_paths,
+    view_box, rect, fill, use_font, typeface, outline_font, text_paths_width, text_paths,
     path, vg_root, node_scene, scene_refresh
 )
 import ui.disclosure (disclosure)
@@ -62,7 +62,6 @@ extern string_to_lower(s: string) -> string @heap
 extern string_contains(s: string, sub: string) -> int
 extern string_substring(s: string, start: int, end: int) -> string @heap
 
-extern aether_ui_vgfont_get() -> ptr
 
 const FP_PREVIEW: string = "Handgloves 123"
 
@@ -340,7 +339,7 @@ build_preview_path(app: *App) -> string {
     // the font. When fewer than half of the sample's letters (its first ten
     // characters) are mapped, preview the first characters the font DOES map.
     sample = FP_PREVIEW
-    fh = aether_ui_vgfont_get()
+    fh = outline_font()
     if font.font_covered(fh, "Handgloves") < 5 {
         own = font.font_own_sample(fh, 14)
         if string.length(own) > 0 { sample = own }

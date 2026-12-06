@@ -18,7 +18,6 @@ import std.os (os_getenv)
 import std.string
 import std.list
 
-extern aether_ui_text_set_string(handle: int, text: string)
 extern malloc(size: int) -> ptr
 
 struct Row { label: string }
@@ -72,10 +71,10 @@ apply_file(status: int, path: string, name: string) {
     fsheet = load_styles(path)
     if fsheet != null {
         apply_styles(0, fsheet)
-        aether_ui_text_set_string(status, string.concat("skin: ", name))
+        ui.set_text(status, string.concat("skin: ", name))
     }
     if fsheet == null {
-        aether_ui_text_set_string(status, "skin: file-error")
+        ui.set_text(status, "skin: file-error")
     }
 }
 
@@ -104,15 +103,15 @@ main() {
             hstack(8) {
                 _m = btn("Midnight") callback {
                     apply_styles(0, midnight())
-                    aether_ui_text_set_string(status, "skin: midnight")
+                    ui.set_text(status, "skin: midnight")
                 }
                 _pp = btn("Paper") callback {
                     apply_styles(0, paper())
-                    aether_ui_text_set_string(status, "skin: paper")
+                    ui.set_text(status, "skin: paper")
                 }
                 _tt = btn("Terminal") callback {
                     apply_styles(0, terminal())
-                    aether_ui_text_set_string(status, "skin: terminal")
+                    ui.set_text(status, "skin: terminal")
                 }
             }
             hstack(8) {
@@ -136,7 +135,7 @@ main() {
                     if sl != null {
                         if sd != null {
                             use_styles_pair(sl, sd)
-                            aether_ui_text_set_string(status, "skin: solarized")
+                            ui.set_text(status, "skin: solarized")
                         }
                     }
                 }

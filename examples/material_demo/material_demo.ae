@@ -18,7 +18,6 @@ import ui (window, vstack, hstack, text, btn, divider,
 import std.os (os_getenv)
 import std.string
 
-extern aether_ui_text_set_string(handle: int, text: string)
 
 main() {
     modal_handle = 0
@@ -43,7 +42,7 @@ main() {
                     // Ask for a frosted backdrop. macOS frosts for real;
                     // win32/GTK4 degrade to a tint.
                     overlay_material(modal_handle, "blur")
-                    aether_ui_text_set_string(status,
+                    ui.set_text(status,
                         string.concat("material: ",
                             overlay_material_effective(modal_handle)))
                 }

@@ -25,7 +25,6 @@ import ui (window, vstack, hstack, text, btn, textfield, divider,
     load_styles, enable_test_server)
 import std.os (os_getenv)
 
-extern aether_ui_text_set_string(handle: int, text: string)
 
 // The two themes, as eight decisions each. Compare this with writing out
 // button.bg / button.color / root.bg / root.color / divider.bg / ... twice.
@@ -91,23 +90,23 @@ main() {
             hstack(8) {
                 _l = btn("Light") callback {
                     use_styles(scheme_sheet(_light()))
-                    aether_ui_text_set_string(status, "theme: light")
+                    ui.set_text(status, "theme: light")
                 }
                 _d = btn("Dark") callback {
                     use_styles(scheme_sheet(_dark()))
-                    aether_ui_text_set_string(status, "theme: dark")
+                    ui.set_text(status, "theme: dark")
                 }
                 // Roles from a FILE: same eight decisions, written as
                 // "role.<name> = #RRGGBB" lines (see theme/teal.aecs).
                 _s2 = btn("Slate (declared)") callback {
                     use_styles(scheme_sheet(_slate()))
-                    aether_ui_text_set_string(status, "theme: slate")
+                    ui.set_text(status, "theme: slate")
                 }
                 _t = btn("Teal (file)") callback {
                     fsheet = load_styles("examples/roles_demo/theme/teal.aecs")
                     if fsheet != null {
                         use_styles(fsheet)
-                        aether_ui_text_set_string(status, "theme: teal")
+                        ui.set_text(status, "theme: teal")
                     }
                 }
             }

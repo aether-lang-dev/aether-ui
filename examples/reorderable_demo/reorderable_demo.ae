@@ -23,7 +23,6 @@ import std.os (os_getenv)
 import std.string
 import std.list
 
-extern aether_ui_text_set_string(handle: int, text: string)
 extern malloc(size: int) -> ptr
 
 struct Tab { name: string }
@@ -94,7 +93,7 @@ main() {
                 t = item as *Tab
                 nm = t.name
                 _b = btn(parent, nm) callback {
-                    aether_ui_text_set_string(clicked, string.concat("clicked: ", nm))
+                    ui.set_text(clicked, string.concat("clicked: ", nm))
                 }
             }
             each_update(row, tabs)
@@ -102,9 +101,9 @@ main() {
             reorderable(each_parent(row)) callback |from: int, to: int| {
                 move_item(tabs, from, to)
                 each_update(row, tabs)
-                aether_ui_text_set_string(order,
+                ui.set_text(order,
                     string.concat("order: ", order_string(tabs)))
-                aether_ui_text_set_string(moved,
+                ui.set_text(moved,
                     string.concat(string.concat(string.concat("moved: ",
                         string.from_int(from)), " > "), string.from_int(to)))
             }
@@ -114,7 +113,7 @@ main() {
                 _m = btn("Move A to end") callback {
                     move_item(tabs, 0, list.size(tabs) - 1)
                     each_update(row, tabs)
-                    aether_ui_text_set_string(order,
+                    ui.set_text(order,
                         string.concat("order: ", order_string(tabs)))
                 }
             }

@@ -16,7 +16,6 @@ import turtle_interp (run_turtle_script, run_turtle_script_view)
 import std.os (os_getenv)
 
 extern malloc(size: int) -> ptr
-extern aether_ui_text_set_string(handle: int, text: string)
 
 CANVAS_W() -> float { return 560.0 }
 CANVAS_H() -> float { return 560.0 }
@@ -182,7 +181,7 @@ redraw(st: *TurtleUiState) {
                            st.scale, st.panx, st.pany)
     if st.status != 0 {
         pct = st.scale * 100.0
-        aether_ui_text_set_string(st.status, "zoom: ${pct}%  (+ / - to zoom; scroll works where the trackpad sends it)")
+        ui.set_text(st.status, "zoom: ${pct}%  (+ / - to zoom; scroll works where the trackpad sends it)")
     }
 }
 

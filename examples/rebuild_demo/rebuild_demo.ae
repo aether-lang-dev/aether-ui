@@ -21,7 +21,6 @@ import ui(window, vstack, hstack, text, btn, divider, grid, grid_place,
 import std.os(os_getenv)
 import std.string
 
-extern aether_ui_text_set_string(handle: int, text: string)
 
 // Fill `g` with one button per row, labelled by generation so a rebuilt cell
 // is never confusable with the cell it replaced. Returns the first cell's
@@ -32,7 +31,7 @@ fill_grid(g: int, gen: int, status: int) -> int {
     while i < 3 {
         nm = "grid g${gen} #${i}"
         b = btn(nm) callback {
-            aether_ui_text_set_string(status, string.concat("clicked ", nm))
+            ui.set_text(status, string.concat("clicked ", nm))
         }
         grid_place(g, b, i, 0, 1, 1)
         if i == 0 { first = b }
@@ -59,10 +58,10 @@ main() {
             divider()
             rows = vstack(4) {
                 stack_cell = btn("stack row A") callback {
-                    aether_ui_text_set_string(status, "clicked stack row A")
+                    ui.set_text(status, "clicked stack row A")
                 }
                 _b = btn("stack row B") callback {
-                    aether_ui_text_set_string(status, "clicked stack row B")
+                    ui.set_text(status, "clicked stack row B")
                 }
             }
             divider()
@@ -72,17 +71,17 @@ main() {
                     clear_children(grid_cells)
                     gen = gen + 1
                     first_cell = fill_grid(grid_cells, gen, status)
-                    aether_ui_text_set_string(status, "rebuilt g${gen}")
+                    ui.set_text(status, "rebuilt g${gen}")
                 }
                 _d = btn("Remove first cell") callback {
                     remove_child(grid_cells, first_cell)
                     first_cell = 0
-                    aether_ui_text_set_string(status, "removed grid cell")
+                    ui.set_text(status, "removed grid cell")
                 }
                 _s = btn("Remove stack row") callback {
                     remove_child(rows, stack_cell)
                     stack_cell = 0
-                    aether_ui_text_set_string(status, "removed stack row")
+                    ui.set_text(status, "removed stack row")
                 }
                 // The list-rebuild shape: a STACK cleared and refilled in one
                 // handler, which is what every listbox_update / table_update
@@ -93,12 +92,12 @@ main() {
                     clear_children(rows)
                     stack_cell = 0
                     _c = btn(rows, "stack row C") callback {
-                        aether_ui_text_set_string(status, "clicked stack row C")
+                        ui.set_text(status, "clicked stack row C")
                     }
                     _e = btn(rows, "stack row D") callback {
-                        aether_ui_text_set_string(status, "clicked stack row D")
+                        ui.set_text(status, "clicked stack row D")
                     }
-                    aether_ui_text_set_string(status, "rebuilt stack")
+                    ui.set_text(status, "rebuilt stack")
                 }
             }
         }

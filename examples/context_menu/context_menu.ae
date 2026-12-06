@@ -34,7 +34,6 @@ import ui (window, vstack, btn, text, divider,
     context_menu_item, clipboard_write, set_button_label, enable_test_server)
 import std.os (os_getenv)
 
-extern aether_ui_text_set_string(handle: int, text: string)
 
 const QUOTE: string = "The quick brown fox jumps over the lazy dog"
 const SHOUTED: string = "THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG"
@@ -57,21 +56,21 @@ main() {
             // Three items on the quote label.
             context_menu_item(quote, "Copy text") callback {
                 clipboard_write(QUOTE)
-                aether_ui_text_set_string(status, "Copied the quote to the clipboard")
+                ui.set_text(status, "Copied the quote to the clipboard")
             }
             context_menu_item(quote, "Shout") callback {
-                aether_ui_text_set_string(quote, SHOUTED)
-                aether_ui_text_set_string(status, "Shouted")
+                ui.set_text(quote, SHOUTED)
+                ui.set_text(status, "Shouted")
             }
             context_menu_item(quote, "Reset") callback {
-                aether_ui_text_set_string(quote, QUOTE)
-                aether_ui_text_set_string(status, "Reset")
+                ui.set_text(quote, QUOTE)
+                ui.set_text(status, "Reset")
             }
 
             // A separate one-item menu on the button.
             context_menu_item(action, "Rename me") callback {
                 _ = set_button_label(action, "Renamed via the context menu")
-                aether_ui_text_set_string(status, "Button renamed")
+                ui.set_text(status, "Button renamed")
             }
         }
         if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }

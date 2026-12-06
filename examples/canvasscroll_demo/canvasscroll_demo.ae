@@ -21,7 +21,6 @@ import ui (window, vstack, text, btn, root_vstack,
     canvas_create, canvas_on_scroll, enable_test_server_root)
 import std.os (os_getenv)
 
-extern aether_ui_text_set_string(handle: int, text: string)
 
 main() {
     zoom_in = 0
@@ -42,7 +41,7 @@ main() {
         } else if dy > 0.0 {
             zoom_out = zoom_out + 1
         }
-        aether_ui_text_set_string(label, "in: ${zoom_in} out: ${zoom_out}")
+        ui.set_text(label, "in: ${zoom_in} out: ${zoom_out}")
     }
 
     app = ui.app_create("Canvas scroll demo", 320, 240)

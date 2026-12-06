@@ -12,7 +12,6 @@ import ui (content_inset, window, vstack, hstack, text, btn, divider, tabs, tab,
 import std.os (os_getenv)
 import std.string
 
-extern aether_ui_text_set_string(handle: int, text: string)
 
 main() {
     status = 0
@@ -37,7 +36,7 @@ main() {
             }
             // Change callback registered AFTER the block (like on_layout).
             on_tab_change(tv) callback |i: int| {
-                aether_ui_text_set_string(status, "active: ${i}")
+                ui.set_text(status, "active: ${i}")
             }
             divider()
             // Programmatic switching — proves tab_select drives the same

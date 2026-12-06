@@ -21,7 +21,6 @@ import ui (window, vstack, text, btn, root_vstack, timer, timer_cancel,
     enable_test_server_root)
 import std.os (os_getenv)
 
-extern aether_ui_text_set_string(handle: int, text: string)
 
 main() {
     a_ticks = 0
@@ -43,11 +42,11 @@ main() {
 
     a_timer = timer(60) callback {
         a_ticks = a_ticks + 1
-        aether_ui_text_set_string(a_label, "a: ${a_ticks}")
+        ui.set_text(a_label, "a: ${a_ticks}")
     }
     _b = timer(90) callback {
         b_ticks = b_ticks + 1
-        aether_ui_text_set_string(b_label, "b: ${b_ticks}")
+        ui.set_text(b_label, "b: ${b_ticks}")
     }
 
     // c cancels ITSELF from inside its own tick, then keeps using its captured
@@ -58,9 +57,9 @@ main() {
         if c_ticks >= 3 {
             timer_cancel(c_timer)
             c_timer = 0   // assigned in a closure, so captured by reference
-            aether_ui_text_set_string(c_label, "c: stopped itself at ${c_ticks}")
+            ui.set_text(c_label, "c: stopped itself at ${c_ticks}")
         } else {
-            aether_ui_text_set_string(c_label, "c: ${c_ticks}")
+            ui.set_text(c_label, "c: ${c_ticks}")
         }
     }
 

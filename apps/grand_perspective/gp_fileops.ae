@@ -16,7 +16,7 @@ exports (
 import std.list
 import std.string
 import std.os (run_capture, os_getenv)
-import ui (backend_name)
+import ui (set_text, backend_name)
 import ui (set_button_label)
 import gp_model
 import gp_model (FileEntry, bump_ancestors, fmt_size)
@@ -27,7 +27,6 @@ import gp_nav (relayout, clear_selection)
 import gp_scan
 import gp_scan (rebuild_type_stats)
 
-extern aether_ui_text_set_string(handle: int, text: string)
 
 // xdg-open a path (file → default app, dir → file manager). Argv-based,
 // no shell. Reports to the status line either way.
@@ -40,8 +39,8 @@ open_path(s: *AppState, p: string) {
     if string.length(xerr) > 0 { ok = 0 }
     if xstatus != 0 { ok = 0 }
     if s.status != 0 {
-        if ok == 1 { aether_ui_text_set_string(s.status, string.concat("Opened: ", p)) }
-        else { aether_ui_text_set_string(s.status, string.concat("Open failed: ", p)) }
+        if ok == 1 { set_text(s.status, string.concat("Opened: ", p)) }
+        else { set_text(s.status, string.concat("Open failed: ", p)) }
     }
 }
 
@@ -77,7 +76,7 @@ disarm_delete(s: *AppState) {
 
 do_delete(s: *AppState) {
     if s.selected == null {
-        if s.status != 0 { aether_ui_text_set_string(s.status, "Select a tile or row first, then Delete") }
+        if s.status != 0 { set_text(s.status, "Select a tile or row first, then Delete") }
         return
     }
     if s.del_armed_t > 0.0 {
@@ -89,7 +88,7 @@ do_delete(s: *AppState) {
     s.del_armed_t = s.frame_t
     if s.del_btn != 0 { _ = set_button_label(s.del_btn, "Confirm delete?") }
     if s.status != 0 {
-        aether_ui_text_set_string(s.status,
+        set_text(s.status,
             string.concat("Move to trash: ", string.concat(s.selected.path, "   — press Delete again to confirm")))
     }
 }
@@ -191,7 +190,7 @@ execute_trash(s: *AppState) {
     if string.length(terr) > 0 { ok = 0 }
     if tstatus != 0 { ok = 0 }
     if ok == 0 {
-        if s.status != 0 { aether_ui_text_set_string(s.status, string.concat("Trash FAILED: ", e.path)) }
+        if s.status != 0 { set_text(s.status, string.concat("Trash FAILED: ", e.path)) }
         return
     }
     // Retract the subtree from the model: bytes + file counts up the
@@ -217,7 +216,7 @@ execute_trash(s: *AppState) {
     relayout(s)
     if s.status != 0 {
         fmsg = fmt_size(ebytes)
-        aether_ui_text_set_string(s.status,
+        set_text(s.status,
             string.concat("Moved to trash: ", string.concat(e.path, string.concat("   (freed ", string.concat(fmsg, ")")))))
     }
 }
