@@ -19,7 +19,7 @@ import std.string
 
 
 main() {
-    geo = 0
+    geo = 0 as Widget
     window("split demo", 640, 400) {
         root = vstack(6) {
             status = text("position: ?")

@@ -15,10 +15,10 @@ import ui (root_vstack, vstack, hstack, text, divider, add_css_class,
 import std.os (os_getenv)
 
 main() {
-    panel = 0
-    leaf = 0
-    row = 0
-    report = 0
+    panel = 0 as Widget
+    leaf = 0 as Widget
+    row = 0 as Widget
+    report = 0 as Widget
 
     main_root = root_vstack(0) {
         report = text("insets: pending")
@@ -37,7 +37,7 @@ main() {
     add_css_class(panel, "panel")
     // Applied AFTER the tree is built, which is the usual order and the case
     // that needs the constraint constants updated.
-    apply_styles(0, sheet)
+    apply_styles(0 as Widget, sheet)
 
     app = ui.app_create("insets", 400, 300)
     if os_getenv("AETHER_UI_TEST_PORT") != null {

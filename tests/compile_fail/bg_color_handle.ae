@@ -1,0 +1,22 @@
+// MUST NOT COMPILE. ci.sh Phase 0c builds this and fails unless the compiler
+// refuses it with E0200.
+//
+// Inside a builder block, bg_color is the AMBIENT setter: its first parameter
+// is the `_ctx: ptr` the compiler supplies, then r, g, b, a. This call means
+// the handle form (style_bg_color(nav, r, g, b, a)) but names the ambient one:
+// `_ctx` is injected, and `nav` lands in the float `r`. While widget handles
+// were plain ints Aether converted it to a float without a word, and the app
+// painted the wrong widget the wrong colour. Handles are `Widget`, a distinct
+// type, so the call is a type error. No .build.ae here, on purpose: the aeb
+// fan-out must not try to build it.
+
+import ui (window, vstack, text, bg_color)
+
+main() {
+    window("compile-fail guard", 200, 100) {
+        nav = vstack(4) {
+            text("x")
+        }
+        bg_color(nav, 0.2, 0.3, 0.4)
+    }
+}

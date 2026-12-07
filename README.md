@@ -600,6 +600,14 @@ over half a second and check their timestamps against wall time.
 
 ## Widget accessors
 
+A widget handle is a `ui.Widget` (`type Widget = distinct int`), not a plain
+`int`: a field or local that holds one is typed `Widget`, "no widget" is
+`0 as Widget`, and `w as int` unwraps one where it leaves the toolkit (an int
+array, or an explicit parent: `text(row as int, "x")`). So a handle cannot land
+where a number is wanted: `bg_color(nav, 0.2, 0.3, 0.4)` inside a block (the
+ambient setter, meant as `style_bg_color(nav, …)`) is a compile error rather
+than the wrong widget painted the wrong colour.
+
 ```aether
 ui.set_text(handle, "new text")       // a label, a textfield or a textarea
 text = ui.get_text(handle)            // a textfield or a textarea
@@ -657,8 +665,8 @@ A `listbox` renders one row per item from a closure, and `table` and `tree` are
 built on it, so all three share their selection behaviour.
 
 ```aether
-lb = listbox(2) callback |item: ptr, i: int, row: int| {
-    _lbl = text(row, (item as *Row).name)
+lb = listbox(2) callback |item: ptr, i: int, row: Widget| {
+    _lbl = text(row as int, (item as *Row).name)   // row: an explicit parent
 }
 listbox_update(lb, items)             // swap the model
 on_select(lb) callback |i: int| { }   // a row was picked

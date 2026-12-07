@@ -89,10 +89,10 @@ main() {
             clicked = text("clicked: none")
             divider()
 
-            row = each("h", 6) callback |item: ptr, i: int, parent: int| {
+            row = each("h", 6) callback |item: ptr, i: int, parent: Widget| {
                 t = item as *Tab
                 nm = t.name
-                _b = btn(parent, nm) callback {
+                _b = btn(parent as int, nm) callback {
                     ui.set_text(clicked, string.concat("clicked: ", nm))
                 }
             }

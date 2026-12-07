@@ -59,13 +59,13 @@ ghost_color(s: int) -> string {
 // The UI handles the engine deliberately doesn't know about. Held in a heap
 // struct so the render/input closures can reach it (they capture this pointer).
 struct View {
-    score_lbl: int
-    status_lbl: int
+    score_lbl: Widget
+    status_lbl: Widget
 }
 mk_view() -> *View {
     v = malloc(sizeof(View)) as *View
-    v.score_lbl = 0
-    v.status_lbl = 0
+    v.score_lbl = 0 as Widget
+    v.status_lbl = 0 as Widget
     return v
 }
 

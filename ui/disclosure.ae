@@ -24,7 +24,7 @@ exports (
     disclosure_is_open, disclosure_set_open, disclosure_toggle
 )
 
-import ui (vstack, hstack, btn, text, set_hidden, set_button_label)
+import ui (vstack, hstack, btn, text, set_hidden, set_button_label, Widget)
 import std.string
 
 extern malloc(size: int) -> ptr
@@ -32,10 +32,10 @@ extern malloc(size: int) -> ptr
 // A section: its header button, its body container, and the open flag.
 // Heap-allocated because the header's callback mutates it after the
 // builder block has closed.
-struct Disc { header: int body: int open: int label: string }
+struct Disc { header: Widget body: Widget open: int label: string }
 
-disclosure_header(dp: ptr) -> int { d = dp as *Disc; return d.header }
-disclosure_body(dp: ptr) -> int { d = dp as *Disc; return d.body }
+disclosure_header(dp: ptr) -> Widget { d = dp as *Disc; return d.header }
+disclosure_body(dp: ptr) -> Widget { d = dp as *Disc; return d.body }
 disclosure_is_open(dp: ptr) -> int { d = dp as *Disc; return d.open }
 
 // The header text carries the state, so a driver spec can read it and a
@@ -67,11 +67,11 @@ disclosure(_ctx: ptr, label: string, start_open: int, body_fn: fn) -> ptr {
     d.label = label
     outer = vstack(_ctx, 2)
     dp = d as ptr
-    d.header = btn(outer, _disc_mark(start_open, label)) callback {
+    d.header = btn(outer as int, _disc_mark(start_open, label)) callback {
         _t = disclosure_toggle(dp)
     }
     // The body is a plain vstack; the caller's block fills it.
-    b = vstack(outer, 4)
+    b = vstack(outer as int, 4)
     d.body = b
     body_fn(b)
     if start_open == 0 { _h = set_hidden(b, 1) }

@@ -16,8 +16,8 @@ import ui (window, vstack, hstack, text, root_vstack, textfield, securefield, te
 import std.os (os_getenv)
 
 main() {
-    cell = 0
-    plain = 0
+    cell = 0 as Widget
+    plain = 0 as Widget
     main_root = root_vstack(10) {
         text("Placeholder demo")
         _be = a11y_label(text("backend: ${backend_name()}"), "backend")

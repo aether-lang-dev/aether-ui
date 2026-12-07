@@ -38,12 +38,12 @@ extern malloc(size: int) -> ptr
 // status: the label handle for the "Exploring …" line.
 struct Col {
     active: int
-    status: int
+    status: Widget
 }
 mk_col() -> *Col {
     c = malloc(sizeof(Col)) as *Col
     c.active = 0
-    c.status = 0
+    c.status = 0 as Widget
     return c
 }
 

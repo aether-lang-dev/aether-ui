@@ -18,8 +18,8 @@ import ui (root_vstack, text, btn, textfield, textarea, textarea_set_text,
 import std.os (os_getenv)
 
 main() {
-    field = 0
-    area = 0
+    field = 0 as Widget
+    area = 0 as Widget
     main_root = root_vstack(10) {
         text("Dark theme")
         _b = btn("MMMM WWWW") callback { }
@@ -41,7 +41,7 @@ main() {
     st_bg(s, "textfield", 0x2a2d31)
     st_color(s, "textarea", 0xe4e4e4)
     st_bg(s, "textarea", 0x2a2d31)
-    apply_styles(0, s)
+    apply_styles(0 as Widget, s)
 
     app = ui.app_create("AeCS dark", 360, 300)
     if os_getenv("AETHER_UI_TEST_PORT") != null {

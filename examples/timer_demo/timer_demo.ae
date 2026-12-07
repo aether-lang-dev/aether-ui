@@ -26,11 +26,11 @@ main() {
     a_ticks = 0
     b_ticks = 0
     a_timer = 0
-    a_label = 0
-    b_label = 0
+    a_label = 0 as Widget
+    b_label = 0 as Widget
     c_ticks = 0
     c_timer = 0
-    c_label = 0
+    c_label = 0 as Widget
 
     main_root = root_vstack(10) {
         text("Timer demo")
@@ -70,7 +70,7 @@ main() {
     //
     // It deliberately does NOT zero a_timer, so pressing twice cancels the same
     // handle twice. That is the case this example exists for.
-    _stop = btn(main_root, "stop a") callback {
+    _stop = btn(main_root as int, "stop a") callback {
         if a_timer > 0 { timer_cancel(a_timer) }
     }
 

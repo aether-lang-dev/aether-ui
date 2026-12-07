@@ -119,8 +119,8 @@ struct Spin {
     word: ptr          // the writing's Outl (vg.font), null if no font found
     spin_on: int       // Spin checkbox state — 0 pauses the idle tumble
     alpha: float       // face alpha — the Glass checkbox toggles 0.55 / 0.98
-    cb_spin: int       // the REAL toggle widgets the faces mirror
-    cb_glass: int
+    cb_spin: Widget       // the REAL toggle widgets the faces mirror
+    cb_glass: Widget
     px0: float         // press origin (viewBox) — tap-vs-drag discrimination
     py0: float
     lbl_spin: ptr      // face-label outlines (vg.font), null if no font
@@ -140,8 +140,8 @@ mk_spin() -> *Spin {
     s.word = null
     s.spin_on = 1
     s.alpha = AEVG_FACE_ALPHA
-    s.cb_spin = 0
-    s.cb_glass = 0
+    s.cb_spin = 0 as Widget
+    s.cb_glass = 0 as Widget
     s.lbl_spin = null
     s.lbl_glass = null
     if os_getenv("AEVG_FREEZE") != null { s.frozen = 1 }

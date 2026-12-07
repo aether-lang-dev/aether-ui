@@ -24,8 +24,8 @@ import std.os (os_getenv)
 main() {
     a = 0
     b = 0
-    la = 0
-    lb = 0
+    la = 0 as Widget
+    lb = 0 as Widget
 
     main_root = root_vstack(10) {
         text("Multi-handler key demo")

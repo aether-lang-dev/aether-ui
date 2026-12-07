@@ -18,7 +18,7 @@ import ui (root_vstack, hstack, vstack, text, set_width, set_min_width,
     weight, backend_name, min_width, min_height, detach)
 
 extern exit(code: int)
-extern aether_ui_widget_parent_impl(handle: int) -> int
+extern aether_ui_widget_parent_impl(handle: Widget) -> Widget
 
 var bad = 0
 check_eq(label: string, got: int, want: int) {
@@ -47,7 +47,7 @@ main() {
     // --- the floor as requested, on every backend -----------------------
     // A column whose only content is a short label is far narrower than an
     // inspector needs, which is the case #136 opens with.
-    narrow = vstack(root, 0) {
+    narrow = vstack(root as int, 0) {
         text("id")
     }
     check_eq("no floor until one is set", get_min_width(narrow), 0)
@@ -58,7 +58,7 @@ main() {
     _ = set_min_width(narrow, 120)
     check_eq("a lowered floor replaces it too", get_min_width(narrow), 120)
 
-    tallcol = vstack(root, 0) {
+    tallcol = vstack(root as int, 0) {
         text("one line")
     }
     check_eq("no height floor until one is set", get_min_height(tallcol), 0)
@@ -71,14 +71,14 @@ main() {
     if get_height(tallcol) > 0 { laid_out = 1 }
 
     if laid_out == 1 {
-        wide = vstack(root, 0) {
+        wide = vstack(root as int, 0) {
             text("id")
         }
         check_lt("a label column is narrower than a panel needs", get_width(wide), 280)
         _ = set_min_width(wide, 280)
         check_ge("the floor lifts it to the panel width", get_width(wide), 280)
 
-        short = vstack(root, 0) {
+        short = vstack(root as int, 0) {
             text("one line")
         }
         check_lt("one line is shorter than the floor", get_height(short), 200)
@@ -87,10 +87,10 @@ main() {
 
         // Given more room, a floored child takes it rather than being held at
         // the floor. This is the half a pin cannot do.
-        row = hstack(root, 0) {
+        row = hstack(root as int, 0) {
         }
         _ = set_width(row, 900)
-        flexible = vstack(row, 0) {
+        flexible = vstack(row as int, 0) {
             text("x")
         }
         weight(flexible, 1)
@@ -105,27 +105,27 @@ main() {
     // min_width / min_height inside a block floor the block's own widget, as
     // a ChrysaLisp view's :min_width does; the explicit-handle verbs above
     // are what they call.
-    blocky = vstack(root, 0) {
+    blocky = vstack(root as int, 0) {
         min_width(150)
         min_height(60)
         text("in a block")
     }
     check_eq("min_width in a block floors that block's widget", get_min_width(blocky), 150)
     check_eq("min_height in a block floors that block's widget", get_min_height(blocky), 60)
-    labelled = text(root, "a leaf") { min_width(90) }
+    labelled = text(root as int, "a leaf") { min_width(90) }
     check_eq("and a leaf's block floors the leaf", get_min_width(labelled), 90)
 
     // --- detach: out of whatever holds it ---------------------------------
-    holder = vstack(root, 0) {
+    holder = vstack(root as int, 0) {
     }
-    kid = text(holder, "kid")
-    check_eq("a child knows its parent", aether_ui_widget_parent_impl(kid), holder)
+    kid = text(holder as int, "kid")
+    check_eq("a child knows its parent", aether_ui_widget_parent_impl(kid) as int, holder as int)
     detach(kid)
-    check_eq("detached, it has none", aether_ui_widget_parent_impl(kid), 0)
+    check_eq("detached, it has none", aether_ui_widget_parent_impl(kid) as int, 0)
     detach(kid)
-    detach(0)
+    detach(0 as Widget)
     check_eq("detaching again, or nothing, leaves the rest alone",
-        aether_ui_widget_parent_impl(holder), root)
+        aether_ui_widget_parent_impl(holder) as int, root as int)
 
     if bad == 0 {
         println("min_size: OK")

@@ -263,6 +263,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **BREAKING: widget handles are `ui.Widget`, a distinct type, not `int`.**
+  `type Widget = distinct int`: every builder returns one, every handle-form
+  verb (`set_text`, `style_*`, `width`, `on_click`, `remove_child`, ...) takes
+  one, and the toolkit's own callbacks hand one over (`each`/`vlist`'s
+  `parent`, `listbox`'s `row`, `col_delegate`'s `cell`, `disclosure`'s body).
+  Callers change: a local, field or parameter holding a handle is `Widget`,
+  not `int`; "no widget" is `0 as Widget`, not `0` (a local that starts as `0`
+  and later gets a widget must start as `0 as Widget`, as must
+  `apply_styles(0 as Widget, s)`); `w as int` where a handle goes into an int
+  array, a C call of the app's own, or an explicit parent (`text(row as int,
+  "x")`, the builder's `_ctx: ptr` slot); `n as Widget` back out of an int
+  array. Canvas, gpu and native-view ids, state handles, windows, overlays,
+  sheets, menus, timers and trays are separate id spaces and stay `int`. No
+  int overloads are kept. Why: inside a builder block `bg_color` is the
+  ambient setter (`_ctx` injected, then r, g, b, a), and an app that wrote
+  `bg_color(nav, 0.2, 0.3, 0.4)` (meaning `style_bg_color(nav, ...)`)
+  compiled, the int handle converted into the float `r`, and painted the
+  wrong widget the wrong colour. It is now E0200, and `ci.sh` Phase 0c keeps
+  it so (`tests/compile_fail/bg_color_handle.ae` must be refused). The C ABI
+  is unchanged: `Widget` lowers to a C `int`, and the module's externs carry
+  it in their signatures. Every example, app and headless test updated.
+
 - **`tests/cssbatch_demo` holds a restyle to its sheet loads, not to a time.**
   The spec asserted that a 500-label restyle reached the next timer tick
   within 100 ms; on a busy ae-x64 it took 40 to 220 ms while the batching

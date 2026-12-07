@@ -67,7 +67,7 @@ main() {
 
     cols = table_cols()
     table_col(cols, "n", 80)
-    tb = table(root, cols) |item: ptr, c: int| { return name_of(item) }
+    tb = table(root as int, cols) |item: ptr, c: int| { return name_of(item) }
     table_update(tb, items)
     table_sorter(tb, items)
 

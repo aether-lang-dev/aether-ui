@@ -63,8 +63,8 @@ MAX_LINES() -> int { return 16 }
 
 struct ProbeState {
     canvas: int
-    log: int        // the scrolling text log
-    counts: int     // per-kind tally line
+    log: Widget        // the scrolling text log
+    counts: Widget     // per-kind tally line
     n: int          // events seen
     n_scroll: int
     n_zoom: int
@@ -92,8 +92,8 @@ tail_lines(s: string, keep: int) -> string {
 main() {
     st = malloc(sizeof(ProbeState)) as *ProbeState
     st.canvas = 0
-    st.log = 0
-    st.counts = 0
+    st.log = 0 as Widget
+    st.counts = 0 as Widget
     st.n = 0
     st.n_scroll = 0
     st.n_zoom = 0

@@ -52,8 +52,8 @@ main() {
     _ = list.add(items, mkrow("beta"))
 
     // --- README: Collections ------------------------------------------
-    lb = listbox(2) callback |item: ptr, i: int, row: int| {
-        _lbl = text(row, (item as *Row).name)
+    lb = listbox(2) callback |item: ptr, i: int, row: Widget| {
+        _lbl = text(row as int, (item as *Row).name)
     }
     listbox_update(lb, items)
     on_select(lb) callback |i: int| { }
@@ -76,19 +76,19 @@ main() {
     rootnode = tree_node("docs")
     tree_add_child(rootnode, tree_node("report"))
     _ = list.add(roots, rootnode)
-    tr = tree(root, roots)
+    tr = tree(root as int, roots)
     tree_on_select(tr) callback |node: ptr| { }
     node = tree_selected(tr)
     tree_set_expanded(rootnode, 1)
     tree_refresh(tr)
 
     // --- README: Virtualized lists ------------------------------------
-    v = vlist(root, "v", 10, |it: ptr, ix: int, parent: int| {
+    v = vlist(root as int, "v", 10, |it: ptr, ix: int, parent: Widget| {
     })
     _nat = vlist_native(v)
 
     // --- README: Commands ---------------------------------------------
-    button = btn(root, "Save") callback { }
+    button = btn(root as int, "Save") callback { }
     save = command("Save", "Ctrl+S", || { })
     command_set_enabled(save, 0)
     command_attach(save, button)
@@ -130,10 +130,10 @@ main() {
     }
 
     // --- README: Widget accessors -------------------------------------
-    tf = textfield(root, "hint", |val: string| { })
-    _ta = textarea(root, "hint", |val: string| { })
-    tg = toggle(root, "label", |active: int| { })
-    sl = slider(root, 0.0, 100.0, 10.0, |val: float| { })
+    tf = textfield(root as int, "hint", |val: string| { })
+    _ta = textarea(root as int, "hint", |val: string| { })
+    tg = toggle(root as int, "label", |active: int| { })
+    sl = slider(root as int, 0.0, 100.0, 10.0, |val: float| { })
     _s1 = set_text(tf, "new text")
     txt = get_text(tf)
     _s2 = set_toggle(tg, 1)
@@ -147,7 +147,7 @@ main() {
     if (val as int) != 75 { println("  FAIL: set_slider/get_slider snippet")  bad = bad + 1 }
 
     // --- README: Sizing, a pin or a floor -----------------------------
-    panel = vstack(root, 0) {
+    panel = vstack(root as int, 0) {
         text("id")
     }
     _w1 = set_width(panel, 280)

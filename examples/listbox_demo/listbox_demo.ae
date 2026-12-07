@@ -37,10 +37,10 @@ main() {
             counter = text("rows: 0")
             divider()
 
-            people = listbox(2) callback |item: ptr, i: int, row: int| {
+            people = listbox(2) callback |item: ptr, i: int, row: Widget| {
                 p = item as *Person
-                _t1 = text(row, p.name)
-                _t2 = text(row, p.size)
+                _t1 = text(row as int, p.name)
+                _t2 = text(row as int, p.size)
             }
             on_select(people) callback |i: int| {
                 ui.set_text(status,

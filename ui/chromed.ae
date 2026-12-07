@@ -16,7 +16,7 @@
 exports ( enable )
 
 import ui
-import ui (canvas_widget)
+import ui (canvas_widget, Widget)
 import ui.chrome (chrome_tokens, chrome_measure, chrome_control,
                   chrome_toggle, chrome_toggle_measure, CHROME_NORMAL)
 import vg (scene_new, vg_root, scene_set_deferred, vg_flush, scene_free_recording)
@@ -28,7 +28,7 @@ extern lrint(x: float) -> long
 extern box_closure(f: fn) -> ptr
 extern unbox_closure(boxed: ptr) -> fn
 extern aether_ui_chrome_face_set_impl(boxed: ptr)
-extern aether_ui_widget_set_child_impl(parent_handle: int, child_handle: int)
+extern aether_ui_widget_set_child_impl(parent_handle: Widget, child_handle: Widget)
 extern aether_ui_canvas_create_impl(width: int, height: int) -> int
 extern aether_ui_canvas_redraw_impl(canvas_id: int)
 
@@ -57,7 +57,7 @@ _face(cv: int, label: string, w: float, h: float) {
 // The registered renderer: measure with REAL canvas font metrics, size a
 // canvas face, make it the button's single child (the backend stashes the
 // native label so /widgets keeps answering it — the parity contract), draw.
-_btn_face(handle: int, label: string) {
+_btn_face(handle: Widget, label: string) {
     t = chrome_tokens()
     w, h = chrome_measure(label, t)
     cv = aether_ui_canvas_create_impl(lrint(w) as int, lrint(h) as int)
@@ -76,13 +76,13 @@ _btn_face(handle: int, label: string) {
 // live (the turtle/auto_hide capture rule).
 
 struct ToggleFace {
-    handle: int
+    handle: Widget
     cv: int
     label: string
 }
 
-extern aether_ui_toggle_create(label: string, boxed_closure: ptr) -> int
-extern aether_ui_toggle_get_active(handle: int) -> int
+extern aether_ui_toggle_create(label: string, boxed_closure: ptr) -> Widget
+extern aether_ui_toggle_get_active(handle: Widget) -> int
 extern aether_ui_chrome_toggle_set_impl(boxed: ptr)
 extern aether_ui_canvas_clear_impl(canvas_id: int)
 extern malloc(size: int) -> ptr
@@ -110,9 +110,9 @@ _toggle_render(tf: *ToggleFace) {
     aether_ui_canvas_redraw_impl(tf.cv)
 }
 
-_mk_toggle(label: string, on_change: fn) -> int {
+_mk_toggle(label: string, on_change: fn) -> Widget {
     tf = malloc(sizeof(ToggleFace)) as *ToggleFace
-    tf.handle = 0
+    tf.handle = 0 as Widget
     tf.cv = 0
     tf.label = label
     wrapped = box_closure(|active: int| {

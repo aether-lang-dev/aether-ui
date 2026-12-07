@@ -17,10 +17,10 @@ exports ( open_login )
 // just the window. Returns the overlay handle (0 on failure).
 open_login(c: *Config) -> int {
     card = root_vstack(10)
-    _ = text(card, "Sign in to Expedition Music")
-    _ = text(card, "(Login is framework-only in the original — no real auth.)")
+    _ = text(card as int, "Sign in to Expedition Music")
+    _ = text(card as int, "(Login is framework-only in the original — no real auth.)")
     handle = 0
-    _ = btn(card, "Close") callback {
+    _ = btn(card as int, "Close") callback {
         dismiss_overlay(handle)
         handle = 0
     }

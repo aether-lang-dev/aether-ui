@@ -8,7 +8,7 @@ import std.os (os_getenv)
 
 
 main() {
-    status_h = 0
+    status_h = 0 as Widget
     window("per-widget shortcut", 360, 220) {
         vstack(8) {
             status = text("status: idle")

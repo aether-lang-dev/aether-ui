@@ -84,9 +84,9 @@ main() {
             _ = list.add(items, mk_row("Alpha"))
             _ = list.add(items, mk_row("Beta"))
             _ = list.add(items, mk_row("Gamma"))
-            rows = listbox(2) callback |item: ptr, i: int, row: int| {
+            rows = listbox(2) callback |item: ptr, i: int, row: Widget| {
                 r = item as *Row
-                _t = text(row, r.label)
+                _t = text(row as int, r.label)
             }
             listbox_update(rows, items)
         }

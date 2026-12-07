@@ -29,16 +29,16 @@ main() {
     self_n = 0
     self_id = 0
     restart_n = 0
-    frames_label = 0
-    span_label = 0
-    order_label = 0
-    source_label = 0
-    once_label = 0
-    slow_label = 0
-    cancelled_label = 0
-    self_label = 0
-    total_label = 0
-    restart_label = 0
+    frames_label = 0 as Widget
+    span_label = 0 as Widget
+    order_label = 0 as Widget
+    source_label = 0 as Widget
+    once_label = 0 as Widget
+    slow_label = 0 as Widget
+    cancelled_label = 0 as Widget
+    self_label = 0 as Widget
+    total_label = 0 as Widget
+    restart_label = 0 as Widget
 
     main_root = root_vstack(6) {
         text("Frame clock demo")
@@ -108,11 +108,11 @@ main() {
     }
     timer_cancel(doomed)
 
-    _stop = btn(main_root, "stop frames") callback {
+    _stop = btn(main_root as int, "stop frames") callback {
         frame_cancel(sub)
     }
     // A subscriber added after the clock has stopped starts it again.
-    _restart = btn(main_root, "restart frames") callback {
+    _restart = btn(main_root as int, "restart frames") callback {
         _again = on_frame() callback |t: float| {
             restart_n = restart_n + 1
             ui.set_text(restart_label, "restart: ${restart_n}")

@@ -30,7 +30,7 @@ main() {
     gtk = string.equals(backend_name(), "gtk4")
     rows = OTHER_ROWS
     if gtk == 1 { rows = GTK_ROWS }
-    status = 0
+    status = 0 as Widget
     ids = intarr.intarr_new_raw(rows)
     flip = 0
     rounds = 0
@@ -47,7 +47,7 @@ main() {
                     r = 0
                     while r < rows {
                         h = text("row ${r}")
-                        intarr.intarr_set_raw(ids, r, h)
+                        intarr.intarr_set_raw(ids, r, h as int)
                         r = r + 1
                     }
                 }
@@ -58,7 +58,7 @@ main() {
                 t0 = now_ms()
                 i = 0
                 while i < rows {
-                    h = intarr.intarr_get_raw(ids, i)
+                    h = intarr.intarr_get_raw(ids, i) as Widget
                     // Eight properties a label, as a theme gives a widget.
                     if flip == 1 {
                         _s = style_bg_color(h, 0.20, 0.20, 0.20, 1.0)

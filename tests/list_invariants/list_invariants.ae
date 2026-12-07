@@ -37,7 +37,7 @@ main() {
 
     cols = table_cols()
     table_col(cols, "n", 80)
-    tb = table(root, cols) |item: ptr, c: int| { return (item as *Row).name }
+    tb = table(root as int, cols) |item: ptr, c: int| { return (item as *Row).name }
     table_update(tb, items)
     table_sorter(tb, items)
 
@@ -64,7 +64,7 @@ main() {
     check("cleared filter shows all", table_count(tb), 4)
 
     // --- multi-select ----------------------------------------------------
-    ml = listbox_multi(root, 2) |item: ptr, i: int, rw: int| {
+    ml = listbox_multi(root as int, 2) |item: ptr, i: int, rw: int| {
     }
     listbox_update(ml, items)
     listbox_set_selected(ml, 0, 1)
@@ -87,7 +87,7 @@ main() {
     check("multi kept row3", listbox_is_selected(ml, 3), 1)
 
     // --- listbox_move edges ---------------------------------------------
-    lb2 = listbox(root, 2) |item: ptr, i: int, rw: int| {
+    lb2 = listbox(root as int, 2) |item: ptr, i: int, rw: int| {
     }
     mitems = list.new()
     _ = list.add(mitems, row("a"))

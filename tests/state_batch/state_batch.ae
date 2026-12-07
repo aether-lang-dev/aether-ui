@@ -86,14 +86,14 @@ main() {
     check_s("unbatched result", ui_get_s(full), "Ada King")
 
     // --- an owned observer dies with its owner ------------------------
-    holder = 0
+    holder = 0 as Widget
     grp = null
     rows = ui_state_list(list.new())
     _r = root_vstack(4) {
         holder = vstack(4) {
-            grp = each("v", 2, |item: ptr, i: int, parent: int| {
+            grp = each("v", 2, |item: ptr, i: int, parent: Widget| {
                 renders = renders + 1
-                _t = text(parent, "row")
+                _t = text(parent as int, "row")
             })
         }
     }

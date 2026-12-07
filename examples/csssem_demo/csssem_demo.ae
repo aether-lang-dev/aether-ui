@@ -35,7 +35,7 @@ main() {
                     st_color(s, "text", 0x336699)     // last write wins
                     st_color(s, "b", 0x884422)        // bare class beats type
                     st_color(s, "#g", 0x0A6E3C)       // id beats class
-                    apply_styles(0, s)
+                    apply_styles(0 as Widget, s)
                     ui.set_text(status, "state: s1")
                 }
                 _s2 = btn("S2") callback {
@@ -43,7 +43,7 @@ main() {
                     // container must NOT flow into its child texts.
                     s2 = create_styles()
                     st_color(s2, "container", 0xAA00AA)
-                    apply_styles(0, s2)
+                    apply_styles(0 as Widget, s2)
                     ui.set_text(status, "state: s2")
                 }
                 _s3 = btn("S3") callback {
@@ -51,7 +51,7 @@ main() {
                     // no colour leaves earlier colours in place.
                     s3 = create_styles()
                     st_font_size(s3, "root", 13.0)
-                    apply_styles(0, s3)
+                    apply_styles(0 as Widget, s3)
                     ui.set_text(status, "state: s3")
                 }
             }

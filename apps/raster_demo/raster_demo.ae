@@ -49,6 +49,6 @@ main() {
 
         ui.canvas_redraw(c)
     }
-    ui.margin(root, 12, 12, 12, 12)
+    ui.margin(root as int, 12, 12, 12, 12)
     ui.app_run("Raster Demo", 240, 290, root)
 }

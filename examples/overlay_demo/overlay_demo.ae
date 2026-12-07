@@ -64,8 +64,8 @@ main() {
                     // Zeroing it here is both the semantic reset AND what makes
                     // the capture shared.
                     card = root_vstack(10)
-                    _ = text(card, "Really do the thing?")
-                    _ = btn(card, "Dismiss") callback {
+                    _ = text(card as int, "Really do the thing?")
+                    _ = btn(card as int, "Dismiss") callback {
                         dismiss_overlay(modal_handle)
                         modal_handle = 0
                     }

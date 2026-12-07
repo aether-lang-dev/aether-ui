@@ -21,7 +21,7 @@ check(label: string, got: int, want: int) {
 main() {
     root = root_vstack(4) {
     }
-    _l = text(root, "styled")
+    _l = text(root as int, "styled")
 
     // A sheet that is NOT applied is releasable.
     a = create_styles()

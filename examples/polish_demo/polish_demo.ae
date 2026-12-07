@@ -9,7 +9,7 @@ import std.string
 
 main() {
     saves = 0
-    status_h = 0
+    status_h = 0 as Widget
 
     root = ui.root_vstack(10) {
         status = text("saves: 0")

@@ -35,8 +35,8 @@ reset() {
 }
 
 main() {
-    row = 0
-    other = 0
+    row = 0 as Widget
+    other = 0 as Widget
     _r = root_vstack(4) {
         row = hstack(6) {
             _a = btn("A") callback { }

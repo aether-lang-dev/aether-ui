@@ -18,7 +18,7 @@ extern exit(code: int)
 main() {
     root = root_vstack(4) {
     }
-    host = vstack(root, 2) {
+    host = vstack(root as int, 2) {
     }
 
     // The shape a listbox render closure has: build rows, give each one a
@@ -27,9 +27,9 @@ main() {
     while r < 200 {
         i = 0
         while i < 5 {
-            row = vstack(host, 1) {
+            row = vstack(host as int, 1) {
             }
-            _l = text(row, "row ${i}")
+            _l = text(row as int, "row ${i}")
             _c1 = context_menu_item(row, "Copy", || { })
             _c2 = context_menu_item(row, "Delete", || { })
             i = i + 1

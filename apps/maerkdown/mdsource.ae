@@ -52,12 +52,12 @@ line_end(t: string, i: int) -> int {
 
 // ---- colouring ----
 
-grey(ta: int, a: int, b: int) { _t = textarea_color(ta, a, b, 0.55, 0.55, 0.6) }
+grey(ta: Widget, a: int, b: int) { _t = textarea_color(ta, a, b, 0.55, 0.55, 0.6) }
 
 // The inline styles of one line [a, e): each pair of markers that opens at a
 // word's start and closes at a word's end, its markers grey and what is
 // between them in the style's colour (or marked behind).
-inline_runs(ta: int, t: string, a: int, e: int) {
+inline_runs(ta: Widget, t: string, a: int, e: int) {
     markers = ["**", "++", "==", "||", "*", "^", "~", "`"]
     i = a
     while i < e {
@@ -99,7 +99,7 @@ inline_runs(ta: int, t: string, a: int, e: int) {
 
 // Every run laid again from the text: code fences and what is in them,
 // headings, list bullets, then each line's inline styles.
-md_recolour(ta: int) {
+md_recolour(ta: Widget) {
     _c = textarea_clear_colors(ta)
     t = textarea_get_text(ta)
     n = string.length(t)
@@ -141,7 +141,7 @@ word_at(t: string, pos: int) -> (int, int) {
 // The style's markers round the selection, or the word at the caret, taken
 // off if they are there (outside it or just inside it), otherwise put on;
 // what they wrap is selected after.
-md_toggle_marker(ta: int, m: string) {
+md_toggle_marker(ta: Widget, m: string) {
     t = textarea_get_text(ta)
     n = string.length(m)
     a, b = textarea_selection(ta)
@@ -165,7 +165,7 @@ md_toggle_marker(ta: int, m: string) {
 // The caret's line made a heading, a paragraph or a list item: what begins
 // it (#, ##, ###, -) put as the kind says. A list item made a list item
 // again is a paragraph, as the other view does.
-md_set_line_kind(ta: int, kind: int) {
+md_set_line_kind(ta: Widget, kind: int) {
     t = textarea_get_text(ta)
     _a, caret = textarea_selection(ta)
     s = textarea_line_start(ta, textarea_line_of(ta, caret))
@@ -186,7 +186,7 @@ md_set_line_kind(ta: int, kind: int) {
 }
 
 // What the caret label says: its line and column, and the selection.
-md_caret_text(ta: int) -> string {
+md_caret_text(ta: Widget) -> string {
     a, b = textarea_selection(ta)
     line = textarea_line_of(ta, b)
     col = b - textarea_line_start(ta, line)

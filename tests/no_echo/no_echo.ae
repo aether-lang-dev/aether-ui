@@ -42,12 +42,12 @@ main() {
     root = root_vstack(4) {
     }
 
-    tf = textfield(root, "type here", |v: string| { text_echoes = text_echoes + 1 })
-    ta = textarea(root, "notes", |v: string| { area_echoes = area_echoes + 1 })
-    tg = toggle(root, "on", |on: int| { toggle_echoes = toggle_echoes + 1 })
-    sl = slider(root, 0.0, 100.0, 10.0, |v: float| { slider_echoes = slider_echoes + 1 })
+    tf = textfield(root as int, "type here", |v: string| { text_echoes = text_echoes + 1 })
+    ta = textarea(root as int, "notes", |v: string| { area_echoes = area_echoes + 1 })
+    tg = toggle(root as int, "on", |on: int| { toggle_echoes = toggle_echoes + 1 })
+    sl = slider(root as int, 0.0, 100.0, 10.0, |v: float| { slider_echoes = slider_echoes + 1 })
 
-    tv = tabs(root) {
+    tv = tabs(root as int) {
         tab("one") {
             _a = text("page one")
         }

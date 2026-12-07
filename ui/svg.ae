@@ -30,7 +30,7 @@
 
 exports (svg_image, svg_image_sized)
 
-import ui (canvas_create, canvas_widget, width, height)
+import ui (canvas_create, canvas_widget, width, height, Widget)
 import vg.svg.loader
 import vg.backend.gtk
 import std.fs (read)
@@ -41,10 +41,10 @@ import std.os
 // the SVG's own aspect ratio. Square-fitting a 2:1 drawing leaves background
 // showing around it, which reads as a rendering bug rather than a framing
 // choice (the same trap apps/svg_render_png documents).
-svg_image(_ctx: ptr, path: string, size: int) -> int {
+svg_image(_ctx: ptr, path: string, size: int) -> Widget {
     svg, err = read(path)
-    if string.length(err) > 0 { return 0 }
-    if string.length(svg) == 0 { return 0 }
+    if string.length(err) > 0 { return 0 as Widget }
+    if string.length(svg) == 0 { return 0 as Widget }
 
     cw = size
     ch = size
@@ -63,19 +63,19 @@ svg_image(_ctx: ptr, path: string, size: int) -> int {
 
 // svg_image_sized(path, w, h): draw into an exactly w x h canvas, aspect
 // ignored. For when the box is fixed and the caller has already decided.
-svg_image_sized(_ctx: ptr, path: string, w: int, h: int) -> int {
+svg_image_sized(_ctx: ptr, path: string, w: int, h: int) -> Widget {
     svg, err = read(path)
-    if string.length(err) > 0 { return 0 }
-    if string.length(svg) == 0 { return 0 }
-    if w < 1 { return 0 }
-    if h < 1 { return 0 }
+    if string.length(err) > 0 { return 0 as Widget }
+    if string.length(svg) == 0 { return 0 as Widget }
+    if w < 1 { return 0 as Widget }
+    if h < 1 { return 0 as Widget }
 
     cid = canvas_create(_ctx, w, h)
     backend = gtk.gtk_backend_new(cid)
     _scene = loader.load_svg(backend, svg, _i_to_f(w), _i_to_f(h))
 
     wh = canvas_widget(cid)
-    if wh == 0 { return 0 }
+    if wh == 0 { return 0 as Widget }
     // CRITICAL: canvases are created hexpand/vexpand TRUE, because a
     // full-window canvas should fill. A drawing with a size is the opposite
     // case: without pinning, a 120x60 badge is stretched across the whole

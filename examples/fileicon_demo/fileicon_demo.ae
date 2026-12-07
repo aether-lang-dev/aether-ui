@@ -17,8 +17,8 @@ import ui (window, vstack, hstack, text, btn, divider, file_icon,
 import std.os (os_getenv)
 
 main() {
-    swapper = 0
-    rebound = 0
+    swapper = 0 as Widget
+    rebound = 0 as Widget
 
     window("file icons", 420, 340) {
         vstack(8) {

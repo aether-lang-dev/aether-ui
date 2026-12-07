@@ -45,7 +45,7 @@ struct Config {
     st_page: int       // right-panel page index (int state): 0=Home 1=Search 2=MyMusic
     st_status: int     // a status label handle for stub feedback (int handle)
     win: int           // window handle (0 = primary), for overlays/toasts
-    tv: int            // the right-page tabs handle (set at build; nav drives it)
+    tv: Widget            // the right-page tabs handle (set at build; nav drives it)
 }
 
 mk_config() -> *Config {
@@ -60,7 +60,7 @@ mk_config() -> *Config {
     c.st_page = 0
     c.st_status = 0
     c.win = 0
-    c.tv = 0
+    c.tv = 0 as Widget
     return c
 }
 

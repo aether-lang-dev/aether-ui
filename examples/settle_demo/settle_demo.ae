@@ -22,7 +22,7 @@ import std.os (os_getenv)
 
 main() {
     frames = 0
-    label = 0
+    label = 0 as Widget
     slow = 0
 
     main_root = root_vstack(10) {
@@ -41,7 +41,7 @@ main() {
         }
     }
 
-    _go = btn(main_root, "go slow") callback {
+    _go = btn(main_root as int, "go slow") callback {
         slow = 1
     }
 

@@ -57,9 +57,9 @@ main() {
             order = text("order: A > B > C > D")
             divider()
 
-            rows = listbox_reorderable(4) callback |item: ptr, i: int, row: int| {
+            rows = listbox_reorderable(4) callback |item: ptr, i: int, row: Widget| {
                 r = item as *Row
-                _t = text(row, r.label)
+                _t = text(row as int, r.label)
             }
             listbox_update(rows, items)
 

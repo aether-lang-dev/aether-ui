@@ -31,9 +31,9 @@ main() {
     window("virtualized list", 320, 560) {
         vstack(8) {
             first_lbl = text("first: 0")
-            v = vlist("v", 10, |item: ptr, i: int, parent: int| {
+            v = vlist("v", 10, |item: ptr, i: int, parent: Widget| {
                 it = item as *Item
-                _t = text(parent, string.concat("row ", string.from_int(it.n)))
+                _t = text(parent as int, string.concat("row ", string.from_int(it.n)))
             })
             vlist_set(v, items)
             // Native scroll: wheel/drag on the container slides the window (and

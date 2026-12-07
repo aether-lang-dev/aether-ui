@@ -6,13 +6,13 @@ extern exit(code: int)
 main() {
     root = root_vstack(4) {
     }
-    lbl = text(root, "x")
+    lbl = text(root as int, "x")
     app = app_create("sweep2", 200, 150)
 
     // --- overlays opened and dismissed (a menu, every time it opens) -----
     i = 0
     while i < 300 {
-        body = vstack(root, 2) {
+        body = vstack(root as int, 2) {
         }
         ov = overlay(app, body, "center", 0, 0)
         dismiss_overlay(ov)

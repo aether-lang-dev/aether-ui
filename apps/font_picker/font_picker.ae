@@ -85,10 +85,10 @@ struct App {
     lb: ptr            // the font listbox
     scene: ptr         // vg scene for the preview canvas
     variant_idx: int   // index into the selected family's variants
-    chip_sans: int     // the category chips, restyled on every refresh
-    chip_serif: int
-    chip_mono: int
-    chip_disp: int
+    chip_sans: Widget     // the category chips, restyled on every refresh
+    chip_serif: Widget
+    chip_mono: Widget
+    chip_disp: Widget
     pv_d: string       // cached preview path data, rebuilt per selection
 }
 mk_app() -> *App {
@@ -100,10 +100,10 @@ mk_app() -> *App {
     a.scene = null
     a.variant_idx = 0
     a.pv_d = ""
-    a.chip_sans = 0
-    a.chip_serif = 0
-    a.chip_mono = 0
-    a.chip_disp = 0
+    a.chip_sans = 0 as Widget
+    a.chip_serif = 0 as Widget
+    a.chip_mono = 0 as Widget
+    a.chip_disp = 0 as Widget
     return a
 }
 
@@ -214,7 +214,7 @@ category_for(face: string) -> string {
 // A METRIC pill: sets one of the four metric filters to a value, or back
 // to "all" when clicked again. which: 0=thickness 1=width 2=complexity
 // 3=curvature — the same indices the engine uses.
-metric_chip(_ctx: ptr, app: *App, which: int, label: string, value: string) -> int {
+metric_chip(_ctx: ptr, app: *App, which: int, label: string, value: string) -> Widget {
     b = btn(_ctx, label) callback {
         cur = picker_engine.pl_metric(app.list, which)
         if string.equals(cur, value) == 1 {
@@ -232,7 +232,7 @@ metric_chip(_ctx: ptr, app: *App, which: int, label: string, value: string) -> i
 // itself to show the state. The whole vocabulary this needed — padding,
 // radius, border, hover — landed in the toolkit as the coverage gaps
 // were closed; before that this control could not be drawn.
-chip(_ctx: ptr, app: *App, cat: string) -> int {
+chip(_ctx: ptr, app: *App, cat: string) -> Widget {
     // The handle isn't in scope inside its own callback, so the chip is
     // restyled by refresh_list (which knows every chip) rather than here.
     b = btn(_ctx, cat) callback {
@@ -244,7 +244,7 @@ chip(_ctx: ptr, app: *App, cat: string) -> int {
 }
 
 // Chip appearance for a state: outline when off, filled when on.
-style_chip(h: int, on: int) {
+style_chip(h: Widget, on: int) {
     _p = edge_insets(h, 6.0, 14.0, 6.0, 14.0)
     _r = style_corner_radius(h, 999.0)
     _bd = style_border(h, 1.0, 0.10, 0.45, 0.91)
@@ -403,8 +403,8 @@ main() {
             bind_text(t_status, status)
 
             // ── Filters section (upstream's first accordion) ──
-            disclosure("Filters", 1) callback |fbody: int| {
-            hstack(fbody, 6) {
+            disclosure("Filters", 1) callback |fbody: Widget| {
+            hstack(fbody as int, 6) {
                 textfield("search fonts…") callback |q: string| {
                     picker_engine.pl_set_query(app.list, q)
                     refresh_list(app)
@@ -420,8 +420,8 @@ main() {
             }
 
             // ── Sort section (upstream's third accordion) ──
-            disclosure("Sort", 1) callback |sbody: int| {
-            hstack(sbody, 6) {
+            disclosure("Sort", 1) callback |sbody: Widget| {
+            hstack(sbody as int, 6) {
                 sorts = picker() callback |idx: int| {
                     picker_engine.pl_set_sort(app.list, sort_at(idx))
                     refresh_list(app)
@@ -449,8 +449,8 @@ main() {
             // ── Metrics section (upstream's second accordion) ──
             // The engine has supported these filters all along; this is the
             // UI that finally exposes them.
-            disclosure("Metrics", 0) callback |mbody: int| {
-                hstack(mbody, 6) {
+            disclosure("Metrics", 0) callback |mbody: Widget| {
+                hstack(mbody as int, 6) {
                     metric_chip(app, 0, "thin", "0.25")
                     metric_chip(app, 0, "thick", "0.75")
                     metric_chip(app, 1, "narrow", "0.25")
@@ -469,22 +469,22 @@ main() {
             // it depended on how many fonts the box happened to have installed.
             list_scroll = scrollview()
             _lsh = height(list_scroll, 260)
-            app.lb = listbox(list_scroll, 2) callback |item: ptr, i: int, row: int| {
+            app.lb = listbox(list_scroll as int, 2) callback |item: ptr, i: int, row: Widget| {
                 r = item as *Row
-                nm = text(row, r.label)
+                nm = text(row as int, r.label)
                 // Each row in ITS OWN typeface (upstream's per-row rendering).
                 _f = style_font_family(nm, r.fam)
                 _z = style_font_size(nm, 16.0)
-                _c = text(row, r.cat)
+                _c = text(row as int, r.cat)
                 // A real heart, filled when favourited and outlined when not
                 // — upstream's favourites column, drawn with ui.icons.
                 // Bind the handle: a BARE call whose value is discarded
                 // does not codegen inside a builder block (same quirk as
                 // `text(var)` and `_ =` discards).
                 if r.fav == 1 {
-                    _hv = icon(row, ICON_HEART, 16, "#e8455f")
+                    _hv = icon(row as int, ICON_HEART, 16, "#e8455f")
                 } else {
-                    _hv = icon(row, ICON_HEART_OUTLINE, 16, "#d0d4da")
+                    _hv = icon(row as int, ICON_HEART_OUTLINE, 16, "#d0d4da")
                 }
             }
             on_select(app.lb) callback |i: int| {

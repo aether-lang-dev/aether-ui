@@ -15,7 +15,7 @@ import std.os (os_getenv)
 
 main() {
     cv = 0
-    lbl = 0
+    lbl = 0 as Widget
     main_root = root_vstack(6) {
         lbl = text("size: none")
         cv = canvas_create(80, 80)

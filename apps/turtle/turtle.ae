@@ -21,7 +21,7 @@ CANVAS_W() -> float { return 560.0 }
 CANVAS_H() -> float { return 560.0 }
 
 struct TurtleUiState {
-    editor: int
+    editor: Widget
     canvas: int
     // VIEW state. Zoom is not a widget transform -- the canvas replays in
     // absolute coordinates -- so it is a RE-RUN of the script at a different
@@ -30,7 +30,7 @@ struct TurtleUiState {
     scale: float
     panx: float
     pany: float
-    status: int
+    status: Widget
 }
 
 flower_script() -> string {
@@ -202,12 +202,12 @@ main() {
         // already-valid pointer sidestep the whole issue, since the
         // POINTER itself is assigned once, before any closure exists.
         app_state = malloc(sizeof(TurtleUiState)) as *TurtleUiState
-        app_state.editor = 0
+        app_state.editor = 0 as Widget
         app_state.canvas = 0
         app_state.scale = 1.0
         app_state.panx = 0.0
         app_state.pany = 0.0
-        app_state.status = 0
+        app_state.status = 0 as Widget
 
         root = ui.hstack(12) {
 

@@ -16,7 +16,7 @@ import ui (window, vstack, hstack, text, btn, scrollview, grid, grid_place,
 import std.os (os_getenv)
 
 main() {
-    g = 0
+    g = 0 as Widget
 
     window("scrollview", 460, 360) {
         hstack(0) {

@@ -42,8 +42,8 @@ main() {
     pin_w = 1
     pw = os_getenv("PIN_W")
     if pw != null && pw == "0" { pin_w = 0 }
-    geo = 0
-    cw = 0
+    geo = 0 as Widget
+    cw = 0 as Widget
     root = root_vstack(6) {
         if no_row == 0 {
             hstack(4) {

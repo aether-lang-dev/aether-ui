@@ -35,9 +35,9 @@ main() {
             table_col(cols, "Name", 160)
             // Delegate column: render a text "usage: N%" widget into each cell,
             // plus a marker button so the driver can see the delegate ran.
-            table_col_delegate(cols, "Usage", 200) callback |item: ptr, i: int, cell: int| {
+            table_col_delegate(cols, "Usage", 200) callback |item: ptr, i: int, cell: Widget| {
                 r = item as *Row
-                _u = text(cell, string.concat("usage: ",
+                _u = text(cell as int, string.concat("usage: ",
                     string.concat(string.from_int(r.pct), "%")))
             }
             t = table(cols) callback |item: ptr, c: int| {

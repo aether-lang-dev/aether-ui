@@ -9,7 +9,7 @@ extern exit(code: int)
 main() {
     root = root_vstack(4) {
     }
-    lbl = text(root, "x")
+    lbl = text(root as int, "x")
 
     // --- stylesheets applied repeatedly (a theme flip does this) ---------
     i = 0

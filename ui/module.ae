@@ -9,6 +9,7 @@
 //   ./build.sh your_app.ae build/your_app
 
 exports (
+    Widget,
     ALIGN_LEADING, ALIGN_CENTER, ALIGN_FILL, ALIGN_TOP, ALIGN_BOTTOM, ALIGN_CENTER_Y,
     DIST_FILL, DIST_FILL_EQUALLY,
     root_vstack, root_hstack,
@@ -171,6 +172,19 @@ exports (
     notify, notify_full, notify_request_permission
 )
 
+// Widget — a handle in the backend's widget registry (what every builder
+// returns and every handle-form verb takes). It is a distinct type, not a
+// plain int, so a handle cannot land where a number is wanted: inside a
+// builder block `bg_color(nav, 0.2, 0.3, 0.4)` (meant as the handle form,
+// style_bg_color) used to compile, with _ctx injected and the int handle
+// converted into the float `r`, painting the wrong widget the wrong colour.
+// Now it is a compile error (E0200). Lowers to a C int, so the backend ABI
+// is unchanged. "No widget" is `0 as Widget`; `w as int` unwraps one for an
+// int array or an id space of the app's own. Canvas, gpu and native-view
+// ids, state handles, windows, overlays, sheets, menus, timers and trays are
+// separate id spaces and stay int.
+type Widget = distinct int
+
 import std.string   // overlay_anchor_code parses the anchor string
 import std.list     // each_update walks the items list
 import std.os (os_getenv)   // transition honours AETHER_UI_NO_ANIMATION
@@ -184,11 +198,11 @@ import std.os (os_getenv)   // transition honours AETHER_UI_NO_ANIMATION
 // reasons, both load-bearing: apps that never opt in never link the vg
 // tree, and routing vg through ui transitively tripped an aetherc
 // closure-param bug in vg's tween_fill (the #1657 family — filed).
-extern aether_ui_widget_set_child_impl(parent_handle: int, child_handle: int)
+extern aether_ui_widget_set_child_impl(parent_handle: Widget, child_handle: Widget)
 extern aether_ui_chrome_face_get_impl() -> ptr
 extern aether_ui_chrome_toggle_get_impl() -> ptr
 
-_chrome_invoke_face(cb: fn, handle: int, label: string) {
+_chrome_invoke_face(cb: fn, handle: Widget, label: string) {
     cb(handle, label)
 }
 
@@ -197,7 +211,7 @@ _chrome_invoke_face(cb: fn, handle: int, label: string) {
 // The drawn-chrome toggle cell takes the user's callback as the closure it
 // is, not boxed into a ptr: the cell keeps it for the toggle's life, and a
 // function called through a value cannot keep a `ptr` (aether #2926).
-_chrome_invoke_toggle(cb: fn, label: string, on_change: fn) -> int {
+_chrome_invoke_toggle(cb: fn, label: string, on_change: fn) -> Widget {
     return cb(label, on_change)
 }
 import std.intarr   // listbox row-handle tracking
@@ -215,14 +229,14 @@ extern free(p: ptr)               // derived-view rows the toolkit mints per reb
 // C externs — raw widget creation and manipulation
 // ---------------------------------------------------------------------------
 extern aether_ui_app_create(title: string, width: int, height: int) -> int
-extern aether_ui_app_set_body(app_handle: int, root_handle: int)
+extern aether_ui_app_set_body(app_handle: int, root_handle: Widget)
 extern aether_ui_app_run_raw(app_handle: int)
 
 // Surfaces ("DSL with Scope" — window / render_to / record)
-extern aether_ui_surface_container_new_impl(kind: int) -> int
-extern aether_ui_surface_run_impl(container_handle: int, title: string, width: int, height: int)
-extern aether_ui_surface_note_interactive_impl(container_handle: int) -> int
-extern aether_ui_surface_diag_count_impl(container_handle: int) -> int
+extern aether_ui_surface_container_new_impl(kind: int) -> Widget
+extern aether_ui_surface_run_impl(container_handle: Widget, title: string, width: int, height: int)
+extern aether_ui_surface_note_interactive_impl(container_handle: Widget) -> int
+extern aether_ui_surface_diag_count_impl(container_handle: Widget) -> int
 extern aether_ui_register_deferred_flush_impl(boxed_closure: ptr)
 extern aether_ui_surface_flush_deferred_impl()
 extern aether_ui_canvas_on_resize_impl(canvas_id: int, boxed_closure: ptr)
@@ -237,13 +251,13 @@ extern aether_ui_canvas_on_release_impl(canvas_id: int, boxed_closure: ptr)
 extern aether_ui_canvas_on_scroll_impl(canvas_id: int, boxed_closure: ptr)
 extern aether_ui_canvas_gesture_probe_impl(canvas_id: int, boxed_closure: ptr)
 
-extern aether_ui_text_create(label: string) -> int
-extern aether_ui_text_wrapped_create(label: string, wrap_px: int) -> int
-extern aether_ui_text_set_anchor(handle: int, anchor: int)
-extern aether_ui_text_set_truncate(handle: int, mode: int)
-extern aether_ui_text_set_string(handle: int, text: string)
-extern aether_ui_button_create(label: string, boxed_closure: ptr) -> int
-extern aether_ui_button_create_plain(label: string) -> int
+extern aether_ui_text_create(label: string) -> Widget
+extern aether_ui_text_wrapped_create(label: string, wrap_px: int) -> Widget
+extern aether_ui_text_set_anchor(handle: Widget, anchor: int)
+extern aether_ui_text_set_truncate(handle: Widget, mode: int)
+extern aether_ui_text_set_string(handle: Widget, text: string)
+extern aether_ui_button_create(label: string, boxed_closure: ptr) -> Widget
+extern aether_ui_button_create_plain(label: string) -> Widget
 extern aether_ui_set_onclick_ctx(ctx: ptr, boxed_closure: ptr)
 extern aether_ui_set_bg_color_ctx(ctx: ptr, r: float, g: float, b: float, a: float)
 extern aether_ui_set_text_color_ctx(ctx: ptr, r: float, g: float, b: float)
@@ -254,35 +268,35 @@ extern aether_ui_button_set_flat_ctx(ctx: ptr, on: int)
 extern aether_ui_set_opacity_ctx(ctx: ptr, opacity: float)
 extern aether_ui_set_enabled_ctx(ctx: ptr, enabled: int)
 extern aether_ui_set_tooltip_ctx(ctx: ptr, text: string)
-extern aether_ui_vstack_create(spacing: int) -> int
-extern aether_ui_hstack_create(spacing: int) -> int
-extern aether_ui_spacer_create() -> int
-extern aether_ui_divider_create() -> int
+extern aether_ui_vstack_create(spacing: int) -> Widget
+extern aether_ui_hstack_create(spacing: int) -> Widget
+extern aether_ui_spacer_create() -> Widget
+extern aether_ui_divider_create() -> Widget
 
-extern aether_ui_widget_add_child_ctx(parent_ctx: ptr, child_handle: int)
-extern aether_ui_widget_set_hidden(handle: int, hidden: int)
-extern aether_ui_button_set_label(handle: int, label: string)
-extern aether_ui_context_menu_item_impl(handle: int, label: string, closure: ptr)
-extern aether_ui_context_menu_item_accel_impl(handle: int, label: string,
+extern aether_ui_widget_add_child_ctx(parent_ctx: ptr, child_handle: Widget)
+extern aether_ui_widget_set_hidden(handle: Widget, hidden: int)
+extern aether_ui_button_set_label(handle: Widget, label: string)
+extern aether_ui_context_menu_item_impl(handle: Widget, label: string, closure: ptr)
+extern aether_ui_context_menu_item_accel_impl(handle: Widget, label: string,
                                               accel: string, closure: ptr)
 extern aether_ui_shortcut_impl(combo: string, closure: ptr)
 extern aether_ui_window_on_key_impl(closure: ptr)
 extern aether_ui_key_claim_impl()
 extern aether_ui_modifiers_impl() -> int
 extern aether_ui_window_on_file_drop_impl(closure: ptr)
-extern aether_ui_widget_draggable_file_impl(handle: int, path: string)
-extern aether_ui_stack_reorderable_impl(stack_handle: int, closure: ptr)
-extern aether_ui_stack_reorder_deliver(stack_handle: int, from: int, gap: int) -> int
+extern aether_ui_widget_draggable_file_impl(handle: Widget, path: string)
+extern aether_ui_stack_reorderable_impl(stack_handle: Widget, closure: ptr)
+extern aether_ui_stack_reorder_deliver(stack_handle: Widget, from: int, gap: int) -> int
 extern aether_ui_shortcut_when_impl(combo: string, closure: ptr, enabled: ptr)
 extern aether_ui_shortcut_chord_impl(first: string, second: string, closure: ptr)
-extern aether_ui_focus_impl(handle: int)
-extern aether_ui_set_focusable_impl(handle: int, on: int)
-extern aether_ui_focused_widget() -> int
+extern aether_ui_focus_impl(handle: Widget)
+extern aether_ui_set_focusable_impl(handle: Widget, on: int)
+extern aether_ui_focused_widget() -> Widget
 
 extern aether_ui_state_create(initial: float) -> int
 extern aether_ui_state_get(handle: int) -> float
 extern aether_ui_state_set(handle: int, value: float)
-extern aether_ui_state_bind_text(state_handle: int, text_handle: int,
+extern aether_ui_state_bind_text(state_handle: int, text_handle: Widget,
                                  prefix: string, suffix: string)
 extern aether_ui_state_create_s(initial: string) -> int
 extern aether_ui_state_create_i(initial: int) -> int
@@ -304,10 +318,10 @@ extern aether_ui_state_get_b(handle: int) -> int
 extern aether_ui_state_set_s(handle: int, value: string)
 extern aether_ui_state_set_i(handle: int, value: int)
 extern aether_ui_state_set_b(handle: int, value: int)
-extern aether_ui_bind_text_impl(state_handle: int, widget_handle: int, decimals: int)
-extern aether_ui_bind_enabled_impl(state_handle: int, widget_handle: int, invert: int)
-extern aether_ui_bind_hidden_impl(state_handle: int, widget_handle: int, invert: int)
-extern aether_ui_bind_value(state_handle: int, widget_handle: int)
+extern aether_ui_bind_text_impl(state_handle: int, widget_handle: Widget, decimals: int)
+extern aether_ui_bind_enabled_impl(state_handle: int, widget_handle: Widget, invert: int)
+extern aether_ui_bind_hidden_impl(state_handle: int, widget_handle: Widget, invert: int)
+extern aether_ui_bind_value(state_handle: int, widget_handle: Widget)
 extern aether_ui_state_create_list(list_ptr: ptr) -> int
 extern aether_ui_state_get_list(handle: int) -> ptr
 extern aether_ui_state_set_list(handle: int, list_ptr: ptr)
@@ -316,122 +330,122 @@ extern aether_ui_state_hub_set_impl(hub: ptr, boxed_notify: ptr)
 extern aether_ui_state_hub_get_impl() -> ptr
 
 // Group 2: Input widgets
-extern aether_ui_textfield_create(placeholder: string, boxed_closure: ptr) -> int
-extern aether_ui_textfield_on_submit_impl(handle: int, boxed_closure: ptr)
-extern aether_ui_textfield_set_text(handle: int, text: string)
-extern aether_ui_textfield_select_impl(handle: int, start: int, end: int)
-extern aether_ui_textfield_insert_impl(handle: int, text: string)
-extern aether_ui_textfield_caret_impl(handle: int) -> int
-extern aether_ui_textfield_get_text(handle: int) -> string @heap
+extern aether_ui_textfield_create(placeholder: string, boxed_closure: ptr) -> Widget
+extern aether_ui_textfield_on_submit_impl(handle: Widget, boxed_closure: ptr)
+extern aether_ui_textfield_set_text(handle: Widget, text: string)
+extern aether_ui_textfield_select_impl(handle: Widget, start: int, end: int)
+extern aether_ui_textfield_insert_impl(handle: Widget, text: string)
+extern aether_ui_textfield_caret_impl(handle: Widget) -> int
+extern aether_ui_textfield_get_text(handle: Widget) -> string @heap
 
-extern aether_ui_securefield_create(placeholder: string, boxed_closure: ptr) -> int
+extern aether_ui_securefield_create(placeholder: string, boxed_closure: ptr) -> Widget
 
-extern aether_ui_toggle_create(label: string, boxed_closure: ptr) -> int
-extern aether_ui_toggle_set_active(handle: int, active: int)
-extern aether_ui_toggle_get_active(handle: int) -> int
-extern aether_ui_toggle_set_group(handle: int, group_with: int)
+extern aether_ui_toggle_create(label: string, boxed_closure: ptr) -> Widget
+extern aether_ui_toggle_set_active(handle: Widget, active: int)
+extern aether_ui_toggle_get_active(handle: Widget) -> int
+extern aether_ui_toggle_set_group(handle: Widget, group_with: Widget)
 
-extern aether_ui_vslider_create(min_val: float, max_val: float, initial: float, boxed_closure: ptr) -> int
-extern aether_ui_scrollbar_create(vertical: int, min: float, max: float, page: float, value: float, boxed_closure: ptr) -> int
-extern aether_ui_scrollbar_configure(handle: int, min: float, max: float, page: float, value: float)
-extern aether_ui_scrollbar_set_steps(handle: int, step: float, page_step: float)
-extern aether_ui_scrollbar_info(handle: int, what: int) -> float
+extern aether_ui_vslider_create(min_val: float, max_val: float, initial: float, boxed_closure: ptr) -> Widget
+extern aether_ui_scrollbar_create(vertical: int, min: float, max: float, page: float, value: float, boxed_closure: ptr) -> Widget
+extern aether_ui_scrollbar_configure(handle: Widget, min: float, max: float, page: float, value: float)
+extern aether_ui_scrollbar_set_steps(handle: Widget, step: float, page_step: float)
+extern aether_ui_scrollbar_info(handle: Widget, what: int) -> float
 extern aether_ui_slider_create(min_val: float, max_val: float,
-                               initial: float, boxed_closure: ptr) -> int
-extern aether_ui_slider_set_value(handle: int, value: float)
-extern aether_ui_slider_get_value(handle: int) -> float
+                               initial: float, boxed_closure: ptr) -> Widget
+extern aether_ui_slider_set_value(handle: Widget, value: float)
+extern aether_ui_slider_get_value(handle: Widget) -> float
 
-extern aether_ui_picker_create(boxed_closure: ptr) -> int
-extern aether_ui_picker_add_item(handle: int, item: string)
-extern aether_ui_picker_set_selected(handle: int, index: int)
-extern aether_ui_picker_get_selected(handle: int) -> int
+extern aether_ui_picker_create(boxed_closure: ptr) -> Widget
+extern aether_ui_picker_add_item(handle: Widget, item: string)
+extern aether_ui_picker_set_selected(handle: Widget, index: int)
+extern aether_ui_picker_get_selected(handle: Widget) -> int
 
-extern aether_ui_textarea_create(placeholder: string, boxed_closure: ptr) -> int
-extern aether_ui_textarea_set_text(handle: int, text: string)
-extern aether_ui_textarea_get_text(handle: int) -> string @heap
-extern aether_ui_textarea_info_impl(handle: int, what: int) -> int
-extern aether_ui_textarea_point_impl(handle: int, at: int, what: int) -> int
-extern aether_ui_textarea_select_impl(handle: int, start: int, end: int)
-extern aether_ui_textarea_replace_impl(handle: int, start: int, end: int, text: string)
-extern aether_ui_textarea_scroll_to_impl(handle: int, line: int)
-extern aether_ui_textarea_color_impl(handle: int, start: int, end: int, what: int, r: float, g: float, b: float, a: float)
-extern aether_ui_textarea_clear_colors_impl(handle: int)
-extern aether_ui_textarea_color_at_impl(handle: int, pos: int, what: int) -> long
-extern aether_ui_textarea_set_flag_impl(handle: int, flag: int, on: int)
-extern aether_ui_textarea_set_font_impl(handle: int, family: string, size: float)
-extern aether_ui_textarea_font_family_impl(handle: int) -> string
-extern aether_ui_textarea_font_size_impl(handle: int) -> float
-extern aether_ui_textarea_on_key_impl(handle: int, boxed_closure: ptr)
-extern aether_ui_textarea_on_click_impl(handle: int, boxed_closure: ptr)
-extern aether_ui_textarea_on_select_impl(handle: int, boxed_closure: ptr)
-extern aether_ui_textarea_on_change_impl(handle: int, boxed_closure: ptr)
-extern aether_ui_textarea_on_scroll_impl(handle: int, boxed_closure: ptr)
+extern aether_ui_textarea_create(placeholder: string, boxed_closure: ptr) -> Widget
+extern aether_ui_textarea_set_text(handle: Widget, text: string)
+extern aether_ui_textarea_get_text(handle: Widget) -> string @heap
+extern aether_ui_textarea_info_impl(handle: Widget, what: int) -> int
+extern aether_ui_textarea_point_impl(handle: Widget, at: int, what: int) -> int
+extern aether_ui_textarea_select_impl(handle: Widget, start: int, end: int)
+extern aether_ui_textarea_replace_impl(handle: Widget, start: int, end: int, text: string)
+extern aether_ui_textarea_scroll_to_impl(handle: Widget, line: int)
+extern aether_ui_textarea_color_impl(handle: Widget, start: int, end: int, what: int, r: float, g: float, b: float, a: float)
+extern aether_ui_textarea_clear_colors_impl(handle: Widget)
+extern aether_ui_textarea_color_at_impl(handle: Widget, pos: int, what: int) -> long
+extern aether_ui_textarea_set_flag_impl(handle: Widget, flag: int, on: int)
+extern aether_ui_textarea_set_font_impl(handle: Widget, family: string, size: float)
+extern aether_ui_textarea_font_family_impl(handle: Widget) -> string
+extern aether_ui_textarea_font_size_impl(handle: Widget) -> float
+extern aether_ui_textarea_on_key_impl(handle: Widget, boxed_closure: ptr)
+extern aether_ui_textarea_on_click_impl(handle: Widget, boxed_closure: ptr)
+extern aether_ui_textarea_on_select_impl(handle: Widget, boxed_closure: ptr)
+extern aether_ui_textarea_on_change_impl(handle: Widget, boxed_closure: ptr)
+extern aether_ui_textarea_on_scroll_impl(handle: Widget, boxed_closure: ptr)
 
-extern aether_ui_scrollview_create() -> int
-extern aether_ui_progressbar_create(fraction: float) -> int
-extern aether_ui_progressbar_set_fraction(handle: int, fraction: float)
+extern aether_ui_scrollview_create() -> Widget
+extern aether_ui_progressbar_create(fraction: float) -> Widget
+extern aether_ui_progressbar_set_fraction(handle: Widget, fraction: float)
 
 // Group 3: Layout containers
-extern aether_ui_splitview_create(vertical: int) -> int
-extern aether_ui_split_position_impl(handle: int) -> int
-extern aether_ui_split_set_position_impl(handle: int, px: int)
-extern aether_ui_widget_weight_impl(handle: int, n: int)
-extern aether_ui_set_rtl(handle: int, on: int)
-extern aether_ui_on_layout_impl(handle: int, boxed_closure: ptr)
-extern aether_ui_wrap_create() -> int
-extern aether_ui_zstack_create() -> int
-extern aether_ui_form_create() -> int
-extern aether_ui_form_section_create(title: string) -> int
-extern aether_ui_navstack_create() -> int
-extern aether_ui_navstack_push(handle: int, title: string, body_handle: int)
-extern aether_ui_navstack_pop(handle: int)
-extern aether_ui_navstack_depth(handle: int) -> int
+extern aether_ui_splitview_create(vertical: int) -> Widget
+extern aether_ui_split_position_impl(handle: Widget) -> int
+extern aether_ui_split_set_position_impl(handle: Widget, px: int)
+extern aether_ui_widget_weight_impl(handle: Widget, n: int)
+extern aether_ui_set_rtl(handle: Widget, on: int)
+extern aether_ui_on_layout_impl(handle: Widget, boxed_closure: ptr)
+extern aether_ui_wrap_create() -> Widget
+extern aether_ui_zstack_create() -> Widget
+extern aether_ui_form_create() -> Widget
+extern aether_ui_form_section_create(title: string) -> Widget
+extern aether_ui_navstack_create() -> Widget
+extern aether_ui_navstack_push(handle: Widget, title: string, body_handle: Widget)
+extern aether_ui_navstack_pop(handle: Widget)
+extern aether_ui_navstack_depth(handle: Widget) -> int
 
-extern aether_ui_tabs_create(boxed_closure: ptr) -> int
-extern aether_ui_tab_add(tabs_handle: int, title: string) -> int
-extern aether_ui_tabs_selected(tabs_handle: int) -> int
-extern aether_ui_tabs_count(tabs_handle: int) -> int
-extern aether_ui_tabs_select(tabs_handle: int, index: int)
-extern aether_ui_tabs_set_on_change(tabs_handle: int, boxed_closure: ptr)
+extern aether_ui_tabs_create(boxed_closure: ptr) -> Widget
+extern aether_ui_tab_add(tabs_handle: Widget, title: string) -> Widget
+extern aether_ui_tabs_selected(tabs_handle: Widget) -> int
+extern aether_ui_tabs_count(tabs_handle: Widget) -> int
+extern aether_ui_tabs_select(tabs_handle: Widget, index: int)
+extern aether_ui_tabs_set_on_change(tabs_handle: Widget, boxed_closure: ptr)
 
 // Group 4: Styling
-extern aether_ui_set_bg_color(handle: int, r: float, g: float, b: float, a: float)
-extern aether_ui_styled_bg_impl(handle: int) -> int
-extern aether_ui_styled_fg_impl(handle: int) -> int
-extern aether_ui_set_bg_gradient(handle: int,
+extern aether_ui_set_bg_color(handle: Widget, r: float, g: float, b: float, a: float)
+extern aether_ui_styled_bg_impl(handle: Widget) -> int
+extern aether_ui_styled_fg_impl(handle: Widget) -> int
+extern aether_ui_set_bg_gradient(handle: Widget,
                                  r1: float, g1: float, b1: float,
                                  r2: float, g2: float, b2: float, vertical: int)
-extern aether_ui_set_text_color(handle: int, r: float, g: float, b: float)
-extern aether_ui_set_font_size(handle: int, size: float)
-extern aether_ui_set_font_bold(handle: int, bold: int)
-extern aether_ui_set_font_italic(handle: int, italic: int)
-extern aether_ui_set_text_decoration(handle: int, underline: int, strike: int)
-extern aether_ui_text_set_typography(handle: int, underline: int, script: int, valign: int, indent: int, rotation: float)
-extern aether_ui_text_set_decor(handle: int, top: int, top_rgb: int, right: int, right_rgb: int, bottom: int, bottom_rgb: int, left: int, left_rgb: int, bar: float, bar_rgb: int, corner_rgb: int)
-extern aether_ui_set_font_family(handle: int, family: string)
-extern aether_ui_zstack_place(handle: int, x: int, y: int)
-extern aether_ui_set_click_through(handle: int, on: int)
-extern aether_ui_set_corner_radius(handle: int, radius: float)
-extern aether_ui_button_set_flat(handle: int, on: int)
-extern aether_ui_button_set_disclosure(handle: int, expanded: int)
-extern aether_ui_set_border(handle: int, width: float, r: float, g: float, b: float)
-extern aether_ui_set_state_style(handle: int, which: int,
+extern aether_ui_set_text_color(handle: Widget, r: float, g: float, b: float)
+extern aether_ui_set_font_size(handle: Widget, size: float)
+extern aether_ui_set_font_bold(handle: Widget, bold: int)
+extern aether_ui_set_font_italic(handle: Widget, italic: int)
+extern aether_ui_set_text_decoration(handle: Widget, underline: int, strike: int)
+extern aether_ui_text_set_typography(handle: Widget, underline: int, script: int, valign: int, indent: int, rotation: float)
+extern aether_ui_text_set_decor(handle: Widget, top: int, top_rgb: int, right: int, right_rgb: int, bottom: int, bottom_rgb: int, left: int, left_rgb: int, bar: float, bar_rgb: int, corner_rgb: int)
+extern aether_ui_set_font_family(handle: Widget, family: string)
+extern aether_ui_zstack_place(handle: Widget, x: int, y: int)
+extern aether_ui_set_click_through(handle: Widget, on: int)
+extern aether_ui_set_corner_radius(handle: Widget, radius: float)
+extern aether_ui_button_set_flat(handle: Widget, on: int)
+extern aether_ui_button_set_disclosure(handle: Widget, expanded: int)
+extern aether_ui_set_border(handle: Widget, width: float, r: float, g: float, b: float)
+extern aether_ui_set_state_style(handle: Widget, which: int,
     br: float, bg: float, bb: float, fr: float, fg: float, fb: float)
-extern aether_ui_set_edge_insets(handle: int, top: float, right: float,
+extern aether_ui_set_edge_insets(handle: Widget, top: float, right: float,
                                  bottom: float, left: float)
-extern aether_ui_set_width(handle: int, width: int)
-extern aether_ui_set_height(handle: int, height: int)
-extern aether_ui_set_opacity(handle: int, opacity: float)
-extern aether_ui_set_enabled(handle: int, enabled: int)
-extern aether_ui_set_tooltip(handle: int, text: string)
+extern aether_ui_set_width(handle: Widget, width: int)
+extern aether_ui_set_height(handle: Widget, height: int)
+extern aether_ui_set_opacity(handle: Widget, opacity: float)
+extern aether_ui_set_enabled(handle: Widget, enabled: int)
+extern aether_ui_set_tooltip(handle: Widget, text: string)
 extern aether_ui_widget_count_impl() -> int
-extern aether_ui_widget_kind_impl(handle: int) -> string
-extern aether_ui_widget_parent_impl(handle: int) -> int
-extern aether_ui_widget_classes_impl(handle: int) -> string
+extern aether_ui_widget_kind_impl(handle: Widget) -> string
+extern aether_ui_widget_parent_impl(handle: Widget) -> Widget
+extern aether_ui_widget_classes_impl(handle: Widget) -> string
 extern aether_ui_current_sheet_set_impl(sheet: ptr)
 extern aether_ui_commands_scope_set_impl(scope: ptr)
 extern aether_ui_commands_scope_get_impl() -> ptr
-extern aether_ui_ctx_to_handle_impl(ctx: ptr) -> int
+extern aether_ui_ctx_to_handle_impl(ctx: ptr) -> Widget
 extern aether_ui_current_sheet_get_impl() -> ptr
 extern aether_ui_appearance_register_impl(boxed_closure: ptr)
 extern aether_ui_undo_push_impl(label: string, undo_boxed: ptr, redo_boxed: ptr)
@@ -444,17 +458,17 @@ extern aether_ui_undo_depth_impl() -> int
 extern aether_ui_redo_depth_impl() -> int
 extern aether_ui_undo_label_impl() -> string
 extern aether_ui_watch_appearance_impl()
-extern aether_ui_a11y_set_role_impl(handle: int, role: string)
-extern aether_ui_a11y_set_label_impl(handle: int, name: string)
-extern aether_ui_a11y_set_description_impl(handle: int, desc: string)
-extern aether_ui_a11y_announce_impl(handle: int, text: string)
-extern aether_ui_a11y_grid_impl(handle: int, kind: int, row: int, col: int, rows: int, cols: int, header: int)
+extern aether_ui_a11y_set_role_impl(handle: Widget, role: string)
+extern aether_ui_a11y_set_label_impl(handle: Widget, name: string)
+extern aether_ui_a11y_set_description_impl(handle: Widget, desc: string)
+extern aether_ui_a11y_announce_impl(handle: Widget, text: string)
+extern aether_ui_a11y_grid_impl(handle: Widget, kind: int, row: int, col: int, rows: int, cols: int, header: Widget)
 extern aether_ui_a11y_next_role_impl(role: string)
-extern aether_ui_set_distribution(handle: int, distribution: int)
-extern aether_ui_set_alignment(handle: int, alignment: int)
-extern aether_ui_match_parent_width(handle: int)
-extern aether_ui_match_parent_height(handle: int)
-extern aether_ui_set_margin(handle: int, top: int, right: int, bottom: int, left: int)
+extern aether_ui_set_distribution(handle: Widget, distribution: int)
+extern aether_ui_set_alignment(handle: Widget, alignment: int)
+extern aether_ui_match_parent_width(handle: Widget)
+extern aether_ui_match_parent_height(handle: Widget)
+extern aether_ui_set_margin(handle: Widget, top: int, right: int, bottom: int, left: int)
 extern aether_ui_set_margin_ctx(ctx: ptr, top: int, right: int, bottom: int, left: int)
 extern aether_ui_enable_test_server_ctx(port: int, ctx: ptr)
 
@@ -496,23 +510,23 @@ extern aether_ui_bg_job_end(job: int)
 extern aether_ui_on_ui_thread_impl() -> int
 
 extern aether_ui_window_create_impl(title: string, width: int, height: int) -> int
-extern aether_ui_window_set_body_impl(win_handle: int, root_handle: int)
+extern aether_ui_window_set_body_impl(win_handle: int, root_handle: Widget)
 extern aether_ui_window_show_impl(win_handle: int)
 extern aether_ui_window_close_impl(win_handle: int)
 extern aether_ui_app_quit_impl()
-extern aether_ui_set_width_impl(handle: int, px: int)
-extern aether_ui_set_height_impl(handle: int, px: int)
-extern aether_ui_set_min_width_impl(handle: int, px: int)
-extern aether_ui_set_min_height_impl(handle: int, px: int)
-extern aether_ui_get_min_width_impl(handle: int) -> int
-extern aether_ui_get_min_height_impl(handle: int) -> int
-extern aether_ui_get_width_impl(handle: int) -> int
-extern aether_ui_get_height_impl(handle: int) -> int
+extern aether_ui_set_width_impl(handle: Widget, px: int)
+extern aether_ui_set_height_impl(handle: Widget, px: int)
+extern aether_ui_set_min_width_impl(handle: Widget, px: int)
+extern aether_ui_set_min_height_impl(handle: Widget, px: int)
+extern aether_ui_get_min_width_impl(handle: Widget) -> int
+extern aether_ui_get_min_height_impl(handle: Widget) -> int
+extern aether_ui_get_width_impl(handle: Widget) -> int
+extern aether_ui_get_height_impl(handle: Widget) -> int
 
 // In-window overlay layer (roadmap item 1). win_handle 0 = the primary
 // (main) window. anchor is a packed int (halign bits 0-1, valign bits 2-3);
 // dx/dy are signed margins. Returns a 1-based overlay handle (0 on failure).
-extern aether_ui_overlay_open_impl(win_handle: int, content_handle: int,
+extern aether_ui_overlay_open_impl(win_handle: int, content_handle: Widget,
                                    anchor: int, dx: int, dy: int, modal: int) -> int
 extern aether_ui_overlay_close_impl(overlay_handle: int)
 extern aether_ui_overlay_set_on_dismiss_impl(overlay_handle: int, boxed_closure: ptr)
@@ -524,9 +538,9 @@ extern aether_ui_overlay_is_exiting_impl(overlay_handle: int) -> int
 extern aether_ui_overlay_count_impl() -> int
 extern aether_ui_overlay_is_modal_impl(overlay_handle: int) -> int
 extern aether_ui_toast_impl(win_handle: int, text: string, ms: int) -> int
-extern aether_ui_widget_apply_css_impl(handle: int, property_css: string)
-extern aether_ui_widget_add_css_class_impl(handle: int, cls: string)
-extern aether_ui_widget_remove_css_class_impl(handle: int, cls: string)
+extern aether_ui_widget_apply_css_impl(handle: Widget, property_css: string)
+extern aether_ui_widget_add_css_class_impl(handle: Widget, cls: string)
+extern aether_ui_widget_remove_css_class_impl(handle: Widget, cls: string)
 extern aether_ui_canvas_group_begin_impl(canvas_id: int)
 extern aether_ui_canvas_group_end_impl(canvas_id: int, alpha: float)
 extern aether_ui_canvas_read_pixel_impl(canvas_id: int, px: int, py: int, width: int, height: int) -> int
@@ -537,18 +551,18 @@ extern aether_ui_vg_tooltip_hide_impl()
 extern aether_ui_vg_tooltip_drawn_impl() -> int
 
 extern aether_ui_sheet_create_impl(title: string, width: int, height: int) -> int
-extern aether_ui_sheet_set_body_impl(handle: int, root_handle: int)
+extern aether_ui_sheet_set_body_impl(handle: int, root_handle: Widget)
 extern aether_ui_sheet_present_impl(handle: int)
 extern aether_ui_sheet_dismiss_impl(handle: int)
 
-extern aether_ui_image_create(filepath: string) -> int
-extern aether_ui_image_from_bytes(data: string, length: int) -> int
-extern aether_ui_image_from_bytes_ptr(data: ptr, length: int) -> int
-extern aether_ui_image_set_size(handle: int, width: int, height: int)
-extern aether_ui_image_set_fill(handle: int, mode: int)
-extern aether_ui_image_set_tint(handle: int, on: int, r: float, g: float, b: float)
-extern aether_ui_file_icon_create(path: string) -> int
-extern aether_ui_file_icon_set(handle: int, path: string)
+extern aether_ui_image_create(filepath: string) -> Widget
+extern aether_ui_image_from_bytes(data: string, length: int) -> Widget
+extern aether_ui_image_from_bytes_ptr(data: ptr, length: int) -> Widget
+extern aether_ui_image_set_size(handle: Widget, width: int, height: int)
+extern aether_ui_image_set_fill(handle: Widget, mode: int)
+extern aether_ui_image_set_tint(handle: Widget, on: int, r: float, g: float, b: float)
+extern aether_ui_file_icon_create(path: string) -> Widget
+extern aether_ui_file_icon_set(handle: Widget, path: string)
 
 // Menus
 extern aether_ui_menu_bar_create() -> int
@@ -560,22 +574,22 @@ extern aether_ui_menu_bar_add_menu(bar_handle: int, menu_handle: int)
 extern aether_ui_menu_bar_attach(app_handle: int, bar_handle: int)
 extern aether_ui_menu_bar_attach_window(win_handle: int, bar_handle: int)
 extern aether_ui_window_set_title_impl(win_handle: int, title: string)
-extern aether_ui_menu_popup(menu_handle: int, anchor_widget: int)
+extern aether_ui_menu_popup(menu_handle: int, anchor_widget: Widget)
 extern aether_ui_menu_clear(menu_handle: int)
 extern aether_ui_menu_add_item_accel(menu_handle: int, label: string, accel: string, boxed_closure: ptr)
-extern aether_ui_on_secondary_click_impl(handle: int, boxed_closure: ptr)
+extern aether_ui_on_secondary_click_impl(handle: Widget, boxed_closure: ptr)
 
 // Grid layout — 2D container with (row, col) placement.
-extern aether_ui_grid_create(cols: int, row_spacing: int, col_spacing: int) -> int
-extern aether_ui_grid_set_uniform(grid_handle: int, on: int)
-extern aether_ui_grid_place(grid_handle: int, child_handle: int,
+extern aether_ui_grid_create(cols: int, row_spacing: int, col_spacing: int) -> Widget
+extern aether_ui_grid_set_uniform(grid_handle: Widget, on: int)
+extern aether_ui_grid_place(grid_handle: Widget, child_handle: Widget,
                             row: int, col: int, row_span: int, col_span: int)
 
 // Group 6: Canvas, events, animation
 extern aether_ui_canvas_create_impl(width: int, height: int) -> int
-extern aether_ui_canvas_get_widget(canvas_id: int) -> int
+extern aether_ui_canvas_get_widget(canvas_id: int) -> Widget
 extern aether_ui_gpuview_create_impl(width: int, height: int) -> int
-extern aether_ui_gpuview_get_widget(gpu_id: int) -> int
+extern aether_ui_gpuview_get_widget(gpu_id: int) -> Widget
 extern aether_ui_gpuview_available_impl() -> int
 extern aether_ui_gpuview_on_realize_impl(gpu_id: int, closure: ptr)
 extern aether_ui_gpuview_on_render_impl(gpu_id: int, closure: ptr)
@@ -584,7 +598,7 @@ extern aether_ui_gpuview_request_render_impl(gpu_id: int)
 extern aether_ui_gpuview_read_pixel_impl(gpu_id: int, px: int, py: int) -> int
 extern aether_ui_native_view_available_impl() -> int
 extern aether_ui_native_view_create_impl(width: int, height: int) -> int
-extern aether_ui_native_view_get_widget(view_id: int) -> int
+extern aether_ui_native_view_get_widget(view_id: int) -> Widget
 extern aether_ui_native_view_handle_impl(view_id: int) -> ptr
 extern aether_ui_native_view_kind_impl() -> int
 extern aether_ui_native_view_on_realize_impl(view_id: int, closure: ptr)
@@ -595,9 +609,10 @@ extern aether_ui_native_view_on_resize_impl(view_id: int, closure: ptr)
 // style_*, edge_insets) needs the widget handle, not the canvas id.
 // canvas_widget(id) converts a CANVAS ID into the widget handle every widget
 // function takes: fill_width, width, height, style, a11y and the rest. Nothing
-// else translates between the two, and neither space rejects the other's
-// numbers, so this call is the whole of the boundary.
-canvas_widget(canvas_id: int) -> int {
+// else translates between the two, so this call is the whole of the
+// boundary. A canvas id is an int and a widget handle a Widget, so passing
+// one where the other is wanted no longer compiles.
+canvas_widget(canvas_id: int) -> Widget {
     return aether_ui_canvas_get_widget(canvas_id)
 }
 
@@ -683,7 +698,7 @@ background(work: @keep fn, done: @keep fn) -> int {
 // widget, which dies with it. owner <= 0 means no owner (only cancel drops).
 // Cancellation is cooperative: `work` that never polls runs to the end, and
 // its result then goes to `dropped`.
-background_for(owner: int, work: @keep fn, done: @keep fn, dropped: @keep fn) -> int {
+background_for(owner: Widget, work: @keep fn, done: @keep fn, dropped: @keep fn) -> int {
     aether_ui_worker_poster_install_impl()
     job = aether_ui_bg_job_begin()
     if job == 0 { return 0 }
@@ -776,7 +791,7 @@ native_view(_ctx: ptr, width: int, height: int) -> int {
 
 // The widget handle under a native-view ID, for layout, styling and a11y --
 // the whole of the boundary between the two numbering spaces.
-native_view_widget(view_id: int) -> int {
+native_view_widget(view_id: int) -> Widget {
     return aether_ui_native_view_get_widget(view_id)
 }
 
@@ -809,7 +824,7 @@ gpuview_create(_ctx: ptr, width: int, height: int) -> int {
 
 // The widget handle under a GPU ID, for layout, styling and a11y. The two
 // numbering spaces overlap, so this is the whole of the boundary between them.
-gpuview_widget(gpu_id: int) -> int {
+gpuview_widget(gpu_id: int) -> Widget {
     return aether_ui_gpuview_get_widget(gpu_id)
 }
 
@@ -937,32 +952,32 @@ extern aether_ui_canvas_render_range_rgba_impl(canvas_id: int, start: int, end: 
                                                width: int, height: int,
                                                out: ptr, out_len: int) -> int
 
-extern aether_ui_on_hover_impl(handle: int, boxed_closure: ptr)
-extern aether_ui_on_drag_impl(handle: int, boxed_closure: ptr)
-extern aether_ui_set_cursor_impl(handle: int, name: string)
-extern aether_ui_on_focus_change_impl(handle: int, boxed_closure: ptr)
-extern aether_ui_text_measure_impl(handle: int, text: string) -> int
-extern aether_ui_text_measure_height_impl(handle: int, text: string, width: int) -> int
-extern aether_ui_text_set_lines(handle: int, lines: int)
-extern aether_ui_on_double_click_impl(handle: int, boxed_closure: ptr)
+extern aether_ui_on_hover_impl(handle: Widget, boxed_closure: ptr)
+extern aether_ui_on_drag_impl(handle: Widget, boxed_closure: ptr)
+extern aether_ui_set_cursor_impl(handle: Widget, name: string)
+extern aether_ui_on_focus_change_impl(handle: Widget, boxed_closure: ptr)
+extern aether_ui_text_measure_impl(handle: Widget, text: string) -> int
+extern aether_ui_text_measure_height_impl(handle: Widget, text: string, width: int) -> int
+extern aether_ui_text_set_lines(handle: Widget, lines: int)
+extern aether_ui_on_double_click_impl(handle: Widget, boxed_closure: ptr)
 // Row drag-reorder: make `row` a drag source (carrying its index) + a drop
 // target; on drop of another row, fire on_drop(source_index).
-extern aether_ui_row_drag_reorder_impl(row_handle: int, index: int, on_drop: ptr)
-extern aether_ui_vlist_attach_scroll_impl(container_handle: int, on_scroll: ptr)
+extern aether_ui_row_drag_reorder_impl(row_handle: Widget, index: int, on_drop: ptr)
+extern aether_ui_vlist_attach_scroll_impl(container_handle: Widget, on_scroll: ptr)
 extern aether_ui_native_list_available_impl() -> int
-extern aether_ui_native_list_create_impl(horizontal: int, window_rows: int) -> int
-extern aether_ui_native_list_set_row_builder_impl(handle: int, row_builder: ptr)
-extern aether_ui_native_list_set_count_impl(handle: int, count: int)
-extern aether_ui_native_list_scroll_to_impl(handle: int, index: int)
-extern aether_ui_native_list_first_visible_impl(handle: int) -> int
-extern aether_ui_on_click_impl(handle: int, boxed_closure: ptr)
-extern aether_ui_remove_child_impl(parent_handle: int, child_handle: int)
-extern aether_ui_clear_children_impl(handle: int)
+extern aether_ui_native_list_create_impl(horizontal: int, window_rows: int) -> Widget
+extern aether_ui_native_list_set_row_builder_impl(handle: Widget, row_builder: ptr)
+extern aether_ui_native_list_set_count_impl(handle: Widget, count: int)
+extern aether_ui_native_list_scroll_to_impl(handle: Widget, index: int)
+extern aether_ui_native_list_first_visible_impl(handle: Widget) -> int
+extern aether_ui_on_click_impl(handle: Widget, boxed_closure: ptr)
+extern aether_ui_remove_child_impl(parent_handle: Widget, child_handle: Widget)
+extern aether_ui_clear_children_impl(handle: Widget)
 
 // AetherUIDriver server
-extern aether_ui_enable_test_server_impl(port: int, root_handle: int)
-extern aether_ui_seal_widget_impl(handle: int)
-extern aether_ui_seal_subtree_impl(handle: int)
+extern aether_ui_enable_test_server_impl(port: int, root_handle: Widget)
+extern aether_ui_seal_widget_impl(handle: Widget)
+extern aether_ui_seal_subtree_impl(handle: Widget)
 
 // System tray + notifications + headless run
 extern aether_ui_tray_create_impl(name: string, boxed_closure: ptr) -> int
@@ -1022,16 +1037,18 @@ root_hstack(spacing: int) {
 // an explicit opt-in (see surface_diag_to_stderr / surface_diag_fail).
 
 // Zero-arg `with` factories — one per kind (the factory can't take args).
-_surface_window_factory()   -> int { return aether_ui_surface_container_new_impl(0) }
-_surface_render_factory()   -> int { return aether_ui_surface_container_new_impl(1) }
-_surface_record_factory()   -> int { return aether_ui_surface_container_new_impl(2) }
+// They return int: the builder machinery hands the result on as the block's
+// _ctx (a ptr), so the Widget is unwrapped here, at that boundary.
+_surface_window_factory() -> int { return aether_ui_surface_container_new_impl(0) as int }
+_surface_render_factory() -> int { return aether_ui_surface_container_new_impl(1) as int }
+_surface_record_factory() -> int { return aether_ui_surface_container_new_impl(2) as int }
 
 // window — a lived surface. Children populate the window; the body then
 // creates the app, mounts them, and runs the event loop until the window
 // closes. `_builder` is the populated content-container handle.
 builder window(title: string, w: int, h: int) with _surface_window_factory {
     if _builder != 0 {
-        aether_ui_surface_run_impl(_builder, title, w, h)
+        aether_ui_surface_run_impl(aether_ui_ctx_to_handle_impl(_builder), title, w, h)
     }
 }
 
@@ -1056,16 +1073,16 @@ flush_deferred() {
 // record — a bounded test surface. Children draw into a recording; the body
 // returns the container handle so a test can inspect what was built and the
 // collected diagnostics. Returns the container handle.
-builder record(w: int, h: int): int with _surface_record_factory {
+builder record(w: int, h: int): Widget with _surface_record_factory {
     // Flush deferred vg scenes so a recording captures the drawn shapes.
     aether_ui_surface_flush_deferred_impl()
-    if _builder != 0 { return _builder }
-    return 0
+    if _builder != 0 { return aether_ui_ctx_to_handle_impl(_builder) }
+    return 0 as Widget
 }
 
 // Read how many interactive-verb-on-bounded-surface diagnostics a surface
 // collected (the default sink). 0 for a live window.
-surface_diagnostics(container_handle: int) -> int {
+surface_diagnostics(container_handle: Widget) -> int {
     return aether_ui_surface_diag_count_impl(container_handle)
 }
 
@@ -1189,7 +1206,7 @@ canvas_on_release(cid: int, cb: fn) {
 // pre-created root_grid. Creates the window surface around the
 // already-built root and runs the loop. (The `window {…}` block form
 // is preferred when the tree is built declaratively inside the block.)
-window_run(title: string, w: int, h: int, root_handle: int) {
+window_run(title: string, w: int, h: int, root_handle: Widget) {
     app_handle = aether_ui_app_create(title, w, h)
     aether_ui_app_set_body(app_handle, root_handle)
     aether_ui_app_run_raw(app_handle)
@@ -1198,7 +1215,7 @@ window_run(title: string, w: int, h: int, root_handle: int) {
 // app_run — retained alias of window_run for any un-migrated caller.
 // New code uses window(…){…} (declarative) or window_run(…) (explicit
 // root). Will be removed once nothing references it.
-app_run(title: string, width: int, height: int, root_handle: int) {
+app_run(title: string, width: int, height: int, root_handle: Widget) {
     window_run(title, width, height, root_handle)
 }
 
@@ -1209,7 +1226,7 @@ app_create(title: string, width: int, height: int) {
 }
 
 // Finalize + run. Mirrors app_run for apps that need the split path.
-app_start(app_handle: int, root_handle: int) {
+app_start(app_handle: int, root_handle: Widget) {
     aether_ui_app_set_body(app_handle, root_handle)
     aether_ui_app_run_raw(app_handle)
 }
@@ -1265,7 +1282,7 @@ splitview(_ctx: ptr, orient: string) {
 
 // Splitter position in px from the start edge; -1 if handle isn't a
 // splitview (or on backends without a real splitter).
-split_position(handle: int) -> int {
+split_position(handle: Widget) -> int {
     return aether_ui_split_position_impl(handle)
 }
 
@@ -1288,7 +1305,7 @@ split_position(handle: int) -> int {
 // set_width / set_height state a panel size directly, for a FIXED panel. For a
 // panel that should open at a width and still be draggable, this is the call;
 // set_min_width is the floor version and does not fight the divider (#136).
-split_set_position(handle: int, px: int) {
+split_set_position(handle: Widget, px: int) {
     aether_ui_split_set_position_impl(handle, px)
 }
 
@@ -1318,13 +1335,13 @@ split_set_position(handle: int, px: int) {
 // An explicit weight also retracts the equal-width chain a row of buttons gets
 // by default: that chain is a hard constraint and the proportional shares are
 // not, so without this weights of 16 / 62 / 22 came out as an even split.
-weight(handle: int, n: int) {
+weight(handle: Widget, n: int) {
     aether_ui_widget_weight_impl(handle, n)
 }
 
 // rtl(stack, on) — lay an hstack's children right-to-left (first child on the
 // right). For localized UIs (Arabic/Hebrew). on: 1 = RTL, 0 = back to LTR.
-rtl(handle: int, on: int) {
+rtl(handle: Widget, on: int) {
     aether_ui_set_rtl(handle, on)
 }
 
@@ -1356,7 +1373,7 @@ wrap(_ctx: ptr) {
 // fires on CHANGE, not per resize message), macOS via
 // NSViewFrameDidChangeNotification. This comment claimed "GTK4 only" long
 // after the other two landed.
-on_layout(handle: int, cb: fn) {
+on_layout(handle: Widget, cb: fn) {
     boxed = box_closure(cb)
     aether_ui_on_layout_impl(handle, boxed)
 }
@@ -1374,7 +1391,7 @@ zstack(_ctx: ptr) {
 // y may be negative (partly out of the zstack), and what is outside the
 // zstack is clipped. It stays above the children added before it.
 // zstack_place(h, 0, 0) is placed too; the zstack's other children still fill.
-zstack_place(handle: int, x: int, y: int) -> int {
+zstack_place(handle: Widget, x: int, y: int) -> Widget {
     aether_ui_zstack_place(handle, x, y)
     return handle
 }
@@ -1382,7 +1399,7 @@ zstack_place(handle: int, x: int, y: int) -> int {
 // click_through(h, on): the pointer passes through h and everything in it to
 // what lies beneath (a press or a click lands on the widget under it, as if
 // it were not there); on = 0 takes h back. It is drawn as ever.
-click_through(handle: int, on: int) -> int {
+click_through(handle: Widget, on: int) -> Widget {
     aether_ui_set_click_through(handle, on)
     return handle
 }
@@ -1412,7 +1429,7 @@ navstack(_ctx: ptr) {
     return handle
 }
 
-nav_push(nav_handle: int, title: string, body_handle: int) {
+nav_push(nav_handle: Widget, title: string, body_handle: Widget) {
     aether_ui_navstack_push(nav_handle, title, body_handle)
 }
 
@@ -1439,20 +1456,20 @@ nav_push(nav_handle: int, title: string, body_handle: int) {
 // scope does: a `with` factory takes no arguments, and Aether has no
 // top-level mutable module state.
 _nav_page_factory() -> int {
-    return aether_ui_vstack_create(6)
+    return aether_ui_vstack_create(6) as int   // becomes the block's _ctx
 }
 
-builder nav_page(nav_handle: int, title: string) with _nav_page_factory {
-    nav_push(nav_handle, title, _builder)
+builder nav_page(nav_handle: Widget, title: string) with _nav_page_factory {
+    nav_push(nav_handle, title, aether_ui_ctx_to_handle_impl(_builder))
 }
 
-nav_pop(nav_handle: int) {
+nav_pop(nav_handle: Widget) {
     aether_ui_navstack_pop(nav_handle)
 }
 
 // nav_depth(nav) -> pages pushed on top of the root (0 at the root).
 // Without this an app must track depth itself to know whether Back applies.
-nav_depth(nav_handle: int) -> int {
+nav_depth(nav_handle: Widget) -> int {
     return aether_ui_navstack_depth(nav_handle)
 }
 
@@ -1482,24 +1499,24 @@ tabs(_ctx: ptr) {
 // tab's block children. Called INSIDE a tabs {} block (its _ctx is the
 // tabs handle).
 tab(_ctx: ptr, title: string) {
-    return aether_ui_tab_add(_ctx, title)
+    return aether_ui_tab_add(aether_ui_ctx_to_handle_impl(_ctx), title)
 }
 
 // on_tab_change(tv) callback |i| — fire cb(index) when the visible tab
 // changes (strip click OR tab_select). Registered after the tabs {} block,
 // exactly like on_layout registers the resize hook on a built stack.
-on_tab_change(tabs_handle: int, cb: fn) {
+on_tab_change(tabs_handle: Widget, cb: fn) {
     boxed = box_closure(cb)
     aether_ui_tabs_set_on_change(tabs_handle, boxed)
 }
 
 // Programmatically switch the active tab (0-based).
-tab_select(tabs_handle: int, index: int) {
+tab_select(tabs_handle: Widget, index: int) {
     aether_ui_tabs_select(tabs_handle, index)
 }
 
 // The 0-based index of the visible tab; -1 if not a tabs composite.
-tab_selected(tabs_handle: int) -> int {
+tab_selected(tabs_handle: Widget) -> int {
     return aether_ui_tabs_selected(tabs_handle)
 }
 
@@ -1531,7 +1548,7 @@ text_wrapped(_ctx: ptr, label: string, wrap_px: int) {
 // NB win32 has no head ellipsis (a STATIC offers END and PATH only), so
 // "head" is applied as "tail" there; the driver's "truncate" field reports
 // what was actually applied, not what was asked for.
-text_truncate(handle: int, mode: string) {
+text_truncate(handle: Widget, mode: string) {
     m = 0
     if string.equals(mode, "head") == 1   { m = 1 }
     if string.equals(mode, "middle") == 1 { m = 2 }
@@ -1539,7 +1556,7 @@ text_truncate(handle: int, mode: string) {
     aether_ui_text_set_truncate(handle, m)
 }
 
-text_anchor(handle: int, anchor: string) {
+text_anchor(handle: Widget, anchor: string) {
     a = 0
     if string.equals(anchor, "middle") == 1 { a = 1 }
     if string.equals(anchor, "center") == 1 { a = 1 }
@@ -1625,7 +1642,7 @@ textfield(_ctx: ptr, placeholder: string, on_change: fn) {
 //   focus(f)
 //   textfield_select(f, -1, -1)   // caret after the typed character
 // The driver reports a field's selection as sel_start / sel_end.
-textfield_select(handle: int, start: int, end: int) -> int {
+textfield_select(handle: Widget, start: int, end: int) -> Widget {
     aether_ui_textfield_select_impl(handle, start, end)
     return handle
 }
@@ -1635,11 +1652,11 @@ textfield_select(handle: int, start: int, end: int) -> int {
 // textfield_caret(field): where the caret is (the end of the selection), -1
 // when the field is not being edited; in the platform's units (UTF-16 on
 // AppKit, UIKit, Win32 and Android, characters on GTK4).
-textfield_insert(handle: int, text: string) -> int {
+textfield_insert(handle: Widget, text: string) -> Widget {
     aether_ui_textfield_insert_impl(handle, text)
     return handle
 }
-textfield_caret(handle: int) -> int {
+textfield_caret(handle: Widget) -> int {
     return aether_ui_textfield_caret_impl(handle)
 }
 
@@ -1657,7 +1674,7 @@ textfield_bound(_ctx: ptr, placeholder: string, state_handle: int) {
 // driver's POST /widget/{id}/submit takes the same path.
 //   f = textfield("Formula…") callback |t: string| { }
 //   on_submit(f) callback |t: string| { commit(t) }
-on_submit(widget: int, cb: fn) -> int {
+on_submit(widget: Widget, cb: fn) -> Widget {
     aether_ui_textfield_on_submit_impl(widget, box_closure(cb))
     return widget
 }
@@ -1669,7 +1686,7 @@ on_submit(widget: int, cb: fn) -> int {
 //   textfield_bound("Formula…", formula) { onsubmit() callback |t: string| { run(t) } }
 onsubmit(_ctx: ptr, cb: fn) {
     if _ctx == null { return }
-    aether_ui_textfield_on_submit_impl(aether_mem_ptr_to_long(_ctx) as int, box_closure(cb))
+    aether_ui_textfield_on_submit_impl(aether_ui_ctx_to_handle_impl(_ctx), box_closure(cb))
 }
 
 securefield(_ctx: ptr, placeholder: string, on_change: fn) {
@@ -1682,7 +1699,7 @@ securefield(_ctx: ptr, placeholder: string, on_change: fn) {
 }
 
 toggle(_ctx: ptr, label: string, on_change: fn) {
-    handle = 0
+    handle = 0 as Widget
     made = 0
     if _chrome_on() == 1 {
         cell = aether_ui_chrome_toggle_get_impl()
@@ -1711,7 +1728,7 @@ toggle(_ctx: ptr, label: string, on_change: fn) {
 // check buttons, AppKit switches them to NSButtonTypeRadio behind a
 // leader handle, win32 keys them to a radio-group id. Chaining several
 // members to one leader (b→a, c→a, d→c) resolves to a single group.
-toggle_group(handle: int, group_with: int) {
+toggle_group(handle: Widget, group_with: Widget) {
     aether_ui_toggle_set_group(handle, group_with)
 }
 
@@ -1763,20 +1780,20 @@ scrollbar(_ctx: ptr, vertical: int, min: float, max: float, page: float, value: 
     return handle
 }
 
-scrollbar_set(handle: int, min: float, max: float, page: float, value: float) -> int {
+scrollbar_set(handle: Widget, min: float, max: float, page: float, value: float) -> Widget {
     aether_ui_scrollbar_configure(handle, min, max, page, value)
     return handle
 }
 
-scrollbar_steps(handle: int, step: float, page_step: float) -> int {
+scrollbar_steps(handle: Widget, step: float, page_step: float) -> Widget {
     aether_ui_scrollbar_set_steps(handle, step, page_step)
     return handle
 }
 
-scrollbar_value(handle: int) -> float { return aether_ui_scrollbar_info(handle, 0) }
-scrollbar_min(handle: int) -> float { return aether_ui_scrollbar_info(handle, 1) }
-scrollbar_max(handle: int) -> float { return aether_ui_scrollbar_info(handle, 2) }
-scrollbar_page(handle: int) -> float { return aether_ui_scrollbar_info(handle, 3) }
+scrollbar_value(handle: Widget) -> float { return aether_ui_scrollbar_info(handle, 0) }
+scrollbar_min(handle: Widget) -> float { return aether_ui_scrollbar_info(handle, 1) }
+scrollbar_max(handle: Widget) -> float { return aether_ui_scrollbar_info(handle, 2) }
+scrollbar_page(handle: Widget) -> float { return aether_ui_scrollbar_info(handle, 3) }
 
 picker(_ctx: ptr, on_change: fn) {
     boxed = box_closure(on_change)
@@ -1788,7 +1805,7 @@ picker(_ctx: ptr, on_change: fn) {
     return handle
 }
 
-picker_add(_ctx: ptr, picker_handle: int, item: string) {
+picker_add(_ctx: ptr, picker_handle: Widget, item: string) {
     aether_ui_picker_add_item(picker_handle, item)
 }
 
@@ -1819,10 +1836,10 @@ textarea_bound(_ctx: ptr, placeholder: string, state_handle: int) {
     return handle
 }
 
-textarea_set_text(handle: int, text: string) {
+textarea_set_text(handle: Widget, text: string) {
     aether_ui_textarea_set_text(handle, text)
 }
-textarea_get_text(handle: int) -> string {
+textarea_get_text(handle: Widget) -> string {
     return aether_ui_textarea_get_text(handle)
 }
 
@@ -1858,12 +1875,12 @@ const TEXTAREA_LINE_NUMBERS = 4
 const TEXTAREA_HOST_UNDO = 8
 
 // The selection, (start, end); start == end is the caret.
-textarea_selection(handle: int) -> (int, int) {
+textarea_selection(handle: Widget) -> (int, int) {
     return aether_ui_textarea_info_impl(handle, 0), aether_ui_textarea_info_impl(handle, 1)
 }
 
 // Where the caret is: the selection's end.
-textarea_caret(handle: int) -> int {
+textarea_caret(handle: Widget) -> int {
     return aether_ui_textarea_info_impl(handle, 1)
 }
 
@@ -1874,30 +1891,30 @@ textarea_caret(handle: int) -> int {
 // of completions under the caret:
 //     x, y, h = textarea_point(ta, textarea_caret(ta))
 //     ov = overlay(0, list, "top-start", x, y + h)
-textarea_point(handle: int, at: int) -> (int, int, int) {
+textarea_point(handle: Widget, at: int) -> (int, int, int) {
     return aether_ui_textarea_point_impl(handle, at, 0), aether_ui_textarea_point_impl(handle, at, 1),
         aether_ui_textarea_point_impl(handle, at, 2)
 }
 
-textarea_select(handle: int, start: int, end: int) -> int {
+textarea_select(handle: Widget, start: int, end: int) -> Widget {
     aether_ui_textarea_select_impl(handle, start, end)
     return handle
 }
 
-textarea_set_caret(handle: int, pos: int) -> int {
+textarea_set_caret(handle: Widget, pos: int) -> Widget {
     aether_ui_textarea_select_impl(handle, pos, pos)
     return handle
 }
 
 // text in place of [start, end), as an edit: the caret after it, on_change
 // told, the host's undo recording it while that is on.
-textarea_replace(handle: int, start: int, end: int, text: string) -> int {
+textarea_replace(handle: Widget, start: int, end: int, text: string) -> Widget {
     aether_ui_textarea_replace_impl(handle, start, end, text)
     return handle
 }
 
 // text in place of the selection, or at the caret.
-textarea_insert(handle: int, text: string) -> int {
+textarea_insert(handle: Widget, text: string) -> Widget {
     s, e = textarea_selection(handle)
     if s < 0 { return handle }
     aether_ui_textarea_replace_impl(handle, s, e, text)
@@ -1905,7 +1922,7 @@ textarea_insert(handle: int, text: string) -> int {
 }
 
 // The lines of the text: one more than its '\n's.
-textarea_line_count(handle: int) -> int {
+textarea_line_count(handle: Widget) -> int {
     t = aether_ui_textarea_get_text(handle)
     n = 1
     i = 0
@@ -1918,7 +1935,7 @@ textarea_line_count(handle: int) -> int {
 }
 
 // The line pos is on.
-textarea_line_of(handle: int, pos: int) -> int {
+textarea_line_of(handle: Widget, pos: int) -> int {
     t = aether_ui_textarea_get_text(handle)
     len = string.length(t)
     end = pos
@@ -1933,7 +1950,7 @@ textarea_line_of(handle: int, pos: int) -> int {
 }
 
 // Where line starts; past the last line, the text's end.
-textarea_line_start(handle: int, line: int) -> int {
+textarea_line_start(handle: Widget, line: int) -> int {
     t = aether_ui_textarea_get_text(handle)
     len = string.length(t)
     if line <= 0 { return 0 }
@@ -1950,80 +1967,80 @@ textarea_line_start(handle: int, line: int) -> int {
 }
 
 // The first line at least partly in view, and how many lines the view holds.
-textarea_first_line(handle: int) -> int { return aether_ui_textarea_info_impl(handle, 2) }
-textarea_lines_in_view(handle: int) -> int { return aether_ui_textarea_info_impl(handle, 3) }
+textarea_first_line(handle: Widget) -> int { return aether_ui_textarea_info_impl(handle, 2) }
+textarea_lines_in_view(handle: Widget) -> int { return aether_ui_textarea_info_impl(handle, 3) }
 
 // Scroll so line is the first shown.
-textarea_scroll_to(handle: int, line: int) -> int {
+textarea_scroll_to(handle: Widget, line: int) -> Widget {
     aether_ui_textarea_scroll_to_impl(handle, line)
     return handle
 }
 
 // The text of [start, end) in a colour: a run of the program's, which an
 // edit moves with the text and typing does not extend.
-textarea_color(handle: int, start: int, end: int, r: float, g: float, b: float) -> int {
+textarea_color(handle: Widget, start: int, end: int, r: float, g: float, b: float) -> Widget {
     aether_ui_textarea_color_impl(handle, start, end, 0, r, g, b, 1.0)
     return handle
 }
 
 // A mark behind [start, end): a find's match, a selection of the program's.
-textarea_mark(handle: int, start: int, end: int, r: float, g: float, b: float, a: float) -> int {
+textarea_mark(handle: Widget, start: int, end: int, r: float, g: float, b: float, a: float) -> Widget {
     aether_ui_textarea_color_impl(handle, start, end, 1, r, g, b, a)
     return handle
 }
 
 // Every colour run and mark gone.
-textarea_clear_colors(handle: int) -> int {
+textarea_clear_colors(handle: Widget) -> Widget {
     aether_ui_textarea_clear_colors_impl(handle)
     return handle
 }
 
 // The colour of the text at pos as 0xAARRGGBB, or of the mark behind it;
 // -1 where there is no run.
-textarea_color_at(handle: int, pos: int) -> long { return aether_ui_textarea_color_at_impl(handle, pos, 0) }
-textarea_mark_at(handle: int, pos: int) -> long { return aether_ui_textarea_color_at_impl(handle, pos, 1) }
+textarea_color_at(handle: Widget, pos: int) -> long { return aether_ui_textarea_color_at_impl(handle, pos, 0) }
+textarea_mark_at(handle: Widget, pos: int) -> long { return aether_ui_textarea_color_at_impl(handle, pos, 1) }
 
-_textarea_flag(handle: int, flag: int, on: bool) -> int {
+_textarea_flag(handle: Widget, flag: int, on: bool) -> Widget {
     v = 0
     if on { v = 1 }
     aether_ui_textarea_set_flag_impl(handle, flag, v)
     return handle
 }
 
-_textarea_has(handle: int, flag: int) -> bool {
+_textarea_has(handle: Widget, flag: int) -> bool {
     f = aether_ui_textarea_info_impl(handle, 4)
     return f >= 0 && (f & flag) != 0
 }
 
 // Lines wrapped at its width (the default), or run on, scrolled across.
-textarea_wrap(handle: int, on: bool) -> int { return _textarea_flag(handle, TEXTAREA_WRAP, on) }
+textarea_wrap(handle: Widget, on: bool) -> Widget { return _textarea_flag(handle, TEXTAREA_WRAP, on) }
 // Shown and selectable, not typed into.
-textarea_read_only(handle: int, on: bool) -> int { return _textarea_flag(handle, TEXTAREA_READ_ONLY, on) }
+textarea_read_only(handle: Widget, on: bool) -> Widget { return _textarea_flag(handle, TEXTAREA_READ_ONLY, on) }
 // A gutter of line numbers at its left.
-textarea_line_numbers(handle: int, on: bool) -> int { return _textarea_flag(handle, TEXTAREA_LINE_NUMBERS, on) }
+textarea_line_numbers(handle: Widget, on: bool) -> Widget { return _textarea_flag(handle, TEXTAREA_LINE_NUMBERS, on) }
 // The platform's own undo and its keys (the default); off for a program
 // with an undo of its own.
-textarea_host_undo(handle: int, on: bool) -> int { return _textarea_flag(handle, TEXTAREA_HOST_UNDO, on) }
+textarea_host_undo(handle: Widget, on: bool) -> Widget { return _textarea_flag(handle, TEXTAREA_HOST_UNDO, on) }
 
 // What is in effect, as the backend applied it.
-textarea_wraps(handle: int) -> bool { return _textarea_has(handle, TEXTAREA_WRAP) }
-textarea_is_read_only(handle: int) -> bool { return _textarea_has(handle, TEXTAREA_READ_ONLY) }
-textarea_has_line_numbers(handle: int) -> bool { return _textarea_has(handle, TEXTAREA_LINE_NUMBERS) }
-textarea_has_host_undo(handle: int) -> bool { return _textarea_has(handle, TEXTAREA_HOST_UNDO) }
+textarea_wraps(handle: Widget) -> bool { return _textarea_has(handle, TEXTAREA_WRAP) }
+textarea_is_read_only(handle: Widget) -> bool { return _textarea_has(handle, TEXTAREA_READ_ONLY) }
+textarea_has_line_numbers(handle: Widget) -> bool { return _textarea_has(handle, TEXTAREA_LINE_NUMBERS) }
+textarea_has_host_undo(handle: Widget) -> bool { return _textarea_has(handle, TEXTAREA_HOST_UNDO) }
 
 // Its text's font: family "monospace" the platform's fixed-width face,
 // size in points (0 the platform's).
-textarea_font(handle: int, family: string, size: float) -> int {
+textarea_font(handle: Widget, family: string, size: float) -> Widget {
     aether_ui_textarea_set_font_impl(handle, family, size)
     return handle
 }
 // The font in effect: the family's name as the platform has it, its size.
-textarea_font_family(handle: int) -> string { return aether_ui_textarea_font_family_impl(handle) }
-textarea_font_size(handle: int) -> float { return aether_ui_textarea_font_size_impl(handle) }
+textarea_font_family(handle: Widget) -> string { return aether_ui_textarea_font_family_impl(handle) }
+textarea_font_size(handle: Widget) -> float { return aether_ui_textarea_font_size_impl(handle) }
 
 // cb(key, mods) -> int before the textarea sees a key: 1 and the key is the
 // program's, the textarea never sees it. key and mods as window_on_key's.
-textarea_on_key(handle: int, cb: fn) -> int {
+textarea_on_key(handle: Widget, cb: fn) -> Widget {
     aether_ui_textarea_on_key_impl(handle, box_closure(cb))
     return handle
 }
@@ -2031,22 +2048,22 @@ textarea_on_key(handle: int, cb: fn) -> int {
 // handles it: at the byte offset under the pointer, clicks 1, 2, 3... for a
 // run of clicks, button 1 primary, 2 secondary, 3 middle. 1 and the press is
 // the program's (no caret moved, no word selected, no menu).
-textarea_on_click(handle: int, cb: fn) -> int {
+textarea_on_click(handle: Widget, cb: fn) -> Widget {
     aether_ui_textarea_on_click_impl(handle, box_closure(cb))
     return handle
 }
 // cb(text) when its text changes.
-textarea_on_change(handle: int, cb: fn) -> int {
+textarea_on_change(handle: Widget, cb: fn) -> Widget {
     aether_ui_textarea_on_change_impl(handle, box_closure(cb))
     return handle
 }
 // cb(start, end) when the selection or the caret moves.
-textarea_on_select(handle: int, cb: fn) -> int {
+textarea_on_select(handle: Widget, cb: fn) -> Widget {
     aether_ui_textarea_on_select_impl(handle, box_closure(cb))
     return handle
 }
 // cb(first_line) when it scrolls.
-textarea_on_scroll(handle: int, cb: fn) -> int {
+textarea_on_scroll(handle: Widget, cb: fn) -> Widget {
     aether_ui_textarea_on_scroll_impl(handle, box_closure(cb))
     return handle
 }
@@ -2064,9 +2081,9 @@ text_editor(_ctx: ptr, placeholder: string) {
 }
 
 // The same, for the textarea whose block this is.
-_ambient(_ctx: ptr) -> int {
-    if _ctx == null { return 0 }
-    return aether_mem_ptr_to_long(_ctx) as int
+_ambient(_ctx: ptr) -> Widget {
+    if _ctx == null { return 0 as Widget }
+    return aether_ui_ctx_to_handle_impl(_ctx)
 }
 nowrap(_ctx: ptr) { _h = textarea_wrap(_ambient(_ctx), false) }
 read_only(_ctx: ptr) { _h = textarea_read_only(_ambient(_ctx), true) }
@@ -2200,7 +2217,7 @@ each_bind(each_group: @keep ptr, list_state: int) {
 //
 // Observer passes run at batch depth 0, so a set an observer makes (computed
 // writing its derived cell) notifies ITS observers immediately, as before.
-struct StateObs { a: int, b: int, cb: ptr, owner: int, dirty: int, dead: int }
+struct StateObs { a: int, b: int, cb: ptr, owner: Widget, dirty: int, dead: int }
 struct StateHub { obs: ptr, depth: int, pending: int, firing: int }
 
 _state_invoke(cb: fn) {
@@ -2225,7 +2242,7 @@ _state_hub() -> ptr {
 
 // Register cb to run when cell a or b (0 = none) is set. owner > 0 ties its
 // life to that widget.
-_state_observe(a: int, b: int, owner: int, cb: @keep fn) {
+_state_observe(a: int, b: int, owner: Widget, cb: @keep fn) {
     hub = _state_hub() as *StateHub
     o = malloc(sizeof(StateObs)) as *StateObs
     o.a = a
@@ -2363,7 +2380,7 @@ computed_s(recompute: @keep fn, a: int, b: int) {
     recompute()   // seed the derived cell now
     bb = b
     if bb == a { bb = 0 }
-    _state_observe(a, bb, 0, recompute)
+    _state_observe(a, bb, 0 as Widget, recompute)
 }
 
 // ── Property bindings: state → widget property, no imperative set_*
@@ -2384,19 +2401,19 @@ computed_s(recompute: @keep fn, a: int, b: int) {
 //   name = ui_state_s("")
 //   f = textfield("Name…"); bind_value(f, name)
 //   // now ui_get_s(name) tracks the field, and ui_set_s(name, x) fills it.
-bind_value(widget: int, state_handle: int) {
+bind_value(widget: Widget, state_handle: int) {
     aether_ui_bind_value(state_handle, widget)
 }
-bind_text(widget: int, state_handle: int) {
+bind_text(widget: Widget, state_handle: int) {
     aether_ui_bind_text_impl(state_handle, widget, 0 - 1)
 }
-bind_text_fmt(widget: int, state_handle: int, decimals: int) {
+bind_text_fmt(widget: Widget, state_handle: int, decimals: int) {
     aether_ui_bind_text_impl(state_handle, widget, decimals)
 }
-bind_enabled(widget: int, state_handle: int, invert: int) {
+bind_enabled(widget: Widget, state_handle: int, invert: int) {
     aether_ui_bind_enabled_impl(state_handle, widget, invert)
 }
-bind_hidden(widget: int, state_handle: int, invert: int) {
+bind_hidden(widget: Widget, state_handle: int, invert: int) {
     aether_ui_bind_hidden_impl(state_handle, widget, invert)
 }
 
@@ -2414,7 +2431,7 @@ bind_hidden(widget: int, state_handle: int, invert: int) {
 // status never updated on Linux while win32 (unguarded SetWindowText) and
 // macOS (labels ARE NSTextFields) happened to work. On those two the
 // extra calls are idempotent same-value sets, not double effects.
-set_text(handle: int, text: string) -> int {
+set_text(handle: Widget, text: string) -> Widget {
     aether_ui_text_set_string(handle, text)
     aether_ui_textfield_set_text(handle, text)
     aether_ui_textarea_set_text(handle, text)
@@ -2422,13 +2439,13 @@ set_text(handle: int, text: string) -> int {
 }
 
 // Update a button's label in place (breadcrumb navs, toggling captions).
-set_button_label(handle: int, label: string) -> int {
+set_button_label(handle: Widget, label: string) -> Widget {
     aether_ui_button_set_label(handle, label)
     return handle
 }
 
 // Show/hide any widget by handle (1 = hidden). Layout reflows around it.
-set_hidden(handle: int, hidden: int) -> int {
+set_hidden(handle: Widget, hidden: int) -> Widget {
     aether_ui_widget_set_hidden(handle, hidden)
     return handle
 }
@@ -2558,7 +2575,7 @@ on_file_drop(cb: fn) {
 // the button held, not on the press, so a draggable widget can still simply
 // be clicked.
 //   draggable(row, "/home/me/notes.md")
-draggable(handle: int, path: string) {
+draggable(handle: Widget, path: string) {
     aether_ui_widget_draggable_file_impl(handle, path)
 }
 
@@ -2585,7 +2602,7 @@ draggable(handle: int, path: string) {
 //   reorderable(each_parent(tabs)) callback |from: int, to: int| {
 //       run("sheet.move", from, to)   // then each_update(tabs, sheets)
 //   }
-reorderable(stack: int, cb: fn) {
+reorderable(stack: Widget, cb: fn) {
     aether_ui_stack_reorderable_impl(stack, box_closure(|from: int, gap: int, n: int| {
         to = _reorder_target(from, gap, n)
         if to != from { _reorder_invoke(cb, from, to) }
@@ -2611,7 +2628,7 @@ _reorder_target(from: int, gap: int, n: int) -> int {
 // Headless entry for tests: what a native drop (or the driver's drag) calls,
 // with the backend's own gap rule already applied. 1 if the stack is
 // reorderable (cb may still not run: a drop that moves nothing).
-reorder_deliver(stack: int, from: int, gap: int) -> int {
+reorder_deliver(stack: Widget, from: int, gap: int) -> int {
     return aether_ui_stack_reorder_deliver(stack, from, gap)
 }
 
@@ -2629,7 +2646,7 @@ key_claim() {
     aether_ui_key_claim_impl()
 }
 
-on_key(widget: int, cb: fn) {
+on_key(widget: Widget, cb: fn) {
     window_on_key(|k: string, m: int| {
         if _focus_within(widget) == 1 { cb(k, m) }
     })
@@ -2641,7 +2658,7 @@ on_key(widget: int, cb: fn) {
 // an equality test made every container scope dead while one of its children
 // had focus. The ancestry walk is aether_ui_widget_parent_impl, which every
 // backend answers as the nearest registered ancestor.
-_focus_within(widget: int) -> int {
+_focus_within(widget: Widget) -> int {
     if widget == 0 { return 0 }
     f = focused_widget()
     if f == 0 { return 0 }
@@ -2654,11 +2671,11 @@ _focus_within(widget: int) -> int {
 // controls decide for themselves; a CONTAINER (a stack used as a list row)
 // accepts none by default on any backend, which is what kept listbox rows
 // unreachable by keyboard despite carrying the listitem role.
-set_focusable(handle: int, on: int) {
+set_focusable(handle: Widget, on: int) {
     aether_ui_set_focusable_impl(handle, on)
 }
 
-focused_widget() -> int {
+focused_widget() -> Widget {
     return aether_ui_focused_widget()
 }
 
@@ -2667,7 +2684,7 @@ focused_widget() -> int {
 // search box, arrow keys in a list. Built on shortcut_when + a focus check, so
 // it's inert (the key propagates) when focus is elsewhere.
 //   widget_shortcut(search_box, "Enter", || run_search())
-widget_shortcut(widget: int, combo: string, cb: fn) {
+widget_shortcut(widget: Widget, combo: string, cb: fn) {
     shortcut_when(combo, || { return _focus_within(widget) }, cb)
 }
 
@@ -2675,20 +2692,20 @@ widget_shortcut(widget: int, combo: string, cb: fn) {
 // is the BUILD order (GTK's focus chain over the widget tree) — that
 // default is the feature; this is the override for dialog-primary-
 // field flows.
-focus(handle: int) {
+focus(handle: Widget) {
     aether_ui_focus_impl(handle)
 }
 
 // context_menu_item_accel — a context-menu item that DISPLAYS its
 // keyboard combo. Display only: pairing the behaviour is the app also
 // registering ui.shortcut with the same combo.
-context_menu_item_accel(handle: int, label: string, accel: string, cb: fn) -> int {
+context_menu_item_accel(handle: Widget, label: string, accel: string, cb: fn) -> Widget {
     boxed = box_closure(cb)
     aether_ui_context_menu_item_accel_impl(handle, label, _accel_shown(accel), boxed)
     return handle
 }
 
-context_menu_item(handle: int, label: string, cb: fn) -> int {
+context_menu_item(handle: Widget, label: string, cb: fn) -> Widget {
     boxed = box_closure(cb)
     aether_ui_context_menu_item_impl(handle, label, boxed)
     return handle
@@ -2705,7 +2722,7 @@ context_menu_item(handle: int, label: string, cb: fn) -> int {
 // A LABEL still reads back "": no backend exposes a getter for one, so there
 // is nothing honest to return. Writing a label works; reading it does not, and
 // that is worth knowing rather than guessing at.
-get_text(handle: int) {
+get_text(handle: Widget) {
     // CRITICAL: the backends disagree about which half of a textarea IS the
     // textarea. AppKit registers the scroll view as "textarea" and its inner
     // view as "textarea_inner"; GTK4 reports the scrolled window as
@@ -2727,32 +2744,32 @@ get_text(handle: int) {
         return aether_ui_textarea_get_text(handle)
     }
     if kind == "scrollview" {
-        if aether_ui_widget_kind_impl(handle + 1) == "textarea" {
+        if aether_ui_widget_kind_impl(((handle as int) + 1) as Widget) == "textarea" {
             return aether_ui_textarea_get_text(handle)
         }
     }
     return aether_ui_textfield_get_text(handle)
 }
 
-set_toggle(handle: int, active: int) -> int {
+set_toggle(handle: Widget, active: int) -> Widget {
     aether_ui_toggle_set_active(handle, active)
     return handle
 }
 
-get_toggle(handle: int) {
+get_toggle(handle: Widget) {
     return aether_ui_toggle_get_active(handle)
 }
 
-set_slider(handle: int, value: float) -> int {
+set_slider(handle: Widget, value: float) -> Widget {
     aether_ui_slider_set_value(handle, value)
     return handle
 }
 
-get_slider(handle: int) {
+get_slider(handle: Widget) {
     return aether_ui_slider_get_value(handle)
 }
 
-set_progress(handle: int, fraction: float) -> int {
+set_progress(handle: Widget, fraction: float) -> Widget {
     aether_ui_progressbar_set_fraction(handle, fraction)
     return handle
 }
@@ -2828,50 +2845,50 @@ onclick(_ctx: ptr, handler: fn) {
 // whether it is on screen, which is what a colour chip beside a set of sliders
 // needs to know: a chip that never painted looks exactly like a chip showing a
 // very dark colour.
-styled_bg(handle: int) -> int {
+styled_bg(handle: Widget) -> int {
     return aether_ui_styled_bg_impl(handle)
 }
 
 // styled_fg(h) is the same readback for the text colour, packed 0xRRGGBB or
 // -1. Bound alongside its twin rather than after someone else reports it
 // missing.
-styled_fg(handle: int) -> int {
+styled_fg(handle: Widget) -> int {
     return aether_ui_styled_fg_impl(handle)
 }
 
-style_bg_color(handle: int, r: float, g: float, b: float, a: float) -> int {
+style_bg_color(handle: Widget, r: float, g: float, b: float, a: float) -> Widget {
     aether_ui_set_bg_color(handle, r, g, b, a)
     return handle
 }
 
-style_text_color(handle: int, r: float, g: float, b: float) -> int {
+style_text_color(handle: Widget, r: float, g: float, b: float) -> Widget {
     aether_ui_set_text_color(handle, r, g, b)
     return handle
 }
 
-style_font_size(handle: int, size: float) -> int {
+style_font_size(handle: Widget, size: float) -> Widget {
     aether_ui_set_font_size(handle, size)
     return handle
 }
 
-style_font_bold(handle: int) -> int {
+style_font_bold(handle: Widget) -> Widget {
     aether_ui_set_font_bold(handle, 1)
     return handle
 }
 // Two-valued weight — style_font_weight(h, 0) genuinely un-bolds (v1.1).
-style_font_weight(handle: int, bold: int) -> int {
+style_font_weight(handle: Widget, bold: int) -> Widget {
     aether_ui_set_font_bold(handle, bold)
     return handle
 }
 // Widget-level font family (verbatim to the platform: generic CSS families
 // resolve on GTK4/macOS; on win32 prefer real face names like "Consolas").
-style_font_family(handle: int, family: string) -> int {
+style_font_family(handle: Widget, family: string) -> Widget {
     aether_ui_set_font_family(handle, family)
     return handle
 }
 
-style_bg_gradient(handle: int, r1: float, g1: float, b1: float,
-                   r2: float, g2: float, b2: float, vertical: int) -> int {
+style_bg_gradient(handle: Widget, r1: float, g1: float, b1: float,
+                   r2: float, g2: float, b2: float, vertical: int) -> Widget {
     aether_ui_set_bg_gradient(handle, r1, g1, b1, r2, g2, b2, vertical)
     return handle
 }
@@ -2879,31 +2896,31 @@ style_bg_gradient(handle: int, r1: float, g1: float, b1: float,
 // style_hover(handle, r, g, b) — background while the pointer is over the
 // widget. Without this a control reads as dead: the only previous route was
 // swapping whole sheets from an enter/leave handler.
-style_hover(handle: int, r: float, g: float, b: float) -> int {
+style_hover(handle: Widget, r: float, g: float, b: float) -> int {
     aether_ui_set_state_style(handle, 0, r, g, b, 0.0 - 1.0, 0.0 - 1.0, 0.0 - 1.0)
     return 1
 }
 
 // style_active(handle, r, g, b) — background while the widget is pressed.
-style_active(handle: int, r: float, g: float, b: float) -> int {
+style_active(handle: Widget, r: float, g: float, b: float) -> int {
     aether_ui_set_state_style(handle, 1, r, g, b, 0.0 - 1.0, 0.0 - 1.0, 0.0 - 1.0)
     return 1
 }
 
 // style_border(handle, width_px, r, g, b) — solid border, 0..1 colour
 // components. width 0 clears it.
-style_border(handle: int, width: float, r: float, g: float, b: float) -> int {
+style_border(handle: Widget, width: float, r: float, g: float, b: float) -> int {
     aether_ui_set_border(handle, width, r, g, b)
     return 1
 }
 // style_italic(handle, on), style_text_decoration(handle, underline,
 // strike): a label's italic, and its underline and line-through. Each keeps
 // through later text changes, and combines with bold, size and colour.
-style_italic(handle: int, on: int) -> int {
+style_italic(handle: Widget, on: int) -> Widget {
     aether_ui_set_font_italic(handle, on)
     return handle
 }
-style_text_decoration(handle: int, underline: int, strike: int) -> int {
+style_text_decoration(handle: Widget, underline: int, strike: int) -> Widget {
     aether_ui_set_text_decoration(handle, underline, strike)
     return handle
 }
@@ -2915,7 +2932,7 @@ style_text_decoration(handle: int, underline: int, strike: int) -> int {
 // in px from the leading edge, a rotation in degrees counter-clockwise (-90
 // to 90, about its centre). Each keeps through later text changes; all 0
 // returns it to plain. /widgets reports it as "typography".
-style_typography(handle: int, underline: int, script: int, valign: int, indent: int, rotation: float) -> int {
+style_typography(handle: Widget, underline: int, script: int, valign: int, indent: int, rotation: float) -> Widget {
     aether_ui_text_set_typography(handle, underline, script, valign, indent, rotation)
     return handle
 }
@@ -2927,19 +2944,19 @@ style_typography(handle: int, underline: int, script: int, valign: int, indent: 
 // the text across `bar` of the width from the start edge (the end when
 // negative; 0 for none); a small triangle in the top end corner (-1 for
 // none). Each call replaces the last.
-style_cell_decor(handle: int, top: int, top_rgb: int, right: int, right_rgb: int, bottom: int, bottom_rgb: int, left: int, left_rgb: int, bar: float, bar_rgb: int, corner_rgb: int) -> int {
+style_cell_decor(handle: Widget, top: int, top_rgb: int, right: int, right_rgb: int, bottom: int, bottom_rgb: int, left: int, left_rgb: int, bar: float, bar_rgb: int, corner_rgb: int) -> Widget {
     aether_ui_text_set_decor(handle, top, top_rgb, right, right_rgb, bottom, bottom_rgb, left, left_rgb, bar, bar_rgb, corner_rgb)
     return handle
 }
 
-style_corner_radius(handle: int, radius: float) -> int {
+style_corner_radius(handle: Widget, radius: float) -> Widget {
     aether_ui_set_corner_radius(handle, radius)
     return handle
 }
 
 // style_flat(handle) — the chainable form of flat(): no frame, no face of
 // its own until the pointer is over it.
-style_flat(handle: int) -> int {
+style_flat(handle: Widget) -> Widget {
     aether_ui_button_set_flat(handle, 1)
     return handle
 }
@@ -2949,12 +2966,12 @@ style_flat(handle: int) -> int {
 // Apple, a drawn chevron on Windows), pointing right when collapsed and
 // down when expanded. The button's caption is left alone — it is what the
 // driver and a screen reader read.
-style_disclosure(handle: int, expanded: int) -> int {
+style_disclosure(handle: Widget, expanded: int) -> Widget {
     aether_ui_button_set_disclosure(handle, expanded)
     return handle
 }
 
-style_opacity(handle: int, val: float) -> int {
+style_opacity(handle: Widget, val: float) -> Widget {
     // Via CSS (not gtk_widget_set_opacity): a registered ui.transition on
     // "opacity" then tweens the change; with no transition it's instant.
     css = "opacity: ${val};"
@@ -2962,12 +2979,12 @@ style_opacity(handle: int, val: float) -> int {
     return handle
 }
 
-style_enabled(handle: int, val: int) -> int {
+style_enabled(handle: Widget, val: int) -> Widget {
     aether_ui_set_enabled(handle, val)
     return handle
 }
 
-style_tooltip(handle: int, text: string) -> int {
+style_tooltip(handle: Widget, text: string) -> Widget {
     aether_ui_set_tooltip(handle, text)
     return handle
 }
@@ -3234,7 +3251,7 @@ _style_is_container(kind: string) -> int {
 
 // Apply the sheet to ONE widget: resolve each property down the cascade and
 // call the imperative setter it lands on.
-_style_apply_one(sp: ptr, h: int, kind: string) {
+_style_apply_one(sp: ptr, h: Widget, kind: string) {
     // The half of a widget a backend registers for itself (AppKit's text
     // area is a scroll view AND its text view) is styled through the widget,
     // never on its own: as a kind no sheet names it fell through to "root",
@@ -3329,7 +3346,7 @@ _style_apply_one(sp: ptr, h: int, kind: string) {
 // Style a JUST-CREATED widget from the current sheet (use_styles). Element/
 // container/root rules land here; class and id rules land when
 // add_css_class/style_id run (see the re-apply hook there).
-_style_on_create(h: int) {
+_style_on_create(h: Widget) {
     cur = aether_ui_current_sheet_get_impl()
     if cur == null { return }
     kind = aether_ui_widget_kind_impl(h)
@@ -3340,7 +3357,7 @@ _style_on_create(h: int) {
 // precedence, swiby's :style_id). Stored as a "#"-prefixed token in the
 // class list: one shared store, already tracked on all three backends and
 // visible in the driver's "classes" field.
-style_id(handle: int, name: string) {
+style_id(handle: Widget, name: string) {
     add_css_class(handle, string.concat("#", name))
 }
 
@@ -3582,7 +3599,7 @@ use_scheme_pair(light: ptr, dark: ptr) {
 }
 
 // True when `h` is `target` or sits under it (parent-chain walk).
-_style_is_under(h: int, target: int) -> int {
+_style_is_under(h: Widget, target: Widget) -> int {
     p = h
     hops = 0
     while hops < 64 {
@@ -3598,17 +3615,18 @@ _style_is_under(h: int, target: int) -> int {
 // widget) from the sheet. Call again after building new subtrees, and call
 // with a different sheet to re-theme a running app (the swiby banking-demo
 // move: preview a theme on one panel, then apply it to the whole app).
-apply_styles(target: int, sp: ptr) {
+apply_styles(target: Widget, sp: ptr) {
     n = aether_ui_widget_count_impl()
-    h = 1
-    while h <= n {
+    i = 1
+    while i <= n {
+        h = i as Widget
         kind = aether_ui_widget_kind_impl(h)
         if string.length(kind) > 0 {
             ok = 1
             if target != 0 { ok = _style_is_under(h, target) }
             if ok == 1 { _style_apply_one(sp, h, kind) }
         }
-        h = h + 1
+        i = i + 1
     }
 }
 
@@ -3618,7 +3636,7 @@ apply_styles(target: int, sp: ptr) {
 // use_styles, but automatic for new subtrees.
 use_styles(sp: ptr) {
     aether_ui_current_sheet_set_impl(sp)
-    apply_styles(0, sp)
+    apply_styles(0 as Widget, sp)
 }
 
 // free_styles(sheet) — give a sheet back, with every rule in it. Returns 1 on
@@ -3806,9 +3824,9 @@ _style_line(sp: ptr, line: string) {
 //   add_state(ws, "expanded", expanded_sheet)
 //   set_state(ws, "expanded")        // animates declared properties
 struct WStateEntry { name: string, sheet: ptr }
-struct WStates { target: int, entries: ptr, cur: string }
+struct WStates { target: Widget, entries: ptr, cur: string }
 
-ui_states(target: int) -> ptr {
+ui_states(target: Widget) -> ptr {
     ws = malloc(sizeof(WStates)) as *WStates
     ws.target = target
     ws.entries = list.new()
@@ -3842,7 +3860,7 @@ ui_states(target: int) -> ptr {
 // the zero-arg trap (see the audit doc).
 
 // states(target) { … } — a state machine for a widget subtree.
-states(target: int) -> ptr {
+states(target: Widget) -> ptr {
     return ui_states(target)
 }
 
@@ -3923,7 +3941,8 @@ set_state(wsp: ptr, name: string) -> int {
 // the callback. Detaching either half turns the spec red, which is the
 // falsification the brief asks for.
 // surfaces is a FIXED array, not a list: std.list stores ptr and a widget
-// handle is an int, which Aether will not cast between. A command with more
+// handle is a Widget (an int underneath, stored `as int`), which Aether will
+// not cast to a ptr. A command with more
 // than 8 attached surfaces would be a design smell anyway (Swing's Action is
 // typically menu + toolbar + key), and n_surfaces makes the cap explicit
 // rather than silently dropping the ninth.
@@ -4388,17 +4407,17 @@ command_set_enabled(cp: ptr, val: int) {
     c.enabled = val
     i = 0
     while i < c.n_surfaces {
-        h = intarr_get_raw(c.surfaces, i)
+        h = intarr_get_raw(c.surfaces, i) as Widget
         _ = style_enabled(h, val)
         i = i + 1
     }
 }
 
 // Register a widget as a surface of this command, so it greys with it.
-command_attach(cp: ptr, handle: int) {
+command_attach(cp: ptr, handle: Widget) {
     c = cp as *Command
     if c.n_surfaces >= CMD_MAX_SURFACES { return }
-    intarr_set_raw(c.surfaces, c.n_surfaces, handle)
+    intarr_set_raw(c.surfaces, c.n_surfaces, handle as int)
     c.n_surfaces = c.n_surfaces + 1
     _ = style_enabled(handle, c.enabled)
 }
@@ -4483,8 +4502,8 @@ does(_ctx: ptr, cb: @keep fn) {
 
 // on_button() — a button surface for the ambient command, attached to the
 // widget scope `commands()` was opened in.
-on_button(_ctx: ptr) -> int {
-    if _ctx == 0 { return 0 }
+on_button(_ctx: ptr) -> Widget {
+    if _ctx == 0 { return 0 as Widget }
     c = _ctx as *Command
     h = btn(c.scope, c.label) callback { command_fire(_ctx) }
     command_attach(_ctx, h)
@@ -4511,7 +4530,7 @@ command_group_set_enabled(gp: ptr, val: int) {
 }
 
 // btn_command(ctx, cmd) — a button labelled and wired from the command.
-btn_command(_ctx: ptr, cp: ptr) -> int {
+btn_command(_ctx: ptr, cp: ptr) -> Widget {
     c = cp as *Command
     h = btn(_ctx, c.label) callback { command_fire(cp) }
     command_attach(cp, h)
@@ -4623,19 +4642,19 @@ load_styles(path: string) -> ptr {
 // role vocabulary: button checkbox radio link heading image group list
 // listitem tab tablist menu menuitem dialog alert textbox slider
 // progressbar none  ("none" hides a decorative widget from the a11y tree).
-a11y_role(handle: int, role: string) -> int {
+a11y_role(handle: Widget, role: string) -> Widget {
     aether_ui_a11y_set_role_impl(handle, role)
     return handle
 }
 
 // The accessible NAME (what a screen reader announces).
-a11y_label(handle: int, name: string) -> int {
+a11y_label(handle: Widget, name: string) -> Widget {
     aether_ui_a11y_set_label_impl(handle, name)
     return handle
 }
 
 // A longer accessible description (announced after the name).
-a11y_description(handle: int, desc: string) -> int {
+a11y_description(handle: Widget, desc: string) -> Widget {
     aether_ui_a11y_set_description_impl(handle, desc)
     return handle
 }
@@ -4647,7 +4666,7 @@ a11y_description(handle: int, desc: string) -> int {
 // text), AppKit's announcement notification, UIKit's, Android's
 // View.announceForAccessibility, Win32's UI Automation notification event.
 // The driver reads the last one back: GET /widget/{id}/a11y "announced".
-a11y_announce(handle: int, text: string) -> int {
+a11y_announce(handle: Widget, text: string) -> Widget {
     aether_ui_a11y_announce_impl(handle, text)
     return handle
 }
@@ -4675,20 +4694,20 @@ a11y_next_role(role: string) {
 // GridItem patterns. The driver reports a11y_rows / a11y_cols (a grid),
 // a11y_row (a row), a11y_row / a11y_col / a11y_header (a cell, the header
 // widget's id). Call again as a virtualised cell comes to show another one.
-a11y_grid(handle: int, rows: int, cols: int) -> int {
-    aether_ui_a11y_grid_impl(handle, 0, 0 - 1, 0 - 1, rows, cols, 0)
+a11y_grid(handle: Widget, rows: int, cols: int) -> Widget {
+    aether_ui_a11y_grid_impl(handle, 0, 0 - 1, 0 - 1, rows, cols, 0 as Widget)
     return handle
 }
-a11y_grid_row(handle: int, row: int) -> int {
-    aether_ui_a11y_grid_impl(handle, 1, row, 0 - 1, 0, 0, 0)
+a11y_grid_row(handle: Widget, row: int) -> Widget {
+    aether_ui_a11y_grid_impl(handle, 1, row, 0 - 1, 0, 0, 0 as Widget)
     return handle
 }
-a11y_grid_cell(handle: int, row: int, col: int, header: int) -> int {
+a11y_grid_cell(handle: Widget, row: int, col: int, header: Widget) -> Widget {
     aether_ui_a11y_grid_impl(handle, 2, row, col, 0, 0, header)
     return handle
 }
-a11y_grid_header(handle: int, col: int) -> int {
-    aether_ui_a11y_grid_impl(handle, 3, 0, col, 0, 0, 0)
+a11y_grid_header(handle: Widget, col: int) -> Widget {
+    aether_ui_a11y_grid_impl(handle, 3, 0, col, 0, 0, 0 as Widget)
     return handle
 }
 
@@ -4702,41 +4721,41 @@ a11y_grid_header(handle: int, col: int) -> int {
 // One line at the top of a window block, and only where a gutter is wanted:
 //
 //     window("Title", 480, 420) { vstack(6) { content_inset(_ctx) ... } }
-content_inset(handle: int) -> int {
+content_inset(handle: Widget) -> Widget {
     return edge_insets(handle, 12.0, 12.0, 12.0, 12.0)
 }
 
-edge_insets(handle: int, top: float, right: float, bottom: float, left: float) -> int {
+edge_insets(handle: Widget, top: float, right: float, bottom: float, left: float) -> Widget {
     aether_ui_set_edge_insets(handle, top, right, bottom, left)
     return handle
 }
 
-width(handle: int, w: int) -> int {
+width(handle: Widget, w: int) -> Widget {
     aether_ui_set_width(handle, w)
     return handle
 }
 
-height(handle: int, h: int) -> int {
+height(handle: Widget, h: int) -> Widget {
     aether_ui_set_height(handle, h)
     return handle
 }
 
-distribution(handle: int, dist: int) -> int {
+distribution(handle: Widget, dist: int) -> Widget {
     aether_ui_set_distribution(handle, dist)
     return handle
 }
 
-alignment(handle: int, align: int) -> int {
+alignment(handle: Widget, align: int) -> Widget {
     aether_ui_set_alignment(handle, align)
     return handle
 }
 
-fill_width(handle: int) -> int {
+fill_width(handle: Widget) -> Widget {
     aether_ui_match_parent_width(handle)
     return handle
 }
 
-fill_height(handle: int) -> int {
+fill_height(handle: Widget) -> Widget {
     aether_ui_match_parent_height(handle)
     return handle
 }
@@ -4754,7 +4773,7 @@ margin(_ctx: ptr, top: int, right: int, bottom: int, left: int) {
 
 // margin_of — explicit-target form: pad a specific widget handle
 // (e.g. a child captured by name, not the ambient one).
-margin_of(handle: int, top: int, right: int, bottom: int, left: int) -> int {
+margin_of(handle: Widget, top: int, right: int, bottom: int, left: int) -> Widget {
     aether_ui_set_margin(handle, top, right, bottom, left)
     return handle
 }
@@ -4877,7 +4896,7 @@ window_create(title: string, width: int, height: int) {
     return aether_ui_window_create_impl(title, width, height)
 }
 
-window_set_body(win_handle: int, root_handle: int) {
+window_set_body(win_handle: int, root_handle: Widget) {
     aether_ui_window_set_body_impl(win_handle, root_handle)
 }
 
@@ -4914,12 +4933,12 @@ app_quit() {
 //
 // A pin is EXACTLY this size, which a splitview divider drag cannot move. Use
 // set_min_width for a panel that should open at a width and still be dragged.
-set_width(handle: int, px: int) -> int {
+set_width(handle: Widget, px: int) -> Widget {
     aether_ui_set_width_impl(handle, px)
     return handle
 }
 
-set_height(handle: int, px: int) -> int {
+set_height(handle: Widget, px: int) -> Widget {
     aether_ui_set_height_impl(handle, px)
     return handle
 }
@@ -4946,12 +4965,12 @@ set_height(handle: int, px: int) -> int {
 //
 //   panel = vstack(0) { ... }
 //   set_min_width(panel, 280)     // opens at 280, drag it wider or narrower
-set_min_width(handle: int, px: int) -> int {
+set_min_width(handle: Widget, px: int) -> Widget {
     aether_ui_set_min_width_impl(handle, px)
     return handle
 }
 
-set_min_height(handle: int, px: int) -> int {
+set_min_height(handle: Widget, px: int) -> Widget {
     aether_ui_set_min_height_impl(handle, px)
     return handle
 }
@@ -4976,11 +4995,11 @@ min_height(_ctx: ptr, px: int) {
 // On GTK4 there is one size request per axis, so a width given by set_width
 // reads back here too: both verbs write the field, and what it reports is what
 // the widget will not go below, which is true of either.
-get_min_width(handle: int) -> int {
+get_min_width(handle: Widget) -> int {
     return aether_ui_get_min_width_impl(handle)
 }
 
-get_min_height(handle: int) -> int {
+get_min_height(handle: Widget) -> int {
     return aether_ui_get_min_height_impl(handle)
 }
 
@@ -4993,11 +5012,11 @@ get_min_height(handle: int) -> int {
 // two 6px gaps read back as 97 + 97 + 96, not 97 + 97 + 97. Rounding each size
 // on its own would make the parts add up to more than the whole and put the
 // last child a pixel outside the parent (#101).
-get_width(handle: int) -> int {
+get_width(handle: Widget) -> int {
     return aether_ui_get_width_impl(handle)
 }
 
-get_height(handle: int) -> int {
+get_height(handle: Widget) -> int {
     return aether_ui_get_height_impl(handle)
 }
 
@@ -5020,7 +5039,7 @@ overlay_anchor_code(anchor: string) -> int {
 }
 
 // overlay(win, content, anchor, dx, dy) -> overlay handle. win 0 = main window.
-overlay(win_handle: int, content_handle: int, anchor: string, dx: int, dy: int) -> int {
+overlay(win_handle: int, content_handle: Widget, anchor: string, dx: int, dy: int) -> int {
     code = overlay_anchor_code(anchor)
     return aether_ui_overlay_open_impl(win_handle, content_handle, code, dx, dy, 0)
 }
@@ -5028,7 +5047,7 @@ overlay(win_handle: int, content_handle: int, anchor: string, dx: int, dy: int) 
 // overlay_modal(win, content, anchor, dx, dy, on_dismiss) -> overlay handle.
 // Inserts a full-window scrim below the content that eats clicks and fires
 // on_dismiss (the glass pane).
-overlay_modal(win_handle: int, content_handle: int, anchor: string,
+overlay_modal(win_handle: int, content_handle: Widget, anchor: string,
               dx: int, dy: int, on_dismiss: fn) -> int {
     code = overlay_anchor_code(anchor)
     h = aether_ui_overlay_open_impl(win_handle, content_handle, code, dx, dy, 1)
@@ -5195,9 +5214,9 @@ vg_tooltip_drawn() -> int {
 // the render closure per item — clear+rebuild, ng-repeat-without-track-by
 // semantics (keyed reuse is a later item; see briefs history).
 //
-//   rows = each("v", 4) callback |item: ptr, i: int, parent: int| {
+//   rows = each("v", 4) callback |item: ptr, i: int, parent: Widget| {
 //       it = item as *MyItem
-//       _b = btn(parent, it.name) callback { ...uses it/i... }
+//       _b = btn(parent as int, it.name) callback { ...uses it/i... }
 //   }
 //   ...
 //   each_update(rows, my_list)          // explicit, imperative (item 8 will
@@ -5205,7 +5224,8 @@ vg_tooltip_drawn() -> int {
 //
 // The render closure receives (item, index, parent-container-handle) — the
 // 3-arg form; build item widgets into `parent` with the handle-as-first-arg
-// pattern. NB (compiler): a `_ =` discard inside a closure-in-closure emits
+// pattern (`parent as int`: the first argument is the builder's _ctx slot,
+// which takes no Widget). NB (compiler): a `_ =` discard inside a closure-in-closure emits
 // broken C — name the discard (`_b =`) in render bodies.
 //
 // Lifetime notes: removed widgets' handles are weak-ref-nulled by the
@@ -5217,20 +5237,20 @@ vg_tooltip_drawn() -> int {
 // ---------------------------------------------------------------------------
 
 struct EachGroup {
-    container: int,     // the group box all item widgets live in
+    container: Widget,     // the group box all item widgets live in
     render: ptr,        // boxed render closure |item, i, parent|
     count: int          // last rendered item count
 }
 
 // fn-typed-param bridge (the events.ae invoker pattern): stored-ptr → call.
-_each_invoke(cb: fn, item: ptr, i: int, parent: int) {
+_each_invoke(cb: fn, item: ptr, i: int, parent: Widget) {
     cb(item, i, parent)
 }
 
 // each(orientation "v"|"h", spacing, render) -> each-handle. Creates the group
 // container in the enclosing block (auto-attached via _ctx).
 each(_ctx: ptr, orientation: string, spacing: int, render: @keep fn) -> ptr {
-    h = 0
+    h = 0 as Widget
     if string.equals(orientation, "h") == 1 {
         h = aether_ui_hstack_create(spacing)
     } else {
@@ -5269,7 +5289,7 @@ each_count(ep: ptr) -> int {
 }
 
 // The group container's widget handle (for styling/driver lookups).
-each_parent(ep: ptr) -> int {
+each_parent(ep: ptr) -> Widget {
     e = ep as *EachGroup
     return e.container
 }
@@ -5287,9 +5307,9 @@ each_parent(ep: ptr) -> int {
 // explicit listbox_update(lb, items); selection RESETS on update (v1 —
 // clear+rebuild has no row identity to preserve; track-by is the later fix).
 //
-//   people = listbox(4) callback |item: ptr, i: int, row: int| {
+//   people = listbox(4) callback |item: ptr, i: int, row: Widget| {
 //       p = item as *Person
-//       _t = text(row, p.name)
+//       _t = text(row as int, p.name)
 //   }
 //   on_select(people) callback |i: int| { ... }
 //   ...
@@ -5311,7 +5331,7 @@ struct ListBox {
     anchor: int        // multi, standard mode: where a shift-extend measures from
 }
 
-_listbox_invoke_render(cb: fn, item: ptr, i: int, row: int) {
+_listbox_invoke_render(cb: fn, item: ptr, i: int, row: Widget) {
     cb(item, i, row)
 }
 
@@ -5328,7 +5348,7 @@ _listbox_write_flag(lb: *ListBox, i: int, on: int) {
     if lb.rows == null { return }
     if i < 0 { return }
     intarr_set_raw(lb.sel_flags, i, on)
-    rowh = intarr_get_raw(lb.rows, i)
+    rowh = intarr_get_raw(lb.rows, i) as Widget
     if rowh > 0 {
         if on == 1 { aether_ui_widget_add_css_class_impl(rowh, "aui-row-selected") }
         else { aether_ui_widget_remove_css_class_impl(rowh, "aui-row-selected") }
@@ -5410,12 +5430,12 @@ _listbox_apply_selection(lb: *ListBox, i: int) {
         return
     }
     if lb.selected >= 0 {
-        oldh = intarr_get_raw(lb.rows, lb.selected)
+        oldh = intarr_get_raw(lb.rows, lb.selected) as Widget
         if oldh > 0 { aether_ui_widget_remove_css_class_impl(oldh, "aui-row-selected") }
     }
     lb.selected = i
     if i >= 0 {
-        newh = intarr_get_raw(lb.rows, i)
+        newh = intarr_get_raw(lb.rows, i) as Widget
         if newh > 0 { aether_ui_widget_add_css_class_impl(newh, "aui-row-selected") }
     }
     _listbox_rove_tabstop(lb, _listbox_stop_row(lb))
@@ -5431,7 +5451,7 @@ _listbox_owns_focus(lbp: ptr) -> int {
     n = listbox_count(lbp)
     i = 0
     while i < n {
-        if intarr_get_raw(lb.rows, i) == f { return 1 }
+        if intarr_get_raw(lb.rows, i) as Widget == f { return 1 }
         i = i + 1
     }
     return 0
@@ -5481,7 +5501,7 @@ _listbox_rove_tabstop(lb: *ListBox, to: int) {
     n = listbox_count(lb as ptr)
     i = 0
     while i < n {
-        h = intarr_get_raw(lb.rows, i)
+        h = intarr_get_raw(lb.rows, i) as Widget
         if h > 0 {
             on = 0
             if i == to { on = 1 }
@@ -5503,7 +5523,7 @@ _listbox_stop_row(lb: *ListBox) -> int {
 _listbox_focus_row(lb: *ListBox, i: int) {
     if lb.rows == null { return }
     if i < 0 { return }
-    h = intarr_get_raw(lb.rows, i)
+    h = intarr_get_raw(lb.rows, i) as Widget
     if h > 0 { focus(h) }
 }
 
@@ -5543,9 +5563,9 @@ _listbox_make(_ctx: ptr, spacing: int, render: @keep fn, multi: int) -> ptr {
     lb.sel_mode = 0
     lb.anchor = 0 - 1
     lbp = lb as ptr
-    lb.group = each(_ctx, "v", spacing) callback |item: ptr, i: int, parent: int| {
-        row = hstack(parent, 8)
-        intarr_set_raw(lb.rows, i, row)
+    lb.group = each(_ctx, "v", spacing) callback |item: ptr, i: int, parent: Widget| {
+        row = hstack(parent as int, 8)
+        intarr_set_raw(lb.rows, i, row as int)
         ur = unbox_closure(lb.user_render)
         _listbox_invoke_render(ur, item, i, row)
         _oc = on_click(row) callback { _listbox_row_clicked(lbp, i) }
@@ -5611,11 +5631,11 @@ _listbox_set_selected_index(lbp: ptr, i: int) {
         }
     } else if lb.rows != null {
         if lb.selected >= 0 && lb.selected < n {
-            oldh = intarr_get_raw(lb.rows, lb.selected)
+            oldh = intarr_get_raw(lb.rows, lb.selected) as Widget
             if oldh > 0 { aether_ui_widget_remove_css_class_impl(oldh, "aui-row-selected") }
         }
         if i >= 0 && i < n {
-            newh = intarr_get_raw(lb.rows, i)
+            newh = intarr_get_raw(lb.rows, i) as Widget
             if newh > 0 { aether_ui_widget_add_css_class_impl(newh, "aui-row-selected") }
         }
     }
@@ -5753,9 +5773,9 @@ _listbox_make_reorder(_ctx: ptr, spacing: int, render: @keep fn) -> ptr {
     lb.sel_mode = 0
     lb.anchor = 0 - 1
     lbp = lb as ptr
-    lb.group = each(_ctx, "v", spacing) callback |item: ptr, i: int, parent: int| {
-        row = hstack(parent, 8)
-        intarr_set_raw(lb.rows, i, row)
+    lb.group = each(_ctx, "v", spacing) callback |item: ptr, i: int, parent: Widget| {
+        row = hstack(parent as int, 8)
+        intarr_set_raw(lb.rows, i, row as int)
         ur = unbox_closure(lb.user_render)
         _listbox_invoke_render(ur, item, i, row)
         _oc = on_click(row) callback { _listbox_row_clicked(lbp, i) }
@@ -5950,7 +5970,7 @@ on_select(lbp: ptr, cb: @keep fn) {
 //
 // AETHER_UI_NO_ANIMATION=1 makes this a no-op — every change is instant
 // (ci.sh exports it for spec phases; specs assert END states).
-transition(handle: int, prop: string, ms: int, easing: string) -> int {
+transition(handle: Widget, prop: string, ms: int, easing: string) -> Widget {
     if os_getenv("AETHER_UI_NO_ANIMATION") != null { return handle }
     ease = "ease-out"
     if string.equals(easing, "linear") == 1 { ease = "linear" }
@@ -5969,7 +5989,7 @@ transition(handle: int, prop: string, ms: int, easing: string) -> int {
 
 // style_shadow(handle, dx, dy, blur, css_color) — a CSS box-shadow on a
 // native widget (GTK; no-op elsewhere). The vg-side sibling is vg.shadow.
-style_shadow(handle: int, dx: int, dy: int, blur: int, color: string) -> int {
+style_shadow(handle: Widget, dx: int, dy: int, blur: int, color: string) -> Widget {
     css = "box-shadow: ${dx}px ${dy}px ${blur}px "
     css = string.concat(css, color)
     css = string.concat(css, ";")
@@ -5992,13 +6012,13 @@ canvas_read_pixel(canvas_id: int, px: int, py: int, w: int, h: int) -> int {
     return aether_ui_canvas_read_pixel_impl(canvas_id, px, py, w, h)
 }
 
-add_css_class(handle: int, cls: string) {
+add_css_class(handle: Widget, cls: string) {
     aether_ui_widget_add_css_class_impl(handle, cls)
     // Class (and #id) rules from the CURRENT sheet land the moment the class
     // is attached — construction-time styling only saw element/root rules.
     _style_on_create(handle)
 }
-remove_css_class(handle: int, cls: string) {
+remove_css_class(handle: Widget, cls: string) {
     aether_ui_widget_remove_css_class_impl(handle, cls)
 }
 
@@ -6064,7 +6084,7 @@ table_col(cols: ptr, title: string, w: int) {
 //   cols = columns() {
 //       col("Name", 220)
 //       col("Size", 90)
-//       col_delegate("Actions", 120) callback |item: ptr, i: int, cell: int| { … }
+//       col_delegate("Actions", 120) callback |item: ptr, i: int, cell: Widget| { … }
 //   }
 //   t = table(cols) callback |item: ptr, c: int| { … }
 //
@@ -6095,7 +6115,7 @@ table_col_delegate(cols: ptr, title: string, w: int, render: @keep fn) {
     _ = list.add(cols, c as ptr)
 }
 
-_table_invoke_delegate(cb: fn, item: ptr, i: int, cell: int) {
+_table_invoke_delegate(cb: fn, item: ptr, i: int, cell: Widget) {
     cb(item, i, cell)
 }
 
@@ -6133,13 +6153,13 @@ table(_ctx: ptr, cols: @keep ptr, cell: @keep fn) -> ptr {
     // structure was announced from the row down but never from the table in.
     _art = a11y_role(wrap, "table")
     // Header row: one flat button per column, at the column's width.
-    hdr = hstack(wrap, 8)
+    hdr = hstack(wrap as int, 8)
     nc = list.size(cols)
     ci = 0
     while ci < nc {
         cp, _ce = list.get(cols, ci)
         col = cp as *TableCol
-        hb = btn(hdr, col.title) callback { _table_header_clicked(tp, ci) }
+        hb = btn(hdr as int, col.title) callback { _table_header_clicked(tp, ci) }
         _w1 = width(hb, col.w)
         _arh = a11y_role(hb, "columnheader")
         ci = ci + 1
@@ -6147,7 +6167,7 @@ table(_ctx: ptr, cols: @keep ptr, cell: @keep fn) -> ptr {
     // Body: a listbox whose row template renders one cell per column. A plain
     // column shows the string cell(); a delegate column gets a sized hstack the
     // delegate renders widgets into.
-    t.lb = listbox(wrap, 2) callback |item: ptr, i: int, row: int| {
+    t.lb = listbox(wrap as int, 2) callback |item: ptr, i: int, row: Widget| {
         cf = unbox_closure(t.cell)
         cj = 0
         n2 = list.size(t.cols)
@@ -6155,13 +6175,13 @@ table(_ctx: ptr, cols: @keep ptr, cell: @keep fn) -> ptr {
             cp2, _ce2 = list.get(t.cols, cj)
             col2 = cp2 as *TableCol
             if col2.delegate != null {
-                dcell = hstack(row, 4)
+                dcell = hstack(row as int, 4)
                 _wc = width(dcell, col2.w)
                 dg = unbox_closure(col2.delegate)
                 _table_invoke_delegate(dg, item, i, dcell)
             } else {
                 cell_s = _table_invoke_cell(cf, item, cj)
-                tx = text(row, cell_s)
+                tx = text(row as int, cell_s)
                 _w2 = width(tx, col2.w)
             }
             cj = cj + 1
@@ -6623,7 +6643,7 @@ tree(_ctx: ptr, roots: @keep ptr) -> ptr {
     t.sel_node = null
     t.on_sel = null
     tp = t as ptr
-    t.lb = listbox(_ctx, 2) callback |item: ptr, i: int, row: int| {
+    t.lb = listbox(_ctx, 2) callback |item: ptr, i: int, row: Widget| {
         tr = item as *TreeRow
         node = tr.node as *TreeNode
         // Indent: one blank spacer-string per depth level.
@@ -6634,11 +6654,11 @@ tree(_ctx: ptr, roots: @keep ptr) -> ptr {
         // Disclosure: a real toggle for parents, blank for leaves.
         has_kids = 0
         if node.children != null { if list.size(node.children) > 0 { has_kids = 1 } }
-        first = 0
+        first = 0 as Widget
         if has_kids == 1 {
             glyph = "▸"
             if node.expanded == 1 { glyph = "▾" }
-            _dt = btn(row, glyph) callback {
+            _dt = btn(row as int, glyph) callback {
                 if node.expanded == 1 { node.expanded = 0 } else { node.expanded = 1 }
                 _tree_reflatten(tp)
             }
@@ -6650,11 +6670,11 @@ tree(_ctx: ptr, roots: @keep ptr) -> ptr {
             _dd = style_disclosure(_dt, node.expanded)
             first = _dt
         } else {
-            _lt = text(row, "  ")
+            _lt = text(row as int, "  ")
             first = _lt
         }
         if tr.depth > 0 { _mi = margin_of(first, 0, 0, 0, 16 * tr.depth) }
-        _lbl = text(row, node.label)
+        _lbl = text(row as int, node.label)
     }
     // A row click is a NODE selection. Without this a tree could render a
     // hierarchy and never tell the app which node the user picked, which is
@@ -6751,7 +6771,7 @@ tree_visible_count(tp: ptr) -> int {
 //   vlist_set(v, big_list)          // renders items 0..11
 //   vlist_scroll_to(v, 500)         // window slides to 500..511, recycles
 struct VList {
-    container: int,     // the vstack the window's rows live in
+    container: Widget,     // the vstack the window's rows live in
     render: ptr,        // boxed |item, absolute_i, parent|
     items: ptr,         // the full std.list (not owned)
     window: int,        // max rows realized at once
@@ -6771,14 +6791,14 @@ vlist(_ctx: ptr, orientation: string, window: int, render: @keep fn) -> ptr {
     // the rows its viewport needs and discards the rest, which is the same
     // guarantee the composed window gives but with the platform's scrolling,
     // selection and row reuse rather than reimplementations of them.
-    h = 0
+    h = 0 as Widget
     if string.equals(orientation, "h") == 0 {
         if aether_ui_native_list_available_impl() == 1 {
             h = aether_ui_native_list_create_impl(0, window)
             if h != 0 {
                 v.native = 1
                 aether_ui_native_list_set_row_builder_impl(h,
-                    box_closure(|i: int, parent: int| { _vlist_build_row(v, i, parent) }))
+                    box_closure(|i: int, parent: Widget| { _vlist_build_row(v, i, parent) }))
             }
         }
     }
@@ -6799,7 +6819,7 @@ vlist(_ctx: ptr, orientation: string, window: int, render: @keep fn) -> ptr {
 // Build one row into the container the backend hands us. Same render closure
 // and same absolute index as the composed path, so a row looks identical
 // either way.
-_vlist_build_row(v: *VList, i: int, parent: int) {
+_vlist_build_row(v: *VList, i: int, parent: Widget) {
     if v.items == null { return }
     n = list.size(v.items)
     if i < 0 { return }
@@ -6885,7 +6905,7 @@ vlist_scrollable(vp: @keep ptr) -> ptr {
 }
 
 // The container handle native scroll is attached to (for driver targeting).
-vlist_container(vp: ptr) -> int {
+vlist_container(vp: ptr) -> Widget {
     v = vp as *VList
     return v.container
 }
@@ -6988,15 +7008,15 @@ struct DataGrid {
     first_col: int    // the first SCROLLING column shown (>= frozen)
     cell: ptr         // boxed |r, c| -> string, or null until cells() / datagrid_cells
     header: ptr       // boxed |c| -> string, or null
-    root: int
+    root: Widget
     hdr_cells: ptr    // intarr of the header labels: frozen, then vis_cols
-    hdr_row: int      // the header row (datagrid_show_header hides it)
+    hdr_row: Widget      // the header row (datagrid_show_header hides it)
     hdr_off: int      // 1 while it is hidden
     hdr_boxes: ptr    // intarr of the header cells (label + grip)
     hdr_grips: ptr    // intarr of the grips at the header cells' right edges
     cells: ptr        // intarr of text handles, row-major
-    vsl: int
-    hsl: int
+    vsl: Widget
+    hsl: Widget
     click: ptr        // boxed |r, c|, or null (datagrid_on_click)
     dbl: ptr          // boxed |r, c|, or null (datagrid_on_double_click)
     cur_r: int        // the cursor cell, -1 before anything is selected
@@ -7040,8 +7060,8 @@ struct DataGrid {
     on_edit: ptr      // boxed |r, c, text|, or null: the grid is not editable
     on_edit_cancel: ptr  // boxed |r, c| (c a model column), or null (datagrid_on_edit_cancel)
     view_only: int    // 1: no editor opens and no cursor or selection is drawn (datagrid_set_view_only)
-    edit_field: int   // the open editor's text field, 0 when none
-    edit_box: int     // the zstack it sits in
+    edit_field: Widget   // the open editor's text field, 0 when none
+    edit_box: Widget     // the zstack it sits in
     edit_r: int       // the cell it edits (view column)
     edit_c: int
     row_boxes: ptr    // intarr of the shown rows' hstacks (their a11y row index)
@@ -7084,7 +7104,7 @@ struct DataGrid {
     cell_lines: ptr   // intarr: the lines each shown cell was last given (1: not wrapped)
     on_edit_change: ptr  // boxed |text, caret|, or null (datagrid_on_edit_change)
     change_due: int   // 1 while a change is waiting to be reported
-    bodybox: int      // the zstack holding the body and the floats
+    bodybox: Widget      // the zstack holding the body and the floats
     floats: ptr       // intarr: DATAGRID_FLOATS floats of 8 ints: handle (0 free), row, model column, dx, dy, w, h, 0
 }
 
@@ -7190,8 +7210,8 @@ datagrid(_ctx: ptr, rows: int, cols: int, vis_rows: int, vis_cols: int, frozen: 
     g.on_edit = null
     g.view_only = 0
     g.on_edit_cancel = null
-    g.edit_field = 0
-    g.edit_box = 0
+    g.edit_field = 0 as Widget
+    g.edit_box = 0 as Widget
     g.edit_text = null
     g.style = null
     g.drag_kind = 0
@@ -7245,7 +7265,7 @@ datagrid(_ctx: ptr, rows: int, cols: int, vis_rows: int, vis_cols: int, frozen: 
     set_focusable(root, 1)
     // The header row: not in what scrolls, so it stays at the top.
     a11y_next_role("row")
-    hdr = hstack(root, 0)
+    hdr = hstack(root as int, 0)
     g.hdr_row = hdr
     g.hdr_off = 0
     _agr = a11y_grid_row(hdr, 0)
@@ -7256,28 +7276,28 @@ datagrid(_ctx: ptr, rows: int, cols: int, vis_rows: int, vis_cols: int, frozen: 
     while hi < fz + vc {
         // A header cell: its label, and at its right edge a grip that
         // resizes the column (with the col-resize pointer over it).
-        hb = hstack(hdr, 0)
+        hb = hstack(hdr as int, 0)
         _hbw = width(hb, g.col_w)
         _hbh = height(hb, g.row_h)
-        intarr_set_raw(g.hdr_boxes, hi, hb)
+        intarr_set_raw(g.hdr_boxes, hi, hb as int)
         a11y_next_role("columnheader")
-        hh = text(hb, "")
+        hh = text(hb as int, "")
         _hw = width(hh, g.col_w - DATAGRID_GRIP)
         _hhh = height(hh, g.row_h)
         text_truncate(hh, "tail")
         add_css_class(hh, "aui-grid-header")
         aether_ui_set_bg_color(hh, 0.90, 0.91, 0.93, 1.0)
-        intarr_set_raw(g.hdr_cells, hi, hh)
+        intarr_set_raw(g.hdr_cells, hi, hh as int)
         intarr_set_raw(g.shown_w, hi, g.col_w)
         a11y_next_role("none")
-        grip = vstack(hb, 0)
+        grip = vstack(hb as int, 0)
         _gw = width(grip, DATAGRID_GRIP)
         _gh = height(grip, g.row_h)
         add_css_class(grip, "aui-grid-grip")
         aether_ui_set_bg_color(grip, 0.80, 0.82, 0.86, 1.0)
         _ga = a11y_role(grip, "none")
         _gc = pointer_cursor(grip, "col-resize")
-        intarr_set_raw(g.hdr_grips, hi, grip)
+        intarr_set_raw(g.hdr_grips, hi, grip as int)
         hpos = hi
         _hd = on_drag(hh) callback |ph: int, dx: float, _dy: float| {
             _datagrid_header_drag(gp, hpos, 0, ph, dx)
@@ -7291,8 +7311,8 @@ datagrid(_ctx: ptr, rows: int, cols: int, vis_rows: int, vis_cols: int, frozen: 
         }
         hi = hi + 1
     }
-    mid = hstack(root, 0)
-    bodybox = zstack(mid)
+    mid = hstack(root as int, 0)
+    bodybox = zstack(mid as int)
     g.bodybox = bodybox
     g.floats = intarr_new_raw(DATAGRID_FLOATS * DATAGRID_FLOAT_N + 1)
     fi = 0
@@ -7300,7 +7320,7 @@ datagrid(_ctx: ptr, rows: int, cols: int, vis_rows: int, vis_cols: int, frozen: 
         intarr_set_raw(g.floats, fi, 0)
         fi = fi + 1
     }
-    body = vstack(bodybox, 0)
+    body = vstack(bodybox as int, 0)
     g.cells = intarr_new_raw(vr * (fz + vc) + 1)
     g.painted = intarr_new_raw(vr * (fz + vc) + 1)
     g.boxes = intarr_new_raw(vr * (fz + vc) + 1)
@@ -7328,11 +7348,11 @@ datagrid(_ctx: ptr, rows: int, cols: int, vis_rows: int, vis_cols: int, frozen: 
         // The strip above the row that marks hidden rows (hidden itself
         // until rows are): a coloured box in the frozen columns' width.
         a11y_next_role("none")
-        gap = hstack(body, 0)
+        gap = hstack(body as int, 0)
         _gph = height(gap, DATAGRID_GAP)
         _gpa = a11y_role(gap, "none")
         a11y_next_role("none")
-        gbx = vstack(gap, 0)
+        gbx = vstack(gap as int, 0)
         _gbh = height(gbx, DATAGRID_GAP)
         _gbw = width(gbx, g.col_w * fz)
         _gba = a11y_role(gbx, "none")
@@ -7340,21 +7360,21 @@ datagrid(_ctx: ptr, rows: int, cols: int, vis_rows: int, vis_cols: int, frozen: 
         gc = DATAGRID_GAP_COLOUR
         aether_ui_set_bg_color(gbx, ((gc / 65536) % 256) / 255.0, ((gc / 256) % 256) / 255.0, (gc % 256) / 255.0, 1.0)
         _gph2 = set_hidden(gap, 1)
-        intarr_set_raw(g.gaps, ri, gap)
-        intarr_set_raw(g.gap_boxes, ri, gbx)
+        intarr_set_raw(g.gaps, ri, gap as int)
+        intarr_set_raw(g.gap_boxes, ri, gbx as int)
         a11y_next_role("row")
-        row = hstack(body, 0)
-        intarr_set_raw(g.row_boxes, ri, row)
+        row = hstack(body as int, 0)
+        intarr_set_raw(g.row_boxes, ri, row as int)
         ci = 0
         while ci < fz + vc {
             // Each cell is a zstack holding its text, so an editor can be
             // laid over exactly that cell (phase 4).
-            cb = zstack(row)
+            cb = zstack(row as int)
             _bw = width(cb, g.col_w)
             _bh = height(cb, g.row_h)
-            intarr_set_raw(g.boxes, ri * (fz + vc) + ci, cb)
+            intarr_set_raw(g.boxes, ri * (fz + vc) + ci, cb as int)
             a11y_next_role("gridcell")
-            ch = text(cb, "")
+            ch = text(cb as int, "")
             _cw = width(ch, g.col_w)
             _chh = height(ch, g.row_h)
             text_truncate(ch, "tail")
@@ -7363,7 +7383,7 @@ datagrid(_ctx: ptr, rows: int, cols: int, vis_rows: int, vis_cols: int, frozen: 
             } else {
                 add_css_class(ch, "aui-grid-cell")
             }
-            intarr_set_raw(g.cells, ri * (fz + vc) + ci, ch)
+            intarr_set_raw(g.cells, ri * (fz + vc) + ci, ch as int)
             intarr_set_raw(g.painted, ri * (fz + vc) + ci, -1)
             longarr_set_raw(g.style_hash, ri * (fz + vc) + ci, 0)
             intarr_set_raw(g.style_bg, ri * (fz + vc) + ci, 0 - 1)
@@ -7395,12 +7415,12 @@ datagrid(_ctx: ptr, rows: int, cols: int, vis_rows: int, vis_cols: int, frozen: 
     // is the index of the first one shown among those not hidden;
     // _datagrid_scroll_to keeps the range, the window and the value up to
     // date as rows and columns are hidden, resized or scrolled.
-    g.vsl = scrollbar(mid, 1, 0.0, (maxr + vr) * 1.0, vr * 1.0, 0.0) callback |v: float| {
+    g.vsl = scrollbar(mid as int, 1, 0.0, (maxr + vr) * 1.0, vr * 1.0, 0.0) callback |v: float| {
         gv = gp as *DataGrid
         _datagrid_scroll_index(gv, _datagrid_vbase(gv) + ((v + 0.5) as int), 0 - 1)
     }
     _vh = height(g.vsl, vr * g.row_h)
-    g.hsl = scrollbar(root, 0, 0.0, (maxc + vc) * 1.0, vc * 1.0, 0.0) callback |v: float| {
+    g.hsl = scrollbar(root as int, 0, 0.0, (maxc + vc) * 1.0, vc * 1.0, 0.0) callback |v: float| {
         gh = gp as *DataGrid
         _datagrid_scroll_index(gh, 0 - 1, (v + 0.5) as int)
     }
@@ -7732,7 +7752,7 @@ _datagrid_wraps(g: *DataGrid) {
             i = s * w + j
             want = 1
             if (intarr_get_raw(g.style_fx, i) / 16) % 2 == 1 && _datagrid_row_at(g, s) >= 0 {
-                h = intarr_get_raw(g.cells, i)
+                h = intarr_get_raw(g.cells, i) as Widget
                 lh = aether_ui_text_measure_height_impl(h, "Ag", 0)
                 if lh < 1 { lh = 1 }
                 want = intarr_get_raw(g.slot_h, s) / lh
@@ -7742,7 +7762,7 @@ _datagrid_wraps(g: *DataGrid) {
             }
             if intarr_get_raw(g.cell_lines, i) != want {
                 intarr_set_raw(g.cell_lines, i, want)
-                aether_ui_text_set_lines(intarr_get_raw(g.cells, i), want)
+                aether_ui_text_set_lines(intarr_get_raw(g.cells, i) as Widget, want)
             }
             j = j + 1
         }
@@ -7804,7 +7824,7 @@ datagrid_fit_row(gp: @keep ptr, r: int) -> ptr {
             }
             width = 0
             if wraps == 1 { width = intarr_get_raw(g.widths, m) - 4 }
-            th = aether_ui_text_measure_height_impl(intarr_get_raw(g.cells, slot * w + j), t, width)
+            th = aether_ui_text_measure_height_impl(intarr_get_raw(g.cells, slot * w + j) as Widget, t, width)
             if th > best { best = th }
         }
         j = j + 1
@@ -7836,7 +7856,7 @@ datagrid_freeze_rows(gp: @keep ptr, n: int) -> ptr {
         if was != now {
             j = 0
             while j < w {
-                h = intarr_get_raw(g.cells, s * w + j)
+                h = intarr_get_raw(g.cells, s * w + j) as Widget
                 if j >= g.frozen {
                     if now == 1 {
                         remove_css_class(h, "aui-grid-cell")
@@ -7936,12 +7956,12 @@ _datagrid_spans(g: *DataGrid) {
             }
             if intarr_get_raw(g.cell_off, i) != off {
                 intarr_set_raw(g.cell_off, i, off)
-                _ch = set_hidden(intarr_get_raw(g.boxes, i), off)
+                _ch = set_hidden(intarr_get_raw(g.boxes, i) as Widget, off)
             }
             if off == 0 && intarr_get_raw(g.cell_w, i) != want {
                 intarr_set_raw(g.cell_w, i, want)
-                _cw = width(intarr_get_raw(g.cells, i), want)
-                _bw = width(intarr_get_raw(g.boxes, i), want)
+                _cw = width(intarr_get_raw(g.cells, i) as Widget, want)
+                _bw = width(intarr_get_raw(g.boxes, i) as Widget, want)
             }
             j = j + 1
         }
@@ -8067,8 +8087,8 @@ _datagrid_layout(g: *DataGrid) {
                 intarr_set_raw(g.slot_h, s, rh)
                 j1 = 0
                 while j1 < w {
-                    _bh = height(intarr_get_raw(g.boxes, s * w + j1), rh)
-                    _lh = height(intarr_get_raw(g.cells, s * w + j1), rh)
+                    _bh = height(intarr_get_raw(g.boxes, s * w + j1) as Widget, rh)
+                    _lh = height(intarr_get_raw(g.cells, s * w + j1) as Widget, rh)
                     j1 = j1 + 1
                 }
             }
@@ -8078,13 +8098,13 @@ _datagrid_layout(g: *DataGrid) {
         if row < 0 { off = 1 }
         if intarr_get_raw(g.slot_off, s) != off {
             intarr_set_raw(g.slot_off, s, off)
-            _rh = set_hidden(intarr_get_raw(g.row_boxes, s), off)
+            _rh = set_hidden(intarr_get_raw(g.row_boxes, s) as Widget, off)
             // A row with nothing to show says nothing, to a test or a
             // screen reader, rather than what it showed last.
             if off == 1 {
                 j0 = 0
                 while j0 < w {
-                    aether_ui_text_set_string(intarr_get_raw(g.cells, s * w + j0), "")
+                    aether_ui_text_set_string(intarr_get_raw(g.cells, s * w + j0) as Widget, "")
                     j0 = j0 + 1
                 }
             }
@@ -8094,7 +8114,7 @@ _datagrid_layout(g: *DataGrid) {
         if row > 0 && _datagrid_row_hidden(g, row - 1) == 1 { gon = 1 }
         if intarr_get_raw(g.gap_on, s) != gon {
             intarr_set_raw(g.gap_on, s, gon)
-            _gh = set_hidden(intarr_get_raw(g.gaps, s), 1 - gon)
+            _gh = set_hidden(intarr_get_raw(g.gaps, s) as Widget, 1 - gon)
         }
         if s >= g.frozen_rows { m = m + 1 }
         s = s + 1
@@ -8116,15 +8136,15 @@ _datagrid_layout(g: *DataGrid) {
         intarr_set_raw(g.slot_col, j, col)
         if intarr_get_raw(g.pos_off, j) != poff {
             intarr_set_raw(g.pos_off, j, poff)
-            _hb = set_hidden(intarr_get_raw(g.hdr_boxes, j), poff)
-            if poff == 1 { aether_ui_text_set_string(intarr_get_raw(g.hdr_cells, j), "") }
+            _hb = set_hidden(intarr_get_raw(g.hdr_boxes, j) as Widget, poff)
+            if poff == 1 { aether_ui_text_set_string(intarr_get_raw(g.hdr_cells, j) as Widget, "") }
             r = 0
             while r < g.vis_rows {
-                _cb = set_hidden(intarr_get_raw(g.boxes, r * w + j), poff)
+                _cb = set_hidden(intarr_get_raw(g.boxes, r * w + j) as Widget, poff)
                 // Shown or hidden whole, the cell is not under a merge now
                 // (_datagrid_spans hides it again if it is).
                 intarr_set_raw(g.cell_off, r * w + j, 0)
-                if poff == 1 { aether_ui_text_set_string(intarr_get_raw(g.cells, r * w + j), "") }
+                if poff == 1 { aether_ui_text_set_string(intarr_get_raw(g.cells, r * w + j) as Widget, "") }
                 r = r + 1
             }
         }
@@ -8142,7 +8162,7 @@ _datagrid_bind(g: *DataGrid) {
         j = 0
         while j < w {
             if intarr_get_raw(g.pos_off, j) == 0 {
-                aether_ui_text_set_string(intarr_get_raw(g.hdr_cells, j), _datagrid_invoke_header(hf, _datagrid_model(g, _datagrid_col_at(g, j))))
+                aether_ui_text_set_string(intarr_get_raw(g.hdr_cells, j) as Widget, _datagrid_invoke_header(hf, _datagrid_model(g, _datagrid_col_at(g, j))))
             }
             j = j + 1
         }
@@ -8171,7 +8191,7 @@ _datagrid_bind(g: *DataGrid) {
                     mi = _datagrid_merge_at(g, mr, _datagrid_col_at(g, c))
                     t = _datagrid_invoke_cell(cf, intarr_get_raw(g.merges, mi * 4), _datagrid_model(g, intarr_get_raw(g.merges, mi * 4 + 1)))
                 }
-                aether_ui_text_set_string(intarr_get_raw(g.cells, r * w + c), t)
+                aether_ui_text_set_string(intarr_get_raw(g.cells, r * w + c) as Widget, t)
             }
             c = c + 1
         }
@@ -8325,9 +8345,9 @@ _datagrid_floats(g: *DataGrid) {
     fzh = _datagrid_frozen_h(g)
     k = 0
     while k < DATAGRID_FLOATS {
-        fh = intarr_get_raw(g.floats, k * DATAGRID_FLOAT_N)
+        fh = intarr_get_raw(g.floats, k * DATAGRID_FLOAT_N) as Widget
         if fh != 0 {
-            cb = intarr_get_raw(g.floats, k * DATAGRID_FLOAT_N + 7)
+            cb = intarr_get_raw(g.floats, k * DATAGRID_FLOAT_N + 7) as Widget
             row = intarr_get_raw(g.floats, k * DATAGRID_FLOAT_N + 1)
             mcol = intarr_get_raw(g.floats, k * DATAGRID_FLOAT_N + 2)
             x = _datagrid_float_x(g, mcol)
@@ -8390,29 +8410,29 @@ _datagrid_floats(g: *DataGrid) {
 // stays in it); the pointer passes through it to the cells beneath
 // (datagrid_float_takes_clicks(g, f, 1) makes it take the pointer).
 // 0 when 256 float already.
-datagrid_float(gp: ptr, row: int, col: int, dx: int, dy: int, w: int, h: int) -> int {
+datagrid_float(gp: ptr, row: int, col: int, dx: int, dy: int, w: int, h: int) -> Widget {
     g = gp as *DataGrid
     k = 0
-    while k < DATAGRID_FLOATS && intarr_get_raw(g.floats, k * DATAGRID_FLOAT_N) != 0 { k = k + 1 }
-    if k >= DATAGRID_FLOATS { return 0 }
-    cb = zstack(g.bodybox)
+    while k < DATAGRID_FLOATS && intarr_get_raw(g.floats, k * DATAGRID_FLOAT_N) as Widget != 0 { k = k + 1 }
+    if k >= DATAGRID_FLOATS { return 0 as Widget }
+    cb = zstack(g.bodybox as int)
     _cc = click_through(cb, 1)
     // An overlay (GTK's) takes the first child it is given as its own, filling
     // it: this empty one is that, so that f is placed like any other child.
-    base = vstack(cb, 0)
+    base = vstack(cb as int, 0)
     _bw = width(base, 1)
     _bh = height(base, 1)
-    fh = vstack(cb, 0)
+    fh = vstack(cb as int, 0)
     _fw = width(fh, w)
     _fhh = height(fh, h)
-    intarr_set_raw(g.floats, k * DATAGRID_FLOAT_N, fh)
+    intarr_set_raw(g.floats, k * DATAGRID_FLOAT_N, fh as int)
     intarr_set_raw(g.floats, k * DATAGRID_FLOAT_N + 1, row)
     intarr_set_raw(g.floats, k * DATAGRID_FLOAT_N + 2, col)
     intarr_set_raw(g.floats, k * DATAGRID_FLOAT_N + 3, dx)
     intarr_set_raw(g.floats, k * DATAGRID_FLOAT_N + 4, dy)
     intarr_set_raw(g.floats, k * DATAGRID_FLOAT_N + 5, w)
     intarr_set_raw(g.floats, k * DATAGRID_FLOAT_N + 6, h)
-    intarr_set_raw(g.floats, k * DATAGRID_FLOAT_N + 7, cb)
+    intarr_set_raw(g.floats, k * DATAGRID_FLOAT_N + 7, cb as int)
     intarr_set_raw(g.floats, k * DATAGRID_FLOAT_N + 8, 0)
     intarr_set_raw(g.floats, k * DATAGRID_FLOAT_N + 9, 0)
     _datagrid_floats(g)
@@ -8421,11 +8441,11 @@ datagrid_float(gp: ptr, row: int, col: int, dx: int, dy: int, w: int, h: int) ->
 
 // datagrid_float_move(g, f, row, col, dx, dy, w, h): float f (from
 // datagrid_float) at another cell, offset or size. 1 when f is one of the grid's.
-datagrid_float_move(gp: ptr, fh: int, row: int, col: int, dx: int, dy: int, w: int, h: int) -> int {
+datagrid_float_move(gp: ptr, fh: Widget, row: int, col: int, dx: int, dy: int, w: int, h: int) -> int {
     g = gp as *DataGrid
     k = 0
     while k < DATAGRID_FLOATS {
-        if intarr_get_raw(g.floats, k * DATAGRID_FLOAT_N) == fh && fh != 0 {
+        if intarr_get_raw(g.floats, k * DATAGRID_FLOAT_N) as Widget == fh && fh != 0 {
             intarr_set_raw(g.floats, k * DATAGRID_FLOAT_N + 1, row)
             intarr_set_raw(g.floats, k * DATAGRID_FLOAT_N + 2, col)
             intarr_set_raw(g.floats, k * DATAGRID_FLOAT_N + 3, dx)
@@ -8450,12 +8470,12 @@ datagrid_float_move(gp: ptr, fh: int, row: int, col: int, dx: int, dy: int, w: i
 // instead of letting it through to the cells beneath, and back (on = 0). Not
 // click_through(f, ...): f is inside a clip box, which lets the pointer through
 // whatever f does. 1 when f is one of the grid's.
-datagrid_float_takes_clicks(gp: ptr, fh: int, on: int) -> int {
+datagrid_float_takes_clicks(gp: ptr, fh: Widget, on: int) -> int {
     g = gp as *DataGrid
     k = 0
     while k < DATAGRID_FLOATS {
-        if intarr_get_raw(g.floats, k * DATAGRID_FLOAT_N) == fh && fh != 0 {
-            cb = intarr_get_raw(g.floats, k * DATAGRID_FLOAT_N + 7)
+        if intarr_get_raw(g.floats, k * DATAGRID_FLOAT_N) as Widget == fh && fh != 0 {
+            cb = intarr_get_raw(g.floats, k * DATAGRID_FLOAT_N + 7) as Widget
             _a = click_through(cb, 1 - on)
             _b = click_through(fh, 1 - on)
             return 1
@@ -8466,12 +8486,12 @@ datagrid_float_takes_clicks(gp: ptr, fh: int, on: int) -> int {
 }
 
 // datagrid_float_remove(g, f): float f, and what is in it, taken away.
-datagrid_float_remove(gp: ptr, fh: int) -> int {
+datagrid_float_remove(gp: ptr, fh: Widget) -> int {
     g = gp as *DataGrid
     k = 0
     while k < DATAGRID_FLOATS {
-        if intarr_get_raw(g.floats, k * DATAGRID_FLOAT_N) == fh && fh != 0 {
-            cb = intarr_get_raw(g.floats, k * DATAGRID_FLOAT_N + 7)
+        if intarr_get_raw(g.floats, k * DATAGRID_FLOAT_N) as Widget == fh && fh != 0 {
+            cb = intarr_get_raw(g.floats, k * DATAGRID_FLOAT_N + 7) as Widget
             intarr_set_raw(g.floats, k * DATAGRID_FLOAT_N, 0)
             remove_child(g.bodybox, cb)
             return 1
@@ -8487,7 +8507,7 @@ datagrid_floats(gp: ptr) -> int {
     n = 0
     k = 0
     while k < DATAGRID_FLOATS {
-        if intarr_get_raw(g.floats, k * DATAGRID_FLOAT_N) != 0 { n = n + 1 }
+        if intarr_get_raw(g.floats, k * DATAGRID_FLOAT_N) as Widget != 0 { n = n + 1 }
         k = k + 1
     }
     return n
@@ -8511,22 +8531,22 @@ _datagrid_pictures(g: *DataGrid) {
             t = ""
             if mr >= 0 && intarr_get_raw(g.pos_off, c) == 0 { t = _datagrid_invoke_cell(pf, mr, _datagrid_model(g, _datagrid_col_at(g, c))) }
             hh = _datagrid_hash(t)
-            old = intarr_get_raw(g.pic_view, i)
-            box = intarr_get_raw(g.boxes, i)
+            old = intarr_get_raw(g.pic_view, i) as Widget
+            box = intarr_get_raw(g.boxes, i) as Widget
             if longarr_get_raw(g.pic_hash, i) != hh {
                 longarr_set_raw(g.pic_hash, i, hh)
                 if old != 0 {
                     remove_child(box, old)
-                    old = 0
+                    old = 0 as Widget
                 }
                 if string.length(t) > 0 {
                     raw, derr = base64_decode(t)
                     if derr == "" && string.length(raw) > 0 {
-                        old = image_from_bytes(box, raw, string.length(raw))
+                        old = image_from_bytes(box as int, raw, string.length(raw))
                         image_fill(old, "contain")
                     }
                 }
-                intarr_set_raw(g.pic_view, i, old)
+                intarr_set_raw(g.pic_view, i, old as int)
             }
             if old != 0 { image_size(old, intarr_get_raw(g.cell_w, i), intarr_get_raw(g.slot_h, r)) }
             c = c + 1
@@ -8561,7 +8581,7 @@ _datagrid_tips(g: *DataGrid) {
                 hh = _datagrid_hash(t)
                 if longarr_get_raw(g.tip_hash, i) != hh {
                     longarr_set_raw(g.tip_hash, i, hh)
-                    aether_ui_set_tooltip(intarr_get_raw(g.cells, i), t)
+                    aether_ui_set_tooltip(intarr_get_raw(g.cells, i) as Widget, t)
                 }
             }
             c = c + 1
@@ -8579,7 +8599,7 @@ _datagrid_a11y(g: *DataGrid) {
     j = 0
     while j < w {
         if intarr_get_raw(g.pos_off, j) == 0 {
-            _h = a11y_grid_header(intarr_get_raw(g.hdr_cells, j), _datagrid_col_at(g, j))
+            _h = a11y_grid_header(intarr_get_raw(g.hdr_cells, j) as Widget, _datagrid_col_at(g, j))
         }
         j = j + 1
     }
@@ -8587,11 +8607,11 @@ _datagrid_a11y(g: *DataGrid) {
     while r < g.vis_rows {
         mr = _datagrid_row_at(g, r)
         if mr >= 0 {
-            _rr = a11y_grid_row(intarr_get_raw(g.row_boxes, r), mr + 1)
+            _rr = a11y_grid_row(intarr_get_raw(g.row_boxes, r) as Widget, mr + 1)
             c = 0
             while c < w {
                 if intarr_get_raw(g.pos_off, c) == 0 {
-                    _c = a11y_grid_cell(intarr_get_raw(g.cells, r * w + c), mr + 1, _datagrid_col_at(g, c), intarr_get_raw(g.hdr_cells, c))
+                    _c = a11y_grid_cell(intarr_get_raw(g.cells, r * w + c) as Widget, mr + 1, _datagrid_col_at(g, c), intarr_get_raw(g.hdr_cells, c) as Widget)
                 }
                 c = c + 1
             }
@@ -8621,12 +8641,12 @@ _datagrid_size(g: *DataGrid) {
         if j < g.frozen { fzw = fzw + cw }
         if intarr_get_raw(g.shown_w, j) != cw {
             intarr_set_raw(g.shown_w, j, cw)
-            _hbw = width(intarr_get_raw(g.hdr_boxes, j), cw)
-            _hw = width(intarr_get_raw(g.hdr_cells, j), cw - DATAGRID_GRIP)
+            _hbw = width(intarr_get_raw(g.hdr_boxes, j) as Widget, cw)
+            _hw = width(intarr_get_raw(g.hdr_cells, j) as Widget, cw - DATAGRID_GRIP)
             r = 0
             while r < g.vis_rows {
-                _cw = width(intarr_get_raw(g.cells, r * w + j), cw)
-                _bw = width(intarr_get_raw(g.boxes, r * w + j), cw)
+                _cw = width(intarr_get_raw(g.cells, r * w + j) as Widget, cw)
+                _bw = width(intarr_get_raw(g.boxes, r * w + j) as Widget, cw)
                 intarr_set_raw(g.cell_w, r * w + j, cw)
                 r = r + 1
             }
@@ -8643,7 +8663,7 @@ _datagrid_size(g: *DataGrid) {
     if gw <= 0 { gw = total }
     s = 0
     while s < g.vis_rows {
-        if intarr_get_raw(g.gap_on, s) == 1 { _gw = width(intarr_get_raw(g.gap_boxes, s), gw) }
+        if intarr_get_raw(g.gap_on, s) == 1 { _gw = width(intarr_get_raw(g.gap_boxes, s) as Widget, gw) }
         s = s + 1
     }
 }
@@ -8971,7 +8991,7 @@ _datagrid_paint(g: *DataGrid) {
             was = intarr_get_raw(g.painted, i)
             if was != key {
                 intarr_set_raw(g.painted, i, key)
-                h = intarr_get_raw(g.cells, i)
+                h = intarr_get_raw(g.cells, i) as Widget
                 aether_ui_set_bg_color(h, ((col / 65536) % 256) / 255.0, ((col / 256) % 256) / 255.0, (col % 256) / 255.0, 1.0)
                 wascur = 0
                 if was >= 16777216 || was == 0 - 2 { wascur = 1 }
@@ -9282,7 +9302,7 @@ _datagrid_apply_style(g: *DataGrid, i: int, st: string) {
         k = k + 1
     }
     string.string_array_free(parts)
-    h = intarr_get_raw(g.cells, i)
+    h = intarr_get_raw(g.cells, i) as Widget
     intarr_set_raw(g.style_bg, i, bg)
     _datagrid_unpaint(g, i)   // repaint it with the new base
     if fg < 0 { fg = 0 }
@@ -9766,7 +9786,7 @@ datagrid_fit_col(gp: @keep ptr, c: int) -> ptr {
     best = 0
     if g.header != null {
         ht = _datagrid_invoke_header(unbox_closure(g.header), m)
-        best = text_measure(intarr_get_raw(g.hdr_cells, pos), ht) + DATAGRID_GRIP
+        best = text_measure(intarr_get_raw(g.hdr_cells, pos) as Widget, ht) + DATAGRID_GRIP
     }
     if g.cell != null {
         cf = unbox_closure(g.cell)
@@ -9774,7 +9794,7 @@ datagrid_fit_col(gp: @keep ptr, c: int) -> ptr {
         while r < g.vis_rows {
             mr = _datagrid_row_at(g, r)
             if mr >= 0 {
-                tw = text_measure(intarr_get_raw(g.cells, r * w + pos), _datagrid_invoke_cell(cf, mr, m))
+                tw = text_measure(intarr_get_raw(g.cells, r * w + pos) as Widget, _datagrid_invoke_cell(cf, mr, m))
                 if tw > best { best = tw }
             }
             r = r + 1
@@ -10108,7 +10128,7 @@ datagrid_on_edit_cancel(gp: @keep ptr, cb: @keep fn) -> ptr {
 }
 
 // datagrid_editor(g): the open editor's text field, or 0.
-datagrid_editor(gp: ptr) -> int { g = gp as *DataGrid; return g.edit_field }
+datagrid_editor(gp: ptr) -> Widget { g = gp as *DataGrid; return g.edit_field }
 
 _datagrid_cell_text(g: *DataGrid, r: int, c: int) -> string {
     if g.cell == null { return "" }
@@ -10184,9 +10204,9 @@ _datagrid_edit_begin(g: *DataGrid, r: int, c: int, initial: string) {
     w = g.npos
     vr = _datagrid_slot_of_row(g, r2)
     if vr < 0 || pos < 0 { return }
-    box = intarr_get_raw(g.boxes, vr * w + pos)
+    box = intarr_get_raw(g.boxes, vr * w + pos) as Widget
     gp = g as ptr
-    f = textfield(box, "") callback |et: string| {
+    f = textfield(box as int, "") callback |et: string| {
         _datagrid_edit_changed(gp, et)
     }
     _fw = width(f, intarr_get_raw(g.cell_w, vr * w + pos))
@@ -10253,7 +10273,7 @@ datagrid_edit_insert(gp: @keep ptr, text: string) -> ptr {
 
 // Return in the editor: commit, and the cursor moves down (as a
 // spreadsheet's does).
-_datagrid_submitted(gp: ptr, f: int) {
+_datagrid_submitted(gp: ptr, f: Widget) {
     g = gp as *DataGrid
     if g.edit_field != f { return }
     er = g.edit_r
@@ -10271,9 +10291,9 @@ _datagrid_edit_finish(g: *DataGrid, keep: int) {
     t = get_text(f)
     er = g.edit_r
     ec = g.edit_c
-    g.edit_field = 0
+    g.edit_field = 0 as Widget
     remove_child(g.edit_box, f)
-    g.edit_box = 0
+    g.edit_box = 0 as Widget
     if keep == 1 && g.on_edit != null {
         // The MODEL column, as the cell function is given: an edit is the
         // other half of "what is in this cell".
@@ -10293,9 +10313,9 @@ _datagrid_invoke_click(cb: fn, r: int, c: int) {
 datagrid_first_row(gp: ptr) -> int { g = gp as *DataGrid; return g.first_row }
 datagrid_first_col(gp: ptr) -> int { g = gp as *DataGrid; return g.first_col }
 // The grid's outer widget, and its two scrollbars (for a driver or a test).
-datagrid_widget(gp: ptr) -> int { g = gp as *DataGrid; return g.root }
-datagrid_vscroll(gp: ptr) -> int { g = gp as *DataGrid; return g.vsl }
-datagrid_hscroll(gp: ptr) -> int { g = gp as *DataGrid; return g.hsl }
+datagrid_widget(gp: ptr) -> Widget { g = gp as *DataGrid; return g.root }
+datagrid_vscroll(gp: ptr) -> Widget { g = gp as *DataGrid; return g.vsl }
+datagrid_hscroll(gp: ptr) -> Widget { g = gp as *DataGrid; return g.hsl }
 
 // table_on_select(t) callback |i: int| — row selection (delegates to listbox).
 table_on_select(tp: ptr, cb: @keep fn) {
@@ -10321,7 +10341,7 @@ sheet_create(title: string, width: int, height: int) {
     return aether_ui_sheet_create_impl(title, width, height)
 }
 
-sheet_set_body(handle: int, root_handle: int) {
+sheet_set_body(handle: int, root_handle: Widget) {
     aether_ui_sheet_set_body_impl(handle, root_handle)
 }
 
@@ -10367,7 +10387,7 @@ image_from_bytes_ptr(_ctx: ptr, data: ptr, length: int) {
     return handle
 }
 
-image_size(handle: int, width: int, height: int) {
+image_size(handle: Widget, width: int, height: int) {
     aether_ui_image_set_size(handle, width, height)
 }
 
@@ -10381,7 +10401,7 @@ image_size(handle: int, width: int, height: int) {
 // style bit), so contain and cover degrade to original there, never to
 // stretch: distortion is what a fill mode exists to prevent. The driver's
 // "fill" field reports what was applied, not what was asked for.
-image_fill(handle: int, mode: string) {
+image_fill(handle: Widget, mode: string) {
     m = 0
     if string.equals(mode, "contain") == 1 { m = 1 }
     if string.equals(mode, "cover") == 1   { m = 2 }
@@ -10406,11 +10426,11 @@ image_fill(handle: int, mode: string) {
 // widget is not both. get_tint reports none there, so the difference is
 // visible rather than silent.
 //   image_tint(icon, 0.2, 0.5, 1.0)
-image_tint(handle: int, r: float, g: float, b: float) {
+image_tint(handle: Widget, r: float, g: float, b: float) {
     aether_ui_image_set_tint(handle, 1, r, g, b)
 }
 
-image_untint(handle: int) {
+image_untint(handle: Widget) {
     aether_ui_image_set_tint(handle, 0, 0.0, 0.0, 0.0)
 }
 
@@ -10430,7 +10450,7 @@ file_icon(_ctx: ptr, path: string) {
     return handle
 }
 
-set_file_icon(handle: int, path: string) {
+set_file_icon(handle: Widget, path: string) {
     aether_ui_file_icon_set(handle, path)
 }
 
@@ -10698,7 +10718,7 @@ canvas_render_range_rgba(cid: int, start: int, end: int, ox: float, oy: float,
 
 // --- Event handlers ---
 
-on_hover(handle: int, handler: fn) -> int {
+on_hover(handle: Widget, handler: fn) -> Widget {
     boxed = box_closure(handler)
     aether_ui_on_hover_impl(handle, boxed)
     return handle
@@ -10721,7 +10741,7 @@ on_hover(handle: int, handler: fn) -> int {
 //   on_drag(edge) callback |phase: int, x: float, y: float| {
 //       if phase == 2 { set_panel_width(w0 + x) }
 //   }
-on_drag(handle: int, handler: fn) -> int {
+on_drag(handle: Widget, handler: fn) -> Widget {
     aether_ui_on_drag_impl(handle, box_closure(handler))
     return handle
 }
@@ -10735,7 +10755,7 @@ on_drag(handle: int, handler: fn) -> int {
 // interaction (a pointer only exists there with a trackpad or mouse). The
 // driver reports it as `cursor`.
 //   grip.pointer_cursor("col-resize")
-pointer_cursor(handle: int, name: string) -> int {
+pointer_cursor(handle: Widget, name: string) -> Widget {
     aether_ui_set_cursor_impl(handle, name)
     return handle
 }
@@ -10749,7 +10769,7 @@ pointer_cursor(handle: int, name: string) -> int {
 // UIKit text editing begin and end; Android the view tree's global focus
 // listener. The driver's /widget/{id}/focus moves real focus, so it fires
 // this too.
-on_focus_change(handle: int, cb: fn) -> int {
+on_focus_change(handle: Widget, cb: fn) -> Widget {
     aether_ui_on_focus_change_impl(handle, box_closure(cb))
     return handle
 }
@@ -10758,7 +10778,7 @@ on_focus_change(handle: int, cb: fn) -> int {
 // widget whose block this is.
 onfocuschange(_ctx: ptr, cb: fn) {
     if _ctx == null { return }
-    aether_ui_on_focus_change_impl(aether_mem_ptr_to_long(_ctx) as int, box_closure(cb))
+    aether_ui_on_focus_change_impl(aether_ui_ctx_to_handle_impl(_ctx), box_closure(cb))
 }
 
 // text_measure(label, text) -> how wide `text` would be, in the units
@@ -10767,20 +10787,20 @@ onfocuschange(_ctx: ptr, cb: fn) {
 // label. GTK4 a Pango layout from the label, AppKit and UIKit
 // sizeWithAttributes in its font, Win32 GetTextExtentPoint32 with its font,
 // Android its Paint's measureText.
-text_measure(handle: int, text: string) -> int {
+text_measure(handle: Widget, text: string) -> int {
     return aether_ui_text_measure_impl(handle, text)
 }
 
 // text_measure_height(handle, text, width): the height text takes in this
 // label's font wrapped at `width` (0: one line).
-text_measure_height(handle: int, text: string, width: int) -> int {
+text_measure_height(handle: Widget, text: string, width: int) -> int {
     return aether_ui_text_measure_height_impl(handle, text, width)
 }
 
 // text_lines(handle, n): a label's text wrapped at its width onto at most n
 // lines, the last one cut (1: one line, as a label is made). For a label of
 // a fixed height: say how many lines it holds, and it never asks for more.
-text_lines(handle: int, n: int) -> int {
+text_lines(handle: Widget, n: int) -> Widget {
     aether_ui_text_set_lines(handle, n)
     return handle
 }
@@ -10824,7 +10844,7 @@ _key_char_at(i: int) -> string {
 //   vstack(0) { pointer_shape("row-resize") }
 pointer_shape(_ctx: ptr, name: string) {
     if _ctx == null { return }
-    aether_ui_set_cursor_impl(aether_mem_ptr_to_long(_ctx) as int, name)
+    aether_ui_set_cursor_impl(aether_ui_ctx_to_handle_impl(_ctx), name)
 }
 
 // ondrag() callback |phase: int, x: float, y: float| { ... }: on_drag for the
@@ -10832,7 +10852,7 @@ pointer_shape(_ctx: ptr, name: string) {
 //   text("⋮") { ondrag() callback |phase: int, x: float, y: float| { ... } }
 ondrag(_ctx: ptr, handler: fn) {
     if _ctx == null { return }
-    aether_ui_on_drag_impl(aether_mem_ptr_to_long(_ctx) as int, box_closure(handler))
+    aether_ui_on_drag_impl(aether_ui_ctx_to_handle_impl(_ctx), box_closure(handler))
 }
 
 // edge(side, size, cb) -> (zone, content) — a self-positioning container:
@@ -10879,26 +10899,26 @@ ondrag(_ctx: ptr, handler: fn) {
 // that pull (confirmed by running this: without it, the zone measured 24x0
 // — width honored, height collapsed to nothing). `content` isn't empty (the
 // caller fills it with real widgets), so it doesn't need the same trick.
-edge(_ctx: ptr, side: string, size: int, cb: fn) -> (int, int) {
-    wrapper = 0
-    zone = 0
-    content = 0
+edge(_ctx: ptr, side: string, size: int, cb: fn) -> (Widget, Widget) {
+    wrapper = 0 as Widget
+    zone = 0 as Widget
+    content = 0 as Widget
     if string.equals(side, "left") == 1 {
         wrapper = hstack(_ctx, 0)
-        zone = vstack(wrapper, 0)
+        zone = vstack(wrapper as int, 0)
         width(zone, size)
         fill_height(zone)
-        spacer(zone)
-        content = vstack(wrapper, 0)
+        spacer(zone as int)
+        content = vstack(wrapper as int, 0)
         fill_width(content)
     } else if string.equals(side, "right") == 1 {
         wrapper = hstack(_ctx, 0)
-        content = vstack(wrapper, 0)
+        content = vstack(wrapper as int, 0)
         fill_width(content)
-        zone = vstack(wrapper, 0)
+        zone = vstack(wrapper as int, 0)
         width(zone, size)
         fill_height(zone)
-        spacer(zone)
+        spacer(zone as int)
     } else if string.equals(side, "top") == 1 {
         // zone is built as a vstack, not an hstack, even though it's a
         // horizontal strip: aether_ui_hstack_create hard-codes a low (200)
@@ -10909,16 +10929,16 @@ edge(_ctx: ptr, side: string, size: int, cb: fn) -> (int, int) {
         // zone has no children of its own, so its container's internal
         // orientation is irrelevant; vstack just doesn't carry that default.
         wrapper = vstack(_ctx, 0)
-        zone = vstack(wrapper, 0)
+        zone = vstack(wrapper as int, 0)
         height(zone, size)
         fill_width(zone)
-        content = vstack(wrapper, 0)
+        content = vstack(wrapper as int, 0)
         fill_height(content)
     } else {
         wrapper = vstack(_ctx, 0)
-        content = vstack(wrapper, 0)
+        content = vstack(wrapper as int, 0)
         fill_height(content)
-        zone = vstack(wrapper, 0)
+        zone = vstack(wrapper as int, 0)
         height(zone, size)
         fill_width(zone)
     }
@@ -10926,13 +10946,13 @@ edge(_ctx: ptr, side: string, size: int, cb: fn) -> (int, int) {
     return zone, content
 }
 
-on_double_click(handle: int, handler: fn) -> int {
+on_double_click(handle: Widget, handler: fn) -> Widget {
     boxed = box_closure(handler)
     aether_ui_on_double_click_impl(handle, boxed)
     return handle
 }
 
-on_click(handle: int, handler: fn) -> int {
+on_click(handle: Widget, handler: fn) -> Widget {
     boxed = box_closure(handler)
     aether_ui_on_click_impl(handle, boxed)
     return handle
@@ -10940,17 +10960,17 @@ on_click(handle: int, handler: fn) -> int {
 
 // --- Widget manipulation ---
 
-remove_child(parent_handle: int, child_handle: int) {
+remove_child(parent_handle: Widget, child_handle: Widget) {
     aether_ui_remove_child_impl(parent_handle, child_handle)
 }
 
-clear_children(handle: int) {
+clear_children(handle: Widget) {
     aether_ui_clear_children_impl(handle)
 }
 
 // detach(handle): take a widget out of whatever holds it, the parent found
 // for you; a widget with no parent, or handle 0, is left as it is.
-detach(handle: int) {
+detach(handle: Widget) {
     if handle == 0 { return }
     parent = aether_ui_widget_parent_impl(handle)
     if parent != 0 { aether_ui_remove_child_impl(parent, handle) }
@@ -10973,21 +10993,21 @@ enable_test_server(_ctx: ptr, port: int) {
 }
 
 // enable_test_server_root — explicit-root form (pre-built trees).
-enable_test_server_root(port: int, root_handle: int) {
+enable_test_server_root(port: int, root_handle: Widget) {
     aether_ui_enable_test_server_impl(port, root_handle)
 }
 
 // Mark a widget as sealed — the test server will refuse to interact with it
 // (returns 403 Forbidden). Use this to protect sensitive widgets from
 // automation (e.g. a "Delete Account" button during test runs).
-seal_widget(handle: int) {
+seal_widget(handle: Widget) {
     aether_ui_seal_widget_impl(handle)
 }
 
 // Seal an entire subtree — the container and all its descendants become
 // non-automatable. Like a sandboxed iFrame in the DOM: the test driver
 // cannot see into or interact with anything inside the containment zone.
-seal_subtree(handle: int) {
+seal_subtree(handle: Widget) {
     aether_ui_seal_subtree_impl(handle)
 }
 
@@ -11052,26 +11072,26 @@ menu_item_accel(menu_handle: int, label: string, accel: string, on_press: fn) {
 // it as a local.
 menu_entry(_ctx: ptr, label: string, on_press: fn) {
     if _ctx == 0 { return }
-    menu_item(aether_ui_ctx_to_handle_impl(_ctx), label, on_press)
+    menu_item(aether_ui_ctx_to_handle_impl(_ctx) as int, label, on_press)
 }
 
 // menu_entry_accel(label, accel) callback { … } — an entry that also binds its key.
 menu_entry_accel(_ctx: ptr, label: string, accel: string, on_press: fn) {
     if _ctx == 0 { return }
-    menu_item_accel(aether_ui_ctx_to_handle_impl(_ctx), label, accel, on_press)
+    menu_item_accel(aether_ui_ctx_to_handle_impl(_ctx) as int, label, accel, on_press)
 }
 
 // separator() — a divider on the ambient menu.
 separator(_ctx: ptr) {
     if _ctx == 0 { return }
-    menu_separator(aether_ui_ctx_to_handle_impl(_ctx))
+    menu_separator(aether_ui_ctx_to_handle_impl(_ctx) as int)
 }
 
 // menu_entry_command(cmd) — an entry wired to a `command`, on the ambient menu.
 // The command form of the same verb, so a File menu can mix both.
 menu_entry_command(_ctx: ptr, cp: ptr) {
     if _ctx == 0 { return }
-    menu_item_command(aether_ui_ctx_to_handle_impl(_ctx), cp)
+    menu_item_command(aether_ui_ctx_to_handle_impl(_ctx) as int, cp)
 }
 
 // Add a horizontal separator between menu items.
@@ -11109,7 +11129,7 @@ set_window_title(win_handle: int, title: string) {
 
 // Pop up a context menu at the cursor position, anchored to a widget
 // (used to determine the owner window for keyboard focus).
-menu_popup(menu_handle: int, anchor_widget: int) {
+menu_popup(menu_handle: int, anchor_widget: Widget) {
     aether_ui_menu_popup(menu_handle, anchor_widget)
 }
 
@@ -11136,7 +11156,7 @@ menu_item_disabled(menu_handle: int, label: string) {
 // and the menu it pops is recorded, not shown ({"popup": handle}, and
 // GET /popup), to be listed by GET /menus and picked by
 // /menu/{h}/activate?label=.
-on_secondary_click(handle: int, cb: fn) {
+on_secondary_click(handle: Widget, cb: fn) {
     boxed = box_closure(cb)
     aether_ui_on_secondary_click_impl(handle, boxed)
 }
@@ -11177,7 +11197,7 @@ equal_cells(_ctx: ptr) {
 
 // Place a previously-created widget into a grid cell. row/col are
 // 0-indexed; row_span and col_span are 1-based (1 = fill one cell).
-grid_place(grid_handle: int, child_handle: int,
+grid_place(grid_handle: Widget, child_handle: Widget,
            row: int, col: int, row_span: int, col_span: int) {
     aether_ui_grid_place(grid_handle, child_handle, row, col, row_span, col_span)
 }

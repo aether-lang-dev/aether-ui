@@ -89,15 +89,15 @@ struct Ed {
     st_src: int
     cur_path: string   // last opened/saved path ("" = untitled)
     dark: int          // 1 when the desktop theme is dark
-    tb_bold: int
-    tb_italic: int
-    tb_under: int
-    tb_code: int
-    tb_mark: int
-    tb_spoil: int
-    tb_sup: int
-    tb_sub: int
-    ta: int            // the source view's text_editor; 0 in the words view
+    tb_bold: Widget
+    tb_italic: Widget
+    tb_under: Widget
+    tb_code: Widget
+    tb_mark: Widget
+    tb_spoil: Widget
+    tb_sup: Widget
+    tb_sub: Widget
+    ta: Widget            // the source view's text_editor; 0 in the words view
 }
 
 // ---- publishing ------------------------------------------------------------
@@ -105,7 +105,7 @@ struct Ed {
 // An armed toggle carries the accent; an idle one carries the plate colour
 // for the desktop theme. Labels stay put: the driver and screen readers
 // address these buttons by label, so the state has to ride on colour.
-mark_btn(ed: *Ed, handle: int, on: int) {
+mark_btn(ed: *Ed, handle: Widget, on: int) {
     if handle == 0 { return }
     if on == 1 {
         _m = style_bg_color(handle, 0.24, 0.47, 0.78, 1.0)
@@ -665,15 +665,15 @@ main() {
     ed.cur_path = ""
     ed.dark = 0
     if is_dark_mode() == 1 { ed.dark = 1 }
-    ed.tb_bold = 0
-    ed.tb_italic = 0
-    ed.tb_under = 0
-    ed.tb_code = 0
-    ed.tb_mark = 0
-    ed.tb_spoil = 0
-    ed.tb_sup = 0
-    ed.tb_sub = 0
-    ed.ta = 0
+    ed.tb_bold = 0 as Widget
+    ed.tb_italic = 0 as Widget
+    ed.tb_under = 0 as Widget
+    ed.tb_code = 0 as Widget
+    ed.tb_mark = 0 as Widget
+    ed.tb_spoil = 0 as Widget
+    ed.tb_sup = 0 as Widget
+    ed.tb_sub = 0 as Widget
+    ed.ta = 0 as Widget
 
     // which view: --view=text or --view=words, else MAERKDOWN_VIEW, else words
     text_view = false

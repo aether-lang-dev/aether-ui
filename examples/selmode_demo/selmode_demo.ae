@@ -37,9 +37,9 @@ main() {
 
     window("selection api demo", 420, 400) {
         vstack(8) {
-            rows = listbox_multi(2) callback |item: ptr, i: int, row: int| {
+            rows = listbox_multi(2) callback |item: ptr, i: int, row: Widget| {
                 it = item as *Item
-                _t = text(row, it.name)
+                _t = text(row as int, it.name)
             }
             listbox_update(rows, items)
             listbox_selection_mode(rows, 1)   // standard: replace / toggle / extend

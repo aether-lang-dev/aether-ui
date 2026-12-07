@@ -64,7 +64,7 @@ main() {
                 clear_children(listing)
                 i = 0
                 while i < n {
-                    _row = btn(listing, string.concat("dropped: ",
+                    _row = btn(listing as int, string.concat("dropped: ",
                                string.string_array_get(paths, i))) callback { }
                     i = i + 1
                 }

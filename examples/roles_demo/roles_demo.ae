@@ -72,7 +72,7 @@ _dark() -> ptr {
 }
 
 main() {
-    status = 0
+    status = 0 as Widget
     window("roles demo", 460, 300) {
         vstack(10) {
             status = text("theme: none")

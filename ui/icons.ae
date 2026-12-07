@@ -26,7 +26,7 @@ exports (
     ICON_CHECK, ICON_SORT, ICON_FILTER, ICON_CHEVRON_DOWN, ICON_CHEVRON_UP
 )
 
-import ui (hstack, text, width, canvas_widget)
+import ui (hstack, text, width, canvas_widget, Widget)
 import vg.live (vg)
 import vg (view_box, path, fill, stroke, node_scene, scene_canvas)
 
@@ -126,9 +126,9 @@ icon(_ctx: ptr, id: int, size: int, color: string) -> int {
 // icon_button(id, size, colour, label) callback { … } — the icon+label pair
 // the reference's footer buttons use. The row is clickable as a whole, so
 // the icon is not a separate hit target.
-icon_button(_ctx: ptr, id: int, size: int, color: string, label: string) -> int {
+icon_button(_ctx: ptr, id: int, size: int, color: string, label: string) -> Widget {
     row = hstack(_ctx, 6)
-    icon(row, id, size, color)
-    _l = text(row, label)
+    icon(row as int, id, size, color)
+    _l = text(row as int, label)
     return row
 }

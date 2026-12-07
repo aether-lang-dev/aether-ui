@@ -19,7 +19,7 @@ import std.os (os_getenv)
 import std.string
 
 
-fill(list: int, gen: int, status: int) {
+fill(list: Widget, gen: int, status: Widget) {
     i = 0
     while i < 3 {
         nm = "task g${gen} #${i}"

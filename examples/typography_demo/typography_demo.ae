@@ -10,7 +10,7 @@ import ui (content_inset, window, vstack, hstack, text, width, height, style_bg_
 import std.os (os_getenv)
 
 // A label in its box, the ink black on white.
-boxed(_ctx: ptr, s: string) -> int {
+boxed(_ctx: ptr, s: string) -> Widget {
     h = text(_ctx, s)
     _w = width(h, 160)
     _h = height(h, 56)

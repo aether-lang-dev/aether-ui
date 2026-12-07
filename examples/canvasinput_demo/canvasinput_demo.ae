@@ -30,9 +30,9 @@ main() {
     keys = "keys:"
     ups = "up:"
     typed = "text:"
-    keys_label = 0
-    ups_label = 0
-    text_label = 0
+    keys_label = 0 as Widget
+    ups_label = 0 as Widget
+    text_label = 0 as Widget
     input = 0
     other = 0
 

@@ -29,7 +29,7 @@ main() {
     bk = backend_name()
 
     // --- tabs: a real strip with a real selected index -------------------
-    tv = tabs(root) {
+    tv = tabs(root as int) {
         tab("one") {
             _a = text("page one")
         }
@@ -52,9 +52,9 @@ main() {
     check("an out-of-range tab_select is ignored", tab_selected(tv), 1)
 
     // --- radio groups: grouping is mutually exclusive ---------------------
-    a = toggle(root, "a", |on: int| { })
-    b = toggle(root, "b", |on: int| { })
-    c = toggle(root, "c", |on: int| { })
+    a = toggle(root as int, "a", |on: int| { })
+    b = toggle(root as int, "b", |on: int| { })
+    c = toggle(root as int, "c", |on: int| { })
     toggle_group(b, a)
     toggle_group(c, a)      // chained through the same leader
 

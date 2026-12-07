@@ -31,11 +31,11 @@ check(label: string, got: int, want: int) {
 main() {
     root = root_vstack(4) {
     }
-    tf = textfield(root, "placeholder", |v: string| { })
-    ta = textarea(root, "notes", |v: string| { })
-    tg = toggle(root, "on", |on: int| { })
-    sl = slider(root, 0.0, 100.0, 10.0, |v: float| { })
-    tv = tabs(root) {
+    tf = textfield(root as int, "placeholder", |v: string| { })
+    ta = textarea(root as int, "notes", |v: string| { })
+    tg = toggle(root as int, "on", |on: int| { })
+    sl = slider(root as int, 0.0, 100.0, 10.0, |v: float| { })
+    tv = tabs(root as int) {
         tab("one") {
             _a = text("one")
         }

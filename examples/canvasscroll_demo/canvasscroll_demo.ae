@@ -25,7 +25,7 @@ import std.os (os_getenv)
 main() {
     zoom_in = 0
     zoom_out = 0
-    label = 0
+    label = 0 as Widget
     cv = 0
 
     main_root = root_vstack(10) {

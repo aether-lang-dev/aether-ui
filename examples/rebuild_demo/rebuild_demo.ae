@@ -25,8 +25,8 @@ import std.string
 // Fill `g` with one button per row, labelled by generation so a rebuilt cell
 // is never confusable with the cell it replaced. Returns the first cell's
 // handle, which is what "Remove first cell" needs.
-fill_grid(g: int, gen: int, status: int) -> int {
-    first = 0
+fill_grid(g: Widget, gen: int, status: Widget) -> Widget {
+    first = 0 as Widget
     i = 0
     while i < 3 {
         nm = "grid g${gen} #${i}"
@@ -42,10 +42,10 @@ fill_grid(g: int, gen: int, status: int) -> int {
 
 main() {
     gen = 0
-    grid_cells = 0
-    first_cell = 0
-    stack_cell = 0
-    status = 0
+    grid_cells = 0 as Widget
+    first_cell = 0 as Widget
+    stack_cell = 0 as Widget
+    status = 0 as Widget
 
     window("rebuild demo", 480, 420) {
         vstack(8) {
@@ -75,12 +75,12 @@ main() {
                 }
                 _d = btn("Remove first cell") callback {
                     remove_child(grid_cells, first_cell)
-                    first_cell = 0
+                    first_cell = 0 as Widget
                     ui.set_text(status, "removed grid cell")
                 }
                 _s = btn("Remove stack row") callback {
                     remove_child(rows, stack_cell)
-                    stack_cell = 0
+                    stack_cell = 0 as Widget
                     ui.set_text(status, "removed stack row")
                 }
                 // The list-rebuild shape: a STACK cleared and refilled in one
@@ -90,11 +90,11 @@ main() {
                 // once for the whole rebuild, #150).
                 _t = btn("Rebuild stack") callback {
                     clear_children(rows)
-                    stack_cell = 0
-                    _c = btn(rows, "stack row C") callback {
+                    stack_cell = 0 as Widget
+                    _c = btn(rows as int, "stack row C") callback {
                         ui.set_text(status, "clicked stack row C")
                     }
-                    _e = btn(rows, "stack row D") callback {
+                    _e = btn(rows as int, "stack row D") callback {
                         ui.set_text(status, "clicked stack row D")
                     }
                     ui.set_text(status, "rebuilt stack")

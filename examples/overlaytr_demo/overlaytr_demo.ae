@@ -40,8 +40,8 @@ main() {
             hstack(10) {
                 open_btn = btn("Open panel") callback {
                     card = root_vstack(10)
-                    _ = text(card, "I slide up in, and slide down out.")
-                    _ = btn(card, "Close") callback {
+                    _ = text(card as int, "I slide up in, and slide down out.")
+                    _ = btn(card as int, "Close") callback {
                         dismiss_overlay(modal_handle)
                         modal_handle = 0
                         ui.set_text(status, "status: closing")

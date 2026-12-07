@@ -17,7 +17,7 @@ import ui (window, vstack, text, splitview, split_set_position, canvas_create,
 import std.os (os_getenv)
 
 main() {
-    sv = 0
+    sv = 0 as Widget
     cv = 0
     window("split re-entry demo", 640, 300) {
         vstack(0) {

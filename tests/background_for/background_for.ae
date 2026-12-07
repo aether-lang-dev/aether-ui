@@ -60,9 +60,9 @@ on_dropped(result: ptr) {
 }
 
 main() {
-    holder = 0
-    alive = 0
-    doomed = 0
+    holder = 0 as Widget
+    alive = 0 as Widget
+    doomed = 0 as Widget
     _r = root_vstack(4) {
         alive = text("still here")
         holder = vstack(4) {

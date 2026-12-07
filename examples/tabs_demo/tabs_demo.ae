@@ -14,8 +14,8 @@ import std.string
 
 
 main() {
-    status = 0
-    tv = 0
+    status = 0 as Widget
+    tv = 0 as Widget
     window("tabs demo", 460, 320) {
         root = vstack(8) {
             status = text("active: 0")

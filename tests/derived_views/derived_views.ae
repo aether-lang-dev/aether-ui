@@ -46,7 +46,7 @@ main() {
         _ = list.add(roots, tree_node("node ${i}"))
         i = i + 1
     }
-    t = tree(root, roots)
+    t = tree(root as int, roots)
     r = 0
     while r < 200 {
         tree_refresh(t)
@@ -62,7 +62,7 @@ main() {
     }
     cols = table_cols()
     table_col(cols, "name", 120)
-    tb = table(root, cols) |item: ptr, c: int| {
+    tb = table(root as int, cols) |item: ptr, c: int| {
         return (item as *Row).name
     }
     table_update(tb, items)
@@ -76,7 +76,7 @@ main() {
     }
 
     // --- listbox: reorder rotates the app's own list ----------------------
-    lb = listbox(root, 2) |item: ptr, ix: int, rw: int| {
+    lb = listbox(root as int, 2) |item: ptr, ix: int, rw: int| {
     }
     listbox_update(lb, items)
     m = 0

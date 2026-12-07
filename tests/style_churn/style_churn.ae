@@ -15,7 +15,7 @@
 import ui
 import ui (root_vstack, text, edge_insets, style_hover, remove_child)
 
-extern aether_ui_set_corner_radius(handle: int, radius: float)
+extern aether_ui_set_corner_radius(handle: Widget, radius: float)
 extern exit(code: int)
 
 main() {
@@ -23,7 +23,7 @@ main() {
     }
     i = 0
     while i < 2000 {
-        w = text(root, "churn")
+        w = text(root as int, "churn")
         edge_insets(w, 1.0, 2.0, 3.0, 4.0)
         // Set again: replaced, not added.
         edge_insets(w, 2.0, 2.0, 2.0, 2.0)
@@ -32,7 +32,7 @@ main() {
         remove_child(root, w)
         i = i + 1
     }
-    kept = text(root, "kept")
+    kept = text(root as int, "kept")
     edge_insets(kept, 6.0, 6.0, 6.0, 6.0)
     style_hover(kept, 0.5, 0.5, 0.5)
     println("style_churn: 2000 widgets styled and let go of, the sheet kept to the living")

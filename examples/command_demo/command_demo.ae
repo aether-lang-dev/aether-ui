@@ -31,9 +31,9 @@ import std.os (os_getenv)
 main() {
     fires = 0
     copies = 0
-    status = 0
-    counter = 0
-    copied = 0
+    status = 0 as Widget
+    counter = 0 as Widget
+    copied = 0 as Widget
 
     window("command demo", 460, 300) {
         vstack(10) {

@@ -274,11 +274,11 @@ main() {
             _vgb = btn("vg float") callback {
                 if ui_get_i(vgf) == 0 {
                     nf = datagrid_float(g, 7, 2, 2, 2, 32, 20)
-                    float_scene(nf)
+                    float_scene(nf as int)
                     ui.flush_deferred()
-                    _vs = ui_set_i(vgf, nf)
+                    _vs = ui_set_i(vgf, nf as int)
                 } else {
-                    _vr = datagrid_float_remove(g, ui_get_i(vgf))
+                    _vr = datagrid_float_remove(g, ui_get_i(vgf) as Widget)
                     _vs = ui_set_i(vgf, 0)
                 }
             }

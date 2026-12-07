@@ -61,9 +61,9 @@ main() {
             divider()
 
             // each() group bound to the list state — no explicit each_update.
-            list_rows = each("v", 4, |item: ptr, i: int, parent: int| {
+            list_rows = each("v", 4, |item: ptr, i: int, parent: Widget| {
                 r = item as *Row
-                _t = text(parent, r.name)
+                _t = text(parent as int, r.name)
             })
             each_bind(list_rows, rows)
             divider()

@@ -27,8 +27,8 @@ check_s(label: string, got: string, want: string) {
 main() {
     root = root_vstack(4) {
     }
-    tf = textfield(root, "placeholder", |v: string| { })
-    _ta = textarea(root, "notes", |v: string| { })
+    tf = textfield(root as int, "placeholder", |v: string| { })
+    _ta = textarea(root as int, "notes", |v: string| { })
     _st0 = set_text(tf, "typed")
     st = ui_state_s("stored")
 

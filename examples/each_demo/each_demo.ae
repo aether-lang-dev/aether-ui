@@ -39,10 +39,10 @@ main() {
             counter = text("items: 0")
             divider()
 
-            rows = each("v", 4) callback |item: ptr, i: int, parent: int| {
+            rows = each("v", 4) callback |item: ptr, i: int, parent: Widget| {
                 r = item as *Row
                 nm = r.name
-                _b = btn(parent, string.concat(nm, " (click me)")) callback {
+                _b = btn(parent as int, string.concat(nm, " (click me)")) callback {
                     ui.set_text(status, string.concat("clicked ", nm))
                 }
             }

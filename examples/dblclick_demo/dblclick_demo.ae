@@ -29,9 +29,9 @@ main() {
     window("double-click demo", 360, 300) {
         vstack(8) {
             status = text("dbl: none")
-            rows = listbox(2) callback |item: ptr, i: int, row: int| {
+            rows = listbox(2) callback |item: ptr, i: int, row: Widget| {
                 it = item as *Item
-                _t = text(row, it.name)
+                _t = text(row as int, it.name)
             }
             on_row_double_click(rows) callback |i: int| {
                 ui.set_text(status,

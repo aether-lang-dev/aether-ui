@@ -33,7 +33,7 @@ struct AppState {
     rects: ptr       // list of *Rect for the current view
     scheme: int
     total: long
-    status: int      // handle of the hover status-line label (bottom)
+    status: Widget      // handle of the hover status-line label (bottom)
     // Breadcrumb NAV: a ui.each group — one real button per visible drill
     // segment, rebuilt by update_crumbs when the stack changes. (The old
     // fixed pool of 8, and its "widgets can't be created post-build" belief,
@@ -42,10 +42,10 @@ struct AppState {
     // Directory list pane — a ui.table (item 4 D3; was ~100 lines of
     // hand-drawn canvas rows + hit-testing in gp_render/gp_nav).
     table: ptr       // ui.table handle, or null before the window builds
-    hdr_name: int    // list header: current dir name
-    hdr_sub: int     //   size + file-count rollup
-    hdr_info: int    //   scan-duration / freed strip
-    up_btn: int      // ".." (drill up); hidden at the root
+    hdr_name: Widget    // list header: current dir name
+    hdr_sub: Widget     //   size + file-count rollup
+    hdr_info: Widget    //   scan-duration / freed strip
+    up_btn: Widget      // ".." (drill up); hidden at the root
     selected: *FileEntry   // clicked tile (file OR dir, any depth), or null
     watch: ptr       // fs.watch handle on current.path, or null
     pending: ptr     // list of *FileEntry dirs awaiting expansion
@@ -81,15 +81,15 @@ struct AppState {
     // "Freed space" stat.
     freed: long
     del_armed_t: float   // when the confirm was armed; <=0 = disarmed
-    del_btn: int         // Delete button handle (label swaps while armed)
+    del_btn: Widget         // Delete button handle (label swaps while armed)
     scan_start_t: float  // when the current scan started (frame clock)
     scan_secs: float     // duration of the last completed scan
     // Scan-lifecycle buttons ghost when inapplicable: Stop is live only
     // while a scan drains; Rescan only when idle. The ghosting is a
     // BINDING on scan_state (item 8): bind_enabled declared once at
     // toolbar build; scan_buttons just writes the bool.
-    stop_btn: int
-    rescan_btn: int
+    stop_btn: Widget
+    rescan_btn: Widget
     scan_state: int
     // Last pointer-move position (canvas px). GTK re-synthesizes a motion
     // event at the parked pointer after every relayout; identical coords =
@@ -99,9 +99,9 @@ struct AppState {
     // Colour-scheme radio group (grouped toggles; GTK renders them with
     // round radio indicators). A dropdown is out — its popover never
     // displays under sommelier (ChromeOS).
-    scheme_btn0: int
-    scheme_btn1: int
-    scheme_btn2: int
+    scheme_btn0: Widget
+    scheme_btn1: Widget
+    scheme_btn2: Widget
 }
 
 // Fresh state over a root node. NOTE: no layout and no fs.watch here — the
@@ -116,10 +116,10 @@ mk_state(root: *FileEntry) -> *AppState {
     s.rects = list.new()
     s.scheme = 2
     s.total = root.total_size
-    s.status = 0
+    s.status = 0 as Widget
     s.crumbs = null
     s.table = null
-    s.hdr_name = 0; s.hdr_sub = 0; s.hdr_info = 0; s.up_btn = 0
+    s.hdr_name = 0 as Widget; s.hdr_sub = 0 as Widget; s.hdr_info = 0 as Widget; s.up_btn = 0 as Widget
     s.selected = null as *FileEntry
     s.watch = null
     s.pending = list.new()
@@ -145,17 +145,17 @@ mk_state(root: *FileEntry) -> *AppState {
     s.lrows = list.new()
     s.freed = 0
     s.del_armed_t = 0.0 - 1.0
-    s.del_btn = 0
+    s.del_btn = 0 as Widget
     s.scan_start_t = 0.0
     s.scan_secs = 0.0
-    s.stop_btn = 0
-    s.rescan_btn = 0
+    s.stop_btn = 0 as Widget
+    s.rescan_btn = 0 as Widget
     s.scan_state = 0
     s.hov_px_x = 0.0 - 1.0
     s.hov_px_y = 0.0 - 1.0
-    s.scheme_btn0 = 0
-    s.scheme_btn1 = 0
-    s.scheme_btn2 = 0
+    s.scheme_btn0 = 0 as Widget
+    s.scheme_btn1 = 0 as Widget
+    s.scheme_btn2 = 0 as Widget
     return s
 }
 

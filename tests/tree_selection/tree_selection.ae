@@ -46,7 +46,7 @@ main() {
     _ = list.add(roots, docs)
     _ = list.add(roots, media)
 
-    t = tree(root, roots)
+    t = tree(root as int, roots)
     check("collapsed tree shows both roots", tree_visible_count(t), 2)
 
     // Nothing picked yet.

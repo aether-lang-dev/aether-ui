@@ -31,8 +31,8 @@ main() {
             hstack(10) {
                 blur_btn = btn("Open frosted") callback {
                     card = root_vstack(10)
-                    _ = text(card, "I float over a frosted backdrop.")
-                    _ = btn(card, "Close") callback {
+                    _ = text(card as int, "I float over a frosted backdrop.")
+                    _ = btn(card as int, "Close") callback {
                         dismiss_overlay(modal_handle)
                         modal_handle = 0
                     }

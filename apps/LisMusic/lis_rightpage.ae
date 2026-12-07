@@ -23,8 +23,8 @@ exports ( build_right )
 
 // Build the top bar + tabbed page area into the enclosing container.
 // Returns the tabs handle so the shell can bind Config.st_page ⇄ tabs.
-build_right(_ctx: ptr, c: *Config) -> int {
-    tv = 0
+build_right(_ctx: ptr, c: *Config) -> Widget {
+    tv = 0 as Widget
     results = null
     vstack(6) {
         // Top bar (original: RightTopTitle) — a Sign-in button on the right,

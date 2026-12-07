@@ -40,7 +40,7 @@ main() {
         i = i + 1
     }
 
-    lb = listbox(root, 2) |item: ptr, ix: int, rw: int| {
+    lb = listbox(root as int, 2) |item: ptr, ix: int, rw: int| {
     }
     listbox_update(lb, items)
     listbox_select(lb, 3)
@@ -74,7 +74,7 @@ main() {
     // --- a table: sort and filter both keep the row ----------------------
     cols = table_cols()
     table_col(cols, "name", 120)
-    tb = table(root, cols) |item: ptr, c: int| {
+    tb = table(root as int, cols) |item: ptr, c: int| {
         return (item as *Row).name
     }
     table_update(tb, items)

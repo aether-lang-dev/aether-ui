@@ -72,9 +72,9 @@ main() {
     window("retention probe", 480, 640) {
         vstack(4) {
             _t = text("${g_rows}-row listbox, rebuilt ${g_target} times every ${period} ms")
-            g_list = listbox(2) callback |item: ptr, i: int, row: int| {
+            g_list = listbox(2) callback |item: ptr, i: int, row: Widget| {
                 r = item as *Row
-                _l = text(row, r.label)
+                _l = text(row as int, r.label)
             }
             listbox_update(g_list, g_items_a)
         }

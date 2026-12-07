@@ -12,7 +12,7 @@ import std.os (os_getenv)
 
 main() {
     win2 = 0
-    status_h = 0
+    status_h = 0 as Widget
     main_root = root_vstack(10) {
         status = text("saved: none")
         status_h = status

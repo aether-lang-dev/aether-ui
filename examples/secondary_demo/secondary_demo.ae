@@ -18,7 +18,7 @@ import std.os (os_getenv)
 
 
 main() {
-    status = 0
+    status = 0 as Widget
     opens = 0
     m = menu("context")
     window("secondary demo", 420, 320) {

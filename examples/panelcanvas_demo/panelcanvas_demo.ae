@@ -17,7 +17,7 @@ import ui (window, vstack, hstack, text, canvas_create, canvas_widget,
 import std.os (os_getenv)
 
 main() {
-    right = 0
+    right = 0 as Widget
     chip = 0
 
     window("panel canvas", 1200, 700) {

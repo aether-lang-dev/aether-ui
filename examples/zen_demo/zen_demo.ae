@@ -67,10 +67,10 @@ terminal() -> ptr {
     return s
 }
 
-apply_file(status: int, path: string, name: string) {
+apply_file(status: Widget, path: string, name: string) {
     fsheet = load_styles(path)
     if fsheet != null {
-        apply_styles(0, fsheet)
+        apply_styles(0 as Widget, fsheet)
         ui.set_text(status, string.concat("skin: ", name))
     }
     if fsheet == null {
@@ -94,23 +94,23 @@ main() {
             _a1 = list.add(items, mk_row("And be one traveler, long I stood"))
             _a2 = list.add(items, mk_row("And looked down one as far as I could"))
             _a3 = list.add(items, mk_row("To where it bent in the undergrowth;"))
-            verses = listbox(2) callback |item: ptr, i: int, row: int| {
+            verses = listbox(2) callback |item: ptr, i: int, row: Widget| {
                 r = item as *Row
-                _t = text(row, r.label)
+                _t = text(row as int, r.label)
             }
             listbox_update(verses, items)
             divider()
             hstack(8) {
                 _m = btn("Midnight") callback {
-                    apply_styles(0, midnight())
+                    apply_styles(0 as Widget, midnight())
                     ui.set_text(status, "skin: midnight")
                 }
                 _pp = btn("Paper") callback {
-                    apply_styles(0, paper())
+                    apply_styles(0 as Widget, paper())
                     ui.set_text(status, "skin: paper")
                 }
                 _tt = btn("Terminal") callback {
-                    apply_styles(0, terminal())
+                    apply_styles(0 as Widget, terminal())
                     ui.set_text(status, "skin: terminal")
                 }
             }

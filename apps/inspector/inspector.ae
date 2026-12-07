@@ -201,9 +201,9 @@ main() {
             status = text("not connected — press Refresh")
             divider()
 
-            tree = listbox(2) callback |item: ptr, i: int, row: int| {
+            tree = listbox(2) callback |item: ptr, i: int, row: Widget| {
                 nd = item as *Node
-                _lbl = text(row, nd.label)
+                _lbl = text(row as int, nd.label)
             }
             divider()
             detail = text("Select a node to inspect it.")

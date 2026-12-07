@@ -18,7 +18,7 @@ import ui (window, vstack, text, root_vstack, hstack,
 import std.os (os_getenv)
 
 main() {
-    row = 0
+    row = 0 as Widget
     main_root = root_vstack(10) {
         text("Hover paint demo")
         row = hstack(0) {

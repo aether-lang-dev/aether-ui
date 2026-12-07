@@ -28,15 +28,15 @@ code_view(_ctx: ptr) {
 }
 
 main() {
-    keys = 0
-    sel = 0
-    scr = 0
-    probe = 0
-    presses = 0
-    point = 0
-    pointer = 0
-    origin = 0
-    ta = 0
+    keys = 0 as Widget
+    sel = 0 as Widget
+    scr = 0 as Widget
+    probe = 0 as Widget
+    presses = 0 as Widget
+    point = 0 as Widget
+    pointer = 0 as Widget
+    origin = 0 as Widget
+    ta = 0 as Widget
     main_root = root_vstack(6) {
         keys = a11y_label(text("key -"), "key")
         sel = a11y_label(text("sel -"), "selection")

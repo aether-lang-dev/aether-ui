@@ -22,8 +22,8 @@ import std.string
 
 
 main() {
-    hs = 0
-    vs = 0
+    hs = 0 as Widget
+    vs = 0 as Widget
     window("scrollbar demo", 520, 360) {
         root = vstack(8) {
             hstat = text("columns from 0")

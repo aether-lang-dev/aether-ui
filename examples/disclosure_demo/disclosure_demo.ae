@@ -36,18 +36,18 @@ main() {
         root = vstack(6) {
             text("Click a header to expand or collapse its section:")
 
-            app.filters = disclosure("Filters", 1) callback |body: int| {
-                _s = textfield(body, "Search fonts…") callback |q: string| { }
-                _c = text(body, "categories · subsets")
+            app.filters = disclosure("Filters", 1) callback |body: Widget| {
+                _s = textfield(body as int, "Search fonts…") callback |q: string| { }
+                _c = text(body as int, "categories · subsets")
             }
 
-            app.metrics = disclosure("Metrics", 0) callback |body: int| {
-                _w = text(body, "width · thickness")
-                _x = text(body, "complexity · curvature")
+            app.metrics = disclosure("Metrics", 0) callback |body: Widget| {
+                _w = text(body as int, "width · thickness")
+                _x = text(body as int, "complexity · curvature")
             }
 
-            app.sort = disclosure("Sort", 0) callback |body: int| {
-                _o = text(body, "name · popularity · metrics")
+            app.sort = disclosure("Sort", 0) callback |body: Widget| {
+                _o = text(body as int, "name · popularity · metrics")
             }
 
             // Programmatic control: the same API the header uses.

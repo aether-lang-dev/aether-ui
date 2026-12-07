@@ -215,11 +215,11 @@ main() {
         // closure labels each segment (ellipsis when the path is deeper
         // than the visible cap), wires jump-to-ancestor, and attaches the
         // per-segment "Copy path" context menu as the button is built.
-        st.crumbs = each("h", 2) callback |item: ptr, i: int, parent: int| {
+        st.crumbs = each("h", 2) callback |item: ptr, i: int, parent: Widget| {
             e = item as *FileEntry
             nm = clip_name(e.name)
             if i == 0 { if crumb_base(st) > 0 { nm = "…" } }
-            seg = btn(parent, nm) callback { jump_to(st, i) }
+            seg = btn(parent as int, nm) callback { jump_to(st, i) }
             context_menu_item(seg, "Copy path") callback {
                 clipboard_write(st.current.path)
                 ui.set_text(st.status, string.concat("Copied: ", st.current.path))
@@ -340,7 +340,7 @@ main() {
             cwid = ui.canvas_widget(cid)
             context_menu_item(cwid, "Open") callback { do_open(st) }
             context_menu_item(cwid, "Reveal in file manager") callback { do_reveal(st) }
-            _mt = context_menu_item_accel(cwid, "Move to Trash", "Delete") callback {
+            _mtw = context_menu_item_accel(cwid, "Move to Trash", "Delete") callback {
                 tsel = op_target(st)
                 if tsel != null {
                     if st.selected == null { select_entry(st, tsel) }

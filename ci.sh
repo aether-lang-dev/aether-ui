@@ -404,6 +404,26 @@ else
     echo "  OK   no example or app declares an aether_ui_ extern"
 fi
 
+# Widget handles are a distinct type (ui.Widget), so a handle cannot land in a
+# number. The case that made it one: inside a builder block bg_color is the
+# ambient setter (_ctx injected, then r, g, b, a), and bg_color(nav, 0.2, 0.3,
+# 0.4) -- meant as style_bg_color(nav, ...) -- compiled with the int handle
+# converted into the float r, painting the wrong widget the wrong colour. This
+# program does exactly that and must be REFUSED, with E0200; it compiling (or
+# failing for some other reason) fails the phase.
+echo "=== Phase 0c: a widget handle where a number is wanted does not compile ==="
+cf_log=/tmp/ci_compile_fail_bg_color.log
+if ( cd "$ROOT" && aetherc tests/compile_fail/bg_color_handle.ae /tmp/ci_compile_fail_bg_color.c ) > "$cf_log" 2>&1; then
+    echo "  FAIL: tests/compile_fail/bg_color_handle.ae compiled; a Widget passed as a float must be refused"
+    FAIL=$((FAIL + 1))
+elif grep -q "error\[E0200\].*expected float, got Widget" "$cf_log"; then
+    echo "  OK   bg_color(handle, r, g, b) is refused (E0200)"
+else
+    echo "  FAIL: tests/compile_fail/bg_color_handle.ae failed, but not with E0200 on the handle:"
+    head -15 "$cf_log" | sed 's/^/       /'
+    FAIL=$((FAIL + 1))
+fi
+
 echo
 echo "=== Phase 0: AeVG unit tests (pure Aether) ==="
 for t in "${AEVG_TESTS[@]}"; do
