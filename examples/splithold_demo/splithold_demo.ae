@@ -1,0 +1,40 @@
+// splithold_demo — a split view's position, set by split_set_position, holds:
+// set as the window is built (A), from the split view's on_layout (B), or
+// once the window has settled (C), the start pane keeps it as the window
+// resizes, the end pane taking the change; a position moved later holds the
+// same way. Driven by tests/splithold_demo.
+import ui (window, vstack, text, splitview, split_set_position, on_layout,
+    timer_once, weight, enable_test_server)
+import std.os (os_getenv)
+
+main() {
+    window("split hold demo", 700, 360) {
+        vstack(0) {
+            a = splitview("h") {
+                vstack(4) { text("A-left") }
+                vstack(4) { text("A-right") }
+            }
+            split_set_position(a, 160)
+            weight(a, 1)
+
+            b = splitview("h") {
+                vstack(4) { text("B-left") }
+                vstack(4) { text("B-right") }
+            }
+            on_layout(b) callback |w: int, h: int| {
+                split_set_position(b, 160)
+            }
+            weight(b, 1)
+
+            c = splitview("h") {
+                vstack(4) { text("C-left") }
+                vstack(4) { text("C-right") }
+            }
+            timer_once(150) callback {
+                split_set_position(c, 160)
+            }
+            weight(c, 1)
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}

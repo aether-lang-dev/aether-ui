@@ -143,6 +143,8 @@ SUITES=(
   "tree|examples/tree_demo|tree_demo/spec_tree_demo|"
   "tabledeleg|examples/tabledeleg_demo|tabledeleg_demo/spec_tabledeleg_demo|"
   "weightclamp|examples/weightclamp_demo|weightclamp_demo/spec_weightclamp_demo|"
+  "splithold|examples/splithold_demo|splithold_demo/spec_splithold_demo|"
+  "fillacross|examples/fillacross_demo|fillacross_demo/spec_fillacross_demo|"
   "shortcut|examples/shortcut_demo|shortcut_demo/spec_shortcut_demo|"
   "polish|examples/polish_demo|polish_demo/spec_polish_demo|"
   "vlist|examples/vlist_demo|vlist_demo/spec_vlist_demo|"

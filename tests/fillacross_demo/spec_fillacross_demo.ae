@@ -1,0 +1,53 @@
+// spec_fillacross_demo.ae — a weighted body fills the window, and its row's
+// columns take its full height, on every backend.
+import std.spec
+import uidriver
+import std.string
+
+parent_of(txt: string) -> int {
+    return uidriver.widget_int_field_by_id(uidriver.widget_id_by_text(txt), "parent")
+}
+
+f(id: int, name: string) -> int { return uidriver.widget_int_field_by_id(id, name) }
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    uidriver.resize_window(600, 500)
+
+    spec.describe(fw, "expand up and fill across") {
+        spec.it("the weighted body takes the window from the header to the status line") callback {
+            side = parent_of("side column")
+            body = f(side, "parent")
+            root = f(body, "parent")
+            status = uidriver.widget_id_by_text("status")
+            spec.assert_true(f(root, "h") >= 440, "the window's vstack fills it (${f(root, "h")})")
+            spec.assert_true(f(body, "h") >= 380, "the body takes the leftover (${f(body, "h")})")
+            bottom = f(status, "y") + f(status, "h")
+            rbottom = f(root, "y") + f(root, "h")
+            spec.assert_true(rbottom - bottom <= 2, "the status line sits at the bottom (${bottom} of ${rbottom})")
+        }
+        spec.it("the row's columns take its full height") callback {
+            side = parent_of("side column")
+            pane = parent_of("main pane")
+            body = f(side, "parent")
+            spec.assert_true(f(body, "h") - f(side, "h") <= 1,
+                "the side column is the row's height (${f(side, "h")} of ${f(body, "h")})")
+            spec.assert_true(f(body, "h") - f(pane, "h") <= 1,
+                "and the main pane (${f(pane, "h")} of ${f(body, "h")})")
+            spec.assert_true(f(side, "w") >= 138 && f(side, "w") <= 142, "the side column keeps its width (${f(side, "w")})")
+            spec.assert_true(f(pane, "w") >= 450, "the main pane takes the rest (${f(pane, "w")})")
+        }
+        spec.it("and still does when the window grows") callback {
+            side = parent_of("side column")
+            body = f(side, "parent")
+            was = f(body, "h")
+            uidriver.resize_window(700, 640)
+            ok = uidriver.wait_int_field_change(body, "h", was, 30)
+            spec.assert_true(ok == 1, "the body grew with the window")
+            spec.assert_true(f(body, "h") - f(side, "h") <= 1,
+                "the side column with it (${f(side, "h")} of ${f(body, "h")})")
+        }
+    }
+    return spec.run_summary(fw)
+}

@@ -1214,8 +1214,20 @@ static void aeui_apply_lp(JNIEnv* env, int handle) {
             // A vstack's children fill its width unless it was aligned (as a
             // UIStackView / NSStackView with fill alignment does).
             cross_sz = (p->align == 0 || p->align == 4) ? LP_MATCH_PARENT : LP_WRAP_CONTENT;
+        } else if (p->align == 4 || (p->align == 0
+                       && (c->type == AUI_VSTACK || c->type == AUI_HSTACK
+                           || c->type == AUI_ZSTACK || c->type == AUI_SCROLLVIEW
+                           || c->type == AUI_FORM_SECTION || c->type == AUI_TEXTAREA
+                           || c->type == AUI_NAVSTACK || c->type == AUI_SPLITVIEW
+                           || c->type == AUI_WRAP || c->type == AUI_CANVAS
+                           || c->type == AUI_TABS || c->type == AUI_LIST))) {
+            // An hstack's container children take its full height, as a box
+            // fills its children across on every backend (a column in a
+            // weighted row is the row's height); leaf widgets keep their own
+            // height unless the row is aligned to fill.
+            cross_sz = LP_MATCH_PARENT;
         } else {
-            cross_sz = p->align == 4 ? LP_MATCH_PARENT : LP_WRAP_CONTENT;
+            cross_sz = LP_WRAP_CONTENT;
         }
         if (p->align >= 1 && p->align <= 3)
             gravity = vertical ? (p->align == 1 ? GRAV_START : p->align == 2 ? GRAV_CENTER_H : GRAV_END)
@@ -1331,6 +1343,12 @@ static void aeui_update_expand(JNIEnv* env, int handle) {
             if (c->parent != handle || !c->view) continue;
             if (c->hexp) h = 1;
             if (c->vexp) v = 1;
+            // A child weighted along this stack's axis expands it on that
+            // axis, so the containers above give it room: a window's vstack
+            // round a header, weight(body) and a status line was laid out at
+            // its content height, the weight with nothing to share.
+            if (c->weight > 0 && w->type == AUI_VSTACK) v = 1;
+            if (c->weight > 0 && w->type == AUI_HSTACK) h = 1;
         }
         // A size the app stated on that axis is a size, not a share.
         if (w->fixed_w > 0) h = 0;
@@ -7122,6 +7140,7 @@ void aether_ui_widget_weight_impl(int handle, int n) {
     if (!env) return;
     w->weight = n > 0 ? n : 0;
     aeui_apply_lp(env, handle);
+    if (w->parent) aeui_update_expand(env, w->parent);
     aeui_unframe(env);
 }
 

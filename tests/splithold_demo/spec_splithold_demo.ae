@@ -1,0 +1,65 @@
+// spec_splithold_demo.ae — split_set_position holds, whenever it was called.
+// A position set as the window was built came out scaled on GTK (GtkPaned
+// resized both panes as the window took its size) and on AppKit (the split
+// view was laid out again after setPosition:); one set from a split view's
+// on_layout never ran on GTK, which registered on_layout for stacks only.
+import std.spec
+import uidriver
+import std.string
+
+// The split view holding the pane whose label is `txt`.
+split_of(txt: string) -> int {
+    lbl = uidriver.widget_id_by_text(txt)
+    if lbl == 0 { return 0 }
+    pane = uidriver.widget_int_field_by_id(lbl, "parent")
+    return uidriver.widget_int_field_by_id(pane, "parent")
+}
+
+at(sv: int, px: int) -> int {
+    return uidriver.wait_body_contains("/widget/${sv}", "\"splitPosition\":${px}", 30)
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    uidriver.resize_window(700, 360)
+
+    spec.describe(fw, "split_set_position holds") {
+        spec.it("set as the window is built") callback {
+            sv = split_of("A-left")
+            spec.assert_gt(sv, 0, "found split A")
+            spec.assert_true(at(sv, 160) == 1,
+                "A at 160 (${uidriver.widget_int_field_by_id(sv, "splitPosition")})")
+        }
+        spec.it("set from the split view's on_layout") callback {
+            sv = split_of("B-left")
+            spec.assert_true(at(sv, 160) == 1,
+                "B at 160 (${uidriver.widget_int_field_by_id(sv, "splitPosition")})")
+        }
+        spec.it("set once the window has settled") callback {
+            sv = split_of("C-left")
+            spec.assert_true(at(sv, 160) == 1,
+                "C at 160 (${uidriver.widget_int_field_by_id(sv, "splitPosition")})")
+        }
+        spec.it("the start pane keeps it as the window widens, the end pane takes the change") callback {
+            sv = split_of("A-left")
+            right = uidriver.widget_int_field_by_id(uidriver.widget_id_by_text("A-right"), "parent")
+            was = uidriver.widget_int_field_by_id(right, "w")
+            uidriver.resize_window(1000, 400)
+            grew = uidriver.wait_int_field_change(right, "w", was, 30)
+            spec.assert_true(grew == 1, "the end pane changed width")
+            spec.assert_true(at(sv, 160) == 1,
+                "A still at 160 (${uidriver.widget_int_field_by_id(sv, "splitPosition")})")
+            spec.assert_true(at(split_of("C-left"), 160) == 1, "and C")
+        }
+        spec.it("a position moved later holds the same way") callback {
+            sv = split_of("A-left")
+            uidriver.post_ok("/widget/${sv}/split_position?px=240", "move A to 240")
+            spec.assert_true(at(sv, 240) == 1, "A at 240")
+            uidriver.resize_window(800, 380)
+            spec.assert_true(at(sv, 240) == 1,
+                "A still at 240 after a resize (${uidriver.widget_int_field_by_id(sv, "splitPosition")})")
+        }
+    }
+    return spec.run_summary(fw)
+}

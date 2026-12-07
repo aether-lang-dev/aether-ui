@@ -586,6 +586,44 @@ static void driver_requests_are_answered_on_the_ui_thread(void) {
     if (t) { WaitForSingleObject(t, 5000); CloseHandle(t); }
 }
 
+// A window's layout of a header, a weighted body and a status line, the body
+// a row of a 140px column beside a weighted pane (examples/fillacross_demo,
+// whose spec the Win32 backend cannot run here). The body takes the leftover
+// from the header down to the status line, as the stack round it expands to
+// give it some, and the row's columns take its full height.
+static void weighted_body_expands_up_and_fills_across(void) {
+    int root = aether_ui_vstack_create(0);
+    int outer = aether_ui_vstack_create(0);
+    aether_ui_widget_add_child_ctx((void*)(intptr_t)root, outer);
+    aether_ui_widget_add_child_ctx((void*)(intptr_t)outer, aether_ui_text_create("header"));
+    int body = aether_ui_hstack_create(0);
+    aether_ui_widget_add_child_ctx((void*)(intptr_t)outer, body);
+    aether_ui_widget_weight_impl(body, 1);
+    int side = aether_ui_vstack_create(4);
+    aether_ui_widget_add_child_ctx((void*)(intptr_t)body, side);
+    aether_ui_widget_add_child_ctx((void*)(intptr_t)side, aether_ui_text_create("side"));
+    aether_ui_set_width_impl(side, 140);
+    int pane = aether_ui_vstack_create(4);
+    aether_ui_widget_add_child_ctx((void*)(intptr_t)body, pane);
+    aether_ui_widget_add_child_ctx((void*)(intptr_t)pane, aether_ui_text_create("pane"));
+    aether_ui_widget_weight_impl(pane, 1);
+    aether_ui_widget_add_child_ctx((void*)(intptr_t)outer, aether_ui_text_create("status"));
+
+    SetWindowPos((HWND)aether_ui_get_widget(root), NULL, 0, 0, 600, 500,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+    int oh = aether_ui_get_height_impl(outer);
+    int bh = aether_ui_get_height_impl(body);
+    int sh = aether_ui_get_height_impl(side);
+    int ph = aether_ui_get_height_impl(pane);
+    int pw = aether_ui_get_width_impl(pane);
+    printf("  fill: outer h %d, body h %d, side h %d, pane h %d w %d\n", oh, bh, sh, ph, pw);
+    expect_eq((unsigned)(oh >= 480), 1u, "fill: the stack round the weighted body fills the window");
+    expect_eq((unsigned)(bh >= 400), 1u, "fill: the weighted body takes the leftover");
+    expect_eq((unsigned)(sh == bh), 1u, "fill: the side column is the row's height");
+    expect_eq((unsigned)(ph == bh), 1u, "fill: and the weighted pane");
+    expect_eq((unsigned)(pw >= 400), 1u, "fill: the weighted pane takes the row's width");
+}
+
 int main(void) {
     // Unbuffered: under Wine a fault would otherwise discard everything this
     // has printed, which is exactly the run you most need the output from.
@@ -606,6 +644,7 @@ int main(void) {
     tab_strip_is_one_stop_walked_by_arrows();
     native_controls_remember_their_theme_family();
     driver_requests_are_answered_on_the_ui_thread();
+    weighted_body_expands_up_and_fills_across();
 
     if (failures) {
         printf("%d assertion(s) failed\n", failures);

@@ -1269,20 +1269,25 @@ split_position(handle: int) -> int {
     return aether_ui_split_position_impl(handle)
 }
 
-// split_set_position(h, px) — move the divider.
+// split_set_position(h, px) — put the divider px from the start edge, and keep
+// it there: called as the window is built, from on_layout or once it has
+// settled, the start pane holds the position as the split view is laid out
+// again and as the window resizes, the end pane taking the change (a
+// sidebar's behaviour). A user's drag moves the position, and the start pane
+// keeps that one. A split view never given a position shares a resize between
+// its panes. On GTK4 a pane is never made narrower than its content allows (a
+// label's width, say), and the divider stops there. On every backend: GTK4
+// (resize-start-child off), AppKit (the split view puts its divider back after
+// each layout of its own), Win32, UIKit and Android (the start pane laid out
+// to the position). examples/splithold_demo, tests/splithold_demo.
 //
-// KNOWN LIMIT (#95): on AppKit this does not survive the next layout pass when
-// the first pane has content. -setPosition: does move the divider, and then
-// AppKit re-derives that pane's size from what is inside it and puts the
-// divider back, so an OUTER split view appears to ignore the call while an
-// inner one (whose pane has nothing to derive from) looks like it works.
-// Forcing it here with a constraint would pin the pane against the WINDOW as
-// well, so the window could no longer be resized past it.
+// It used not to hold (#95): set as the window was built, GTK4 scaled it as
+// the window took its size (200 asked, 259 got) and AppKit laid the split view
+// out again over it (250).
 //
-// set_width / set_height state a panel size directly and DO hold, which is
-// the supported way to lay out a FIXED panel. For a panel that should open at
-// a width and still be draggable, set_min_width is the floor version and does
-// not fight the divider (#136).
+// set_width / set_height state a panel size directly, for a FIXED panel. For a
+// panel that should open at a width and still be draggable, this is the call;
+// set_min_width is the floor version and does not fight the divider (#136).
 split_set_position(handle: int, px: int) {
     aether_ui_split_set_position_impl(handle, px)
 }
@@ -1294,6 +1299,15 @@ split_set_position(handle: int, px: int) {
 // weight 1. Calling weight() swaps the parent stack onto our own layout
 // manager (GtkBoxLayout has no weight concept) — per-stack opt-in, other
 // stacks are untouched.
+//
+// A weighted child expands its stack along that axis, and so every stack
+// above it, as GTK's expand propagates: a window's vstack round a header,
+// weight(body) and a status line fills the window and the body takes the
+// leftover. And a stack's container children take its full cross size (a
+// column in a weighted row is the row's height). Both on every backend since
+// 2026-12-07 (GTK4 left that vstack at its content height, AppKit centred a
+// weighted row's columns, Win32 and Android did not count a weight as
+// expansion, UIKit's slack outbid every weight). examples/fillacross_demo.
 //
 // REAL ON ALL THREE BACKENDS: GTK4 via its flex layout, macOS by recording the
 // weight and re-running aeui_apply_flex on the parent NSStackView, win32 by
@@ -1331,8 +1345,10 @@ wrap(_ctx: ptr) {
 // on_layout(stack, cb) — the generalized GeometryReader: cb(w, h) fires
 // after the stack's allocation SETTLES and CHANGES (not per frame; idle
 // stays zero-cost). Safe to build/mutate widgets from inside — that's the
-// point (the hook is deferred off the allocation pass). STACKS ONLY
-// (vstack/hstack) v1; for canvases use canvas_on_resize, which this
+// point (the hook is deferred off the allocation pass). Stacks and split
+// views (on GTK4 a split view is heard through its max-position, which each
+// allocation sets; there and on UIKit a split view's callback never ran
+// before 2026-12-07); for canvases use canvas_on_resize, which this
 // generalizes but does not replace.
 //
 // REAL ON ALL THREE BACKENDS: GTK4 via the flex layout's allocate pass,
