@@ -25,10 +25,10 @@ exports (
     textfield, textfield_bound, textfield_select, textfield_insert, textfield_caret, securefield, on_submit, onsubmit, vslider,
     datagrid, datagrid_cells, datagrid_header, datagrid_scroll_to, datagrid_refresh,
     datagrid_set_col_widths, cells, headers, on_cell_click, on_cell_select, on_cell_activate,
-    on_cell_edit, on_col_resize, on_col_move, on_header_click, column_width, column_limits,
+    on_cell_edit, on_cell_double_click, on_col_resize, on_col_move, on_header_click, column_width, column_limits,
     datagrid_edit_text, datagrid_cell_style, edit_text, cell_style, datagrid_fit_col,
     datagrid_first_row, datagrid_first_col, datagrid_widget, datagrid_vscroll, datagrid_hscroll,
-    datagrid_on_click, datagrid_select, datagrid_select_range, datagrid_cursor_row,
+    datagrid_on_click, datagrid_on_double_click, datagrid_select, datagrid_select_range, datagrid_cursor_row,
     datagrid_cursor_col, datagrid_anchor_row, datagrid_anchor_col, datagrid_is_selected,
     datagrid_on_select, datagrid_on_activate, datagrid_col_width, datagrid_set_col_width,
     datagrid_col_limits, datagrid_move_col, datagrid_col_model, datagrid_on_col_resize,
@@ -6982,6 +6982,7 @@ struct DataGrid {
     vsl: int
     hsl: int
     click: ptr        // boxed |r, c|, or null (datagrid_on_click)
+    dbl: ptr          // boxed |r, c|, or null (datagrid_on_double_click)
     cur_r: int        // the cursor cell, -1 before anything is selected
     cur_c: int
     glide_ms: int     // datagrid_selection_glide: 0 off
@@ -7148,6 +7149,7 @@ datagrid(_ctx: ptr, rows: int, cols: int, vis_rows: int, vis_cols: int, frozen: 
     g.cell = null
     g.header = null
     g.click = null
+    g.dbl = null
     g.cur_r = -1
     g.cur_c = -1
     g.anc_r = -1
@@ -9829,6 +9831,10 @@ on_cell_edit(_ctx: @keep ptr, cb: @keep fn) {
     g = _datagrid_ctx(_ctx)
     if g != null { _d = datagrid_on_edit(g, cb) }
 }
+on_cell_double_click(_ctx: @keep ptr, cb: @keep fn) {
+    g = _datagrid_ctx(_ctx)
+    if g != null { _d = datagrid_on_double_click(g, cb) }
+}
 on_col_resize(_ctx: @keep ptr, cb: @keep fn) {
     g = _datagrid_ctx(_ctx)
     if g != null { _d = datagrid_on_col_resize(g, cb) }
@@ -9950,6 +9956,19 @@ _datagrid_clicked(gp: ptr, vr: int, vc: int) {
         c = intarr_get_raw(g.merges, cmi * 4 + 1)
     }
     _datagrid_invoke_click(unbox_closure(g.click), r, c)
+}
+
+// datagrid_on_double_click(g) callback |r, c| { ... }: a double click on a
+// cell, with its row and column as on_click gives them (a merge's
+// top-left cell). The app's, in place of what the grid would do: an editable
+// grid does not open its editor on a double click while one is set (F2,
+// Return and typing still do), and a view-only grid, which does nothing with
+// a double click by itself, can now be heard. The first click of the two has
+// already selected the cell and been heard by on_click.
+datagrid_on_double_click(gp: @keep ptr, cb: @keep fn) -> ptr {
+    g = gp as *DataGrid
+    g.dbl = box_closure(cb)
+    return gp
 }
 
 // datagrid_select(g, r, c): put the cursor on one cell (scrolled into view);
@@ -10105,10 +10124,19 @@ _datagrid_edit_tab(gp: ptr, dir: int) {
 
 _datagrid_double_clicked(gp: ptr, vr: int, vc: int) {
     g = gp as *DataGrid
-    if g.on_edit == null { return }
     r = _datagrid_row_at(g, vr)
     c = _datagrid_col_at(g, vc)
     if r < 0 || c < 0 { return }
+    if g.dbl != null {
+        cmi = _datagrid_merge_at(g, r, c)
+        if cmi >= 0 {
+            r = intarr_get_raw(g.merges, cmi * 4)
+            c = intarr_get_raw(g.merges, cmi * 4 + 1)
+        }
+        _datagrid_invoke_click(unbox_closure(g.dbl), r, c)
+        return
+    }
+    if g.on_edit == null { return }
     _datagrid_edit_begin(g, r, c, _datagrid_edit_start(g, r, c))
 }
 

@@ -109,7 +109,9 @@ store); everything else speaks view columns.
    a click selects, Shift+click extends; arrows, Shift+arrows, Ctrl+arrows
    (to the edge of the data; Ctrl+Shift extends), Home/End
    (Ctrl: the grid's corners), Page_Up/Page_Down, Ctrl/Cmd+A and Return
-   (`datagrid_on_activate`); the cursor scrolls into view; `datagrid_select`,
+   (`datagrid_on_activate`); a double click is the app's with
+   `datagrid_on_double_click` (in place of opening the editor, so a
+   view-only grid can be heard; 2026-12-07); the cursor scrolls into view; `datagrid_select`,
    `datagrid_select_range`, `datagrid_on_select` and the cursor/anchor
    getters. Tab leaves the grid (the ARIA grid pattern: the grid is one tab
    stop); Tab along a row moves to phase 4, where it is the editor's key.

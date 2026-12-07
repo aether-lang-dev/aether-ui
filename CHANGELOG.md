@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`datagrid_on_double_click(g)` / `on_cell_double_click()`: a datagrid's
+  double click, the app's to hear.** `|r, c|` as `on_click` gives them, a
+  merge's top-left cell. A view-only grid did nothing with a double click and
+  told the app nothing (the cell's double-click ran the edit-starter, which
+  returned at once); an editable grid with the hook set gives the double click
+  to the app instead of opening its editor (F2, Return and typing still do).
+  In the Aether module, so on every backend. `examples/dblclick_demo` gains a
+  view-only grid and `spec_dblclick_demo` a check, failing with the hook's
+  call switched off (GTK4, cachyos).
+
 - **`canvas_on_text(cv, cb)`: the text a user commits to a canvas, beside its
   keys (#214).** `cb(text)` gets each piece of committed text as the keyboard
   layout, a dead key or an input method makes it ("A", ",", "é", an IME's
