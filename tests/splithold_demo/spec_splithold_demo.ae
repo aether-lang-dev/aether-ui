@@ -19,6 +19,12 @@ at(sv: int, px: int) -> int {
     return uidriver.wait_body_contains("/widget/${sv}", "\"splitPosition\":${px}", 30)
 }
 
+// An iOS window is the screen: the driver cannot size it, so the check that
+// the end pane takes a window's growth runs on the desktops and Android only.
+can_resize() -> int {
+    return string.contains(uidriver.get_body("/widgets"), "backend: uikit") == 0
+}
+
 main() {
     fw = spec.init()
     uidriver.wait_server()
@@ -46,8 +52,10 @@ main() {
             right = uidriver.widget_int_field_by_id(uidriver.widget_id_by_text("A-right"), "parent")
             was = uidriver.widget_int_field_by_id(right, "w")
             uidriver.resize_window(1000, 400)
-            grew = uidriver.wait_int_field_change(right, "w", was, 30)
-            spec.assert_true(grew == 1, "the end pane changed width")
+            if can_resize() == 1 {
+                grew = uidriver.wait_int_field_change(right, "w", was, 30)
+                spec.assert_true(grew == 1, "the end pane changed width")
+            }
             spec.assert_true(at(sv, 160) == 1,
                 "A still at 160 (${uidriver.widget_int_field_by_id(sv, "splitPosition")})")
             spec.assert_true(at(split_of("C-left"), 160) == 1, "and C")

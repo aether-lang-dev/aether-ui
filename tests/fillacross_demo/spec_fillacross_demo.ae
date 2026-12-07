@@ -10,6 +10,12 @@ parent_of(txt: string) -> int {
 
 f(id: int, name: string) -> int { return uidriver.widget_int_field_by_id(id, name) }
 
+// An iOS window is the screen: the driver cannot size it, so the checks of a
+// window that grows run on the desktops and Android only.
+can_resize() -> int {
+    return string.contains(uidriver.get_body("/widgets"), "backend: uikit") == 0
+}
+
 main() {
     fw = spec.init()
     uidriver.wait_server()
@@ -36,15 +42,18 @@ main() {
             spec.assert_true(f(body, "h") - f(pane, "h") <= 1,
                 "and the main pane (${f(pane, "h")} of ${f(body, "h")})")
             spec.assert_true(f(side, "w") >= 138 && f(side, "w") <= 142, "the side column keeps its width (${f(side, "w")})")
-            spec.assert_true(f(pane, "w") >= 450, "the main pane takes the rest (${f(pane, "w")})")
+            spec.assert_true(f(body, "w") - f(side, "w") - f(pane, "w") <= 2,
+                "the main pane takes the rest (${f(pane, "w")} of ${f(body, "w")})")
         }
         spec.it("and still does when the window grows") callback {
             side = parent_of("side column")
             body = f(side, "parent")
-            was = f(body, "h")
-            uidriver.resize_window(700, 640)
-            ok = uidriver.wait_int_field_change(body, "h", was, 30)
-            spec.assert_true(ok == 1, "the body grew with the window")
+            if can_resize() == 1 {
+                was = f(body, "h")
+                uidriver.resize_window(700, 640)
+                ok = uidriver.wait_int_field_change(body, "h", was, 30)
+                spec.assert_true(ok == 1, "the body grew with the window")
+            }
             spec.assert_true(f(body, "h") - f(side, "h") <= 1,
                 "the side column with it (${f(side, "h")} of ${f(body, "h")})")
         }
