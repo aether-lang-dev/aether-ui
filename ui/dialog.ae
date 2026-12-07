@@ -50,8 +50,7 @@ dialog_header(_ctx: ptr, title: string, on_close: fn) -> ptr {
     spacer(row)
 
     // The ✕. A button is NOT a container — an icon parented to one gets a
-    // 0x0 canvas — so the glyph is the button's LABEL. (Aether has no
-    // \uXXXX string escapes: the character goes in literally.) Keeping a
+    // 0x0 canvas — so the glyph is the button's LABEL. Keeping a
     // real button means the close affordance stays keyboard-reachable,
     // drivable and a11y-labelled.
     x = btn(row, "×") callback { on_close() }

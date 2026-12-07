@@ -295,7 +295,10 @@ jobs:
       # std.cryptography and drop cryptography.sha256_file, which aeb called till
       # v0.351, so AEB_REF below moves with it; 0.972.0
       # publishes what a closure's captured struct holds. Verified: see the commit.
-      AETHER_REF: ${{ vars.AETHER_REF || 'v0.972.0' }}
+      # v0.973.0 (2026-12-07): tracking-only, no new primitive needed and no
+      # source change. 0.973.0 adds \uXXXX and \u{X...} string escapes, and makes
+      # a \u of another shape a compile error; nothing here writes one.
+      AETHER_REF: ${{ vars.AETHER_REF || 'v0.973.0' }}
       # v0.297 (2026-09-06), bumped alongside the aether v0.645.0 move and
       # verified building the whole fan-out under it (full matrix green).
       # Strict forward move from v0.296. aeb is not implicated in any of the
