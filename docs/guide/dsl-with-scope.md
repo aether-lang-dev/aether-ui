@@ -123,7 +123,7 @@ g.datagrid_on_select() callback |r: int, c: int| { show(datagrid_anchor_row(g), 
 ```
 
 The grid's verbs (`cells`, `headers`, `column_width`, `column_limits`,
-`on_cell_click`, `on_cell_select`, `on_cell_activate`, `on_cell_edit`,
+`on_cell_click`, `on_cell_double_click`, `on_cell_select`, `on_cell_activate`, `on_cell_edit`,
 `on_col_resize`, `on_col_move`) do nothing outside a grid's block.
 
 Two event handlers have ambient forms for any widget's block, as `onclick`

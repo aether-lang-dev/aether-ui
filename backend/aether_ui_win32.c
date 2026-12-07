@@ -1276,6 +1276,19 @@ static int w32_subtree_greedy(Widget* w, int orientation) {
        vstack (primary is height), else horizontal. */
     if (orientation == 1 && w->pref_height == -1) return 1;
     if (orientation != 1 && w->pref_width  == -1) return 1;
+    /* A child weighted along its parent stack's axis wants that stack's
+       leftover, and the stacks above it must expand to give it some: a
+       window's vstack around a header, weight(body) and a status line was
+       laid out at its content height, so the weight had nothing to share
+       (the same rule GTK4 now has through compute_expand, and AppKit
+       through its expand propagation). */
+    if (w->weight > 0 && w->hwnd) {
+        HWND ph = GetParent(w->hwnd);
+        Widget* pw = ph ? widget_at(handle_for_hwnd(ph)) : NULL;
+        if (pw && ((orientation == 1 && pw->kind == WK_VSTACK)
+                   || (orientation != 1 && pw->kind == WK_HSTACK)))
+            return 1;
+    }
     if (w->kind == WK_SPLITVIEW || w->kind == WK_SCROLLVIEW) return 1;
     if (w->kind == WK_SCROLLBAR) return (orientation == 1) == (w->u.slider.vertical != 0);
     if (w->kind == WK_CANVAS || w->kind == WK_NATIVE_VIEW) return 1;
@@ -14794,7 +14807,10 @@ int aether_ui_canvas_read_pixel_impl(int canvas_id, int px, int py,
     }
     COLORREF c = GetPixel(cv->rp_dc, px, py);
     if (c == CLR_INVALID) return -1;
-    return (255 << 24) | (GetRValue(c) << 16) | (GetGValue(c) << 8) | GetBValue(c);
+    // In unsigned: 255 << 24 is past INT_MAX, undefined in a signed int
+    // (UBSan stops on it), and the caller takes the same bits as an int.
+    return (int)((255u << 24) | ((unsigned)GetRValue(c) << 16)
+                 | ((unsigned)GetGValue(c) << 8) | (unsigned)GetBValue(c));
 }
 
 // A canvas names its keys as window_on_key does (w32_key_from_msg): what the

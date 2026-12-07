@@ -2401,7 +2401,46 @@ static int aeui_reorder_gap_at(AetherStackView* s, NSPoint p) {
     [super viewDidMoveToSuperview];
     if (self.aeuiSlack) [self setNeedsUpdateConstraints:YES];   // depth changed
 }
+// In a horizontal stack that expands along the vertical (weighted in its
+// vstack, holding an expander, fill_height: its vertical hugging let go,
+// below AEUI_SLACK_BASE), a container child takes the row's full height, as
+// a box fills its children across on every backend: a column beside a pane
+// in a weighted body. The row's CenterY alignment otherwise left it centred
+// at its own height (16pt in a 444pt row). One equality at 490, like a
+// vstack's width stretch, so a child that cannot stretch stays centred and
+// none sizes the row; and the child lets go of its content across, or at its
+// default hugging (250) it would hold the row, through the equality, to the
+// child's content height, above the slack that grows the row. Only in an
+// expanding row: in every row, a datagrid's rows of cell stacks among them,
+// the let-go children unsettled row heights (spec_datagrid_demo, header
+// shown again 28 for 268). Constant: the insets, kept by
+// aether_ui_set_edge_insets (aeui-inset-tall).
+- (void)aeuiFillAcross {
+    if ([self orientation] != NSUserInterfaceLayoutOrientationHorizontal) return;
+    if ([self huggingPriorityForOrientation:NSLayoutConstraintOrientationVertical]
+            >= AEUI_SLACK_BASE) return;
+    NSEdgeInsets pins = [self edgeInsets];
+    for (NSView* child in [self arrangedSubviews]) {
+        if (child == self.aeuiSlack || objc_getAssociatedObject(child, "aeui_tall")) continue;
+        int ct = get_widget_type(handle_for_view(child));
+        if (!(ct == AUI_HSTACK || ct == AUI_VSTACK || ct == AUI_ZSTACK ||
+              ct == AUI_SCROLLVIEW || ct == AUI_FORM_SECTION ||
+              ct == AUI_TEXTAREA || ct == AUI_NAVSTACK ||
+              ct == AUI_SPLITVIEW || ct == AUI_WRAP || ct == AUI_CANVAS ||
+              ct == AUI_TABS)) continue;
+        NSLayoutConstraint* tall =
+            [child.heightAnchor constraintEqualToAnchor:self.heightAnchor
+                                               constant:-(pins.top + pins.bottom)];
+        [tall setIdentifier:@"aeui-inset-tall"];
+        tall.priority = NSLayoutPriorityWindowSizeStayPut - 10;   /* 490 */
+        tall.active = YES;
+        objc_setAssociatedObject(child, "aeui_tall", tall, OBJC_ASSOCIATION_RETAIN);
+        [child setContentHuggingPriority:1
+                          forOrientation:NSLayoutConstraintOrientationVertical];
+    }
+}
 - (void)updateConstraints {
+    [self aeuiFillAcross];
     if (self.aeuiSlackLen) {
         NSLayoutPriority p = aeui_slack_priority(self);
         if (self.aeuiSlackLen.priority != p) self.aeuiSlackLen.priority = p;
@@ -2455,8 +2494,69 @@ int aether_ui_vstack_create(int spacing) {
 // NSSplitView's vertical=YES means the DIVIDER is vertical (panes side by
 // side). The ABI follows GTK, so the flag is inverted on the way in.
 // ---------------------------------------------------------------------------
+@interface AeuiSplitHold : NSObject <NSSplitViewDelegate>
+@property CGFloat want;
+@property BOOL pending;  // asked for before the split view had room for it
+@property BOOL quiet;    // our own setPosition:, not a drag
+@end
+@implementation AeuiSplitHold
+- (void)apply:(NSSplitView*)sv {
+    CGFloat total = [sv isVertical] ? [sv bounds].size.width : [sv bounds].size.height;
+    if (total < self.want + [sv dividerThickness] + 1) { self.pending = YES; return; }
+    self.pending = NO;
+    // Only when the divider is elsewhere: setPosition: asks for a layout,
+    // and the split view's layout comes back here.
+    NSArray* subs = [sv subviews];
+    if ([subs count] < 1) return;
+    NSRect f = [(NSView*)subs[0] frame];
+    CGFloat at = [sv isVertical] ? f.size.width : f.size.height;
+    if (fabs(at - self.want) < 0.5) return;
+    self.quiet = YES;
+    [sv setPosition:self.want ofDividerAtIndex:0];
+    self.quiet = NO;
+}
+- (void)splitViewDidResizeSubviews:(NSNotification*)n {
+    if (self.quiet || !self.pending) return;
+    [self apply:[n object]];
+}
+@end
+
+// The split view itself puts the divider back at a position that was set
+// (AeuiSplitHold) after each resize and layout of its own: AppKit's
+// adjustSubviews shares a resize between the panes, and a split view sized
+// for the first time posts no did-resize notification, so a position set as
+// the window was built never reached it.
+@interface AeuiSplitView : NSSplitView
+@end
+@implementation AeuiSplitView
+- (void)aeuiHold {
+    AeuiSplitHold* hold = objc_getAssociatedObject(self, "aeui_split_hold");
+    if (hold && !hold.quiet) [hold apply:self];
+}
+- (void)resizeSubviewsWithOldSize:(NSSize)old {
+    [super resizeSubviewsWithOldSize:old];
+    [self aeuiHold];
+}
+- (void)layout {
+    [super layout];
+    [self aeuiHold];
+}
+// A user's drag of the divider: NSSplitView tracks it inside mouseDown:, so
+// the position it leaves is the one to keep. (The did-resize notification
+// carries the divider's index for every resize, not only a drag's.)
+- (void)mouseDown:(NSEvent*)e {
+    [super mouseDown:e];
+    AeuiSplitHold* hold = objc_getAssociatedObject(self, "aeui_split_hold");
+    NSArray* subs = [self subviews];
+    if (!hold || [subs count] < 1) return;
+    NSRect f = [(NSView*)subs[0] frame];
+    hold.want = [self isVertical] ? f.size.width : f.size.height;
+    hold.pending = NO;
+}
+@end
+
 int aether_ui_splitview_create(int vertical) {
-    NSSplitView* sv = [[NSSplitView alloc] init];
+    NSSplitView* sv = [[AeuiSplitView alloc] init];
     [sv setVertical:(vertical ? NO : YES)];   // inverted — see above
     [sv setDividerStyle:NSSplitViewDividerStyleThin];
     [sv setTranslatesAutoresizingMaskIntoConstraints:NO];
@@ -2627,18 +2727,33 @@ int aether_ui_get_height_impl(int handle) {
     return aeui_round_extent(NSMinY(f), NSMaxY(f));
 }
 
+// A position set holds from then on, on every backend: the start pane keeps
+// it as the split view is laid out again and as the window resizes, the end
+// pane taking the change (a sidebar's behaviour); a user's drag moves it, and
+// the start pane keeps that one. setPosition: alone did not hold: one set as
+// the window was built, the split view not yet at its size, came out 250 for
+// 200 once the window took its size, and adjustSubviews then resized both
+// panes on every resize. The delegate only listens: after each resize that
+// was not a drag it puts the divider back at the position, once the split
+// view has room for it. (Laying the panes out itself, in
+// resizeSubviewsWithOldSize:, or keeping the start pane out of
+// adjustSubviews, put the divider at the far end or held the window's
+// width.) A split view no position was set on has no delegate and resizes
+// both panes, as GtkPaned does.
+
 void aether_ui_split_set_position_impl(int handle, int px) {
     NSView* v = (__bridge NSView*)aether_ui_get_widget(handle);
     if (!v || ![v isKindOfClass:[NSSplitView class]]) return;
     NSSplitView* sv = (NSSplitView*)v;
     if ([[sv subviews] count] < 2) return;
-    /* #95: setPosition: alone does not survive the next layout pass when the
-     * pane has its own content: AppKit re-derives the pane's width from that
-     * content and the divider snaps back, which is why an OUTER split view
-     * (whose first pane is a populated stack) ignored the call while an inner
-     * one appeared to work. Pinning the first pane's width is what actually
-     * holds, and it is the same mechanism set_width uses. */
-    [sv setPosition:(CGFloat)px ofDividerAtIndex:0];
+    AeuiSplitHold* hold = objc_getAssociatedObject(sv, "aeui_split_hold");
+    if (!hold) {
+        hold = [[AeuiSplitHold alloc] init];
+        aeui_own_helper(sv, "aeui_split_hold", hold);
+        [sv setDelegate:hold];
+    }
+    hold.want = (CGFloat)px;
+    [hold apply:sv];
     [sv layoutSubtreeIfNeeded];
 }
 
@@ -5057,6 +5172,8 @@ void aether_ui_set_edge_insets(int handle, double top, double right,
         } else if ([id_ isEqualToString:@"aeui-inset-trail"] ||
                    [id_ isEqualToString:@"aeui-inset-trail-max"]) {
             c.constant = -right;
+        } else if ([id_ isEqualToString:@"aeui-inset-tall"]) {
+            c.constant = -(top + bottom);
         }
     }
     [sv setNeedsLayout:YES];

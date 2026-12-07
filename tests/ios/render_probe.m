@@ -180,6 +180,48 @@ static void check_scroll_layout(void) {
     if (fabs(next.frame.size.width-280)>1 || fabs(scroll.contentSize.height-1100)>1) { printf("FAIL replacement scroll geometry: width=%g height=%g\n",next.frame.size.width,scroll.contentSize.height); failures++; }
 }
 
+// A window's layout of a header, a weighted body and a status line, the body
+// a row of a 140pt column beside a weighted pane (examples/fillacross_demo):
+// the body takes the leftover, the stack round it expanding to give it some,
+// and the row's columns take its full height.
+static void check_fill_layout(void) {
+    UIView *host=[[UIView alloc] initWithFrame:CGRectMake(0,0,600,500)];
+    int root=aether_ui_vstack_create(0);
+    UIView *rv=(__bridge UIView *)aether_ui_get_widget(root);
+    [host addSubview:rv];
+    [NSLayoutConstraint activateConstraints:@[
+        [rv.leadingAnchor constraintEqualToAnchor:host.leadingAnchor],
+        [rv.trailingAnchor constraintEqualToAnchor:host.trailingAnchor],
+        [rv.topAnchor constraintEqualToAnchor:host.topAnchor],
+        [rv.bottomAnchor constraintEqualToAnchor:host.bottomAnchor]]];
+    int outer=aether_ui_vstack_create(0);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)root,outer);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)outer,aether_ui_text_create("header"));
+    int body=aether_ui_hstack_create(0);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)outer,body);
+    aether_ui_widget_weight_impl(body,1);
+    int side=aether_ui_vstack_create(4);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)body,side);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)side,aether_ui_text_create("side"));
+    aether_ui_set_width_impl(side,140);
+    int pane=aether_ui_vstack_create(4);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)body,pane);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)pane,aether_ui_text_create("pane"));
+    aether_ui_widget_weight_impl(pane,1);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)outer,aether_ui_text_create("status"));
+    [host setNeedsLayout]; [host layoutIfNeeded];
+    CGRect o=((__bridge UIView *)aether_ui_get_widget(outer)).frame;
+    CGRect b=((__bridge UIView *)aether_ui_get_widget(body)).frame;
+    CGRect sd=((__bridge UIView *)aether_ui_get_widget(side)).frame;
+    CGRect pn=((__bridge UIView *)aether_ui_get_widget(pane)).frame;
+    printf("  fill: outer %gx%g, body %gx%g, side %gx%g, pane %gx%g\n",o.size.width,o.size.height,b.size.width,b.size.height,sd.size.width,sd.size.height,pn.size.width,pn.size.height);
+    if (o.size.height<480) { printf("FAIL fill: the stack round the weighted body fills the window\n"); failures++; }
+    if (b.size.height<400) { printf("FAIL fill: the weighted body takes the leftover\n"); failures++; }
+    if (fabs(sd.size.height-b.size.height)>1) { printf("FAIL fill: the side column is the row's height\n"); failures++; }
+    if (fabs(pn.size.height-b.size.height)>1) { printf("FAIL fill: and the weighted pane\n"); failures++; }
+    if (pn.size.width<400) { printf("FAIL fill: the weighted pane takes the row's width\n"); failures++; }
+}
+
 int main(void) {
     const int N = 300;
     int cid = aether_ui_canvas_create_impl(N, N);
@@ -203,6 +245,7 @@ int main(void) {
 
     check_keys();
     check_scroll_layout();
+    check_fill_layout();
 
     const char* png = getenv("AETHER_UI_RENDER_PROBE_PNG");
     if (png && png[0]) {

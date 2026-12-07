@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`datagrid_on_double_click(g)` / `on_cell_double_click()`: a datagrid's
+  double click, the app's to hear.** `|r, c|` as `on_click` gives them, a
+  merge's top-left cell. A view-only grid did nothing with a double click and
+  told the app nothing (the cell's double-click ran the edit-starter, which
+  returned at once); an editable grid with the hook set gives the double click
+  to the app instead of opening its editor (F2, Return and typing still do).
+  In the Aether module, so on every backend. `examples/dblclick_demo` gains a
+  view-only grid and `spec_dblclick_demo` a check, failing with the hook's
+  call switched off (GTK4, cachyos).
+
 - **`canvas_on_text(cv, cb)`: the text a user commits to a canvas, beside its
   keys (#214).** `cb(text)` gets each piece of committed text as the keyboard
   layout, a dead key or an input method makes it ("A", ",", "é", an IME's
@@ -285,6 +295,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gone and `asks/aether-closure-drain-through-fn-store.md` is RESOLVED.
 
 ### Fixed
+
+- **A weighted child's stack expands, and a row's columns take its height,
+  on every backend.** `window { vstack { header; weight(body, 1); status } }`
+  filled the window on AppKit and stayed at its content height on GTK4, Win32
+  and Android (a weight was not counted as expansion, so the stacks above it
+  had no leftover to give), and UIKit's packing slack outbid every weight. And
+  an hstack's container children took its full height on GTK4 and Win32 but
+  were centred at their own height on AppKit when the row's height came from
+  `weight()`, and on Android always. Now a weighted child expands its stack
+  along that axis and every stack above it, as GTK's expand propagates (GTK4
+  through `gtk_widget_compute_expand` in the flex layout, Win32 and Android
+  through their greedy/expand walks, UIKit by dropping a stack's slack when it
+  holds an expander), and container children fill across (AppKit a
+  priority-490 height equality, Android `MATCH_PARENT`).
+  `examples/fillacross_demo` + `tests/fillacross_demo` (failing on GTK4 and
+  AppKit before; passing on the Android emulator), a Win32 runtime check under
+  Wine and a UIKit one in the Catalyst probe (each failing before).
+- **`split_set_position` holds, wherever it was called.** Set as the window
+  was built, GTK4 scaled it as the window took its size (200 asked, 259 got)
+  and AppKit laid the split view out over it (250); a split view's
+  `on_layout` never ran on GTK4 or UIKit. Now the start pane keeps the
+  position as the split view is laid out again and as the window resizes, the
+  end pane taking the change, and a drag's position is kept the same way:
+  GTK4 with resize-start-child off and `on_layout` heard through the paned's
+  max-position, AppKit with a split view that puts its divider back after its
+  own layout (and keeps a drag's position, read in `mouseDown:`), UIKit's split
+  view an `AeuiStackView`; Win32 and Android held it already.
+  `examples/splithold_demo` + `tests/splithold_demo`, failing on GTK4 and
+  AppKit before; passing on the Android emulator.
+- **Win32: `canvas_read_pixel` without undefined behaviour.** `255 << 24` in a
+  signed `int`, which a UBSan build (zig's) stops on.
 
 - **macOS: a window can be widened past a fixed-size child, and made smaller
   than it started.** A vstack stretches a container child (a canvas, a

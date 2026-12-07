@@ -1692,8 +1692,12 @@ static int aeui_child_weight(GtkWidget* c, GtkOrientation orient) {
     int w = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(c), "aeui-weight"));
     if (w > 0) return w;
     if (aeui_is_spacer(c)) return 1;
-    gboolean expands = (orient == GTK_ORIENTATION_HORIZONTAL)
-        ? gtk_widget_get_hexpand(c) : gtk_widget_get_vexpand(c);
+    // compute_expand, not the child's own flag: a stack holding a weighted
+    // or expanding child expands itself, as GtkBoxLayout and AppKit have it
+    // (a window's vstack around header / weight(body) / status fills the
+    // window). The child's own flag alone left that vstack at its natural
+    // height, so the weight had no leftover to share.
+    gboolean expands = gtk_widget_compute_expand(c, orient);
     if (!expands) return 0;
     GtkWidget* parent = gtk_widget_get_parent(c);
     for (GtkWidget* s = parent ? gtk_widget_get_first_child(parent) : NULL; s;
@@ -2041,14 +2045,53 @@ void aether_ui_widget_weight_impl(int handle, int n) {
     GtkWidget* parent = gtk_widget_get_parent(w);
     if (aeui_ensure_flex_layout(parent) == NULL) return;
     g_object_set_data(G_OBJECT(w), "aeui-weight", GINT_TO_POINTER(n));
+    // A weighted child expands along its stack's axis, and so, through
+    // GTK's expand propagation, does every stack above it that has not
+    // been told otherwise: the leftover reaches the weight from the window
+    // down, as on AppKit.
+    if (aeui_box_orientation(parent) == GTK_ORIENTATION_HORIZONTAL)
+        gtk_widget_set_hexpand(w, TRUE);
+    else
+        gtk_widget_set_vexpand(w, TRUE);
     gtk_widget_queue_resize(parent);
 }
 
-// ui.on_layout(handle, cb): cb(w, h) after the stack's allocation changes.
-// Stacks (vstack/hstack) only — for canvases use canvas_on_resize.
+// A split view's on_layout: GtkPaned keeps its own layout manager, and its
+// max-position is set again in every allocation, so its notify is the
+// size-change event GTK4 no longer has. Fired as a stack's is, by idle, on a
+// change of size only.
+static void aeui_paned_layout_notify(GObject* obj, GParamSpec* ps, gpointer data) {
+    (void)ps;
+    GtkWidget* w = GTK_WIDGET(obj);
+    AeClosure* oc = (AeClosure*)data;
+    int fw = gtk_widget_get_width(w), fh = gtk_widget_get_height(w);
+    if (fw <= 0 || fh <= 0) return;
+    int lw = GPOINTER_TO_INT(g_object_get_data(obj, "aeui-onlayout-w"));
+    int lh = GPOINTER_TO_INT(g_object_get_data(obj, "aeui-onlayout-h"));
+    if (lw == fw && lh == fh) return;
+    g_object_set_data(obj, "aeui-onlayout-w", GINT_TO_POINTER(fw));
+    g_object_set_data(obj, "aeui-onlayout-h", GINT_TO_POINTER(fh));
+    AeuiLayoutFire* lf = g_new0(AeuiLayoutFire, 1);
+    lf->cl = oc;
+    lf->w = fw;
+    lf->h = fh;
+    g_idle_add(aeui_layout_fire_idle, lf);
+}
+
+// ui.on_layout(handle, cb): cb(w, h) after the stack's or the split view's
+// allocation changes. For canvases use canvas_on_resize. A split view's was
+// never registered here (only a box takes the flex layout), so its callback
+// did not run on GTK while it did on AppKit.
 void aether_ui_on_layout_impl(int handle, void* boxed_closure) {
     GtkWidget* w = aether_ui_get_widget(handle);
     if (!w) return;
+    if (GTK_IS_PANED(w)) {
+        g_signal_connect_data(w, "notify::max-position",
+                              G_CALLBACK(aeui_paned_layout_notify), boxed_closure,
+                              aeui_release_boxed, 0);
+        gtk_widget_queue_resize(w);
+        return;
+    }
     if (aeui_ensure_flex_layout(w) == NULL) return;
     g_object_set_data(G_OBJECT(w), "aeui-onlayout-closure", boxed_closure);
     gtk_widget_queue_resize(w);
@@ -2183,9 +2226,17 @@ int aether_ui_get_height_impl(int handle) {
     return gtk_widget_get_height(w) + t + b;
 }
 
+// A position set holds from then on: the start pane keeps it as the window
+// grows or shrinks, the end pane taking the change (a sidebar's behaviour),
+// on every backend. GtkPaned's default resizes both panes, so a position set
+// as the window was built (the paned at its natural width) came out scaled
+// when the window took its own size: 200 asked, 259 got. A user's drag moves
+// the position, and the start pane keeps that one.
 void aether_ui_split_set_position_impl(int handle, int px) {
     GtkWidget* w = aether_ui_get_widget(handle);
     if (!w || !GTK_IS_PANED(w)) return;
+    gtk_paned_set_resize_start_child(GTK_PANED(w), FALSE);
+    gtk_paned_set_resize_end_child(GTK_PANED(w), TRUE);
     gtk_paned_set_position(GTK_PANED(w), px);
 }
 

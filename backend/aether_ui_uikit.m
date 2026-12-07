@@ -864,7 +864,17 @@ static void aeui_equalize_spacers(UIStackView* sv) {
         [super addArrangedSubview:slack];
     }
     BOOL fill = self.distribution == UIStackViewDistributionFill;
-    if (slack.hidden == fill) slack.hidden = !fill;
+    // A stack holding an expander along its axis (a weighted child, a spacer,
+    // a stack holding one) has no slack: the leftover must go to the
+    // expander. With the slack there, the slacks all down the chain tied at
+    // AEUI_SLACK_HUG and the window's own took it, and a weighted stack,
+    // held to its content by its children's hugging (250) through the
+    // stack's fill alignment, never outbid it: a window's vstack round a
+    // weighted body stayed at its content height, and a weighted pane at its
+    // label's width.
+    BOOL expands = aeui_child_min_hug(self, self.axis) < AEUI_SLACK_HUG;
+    BOOL hide = !fill || expands;
+    if (slack.hidden != hide) slack.hidden = hide;
     NSArray* kids = self.arrangedSubviews;
     UIView* last = kids.count >= 2 ? kids[kids.count - 2] : nil;
     if (last != self.aeuiSlackCut) {
@@ -6285,8 +6295,11 @@ int aether_ui_navstack_depth(int handle) {
 static const char kSplitConstraint;
 static const char kSplitVertical;
 
+// An AeuiStackView, without packing, so on_layout can be heard on a split
+// view as on any stack (it registers on AeuiStackView only, and a plain
+// UIStackView split never fired), as on GTK4, AppKit, Win32 and Android.
 int aether_ui_splitview_create(int vertical) {
-    UIStackView* sv = [[UIStackView alloc] init];
+    UIStackView* sv = [[AeuiStackView alloc] init];
     sv.axis = vertical ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
     sv.distribution = UIStackViewDistributionFill;
     sv.alignment = UIStackViewAlignmentFill;

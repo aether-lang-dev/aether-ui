@@ -1,8 +1,10 @@
-// Aether UI row double-click — listbox rows fire on_row_double_click. The
-// driver fires it headlessly via POST /widget/{row}/double_click.
+// Aether UI double-click — listbox rows fire on_row_double_click, and a
+// view-only datagrid's cells fire on_cell_double_click. The driver fires both
+// headlessly via POST /widget/{id}/double_click.
 import ui
 import ui (window, vstack, text, listbox, listbox_update,
-    on_row_double_click, enable_test_server)
+    on_row_double_click, datagrid, datagrid_set_view_only, cells,
+    on_cell_double_click, enable_test_server)
 import std.os (os_getenv)
 import std.string
 import std.list
@@ -36,6 +38,18 @@ main() {
                     string.concat("dbl: ", string.from_int(i)))
             }
             listbox_update(rows, items)
+
+            // A grid nobody edits: its double click is the app's to hear.
+            gstatus = text("grid: none")
+            g = datagrid(4, 3, 4, 3, 0) {
+                cells() callback |r: int, c: int| {
+                    return "G${r}${c}"
+                }
+                on_cell_double_click() callback |r: int, c: int| {
+                    ui.set_text(gstatus, "grid: ${r},${c}")
+                }
+            }
+            _vo = datagrid_set_view_only(g, 1)
         }
         if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
     }
