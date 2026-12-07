@@ -181,7 +181,7 @@ cube payloads inside one canvas, and `tests/frames_demo/spec_frames_demo.ae`
 gates the retained behaviours plus the last-paint area/command-count readback
 through AetherUIDriver. GTK reports paint metrics via
 `GET /canvas/{id}/debug`; the shared driver server exposes the same route and
-returns 501 on backends that have not wired the metric yet.
+returns 404 on backends that have not wired the metric yet.
 
 **What the `area` metric is NOT, yet.** `last_paint_area` currently reports
 `width * height` — the canvas allocation, which is a CONSTANT while the

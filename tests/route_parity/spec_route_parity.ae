@@ -40,8 +40,9 @@ import uidriver
 import std.string
 
 // A route is PRESENT if it answers anything other than 404. 400 (bad params),
-// 403 (sealed), 501 (not wired on this backend) all mean the arm exists and
-// was reached — which is what parity is about. 0 means the transport failed
+// 403 (sealed), 409 (the platform rules it out) all mean the arm exists and
+// was reached — which is what parity is about. A route not wired on a backend
+// answers 404, and that is a parity gap this spec should report. 0 means the transport failed
 // and the app is gone, which is a spec problem, not a parity result.
 present(path: string) -> int {
     st = uidriver.get_status(path)

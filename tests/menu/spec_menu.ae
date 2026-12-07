@@ -77,7 +77,7 @@ main() {
             vh = uidriver.menu_handle_with("Actual Size")
             spec.assert_gt(vh, 0, "the View menu has a handle")
             st = uidriver.menu_native_activate(vh, "Zoom +")
-            if st != 501 {
+            if st != -1 {
                 spec.assert_eq(st, 200, "Zoom + activated natively")
                 ok = uidriver.wait_body_contains("/widgets", "Actions taken: 500", 20)
                 spec.assert_true(ok, "Zoom +'s closure ran (500), not Actual Size's")
@@ -87,7 +87,7 @@ main() {
         spec.it("natively, the item AFTER a separator runs its own closure") callback {
             vh = uidriver.menu_handle_with("Actual Size")
             st = uidriver.menu_native_activate(vh, "Actual Size")
-            if st != 501 {
+            if st != -1 {
                 spec.assert_eq(st, 200, "Actual Size activated natively")
                 ok = uidriver.wait_body_contains("/widgets", "Actions taken: 700", 20)
                 spec.assert_true(ok, "Actual Size's closure ran (700), not Zoom +'s")

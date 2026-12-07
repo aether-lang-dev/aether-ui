@@ -15601,8 +15601,10 @@ static LRESULT CALLBACK driver_host_proc(HWND hwnd, UINT msg,
                 SetWindowPos(apps[0].hwnd, NULL, 0, 0,
                              rc.right - rc.left, rc.bottom - rc.top,
                              SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                ctx->result = 0;
+            } else {
+                ctx->result = 3;   // no window: 404, not a pretend 200
             }
-            ctx->result = 0;
             ctx->done = 1;
             return 0;
         }
@@ -16495,7 +16497,7 @@ static int hook_screenshot_png(unsigned char** out_data, size_t* out_len) {
 
 // Last-paint metrics for GET /canvas/{id}/debug. Returns 0 on success,
 // non-zero when the canvas id is unknown (the shared server maps that to
-// 404; a NULL hook would be 501 "not wired on this backend").
+// 404; a NULL hook would be 404 "not wired on this backend" too).
 static int hook_canvas_debug(int canvas_id, int* area, int* commands,
                              int* w, int* h) {
     if (canvas_id < 1 || canvas_id > canvas_count) return 1;

@@ -263,6 +263,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The driver answers no 5xx for things that are not server failures.** A
+  5xx says the server broke; these were the app answering honestly that it
+  could not.
+  - A route that is not wired on a backend answers **404** (it was 501), and
+    `spec_route_parity` now counts it as the parity gap it is.
+  - `POST /window/resize` on iOS, whose window the system sizes, answers
+    **409** with the size the window has (`{"w":..,"h":..}`). It used to
+    answer 200 without resizing. With no window it answers 404 on every
+    backend.
+  - `POST /menu/{id}/native_activate` on iOS, which has no menu bar, answers
+    409 "no menu bar on this platform".
+  - `uidriver.resize_window` and `drag_window` return 1 when the window took
+    the size and 0 where the platform sizes it. `spec_fillacross_demo` and
+    `spec_splithold_demo` use that instead of probing the root widget's width.
+  - `uidriver.menu_native_activate` returns -1 where the platform has no menu
+    bar.
+  - `uidriver.post_answer` is new: a POST's status and body.
+  - The three 5xx answers left are real failures: out of memory, and a
+    screenshot capture that failed.
+  - A new result code, 4 (conflict), lets a backend say the platform rules
+    an action out.
+
 - **BREAKING: widget handles are `ui.Widget`, a distinct type, not `int`.**
   `type Widget = distinct int`: every builder returns one, every handle-form
   verb (`set_text`, `style_*`, `width`, `on_click`, `remove_child`, ...) takes

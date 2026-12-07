@@ -677,6 +677,10 @@ static void dispatch_and_reply(AeuiReply* out,
             send_http(out, 403, "Forbidden", "application/json",
                       "{\"error\":\"banner cannot be manipulated\"}");
             break;
+        case 4:
+            send_http(out, 409, "Conflict", "application/json",
+                      "{\"error\":\"the platform does not allow this here\"}");
+            break;
         default:
             send_http(out, 404, "Not Found", "application/json",
                       "{\"error\":\"widget not found\"}");
@@ -847,7 +851,7 @@ static void handle_request_inner(AeuiReply* out,
                && strstr(path, "/children")) {
         int id = extract_id_from_path(path, "/widget/");
         if (!h->widget_children) {
-            send_http(out, 501, "Not Implemented", "text/plain",
+            send_http(out, 404, "Not Found", "text/plain",
                       "/children not supported by this backend");
         } else {
             int kids[256];
@@ -875,7 +879,7 @@ static void handle_request_inner(AeuiReply* out,
         // /widget/{id} GET, whose match is a prefix of this path.
         int id = extract_id_from_path(path, "/widget/");
         if (!h->widget_a11y) {
-            send_http(out, 501, "Not Implemented", "text/plain",
+            send_http(out, 404, "Not Found", "text/plain",
                       "/a11y not supported by this backend");
         } else {
             char role[64] = "", name[512] = "", desc[512] = "", said[512] = "";
@@ -908,7 +912,7 @@ static void handle_request_inner(AeuiReply* out,
         // string-typed HTTP client, a control bus's answer).
         int as_b64 = strchr(path, '?') != NULL;
         if (!h->screenshot_png) {
-            send_http(out, 501, "Not Implemented", "text/plain",
+            send_http(out, 404, "Not Found", "text/plain",
                       "/screenshot not supported by this backend");
         } else {
             unsigned char* data = NULL;
@@ -968,7 +972,7 @@ static void handle_request_inner(AeuiReply* out,
     } else if (method == 0 && strncmp(path, "/canvas/", 8) == 0
                && strstr(path, "/debug")) {
         if (!h->canvas_debug) {
-            send_http(out, 501, "Not Implemented", "application/json",
+            send_http(out, 404, "Not Found", "application/json",
                       "{\"error\":\"canvas debug metrics not wired on this backend\"}");
         } else {
             int id = extract_id_from_path(path, "/canvas/");
@@ -1458,7 +1462,7 @@ static void handle_request_inner(AeuiReply* out,
                      fh, fh > 0 ? h->widget_type(fh) : "none");
             send_http(out, 200, "OK", "application/json", body);
         } else {
-            send_http(out, 501, "Not Implemented", "application/json",
+            send_http(out, 404, "Not Found", "application/json",
                       "{\"error\":\"focus introspection not wired on this backend\"}");
         }
     } else if (method == 1 && strncmp(path, "/focus/move", 11) == 0) {
@@ -1477,12 +1481,12 @@ static void handle_request_inner(AeuiReply* out,
                     strcmp(dir, "prev") == 0 || strcmp(dir, "previous") == 0 ||
                     strcmp(dir, "shift_tab") == 0) ? 1 : 0;
         if (!h->dispatch_action || !h->focused_widget) {
-            send_http(out, 501, "Not Implemented", "application/json",
+            send_http(out, 404, "Not Found", "application/json",
                       "{\"error\":\"focus order not wired on this backend\"}");
         } else {
             h->dispatch_action(&ctx);
             if (ctx.result == 3) {
-                send_http(out, 501, "Not Implemented", "application/json",
+                send_http(out, 404, "Not Found", "application/json",
                           "{\"error\":\"focus order not wired on this backend\"}");
             } else {
                 // Asked of the UI thread by the backend when it can (AppKit's first responder is
@@ -1521,7 +1525,22 @@ static void handle_request_inner(AeuiReply* out,
         ctx.dval = (ds && atoi(ds)) ? 1.0 : 0.0;
         if (ctx.ival > 0 && ctx.ival2 > 0) {
             h->dispatch_action(&ctx);
-            send_http(out, 200, "OK", "application/json", "{\"ok\":true}");
+            // Nothing here is a server failure, so no 5xx: the window took
+            // the size (200), there is no window to size (404), or the
+            // platform sizes it itself, as iOS does (409, with the size it
+            // has, so a spec can carry on at that size).
+            if (ctx.result == 4) {
+                char body[128];
+                snprintf(body, sizeof(body),
+                         "{\"error\":\"the system sizes this window\",\"w\":%d,\"h\":%d}",
+                         ctx.ival, ctx.ival2);
+                send_http(out, 409, "Conflict", "application/json", body);
+            } else if (ctx.result == 3) {
+                send_http(out, 404, "Not Found", "application/json",
+                          "{\"error\":\"no window to resize\"}");
+            } else {
+                send_http(out, 200, "OK", "application/json", "{\"ok\":true}");
+            }
         } else {
             send_http(out, 400, "Bad Request", "application/json",
                       "{\"error\":\"need w>0, h>0\"}");
@@ -1556,7 +1575,7 @@ static void handle_request_inner(AeuiReply* out,
         ctx.ival2 = ys ? atoi(ys) : 0;
         h->dispatch_action(&ctx);
         if (ctx.result == 3) {
-            send_http(out, 501, "Not Implemented", "application/json",
+            send_http(out, 404, "Not Found", "application/json",
                       "{\"error\":\"window pick not wired on this backend\"}");
         } else {
             char body[160];
@@ -1857,8 +1876,11 @@ static void handle_request_inner(AeuiReply* out,
         query_param_decoded(path, "label", ctx.sval, sizeof(ctx.sval), 1);
         if (!h->dispatch_action) ctx.result = 3;
         else h->dispatch_action(&ctx);
-        if (ctx.result == 3)
-            send_http(out, 501, "Not Implemented", "text/plain",
+        if (ctx.result == 4)
+            send_http(out, 409, "Conflict", "text/plain",
+                      "no menu bar on this platform");
+        else if (ctx.result == 3)
+            send_http(out, 404, "Not Found", "text/plain",
                       "no native menu on this backend");
         else if (ctx.retval == 0)
             send_http(out, 200, "OK", "application/json",

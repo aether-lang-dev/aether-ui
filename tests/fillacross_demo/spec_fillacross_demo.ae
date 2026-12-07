@@ -12,28 +12,14 @@ f(id: int, name: string) -> int { return uidriver.widget_int_field_by_id(id, nam
 
 // An iOS window is the screen: the driver cannot size it, so the checks of a
 // window that grows run where it can (the desktops and Android).
-// The driver names no platform, so ask the window: after resize_window, the
-// root of the widget tree is that wide where the window can be sized.
-root_of(id: int) -> int {
-    r = id
-    p = uidriver.widget_int_field_by_id(r, "parent")
-    while p > 0 {
-        r = p
-        p = uidriver.widget_int_field_by_id(r, "parent")
-    }
-    return r
-}
-
-can_resize() -> int {
-    w = uidriver.widget_int_field_by_id(root_of(uidriver.widget_id_by_text("header")), "w")
-    if w >= 580 && w <= 620 { return 1 }
-    return 0
-}
+// resize_window says which: 0 where the platform sizes the window (409).
 
 main() {
     fw = spec.init()
     uidriver.wait_server()
-    uidriver.resize_window(600, 500)
+    // 0 where the platform sizes the window itself (iOS): the specs then
+    // check the layout at the size it has
+    sizable = uidriver.resize_window(600, 500)
 
     spec.describe(fw, "expand up and fill across") {
         spec.it("the weighted body takes the window from the header to the status line") callback {
@@ -62,7 +48,7 @@ main() {
         spec.it("and still does when the window grows") callback {
             side = parent_of("side column")
             body = f(side, "parent")
-            if can_resize() == 1 {
+            if sizable == 1 {
                 was = f(body, "h")
                 uidriver.resize_window(700, 640)
                 ok = uidriver.wait_int_field_change(body, "h", was, 30)

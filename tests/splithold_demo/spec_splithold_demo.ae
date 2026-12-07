@@ -26,23 +26,7 @@ at(sv: int, px: int) -> int {
 // An iOS window is the screen: the driver cannot size it, so the check that
 // the end pane takes a window's growth runs where it can (the desktops and
 // Android).
-// The driver names no platform, so ask the window: after resize_window, the
-// root of the widget tree is that wide where the window can be sized.
-root_of(id: int) -> int {
-    r = id
-    p = uidriver.widget_int_field_by_id(r, "parent")
-    while p > 0 {
-        r = p
-        p = uidriver.widget_int_field_by_id(r, "parent")
-    }
-    return r
-}
-
-can_resize() -> int {
-    w = uidriver.widget_int_field_by_id(root_of(uidriver.widget_id_by_text("A-left")), "w")
-    if w >= 680 && w <= 720 { return 1 }
-    return 0
-}
+// resize_window says which: 0 where the platform sizes the window (409).
 
 main() {
     fw = spec.init()
@@ -70,9 +54,7 @@ main() {
             sv = split_of("A-left")
             right = uidriver.widget_int_field_by_id(uidriver.widget_id_by_text("A-right"), "parent")
             was = uidriver.widget_int_field_by_id(right, "w")
-            sized = can_resize()
-            uidriver.resize_window(1000, 400)
-            if sized == 1 {
+            if uidriver.resize_window(1000, 400) == 1 {
                 grew = uidriver.wait_int_field_change(right, "w", was, 30)
                 spec.assert_true(grew == 1, "the end pane changed width")
             }

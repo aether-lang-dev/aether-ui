@@ -100,6 +100,19 @@ post_status(path: string) -> int {
     return st
 }
 
+// Non-asserting POST returning the status and the body (0 and "" on a
+// transport error) — for a route whose answer needs both to read.
+post_answer(path: string) -> (int, string) {
+    req = client.request("POST", url_of(path))
+    resp, cerr = client.send_request(req)
+    client.request_free(req)
+    if string.length(cerr) > 0 { return 0, "" }
+    st = client.response_status(resp)
+    body = string.concat(client.response_body(resp), "")
+    client.response_free(resp)
+    return st, body
+}
+
 // Non-asserting POST returning the response body — for routes whose JSON
 // the spec inspects ("mapped":1, "activated":0).
 post_body(path: string) -> string {
@@ -150,10 +163,21 @@ move_to(x: float, y: float) {
     post_ok("/canvas/1/move?x=${xi}&y=${yi}", "POST canvas move")
 }
 
-resize_window(w: int, h: int) { post_ok("/window/resize?w=${w}&h=${h}", "POST window resize") }
+// resize_window(w, h): 1 when the window took the size; 0 where the platform
+// sizes the window itself (iOS: 409, the window keeps the size it has), so a
+// spec carries on at that size. Anything else fails the current `it`.
+resize_window(w: int, h: int) -> int { return resize_status("/window/resize?w=${w}&h=${h}", "POST window resize") }
 // drag_window(w, h): as a user dragging the window's edge (AppKit: priority
 // 510, the start-size floor kept); resize_window is the driver's fiat.
-drag_window(w: int, h: int) { post_ok("/window/resize?w=${w}&h=${h}&drag=1", "POST window drag") }
+drag_window(w: int, h: int) -> int { return resize_status("/window/resize?w=${w}&h=${h}&drag=1", "POST window drag") }
+
+resize_status(path: string, msg: string) -> int {
+    st = post_status(path)
+    if st == 409 { return 0 }
+    if st >= 200 && st < 300 { return 1 }
+    spec.fail("${msg}: HTTP ${st}")
+    return 0
+}
 
 // ─── Focus + shortcuts (item 9) ──────────────────────────────────
 
@@ -588,12 +612,14 @@ menu_activate(handle: int, label: string) {
 
 // Fire the item through the toolkit's OWN binding (GTK4 GAction, AppKit
 // target/action, Win32 WM_COMMAND id), i.e. what a real click runs, and
-// return the HTTP status (200 fired, 404 no such item, 409 not bound, 501 the
-// backend has no native menu). menu_activate cannot see an item bound to the
-// wrong closure; this can.
+// return the HTTP status (200 fired, 404 no such item, 409 not bound), or -1
+// where the platform has no menu bar (iOS: a 409 that says so). menu_activate
+// cannot see an item bound to the wrong closure; this can.
 menu_native_activate(handle: int, label: string) -> int {
     q = url.encode(label)
-    return post_status("/menu/${handle}/native_activate?label=${q}")
+    st, body = post_answer("/menu/${handle}/native_activate?label=${q}")
+    if st == 409 && string.index_of(body, "no menu bar") >= 0 { return -1 }
+    return st
 }
 
 // Convenience: find the item's menu and activate it in one call.

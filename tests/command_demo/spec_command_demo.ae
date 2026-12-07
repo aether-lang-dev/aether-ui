@@ -165,7 +165,7 @@ main() {
             h = uidriver.menu_handle_with("Copy  Ctrl+Shift+Y")
             spec.assert_gt(h, 0, "the relabelled item has a menu")
             st = uidriver.menu_native_activate(h, "Copy  Ctrl+Shift+Y")
-            if st != 501 {
+            if st != -1 {
                 spec.assert_eq(st, 200, "activated natively by its new label")
                 ok = uidriver.wait_body_contains("/widgets", "copied: 3", 20)
                 spec.assert_true(ok, "the native item still runs the command")

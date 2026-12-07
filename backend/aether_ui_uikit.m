@@ -7966,11 +7966,18 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
             ctx->ival2 = aether_ui_focused_widget();
             ctx->result = 0;
             return;
-        case AETHER_DRV_WIN_RESIZE:
+        case AETHER_DRV_WIN_RESIZE: {
             // An iOS window is the screen (or the scene the system sizes);
-            // nothing here can set it. 404 rather than a pretend success.
-            ctx->result = 3;
+            // nothing here can set it. A fine request the platform rules
+            // out: 409, with the size the window has, so a spec carries on
+            // at that size rather than at one it only asked for.
+            UIWindow* w = aeui_key_window();
+            if (!w) { ctx->result = 3; return; }
+            ctx->ival = (int)lround(w.bounds.size.width);
+            ctx->ival2 = (int)lround(w.bounds.size.height);
+            ctx->result = 4;
             return;
+        }
         case AETHER_DRV_WIN_KEY: {
             // A menu item's accelerator runs its item first (once: its key
             // is also in the shortcut table for a hardware keyboard).
@@ -8052,9 +8059,12 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
             ctx->result = 0;
             return;
         case AETHER_DRV_MENU_NATIVE_ACTIVATE:
+            // No menu bar on iOS: a fine request the platform rules out (409).
+            ctx->result = 4;
+            return;
         case AETHER_DRV_TRAY_ACTIVATE:
-            // No menu bar and no tray on iOS; the registry these would
-            // reach is the desktop's.
+            // No tray on iOS; the registry this would reach is the
+            // desktop's, so there is no such item here (404).
             ctx->result = 3;
             return;
         case AETHER_DRV_CANVAS_CLICK:

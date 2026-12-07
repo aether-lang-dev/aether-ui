@@ -123,10 +123,12 @@ typedef struct {
     double dval;    // WIN_RESIZE: 1 = as a user's drag (?drag=1)
     double dval2;   // CANVAS_CLICK/MOVE: y (dval carries x)
     char   sval[512];
-    int    ival;    // WIN_RESIZE: width. SPLIT_POS: px. PICK: x
-    int    ival2;   // WIN_RESIZE: height. PICK: y in, on_scrim out
+    int    ival;    // WIN_RESIZE: width in; on result 4, the width it has
+    int    ival2;   // WIN_RESIZE: height likewise. PICK: y in, on_scrim out
     int    retval;  // WIN_KEY: 1 = fired. SPLIT_POS: position. PICK: handle
-    // Output: 0=ok, 1=sealed, 2=banner, 3=not_found
+    // Output: 0=ok, 1=sealed, 2=banner, 3=not_found (no such widget, or
+    // not on this backend: 404), 4=conflict (a fine request the platform's
+    // own state rules out, such as resizing a window the system sizes: 409)
     int    result;
     // Set by dispatch_action → 1 when the UI thread has finished. Used by
     // the HTTP thread to poll the result; the server wrapper does this

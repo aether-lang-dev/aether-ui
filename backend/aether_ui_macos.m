@@ -10831,7 +10831,7 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
                 [win setFrame:f display:YES];
                 [[win contentView] layoutSubtreeIfNeeded];
             }
-            ctx->result = 0;
+            ctx->result = win ? 0 : 3;   // no window: 404, not a pretend 200
             return;
         }
         case AETHER_DRV_WIN_KEY: {
@@ -11374,7 +11374,7 @@ static int hook_screenshot_png(unsigned char** out_data, size_t* out_len) {
 
 // Last-paint metrics for GET /canvas/{id}/debug. 0 on success, non-zero
 // when the canvas id is unknown (the shared server maps that to 404; a
-// NULL hook would be 501 "not wired on this backend").
+// NULL hook would be 404 "not wired on this backend").
 static int hook_canvas_debug(int canvas_id, int* area, int* commands,
                              int* w, int* h) {
     CanvasState* cs = get_canvas_state(canvas_id);
