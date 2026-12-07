@@ -319,6 +319,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A weighted row of columns fills its stack at any depth on AppKit.** The
+  fill-across fix stretched a row's container children to its height, but
+  a column grows only by its own packing slack, priced as any expanding
+  stack's (155). One stack below the window's root, in a weighted vstack
+  (155, a tie) or a split view's pane (153), the parent's slack took the
+  leftover and the row stayed at its content height: a sidebar of a rail
+  beside a list, in a split pane, was 16pt tall in a 460pt pane. A column
+  stretched across a row now prices its slack at 151, below every parent's
+  and above a canvas's natural size. `fillnest_demo` (a split pane and a
+  nested weighted stack) is the regression; the Mac Catalyst probe holds
+  UIKit to it. Found by the SQLite editor port.
+
 - **A split position below a pane's minimum no longer crashes on AppKit.**
   `split_set_position` (or the driver's `split_position`) asked for a
   position under the start pane's `set_min_width`: the minimum held the

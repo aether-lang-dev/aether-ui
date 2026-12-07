@@ -222,6 +222,64 @@ static void check_fill_layout(void) {
     if (pn.size.width<400) { printf("FAIL fill: the weighted pane takes the row's width\n"); failures++; }
 }
 
+// The same weighted row of columns one stack deeper: in a split view's pane,
+// and in a weighted vstack below the root (fillnest_demo's shape). AppKit
+// left both rows at their content height; this holds UIKit to the same.
+static void check_nested_fill(void) {
+    UIView *host=[[UIView alloc] initWithFrame:CGRectMake(0,0,600,500)];
+    int root=aether_ui_vstack_create(0);
+    UIView *rv=(__bridge UIView *)aether_ui_get_widget(root);
+    [host addSubview:rv];
+    [NSLayoutConstraint activateConstraints:@[
+        [rv.leadingAnchor constraintEqualToAnchor:host.leadingAnchor],
+        [rv.trailingAnchor constraintEqualToAnchor:host.trailingAnchor],
+        [rv.topAnchor constraintEqualToAnchor:host.topAnchor],
+        [rv.bottomAnchor constraintEqualToAnchor:host.bottomAnchor]]];
+    int sv=aether_ui_splitview_create(0);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)root,sv);
+    aether_ui_set_height_impl(sv,240);
+    int pane=aether_ui_vstack_create(0);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)sv,pane);
+    int prow=aether_ui_hstack_create(0);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)pane,prow);
+    int pa=aether_ui_vstack_create(4);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)prow,pa);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)pa,aether_ui_text_create("rail"));
+    int pb=aether_ui_vstack_create(4);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)prow,pb);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)pb,aether_ui_text_create("list"));
+    aether_ui_widget_weight_impl(prow,1);
+    int other=aether_ui_vstack_create(4);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)sv,other);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)other,aether_ui_text_create("right"));
+    int mid=aether_ui_vstack_create(0);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)root,mid);
+    aether_ui_widget_weight_impl(mid,1);
+    int drow=aether_ui_hstack_create(0);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)mid,drow);
+    int da=aether_ui_vstack_create(4);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)drow,da);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)da,aether_ui_text_create("left"));
+    int db=aether_ui_vstack_create(4);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)drow,db);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)db,aether_ui_text_create("right"));
+    aether_ui_widget_weight_impl(drow,1);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)root,aether_ui_text_create("status"));
+    [host setNeedsLayout]; [host layoutIfNeeded];
+    int holders[2]={pane,mid}, rows[2]={prow,drow}, as[2]={pa,da}, bs[2]={pb,db};
+    const char *names[2]={"pane","deep"};
+    for (int i=0;i<2;i++) {
+        CGRect hd=((__bridge UIView *)aether_ui_get_widget(holders[i])).frame;
+        CGRect r=((__bridge UIView *)aether_ui_get_widget(rows[i])).frame;
+        CGRect a=((__bridge UIView *)aether_ui_get_widget(as[i])).frame;
+        CGRect b=((__bridge UIView *)aether_ui_get_widget(bs[i])).frame;
+        printf("  nest %s: holder %g, row %g, columns %g %g\n",names[i],hd.size.height,r.size.height,a.size.height,b.size.height);
+        if (hd.size.height<150) { printf("FAIL nest %s: the stack has room\n",names[i]); failures++; }
+        if (fabs(hd.size.height-r.size.height)>1) { printf("FAIL nest %s: the row fills its stack\n",names[i]); failures++; }
+        if (fabs(a.size.height-r.size.height)>1 || fabs(b.size.height-r.size.height)>1) { printf("FAIL nest %s: the columns are the row's height\n",names[i]); failures++; }
+    }
+}
+
 int main(void) {
     const int N = 300;
     int cid = aether_ui_canvas_create_impl(N, N);
@@ -246,6 +304,7 @@ int main(void) {
     check_keys();
     check_scroll_layout();
     check_fill_layout();
+    check_nested_fill();
 
     const char* png = getenv("AETHER_UI_RENDER_PROBE_PNG");
     if (png && png[0]) {

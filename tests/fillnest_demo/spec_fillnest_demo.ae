@@ -1,0 +1,42 @@
+// spec_fillnest_demo.ae — a weighted row of columns fills its stack in a
+// split view's pane and one stack below the root, and its columns take the
+// row's height, on every backend.
+import std.spec
+import uidriver
+
+f(id: int, name: string) -> int { return uidriver.widget_int_field_by_id(id, name) }
+
+column_of(txt: string) -> int { return f(uidriver.widget_id_by_text(txt), "parent") }
+
+// The row holding the column whose label is `txt`, and the stack holding it.
+row_of(txt: string) -> int { return f(column_of(txt), "parent") }
+
+check_fills(first: string, second: string, where: string) {
+    a = column_of(first)
+    b = column_of(second)
+    row = row_of(first)
+    holder = f(row, "parent")
+    spec.assert_true(f(holder, "h") >= 150, "${where}: the stack has room (${f(holder, "h")})")
+    spec.assert_true(f(holder, "h") - f(row, "h") <= 1,
+        "${where}: the row fills its stack (${f(row, "h")} of ${f(holder, "h")})")
+    spec.assert_true(f(row, "h") - f(a, "h") <= 1,
+        "${where}: the first column is the row's height (${f(a, "h")} of ${f(row, "h")})")
+    spec.assert_true(f(row, "h") - f(b, "h") <= 1,
+        "${where}: and the second (${f(b, "h")} of ${f(row, "h")})")
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    uidriver.resize_window(700, 520)
+
+    spec.describe(fw, "a weighted row of columns fills its stack, however deep") {
+        spec.it("in a split view's pane") callback {
+            check_fills("pane rail", "pane list", "pane")
+        }
+        spec.it("one plain stack below the root") callback {
+            check_fills("deep left", "deep right", "deep")
+        }
+    }
+    return spec.run_summary(fw)
+}

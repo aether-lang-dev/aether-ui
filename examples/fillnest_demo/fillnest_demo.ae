@@ -1,0 +1,39 @@
+// fillnest_demo — a weighted row of columns fills its stack wherever the row
+// sits, not only directly under the window's root stack: in a split view's
+// pane (a sidebar: a rail beside a list), and one plain stack deeper. On
+// AppKit the row stayed at its content height in both: its columns grow only
+// by their own packing slack, priced no cheaper than the parent's, so the
+// parent kept the leftover (a leaf child, with no slack, did lift). Driven by
+// tests/fillnest_demo.
+import ui(window, vstack, hstack, text, splitview, weight, height, enable_test_server)
+import std.os(os_getenv)
+
+main() {
+    window("fill nest demo", 700, 520) {
+        vstack(0) {
+            sv = splitview("h") {
+                _pane = vstack(0) {
+                    side = hstack(0) {
+                        _rail = vstack(4) { text("pane rail") }
+                        _list = vstack(4) { text("pane list") }
+                    }
+                    weight(side, 1)
+                }
+                vstack(4) { text("pane right") }
+            }
+            // A fixed height, so the root has one weighted child: what is under
+            // test is the pane handing its height to the weighted row.
+            height(sv, 240)
+            mid = vstack(0) {
+                row = hstack(0) {
+                    _left = vstack(4) { text("deep left") }
+                    _right = vstack(4) { text("deep right") }
+                }
+                weight(row, 1)
+            }
+            weight(mid, 1)
+            text("status")
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}

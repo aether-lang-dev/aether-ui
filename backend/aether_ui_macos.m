@@ -2179,6 +2179,15 @@ void aether_ui_set_onclick_ctx(void* ctx, void* boxed_closure) {
 // (AEUI_SLACK_EXPANDING) so the split view takes THAT leftover first, and above
 // a canvas's natural size (150) so a canvas in the pane still takes the rest.
 #define AEUI_SLACK_PANE 153.0f
+// A container stretched across an expanding row (aeuiFillAcross: its height
+// tied to the row's) grows only by its own slack, so its slack must be the
+// cheapest leftover in reach. At AEUI_SLACK_EXPANDING it tied with a weighted
+// parent's slack, and at a pane's price it lost outright, so a weighted row
+// of columns one stack below the window's root (or in a split view's pane)
+// stayed at its content height while its parent's slack took the leftover.
+// Above a canvas's natural size (150), so a canvas in the column still takes
+// the space before the column's slack does.
+#define AEUI_SLACK_FILLED 151.0f
 
 static BOOL aeui_is_slack(NSView* v) {
     NSView* p = v ? [v superview] : nil;
@@ -2199,6 +2208,7 @@ static NSLayoutPriority aeui_slack_priority(NSView* stack) {
     NSLayoutPriority hug = [stack contentHuggingPriorityForOrientation:vertical
         ? NSLayoutConstraintOrientationVertical : NSLayoutConstraintOrientationHorizontal];
     if ([[stack superview] isKindOfClass:[NSSplitView class]]) return AEUI_SLACK_PANE;
+    if (objc_getAssociatedObject(stack, "aeui_tall")) return AEUI_SLACK_FILLED;
     if (hug < AEUI_SLACK_BASE) return AEUI_SLACK_EXPANDING;
     int depth = 0;
     for (NSView* p = [stack superview]; p && depth < AEUI_SLACK_MAX_DEPTH; p = [p superview]) {
