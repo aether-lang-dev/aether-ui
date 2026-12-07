@@ -30,7 +30,7 @@
 
 exports (svg_image, svg_image_sized)
 
-import ui (canvas_create, canvas_widget, width, height, Widget)
+import ui (NO_WIDGET, canvas_create, canvas_widget, width, height, Widget)
 import vg.svg.loader
 import vg.backend.gtk
 import std.fs (read)
@@ -43,8 +43,8 @@ import std.os
 // choice (the same trap apps/svg_render_png documents).
 svg_image(_ctx: ptr, path: string, size: int) -> Widget {
     svg, err = read(path)
-    if string.length(err) > 0 { return 0 as Widget }
-    if string.length(svg) == 0 { return 0 as Widget }
+    if string.length(err) > 0 { return NO_WIDGET }
+    if string.length(svg) == 0 { return NO_WIDGET }
 
     cw = size
     ch = size
@@ -65,17 +65,17 @@ svg_image(_ctx: ptr, path: string, size: int) -> Widget {
 // ignored. For when the box is fixed and the caller has already decided.
 svg_image_sized(_ctx: ptr, path: string, w: int, h: int) -> Widget {
     svg, err = read(path)
-    if string.length(err) > 0 { return 0 as Widget }
-    if string.length(svg) == 0 { return 0 as Widget }
-    if w < 1 { return 0 as Widget }
-    if h < 1 { return 0 as Widget }
+    if string.length(err) > 0 { return NO_WIDGET }
+    if string.length(svg) == 0 { return NO_WIDGET }
+    if w < 1 { return NO_WIDGET }
+    if h < 1 { return NO_WIDGET }
 
     cid = canvas_create(_ctx, w, h)
     backend = gtk.gtk_backend_new(cid)
     _scene = loader.load_svg(backend, svg, _i_to_f(w), _i_to_f(h))
 
     wh = canvas_widget(cid)
-    if wh == 0 { return 0 as Widget }
+    if wh == 0 { return NO_WIDGET }
     // CRITICAL: canvases are created hexpand/vexpand TRUE, because a
     // full-window canvas should fill. A drawing with a size is the opposite
     // case: without pinning, a 120x60 badge is stretched across the whole

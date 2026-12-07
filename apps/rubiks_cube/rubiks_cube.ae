@@ -13,7 +13,7 @@
 //   press L for the debug face-letter legend.
 
 import ui
-import ui (window, vstack, hstack, btn, text, enable_test_server,
+import ui (NO_WIDGET, window, vstack, hstack, btn, text, enable_test_server,
     canvas_on_click, canvas_on_move, canvas_on_release, shortcut)
 import vg.live (vg, canvas_region)
 import vg
@@ -55,8 +55,8 @@ mk_view() -> *View {
     v = malloc(sizeof(View)) as *View
     v.drag_active = 0
     v.drag_face = -1
-    v.moves_lbl = 0 as Widget
-    v.status_lbl = 0 as Widget
+    v.moves_lbl = NO_WIDGET
+    v.status_lbl = NO_WIDGET
     v.show_legend = 0
     return v
 }

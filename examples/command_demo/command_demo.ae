@@ -19,7 +19,7 @@
 //
 //   AetherUIDriver: AETHER_UI_TEST_PORT arms the server (9222).
 import ui
-import ui (window, vstack, hstack, text, btn, divider,
+import ui (NO_WIDGET, window, vstack, hstack, text, btn, divider,
     command, command_set_enabled, command_enabled, btn_command,
     commands, action, does, on_button, command_group_set_enabled,
     menu_bar, menu, menu_bar_add, attach_menu_bar, menu_item_command,
@@ -31,9 +31,9 @@ import std.os (os_getenv)
 main() {
     fires = 0
     copies = 0
-    status = 0 as Widget
-    counter = 0 as Widget
-    copied = 0 as Widget
+    status = NO_WIDGET
+    counter = NO_WIDGET
+    copied = NO_WIDGET
 
     window("command demo", 460, 300) {
         vstack(10) {

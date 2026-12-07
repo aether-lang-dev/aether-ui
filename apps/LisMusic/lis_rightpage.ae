@@ -8,7 +8,7 @@
 // Config.nav_to switches the tab; the search bar lives on the Search tab.
 
 import ui
-import ui (vstack, hstack, text, btn, tabs, tab, on_tab_change,
+import ui (NO_WIDGET, vstack, hstack, text, btn, tabs, tab, on_tab_change,
     tab_select)
 import lis_config
 import lis_config (Config, nav_to, set_page, set_playing)
@@ -24,7 +24,7 @@ exports ( build_right )
 // Build the top bar + tabbed page area into the enclosing container.
 // Returns the tabs handle so the shell can bind Config.st_page ⇄ tabs.
 build_right(_ctx: ptr, c: *Config) -> Widget {
-    tv = 0 as Widget
+    tv = NO_WIDGET
     results = null
     vstack(6) {
         // Top bar (original: RightTopTitle) — a Sign-in button on the right,

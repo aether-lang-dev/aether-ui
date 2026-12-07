@@ -15,7 +15,7 @@
 //   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server (9222).
 
 import ui
-import ui (window, vstack, hstack, text, btn, textfield, divider, listbox,
+import ui (NO_WIDGET, window, vstack, hstack, text, btn, textfield, divider, listbox,
     listbox_update, add_css_class,
     create_styles, st_color, st_bg, st_font_size, st_bold, st_weight,
     st_font_family, st_opacity, apply_styles, style_id, styles_for_mode,
@@ -94,16 +94,16 @@ main() {
 
             hstack(10) {
                 _b = btn("Blue theme") callback {
-                    apply_styles(0 as Widget, blue_theme())
+                    apply_styles(NO_WIDGET, blue_theme())
                     ui.set_text(status, "theme: blue")
                 }
                 _g = btn("Green theme") callback {
-                    apply_styles(0 as Widget, green_theme())
+                    apply_styles(NO_WIDGET, green_theme())
                     ui.set_text(status, "theme: green")
                 }
                 _a = btn("Auto (mode)") callback {
                     // The dark/light pair: blue when light, green when dark.
-                    apply_styles(0 as Widget, styles_for_mode(blue_theme(), green_theme()))
+                    apply_styles(NO_WIDGET, styles_for_mode(blue_theme(), green_theme()))
                     ui.set_text(status, "theme: auto")
                 }
             }
@@ -123,7 +123,7 @@ main() {
                 _f = btn("File theme") callback {
                     fsheet = load_styles("examples/themes_demo/theme/purple.aecs")
                     if fsheet != null {
-                        apply_styles(0 as Widget, fsheet)
+                        apply_styles(NO_WIDGET, fsheet)
                         ui.set_text(status, "theme: purple")
                     }
                     if fsheet == null {

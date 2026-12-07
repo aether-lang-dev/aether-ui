@@ -16,7 +16,7 @@
 //   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server (9222).
 
 import ui
-import ui (window, vstack, text, root_vstack, window_on_key,
+import ui (NO_WIDGET, window, vstack, text, root_vstack, window_on_key,
     enable_test_server_root)
 import std.os (os_getenv)
 
@@ -24,8 +24,8 @@ import std.os (os_getenv)
 main() {
     a = 0
     b = 0
-    la = 0 as Widget
-    lb = 0 as Widget
+    la = NO_WIDGET
+    lb = NO_WIDGET
 
     main_root = root_vstack(10) {
         text("Multi-handler key demo")

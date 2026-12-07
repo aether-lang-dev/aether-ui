@@ -20,7 +20,7 @@
 //   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server (9222).
 
 import ui
-import ui (window, vstack, hstack, text, root_vstack, canvas_create,
+import ui (NO_WIDGET, window, vstack, hstack, text, root_vstack, canvas_create,
     canvas_on_key, canvas_on_key_release, canvas_on_text,
     enable_test_server_root, backend_name)
 import std.os (os_getenv)
@@ -30,9 +30,9 @@ main() {
     keys = "keys:"
     ups = "up:"
     typed = "text:"
-    keys_label = 0 as Widget
-    ups_label = 0 as Widget
-    text_label = 0 as Widget
+    keys_label = NO_WIDGET
+    ups_label = NO_WIDGET
+    text_label = NO_WIDGET
     input = 0
     other = 0
 

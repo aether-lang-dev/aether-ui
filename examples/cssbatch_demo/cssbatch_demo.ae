@@ -15,7 +15,7 @@
 // sheet, where a reload per rule was 3,000), not to those times, which a busy
 // host stretches whatever the count.
 import ui
-import ui (backend_name, window, vstack, text, btn, scrollview, timer, set_text,
+import ui (NO_WIDGET, backend_name, window, vstack, text, btn, scrollview, timer, set_text,
     style_bg_color, style_text_color, style_font_size, style_border, style_corner_radius,
     style_opacity, style_hover, style_active, a11y_label, enable_test_server)
 import std.os (os_getenv)
@@ -30,7 +30,7 @@ main() {
     gtk = string.equals(backend_name(), "gtk4")
     rows = OTHER_ROWS
     if gtk == 1 { rows = GTK_ROWS }
-    status = 0 as Widget
+    status = NO_WIDGET
     ids = intarr.intarr_new_raw(rows)
     flip = 0
     rounds = 0

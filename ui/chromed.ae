@@ -16,7 +16,7 @@
 exports ( enable )
 
 import ui
-import ui (canvas_widget, Widget)
+import ui (NO_WIDGET, canvas_widget, Widget)
 import ui.chrome (chrome_tokens, chrome_measure, chrome_control,
                   chrome_toggle, chrome_toggle_measure, CHROME_NORMAL)
 import vg (scene_new, vg_root, scene_set_deferred, vg_flush, scene_free_recording)
@@ -112,7 +112,7 @@ _toggle_render(tf: *ToggleFace) {
 
 _mk_toggle(label: string, on_change: fn) -> Widget {
     tf = malloc(sizeof(ToggleFace)) as *ToggleFace
-    tf.handle = 0 as Widget
+    tf.handle = NO_WIDGET
     tf.cv = 0
     tf.label = label
     wrapped = box_closure(|active: int| {

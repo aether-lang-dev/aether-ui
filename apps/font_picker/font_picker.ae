@@ -28,7 +28,7 @@
 //
 // Run: DISPLAY=:0 ./target/build/apps/font_picker/bin/font_picker
 
-import ui (
+import ui (NO_WIDGET,
     window, vstack, hstack, text, btn, textfield,
     listbox, listbox_update, listbox_select, listbox_count, on_select,
     style_font_family, style_font_size,
@@ -100,10 +100,10 @@ mk_app() -> *App {
     a.scene = null
     a.variant_idx = 0
     a.pv_d = ""
-    a.chip_sans = 0 as Widget
-    a.chip_serif = 0 as Widget
-    a.chip_mono = 0 as Widget
-    a.chip_disp = 0 as Widget
+    a.chip_sans = NO_WIDGET
+    a.chip_serif = NO_WIDGET
+    a.chip_mono = NO_WIDGET
+    a.chip_disp = NO_WIDGET
     return a
 }
 

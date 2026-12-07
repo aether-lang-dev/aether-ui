@@ -602,7 +602,7 @@ over half a second and check their timestamps against wall time.
 
 A widget handle is a `ui.Widget` (`type Widget = distinct int`), not a plain
 `int`: a field or local that holds one is typed `Widget`, "no widget" is
-`0 as Widget`, and `w as int` unwraps one where it leaves the toolkit (an int
+`NO_WIDGET`, and `w as int` unwraps one where it leaves the toolkit (an int
 array, or an explicit parent: `text(row as int, "x")`). So a handle cannot land
 where a number is wanted: `bg_color(nav, 0.2, 0.3, 0.4)` inside a block (the
 ambient setter, meant as `style_bg_color(nav, …)`) is a compile error rather

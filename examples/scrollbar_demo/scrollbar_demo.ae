@@ -11,7 +11,7 @@
 // the arrow's step and the track click's page.
 
 import ui
-import ui (content_inset, window, vstack, hstack, text, btn, divider, scrollbar,
+import ui (NO_WIDGET, content_inset, window, vstack, hstack, text, btn, divider, scrollbar,
     scrollbar_set, scrollbar_steps, scrollbar_value, scrollbar_page,
     scrollbar_max, enable_test_server)
 import vg.live (vg)
@@ -22,8 +22,8 @@ import std.string
 
 
 main() {
-    hs = 0 as Widget
-    vs = 0 as Widget
+    hs = NO_WIDGET
+    vs = NO_WIDGET
     window("scrollbar demo", 520, 360) {
         root = vstack(8) {
             hstat = text("columns from 0")

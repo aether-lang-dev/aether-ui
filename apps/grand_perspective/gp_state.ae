@@ -16,6 +16,7 @@ import gp_model
 import gp_model (FileEntry, to_float)
 import gp_layout
 import gp_layout (Rect)
+import ui (Widget, NO_WIDGET)
 
 extern malloc(size: int) -> ptr
 
@@ -116,10 +117,10 @@ mk_state(root: *FileEntry) -> *AppState {
     s.rects = list.new()
     s.scheme = 2
     s.total = root.total_size
-    s.status = 0 as Widget
+    s.status = NO_WIDGET
     s.crumbs = null
     s.table = null
-    s.hdr_name = 0 as Widget; s.hdr_sub = 0 as Widget; s.hdr_info = 0 as Widget; s.up_btn = 0 as Widget
+    s.hdr_name = NO_WIDGET; s.hdr_sub = NO_WIDGET; s.hdr_info = NO_WIDGET; s.up_btn = NO_WIDGET
     s.selected = null as *FileEntry
     s.watch = null
     s.pending = list.new()
@@ -145,17 +146,17 @@ mk_state(root: *FileEntry) -> *AppState {
     s.lrows = list.new()
     s.freed = 0
     s.del_armed_t = 0.0 - 1.0
-    s.del_btn = 0 as Widget
+    s.del_btn = NO_WIDGET
     s.scan_start_t = 0.0
     s.scan_secs = 0.0
-    s.stop_btn = 0 as Widget
-    s.rescan_btn = 0 as Widget
+    s.stop_btn = NO_WIDGET
+    s.rescan_btn = NO_WIDGET
     s.scan_state = 0
     s.hov_px_x = 0.0 - 1.0
     s.hov_px_y = 0.0 - 1.0
-    s.scheme_btn0 = 0 as Widget
-    s.scheme_btn1 = 0 as Widget
-    s.scheme_btn2 = 0 as Widget
+    s.scheme_btn0 = NO_WIDGET
+    s.scheme_btn1 = NO_WIDGET
+    s.scheme_btn2 = NO_WIDGET
     return s
 }
 

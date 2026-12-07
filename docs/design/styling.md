@@ -25,7 +25,7 @@ st_color(s, "button", 0x5C458A)
 st_bg(s, "container", 0xD6CFE6)       // alias for vstack/hstack/zstack
 st_bold(s, "header.text")             // class-scoped rule; widgets opt in
 st_color(s, "header.text", 0x6030BF)  //   via add_css_class(w, "header")
-apply_styles(0 as Widget, s)          // restyle the LIVE tree (0 = all;
+apply_styles(NO_WIDGET, s)            // restyle the LIVE tree (0 = all;
                                       //   else a subtree root handle)
 ```
 

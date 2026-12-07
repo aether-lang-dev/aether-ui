@@ -298,7 +298,10 @@ jobs:
       # v0.973.0 (2026-12-07): tracking-only, no new primitive needed and no
       # source change. 0.973.0 adds \uXXXX and \u{X...} string escapes, and makes
       # a \u of another shape a compile error; nothing here writes one.
-      AETHER_REF: ${{ vars.AETHER_REF || 'v0.973.0' }}
+      # v0.974.0 (2026-12-07): needed. ui declares `const NO_WIDGET = 0 as
+      # Widget`, a value cast of a constant, which 0.974.0 is the first release
+      # to take as a constant (aether #4003); 0.973.0 refuses it with E0200.
+      AETHER_REF: ${{ vars.AETHER_REF || 'v0.974.0' }}
       # v0.297 (2026-09-06), bumped alongside the aether v0.645.0 move and
       # verified building the whole fan-out under it (full matrix green).
       # Strict forward move from v0.296. aeb is not implicated in any of the

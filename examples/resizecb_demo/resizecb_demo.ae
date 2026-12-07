@@ -9,13 +9,13 @@
 // float closure must see the real allocation, not nonsense.
 
 import ui
-import ui (root_vstack, text, canvas_create, canvas_fill_rect,
+import ui (NO_WIDGET, root_vstack, text, canvas_create, canvas_fill_rect,
     canvas_on_resize, set_text, enable_test_server_root)
 import std.os (os_getenv)
 
 main() {
     cv = 0
-    lbl = 0 as Widget
+    lbl = NO_WIDGET
     main_root = root_vstack(6) {
         lbl = text("size: none")
         cv = canvas_create(80, 80)

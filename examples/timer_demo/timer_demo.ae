@@ -17,7 +17,7 @@
 //   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server (9222).
 
 import ui
-import ui (window, vstack, text, btn, root_vstack, timer, timer_cancel,
+import ui (NO_WIDGET, window, vstack, text, btn, root_vstack, timer, timer_cancel,
     enable_test_server_root)
 import std.os (os_getenv)
 
@@ -26,11 +26,11 @@ main() {
     a_ticks = 0
     b_ticks = 0
     a_timer = 0
-    a_label = 0 as Widget
-    b_label = 0 as Widget
+    a_label = NO_WIDGET
+    b_label = NO_WIDGET
     c_ticks = 0
     c_timer = 0
-    c_label = 0 as Widget
+    c_label = NO_WIDGET
 
     main_root = root_vstack(10) {
         text("Timer demo")

@@ -11,12 +11,12 @@
 //   background.
 
 import ui
-import ui (window, vstack, hstack, text, btn, scrollview, grid, grid_place,
+import ui (NO_WIDGET, window, vstack, hstack, text, btn, scrollview, grid, grid_place,
     style_bg_color, enable_test_server)
 import std.os (os_getenv)
 
 main() {
-    g = 0 as Widget
+    g = NO_WIDGET
 
     window("scrollview", 460, 360) {
         hstack(0) {

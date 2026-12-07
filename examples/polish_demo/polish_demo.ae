@@ -1,6 +1,6 @@
 // Aether UI polish: RTL row layout + auto menu↔shortcut binding.
 import ui
-import ui (window, vstack, hstack, text, btn, rtl,
+import ui (NO_WIDGET, window, vstack, hstack, text, btn, rtl,
     menu_bar, menu, menu_item_accel, menu_bar_add, attach_menu_bar,
     app_create, app_start, enable_test_server_root)
 import std.os (os_getenv)
@@ -9,7 +9,7 @@ import std.string
 
 main() {
     saves = 0
-    status_h = 0 as Widget
+    status_h = NO_WIDGET
 
     root = ui.root_vstack(10) {
         status = text("saves: 0")

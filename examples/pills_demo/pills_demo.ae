@@ -16,7 +16,7 @@
 //
 // Run: DISPLAY=:0 ./target/build/examples/pills_demo/bin/pills_demo
 
-import ui (
+import ui (NO_WIDGET,
     window, vstack, hstack, text, btn, enable_test_server,
     edge_insets, style_border, style_corner_radius,
     style_bg_color, style_text_color,
@@ -94,7 +94,7 @@ main() {
         }
         // apply_styles walks the LIVE widget registry, so it must run after
         // the tree is built — not inline mid-construction.
-        apply_styles(0 as Widget, sheet)
+        apply_styles(NO_WIDGET, sheet)
 
         if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
     }

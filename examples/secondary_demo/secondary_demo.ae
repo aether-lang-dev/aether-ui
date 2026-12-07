@@ -8,7 +8,7 @@
 // which a right click on either does not reach: the deepest taker wins.
 
 import ui
-import ui (content_inset, window, vstack, hstack, text, divider, menu, menu_item,
+import ui (NO_WIDGET, content_inset, window, vstack, hstack, text, divider, menu, menu_item,
     menu_item_disabled, menu_separator, menu_clear, menu_popup, on_secondary_click,
     enable_test_server)
 import vg.live (vg)
@@ -18,7 +18,7 @@ import std.os (os_getenv)
 
 
 main() {
-    status = 0 as Widget
+    status = NO_WIDGET
     opens = 0
     m = menu("context")
     window("secondary demo", 420, 320) {

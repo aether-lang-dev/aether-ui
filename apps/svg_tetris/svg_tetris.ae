@@ -19,7 +19,7 @@
 //   Arrows to move, Up to rotate, Space to hard-drop, P pause, R / New Game.
 
 import ui
-import ui (window, vstack, hstack, btn, text, enable_test_server,
+import ui (NO_WIDGET, window, vstack, hstack, btn, text, enable_test_server,
     canvas_on_click, canvas_on_key)
 import vg.live (vg, canvas_region)
 import vg
@@ -64,8 +64,8 @@ struct View {
 }
 mk_view() -> *View {
     v = malloc(sizeof(View)) as *View
-    v.score_lbl = 0 as Widget
-    v.status_lbl = 0 as Widget
+    v.score_lbl = NO_WIDGET
+    v.status_lbl = NO_WIDGET
     return v
 }
 

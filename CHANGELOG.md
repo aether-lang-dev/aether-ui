@@ -269,9 +269,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one, and the toolkit's own callbacks hand one over (`each`/`vlist`'s
   `parent`, `listbox`'s `row`, `col_delegate`'s `cell`, `disclosure`'s body).
   Callers change: a local, field or parameter holding a handle is `Widget`,
-  not `int`; "no widget" is `0 as Widget`, not `0` (a local that starts as `0`
-  and later gets a widget must start as `0 as Widget`, as must
-  `apply_styles(0 as Widget, s)`); `w as int` where a handle goes into an int
+  not `int`; "no widget" is `NO_WIDGET` (`const NO_WIDGET = 0 as Widget`,
+  which needs Aether 0.974.0), not `0` (a local that starts as `0` and later
+  gets a widget must start as `NO_WIDGET`, as must `apply_styles(NO_WIDGET,
+  s)`); `w as int` where a handle goes into an int
   array, a C call of the app's own, or an explicit parent (`text(row as int,
   "x")`, the builder's `_ctx: ptr` slot); `n as Widget` back out of an int
   array. Canvas, gpu and native-view ids, state handles, windows, overlays,

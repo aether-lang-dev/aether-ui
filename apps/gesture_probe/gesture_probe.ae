@@ -92,8 +92,8 @@ tail_lines(s: string, keep: int) -> string {
 main() {
     st = malloc(sizeof(ProbeState)) as *ProbeState
     st.canvas = 0
-    st.log = 0 as Widget
-    st.counts = 0 as Widget
+    st.log = ui.NO_WIDGET
+    st.counts = ui.NO_WIDGET
     st.n = 0
     st.n_scroll = 0
     st.n_zoom = 0

@@ -3,7 +3,7 @@
 // GtkPopoverMenuBar in the window's content; win32 SetMenu's the HWND; macOS
 // uses the app-global OS menu bar.
 import ui
-import ui (window, vstack, text, btn,
+import ui (NO_WIDGET, window, vstack, text, btn,
     window_create, window_set_body, window_show,
     root_vstack, menu_bar, menu, menu_item, menu_bar_add,
     attach_menu_bar_to_window, enable_test_server_root)
@@ -12,7 +12,7 @@ import std.os (os_getenv)
 
 main() {
     win2 = 0
-    status_h = 0 as Widget
+    status_h = NO_WIDGET
     main_root = root_vstack(10) {
         status = text("saved: none")
         status_h = status

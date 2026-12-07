@@ -9,7 +9,7 @@
 //   ./build.sh your_app.ae build/your_app
 
 exports (
-    Widget,
+    Widget, NO_WIDGET,
     ALIGN_LEADING, ALIGN_CENTER, ALIGN_FILL, ALIGN_TOP, ALIGN_BOTTOM, ALIGN_CENTER_Y,
     DIST_FILL, DIST_FILL_EQUALLY,
     root_vstack, root_hstack,
@@ -179,11 +179,12 @@ exports (
 // style_bg_color) used to compile, with _ctx injected and the int handle
 // converted into the float `r`, painting the wrong widget the wrong colour.
 // Now it is a compile error (E0200). Lowers to a C int, so the backend ABI
-// is unchanged. "No widget" is `0 as Widget`; `w as int` unwraps one for an
+// is unchanged. "No widget" is NO_WIDGET; `w as int` unwraps one for an
 // int array or an id space of the app's own. Canvas, gpu and native-view
 // ids, state handles, windows, overlays, sheets, menus, timers and trays are
 // separate id spaces and stay int.
 type Widget = distinct int
+const NO_WIDGET = 0 as Widget
 
 import std.string   // overlay_anchor_code parses the anchor string
 import std.list     // each_update walks the items list
@@ -1077,7 +1078,7 @@ builder record(w: int, h: int): Widget with _surface_record_factory {
     // Flush deferred vg scenes so a recording captures the drawn shapes.
     aether_ui_surface_flush_deferred_impl()
     if _builder != 0 { return aether_ui_ctx_to_handle_impl(_builder) }
-    return 0 as Widget
+    return NO_WIDGET
 }
 
 // Read how many interactive-verb-on-bounded-surface diagnostics a surface
@@ -1699,7 +1700,7 @@ securefield(_ctx: ptr, placeholder: string, on_change: fn) {
 }
 
 toggle(_ctx: ptr, label: string, on_change: fn) {
-    handle = 0 as Widget
+    handle = NO_WIDGET
     made = 0
     if _chrome_on() == 1 {
         cell = aether_ui_chrome_toggle_get_impl()
@@ -2082,7 +2083,7 @@ text_editor(_ctx: ptr, placeholder: string) {
 
 // The same, for the textarea whose block this is.
 _ambient(_ctx: ptr) -> Widget {
-    if _ctx == null { return 0 as Widget }
+    if _ctx == null { return NO_WIDGET }
     return aether_ui_ctx_to_handle_impl(_ctx)
 }
 nowrap(_ctx: ptr) { _h = textarea_wrap(_ambient(_ctx), false) }
@@ -2380,7 +2381,7 @@ computed_s(recompute: @keep fn, a: int, b: int) {
     recompute()   // seed the derived cell now
     bb = b
     if bb == a { bb = 0 }
-    _state_observe(a, bb, 0 as Widget, recompute)
+    _state_observe(a, bb, NO_WIDGET, recompute)
 }
 
 // ── Property bindings: state → widget property, no imperative set_*
@@ -3636,7 +3637,7 @@ apply_styles(target: Widget, sp: ptr) {
 // use_styles, but automatic for new subtrees.
 use_styles(sp: ptr) {
     aether_ui_current_sheet_set_impl(sp)
-    apply_styles(0 as Widget, sp)
+    apply_styles(NO_WIDGET, sp)
 }
 
 // free_styles(sheet) — give a sheet back, with every rule in it. Returns 1 on
@@ -4503,7 +4504,7 @@ does(_ctx: ptr, cb: @keep fn) {
 // on_button() — a button surface for the ambient command, attached to the
 // widget scope `commands()` was opened in.
 on_button(_ctx: ptr) -> Widget {
-    if _ctx == 0 { return 0 as Widget }
+    if _ctx == 0 { return NO_WIDGET }
     c = _ctx as *Command
     h = btn(c.scope, c.label) callback { command_fire(_ctx) }
     command_attach(_ctx, h)
@@ -4695,11 +4696,11 @@ a11y_next_role(role: string) {
 // a11y_row (a row), a11y_row / a11y_col / a11y_header (a cell, the header
 // widget's id). Call again as a virtualised cell comes to show another one.
 a11y_grid(handle: Widget, rows: int, cols: int) -> Widget {
-    aether_ui_a11y_grid_impl(handle, 0, 0 - 1, 0 - 1, rows, cols, 0 as Widget)
+    aether_ui_a11y_grid_impl(handle, 0, 0 - 1, 0 - 1, rows, cols, NO_WIDGET)
     return handle
 }
 a11y_grid_row(handle: Widget, row: int) -> Widget {
-    aether_ui_a11y_grid_impl(handle, 1, row, 0 - 1, 0, 0, 0 as Widget)
+    aether_ui_a11y_grid_impl(handle, 1, row, 0 - 1, 0, 0, NO_WIDGET)
     return handle
 }
 a11y_grid_cell(handle: Widget, row: int, col: int, header: Widget) -> Widget {
@@ -4707,7 +4708,7 @@ a11y_grid_cell(handle: Widget, row: int, col: int, header: Widget) -> Widget {
     return handle
 }
 a11y_grid_header(handle: Widget, col: int) -> Widget {
-    aether_ui_a11y_grid_impl(handle, 3, 0, col, 0, 0, 0 as Widget)
+    aether_ui_a11y_grid_impl(handle, 3, 0, col, 0, 0, NO_WIDGET)
     return handle
 }
 
@@ -5250,7 +5251,7 @@ _each_invoke(cb: fn, item: ptr, i: int, parent: Widget) {
 // each(orientation "v"|"h", spacing, render) -> each-handle. Creates the group
 // container in the enclosing block (auto-attached via _ctx).
 each(_ctx: ptr, orientation: string, spacing: int, render: @keep fn) -> ptr {
-    h = 0 as Widget
+    h = NO_WIDGET
     if string.equals(orientation, "h") == 1 {
         h = aether_ui_hstack_create(spacing)
     } else {
@@ -6654,7 +6655,7 @@ tree(_ctx: ptr, roots: @keep ptr) -> ptr {
         // Disclosure: a real toggle for parents, blank for leaves.
         has_kids = 0
         if node.children != null { if list.size(node.children) > 0 { has_kids = 1 } }
-        first = 0 as Widget
+        first = NO_WIDGET
         if has_kids == 1 {
             glyph = "▸"
             if node.expanded == 1 { glyph = "▾" }
@@ -6791,7 +6792,7 @@ vlist(_ctx: ptr, orientation: string, window: int, render: @keep fn) -> ptr {
     // the rows its viewport needs and discards the rest, which is the same
     // guarantee the composed window gives but with the platform's scrolling,
     // selection and row reuse rather than reimplementations of them.
-    h = 0 as Widget
+    h = NO_WIDGET
     if string.equals(orientation, "h") == 0 {
         if aether_ui_native_list_available_impl() == 1 {
             h = aether_ui_native_list_create_impl(0, window)
@@ -7210,8 +7211,8 @@ datagrid(_ctx: ptr, rows: int, cols: int, vis_rows: int, vis_cols: int, frozen: 
     g.on_edit = null
     g.view_only = 0
     g.on_edit_cancel = null
-    g.edit_field = 0 as Widget
-    g.edit_box = 0 as Widget
+    g.edit_field = NO_WIDGET
+    g.edit_box = NO_WIDGET
     g.edit_text = null
     g.style = null
     g.drag_kind = 0
@@ -8414,7 +8415,7 @@ datagrid_float(gp: ptr, row: int, col: int, dx: int, dy: int, w: int, h: int) ->
     g = gp as *DataGrid
     k = 0
     while k < DATAGRID_FLOATS && intarr_get_raw(g.floats, k * DATAGRID_FLOAT_N) as Widget != 0 { k = k + 1 }
-    if k >= DATAGRID_FLOATS { return 0 as Widget }
+    if k >= DATAGRID_FLOATS { return NO_WIDGET }
     cb = zstack(g.bodybox as int)
     _cc = click_through(cb, 1)
     // An overlay (GTK's) takes the first child it is given as its own, filling
@@ -8537,7 +8538,7 @@ _datagrid_pictures(g: *DataGrid) {
                 longarr_set_raw(g.pic_hash, i, hh)
                 if old != 0 {
                     remove_child(box, old)
-                    old = 0 as Widget
+                    old = NO_WIDGET
                 }
                 if string.length(t) > 0 {
                     raw, derr = base64_decode(t)
@@ -10291,9 +10292,9 @@ _datagrid_edit_finish(g: *DataGrid, keep: int) {
     t = get_text(f)
     er = g.edit_r
     ec = g.edit_c
-    g.edit_field = 0 as Widget
+    g.edit_field = NO_WIDGET
     remove_child(g.edit_box, f)
-    g.edit_box = 0 as Widget
+    g.edit_box = NO_WIDGET
     if keep == 1 && g.on_edit != null {
         // The MODEL column, as the cell function is given: an edit is the
         // other half of "what is in this cell".
@@ -10900,9 +10901,9 @@ ondrag(_ctx: ptr, handler: fn) {
 // — width honored, height collapsed to nothing). `content` isn't empty (the
 // caller fills it with real widgets), so it doesn't need the same trick.
 edge(_ctx: ptr, side: string, size: int, cb: fn) -> (Widget, Widget) {
-    wrapper = 0 as Widget
-    zone = 0 as Widget
-    content = 0 as Widget
+    wrapper = NO_WIDGET
+    zone = NO_WIDGET
+    content = NO_WIDGET
     if string.equals(side, "left") == 1 {
         wrapper = hstack(_ctx, 0)
         zone = vstack(wrapper as int, 0)

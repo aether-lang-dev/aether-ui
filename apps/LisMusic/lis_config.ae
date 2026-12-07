@@ -60,7 +60,7 @@ mk_config() -> *Config {
     c.st_page = 0
     c.st_status = 0
     c.win = 0
-    c.tv = 0 as Widget
+    c.tv = NO_WIDGET
     return c
 }
 
@@ -68,7 +68,7 @@ mk_config() -> *Config {
 // the leftindex/stackstate behaviour stack). Here the right panel is a tab
 // stack and the page is just its index; nav_to switches it. ───────────────
 import ui
-import ui (ui_set_i, ui_get_i, ui_set_s, ui_get_s, ui_set_b, ui_get_b,
+import ui (NO_WIDGET, ui_set_i, ui_get_i, ui_set_s, ui_get_s, ui_set_b, ui_get_b,
     tab_select)
 
 // set_page just records the page index in state (the original's leftindex).

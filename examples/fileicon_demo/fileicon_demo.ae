@@ -12,13 +12,13 @@
 //   (9222). The spec asserts each icon widget actually carries a picture.
 
 import ui
-import ui (window, vstack, hstack, text, btn, divider, file_icon,
+import ui (NO_WIDGET, window, vstack, hstack, text, btn, divider, file_icon,
     set_file_icon, image_size, image_tint, enable_test_server)
 import std.os (os_getenv)
 
 main() {
-    swapper = 0 as Widget
-    rebound = 0 as Widget
+    swapper = NO_WIDGET
+    rebound = NO_WIDGET
 
     window("file icons", 420, 340) {
         vstack(8) {

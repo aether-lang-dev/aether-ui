@@ -33,9 +33,9 @@ struct DemoState {
 main() {
     ui.window("Edge Zone Demo", 420, 300) {
         d = malloc(sizeof(DemoState)) as *DemoState
-        d.status = 0 as Widget
-        d.handle_wrap = 0 as Widget
-        d.sidebar = 0 as Widget
+        d.status = ui.NO_WIDGET
+        d.handle_wrap = ui.NO_WIDGET
+        d.sidebar = ui.NO_WIDGET
 
         _, content = ui.edge("left", 24) callback |entered: int| {
             if entered == 1 {

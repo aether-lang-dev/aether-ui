@@ -12,12 +12,12 @@
 //   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server (9222).
 
 import ui
-import ui (window, vstack, text, splitview, split_set_position, canvas_create,
+import ui (NO_WIDGET, window, vstack, text, splitview, split_set_position, canvas_create,
     canvas_on_resize, enable_test_server)
 import std.os (os_getenv)
 
 main() {
-    sv = 0 as Widget
+    sv = NO_WIDGET
     cv = 0
     window("split re-entry demo", 640, 300) {
         vstack(0) {

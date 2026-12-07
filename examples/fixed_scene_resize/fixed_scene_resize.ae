@@ -17,7 +17,7 @@
 // "scene WxH". Drag the window wider and taller, then narrower and shorter.
 
 import ui
-import ui (root_vstack, window_run, hstack, text, on_layout, canvas_widget, width, height,
+import ui (NO_WIDGET, root_vstack, window_run, hstack, text, on_layout, canvas_widget, width, height,
     enable_test_server_root)
 import vg.live (vg)
 import vg
@@ -42,8 +42,8 @@ main() {
     pin_w = 1
     pw = os_getenv("PIN_W")
     if pw != null && pw == "0" { pin_w = 0 }
-    geo = 0 as Widget
-    cw = 0 as Widget
+    geo = NO_WIDGET
+    cw = NO_WIDGET
     root = root_vstack(6) {
         if no_row == 0 {
             hstack(4) {

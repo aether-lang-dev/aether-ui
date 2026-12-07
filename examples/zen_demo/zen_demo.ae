@@ -9,7 +9,7 @@
 //   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server (9222).
 
 import ui
-import ui (window, vstack, hstack, text, btn, divider, listbox,
+import ui (NO_WIDGET, window, vstack, hstack, text, btn, divider, listbox,
     listbox_update, add_css_class,
     create_styles, st_color, st_bg, st_weight, st_font_family, st_opacity,
     st_radius, apply_styles, style_id, use_styles_pair, load_styles,
@@ -70,7 +70,7 @@ terminal() -> ptr {
 apply_file(status: Widget, path: string, name: string) {
     fsheet = load_styles(path)
     if fsheet != null {
-        apply_styles(0 as Widget, fsheet)
+        apply_styles(NO_WIDGET, fsheet)
         ui.set_text(status, string.concat("skin: ", name))
     }
     if fsheet == null {
@@ -102,15 +102,15 @@ main() {
             divider()
             hstack(8) {
                 _m = btn("Midnight") callback {
-                    apply_styles(0 as Widget, midnight())
+                    apply_styles(NO_WIDGET, midnight())
                     ui.set_text(status, "skin: midnight")
                 }
                 _pp = btn("Paper") callback {
-                    apply_styles(0 as Widget, paper())
+                    apply_styles(NO_WIDGET, paper())
                     ui.set_text(status, "skin: paper")
                 }
                 _tt = btn("Terminal") callback {
-                    apply_styles(0 as Widget, terminal())
+                    apply_styles(NO_WIDGET, terminal())
                     ui.set_text(status, "skin: terminal")
                 }
             }

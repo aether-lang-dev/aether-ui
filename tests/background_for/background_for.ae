@@ -18,7 +18,7 @@
 // cancelled job's result reaches done.
 
 import ui
-import ui (root_vstack, vstack, text, clear_children, background,
+import ui (NO_WIDGET, root_vstack, vstack, text, clear_children, background,
     background_for, background_cancel, background_cancelled)
 import std.worker
 
@@ -60,9 +60,9 @@ on_dropped(result: ptr) {
 }
 
 main() {
-    holder = 0 as Widget
-    alive = 0 as Widget
-    doomed = 0 as Widget
+    holder = NO_WIDGET
+    alive = NO_WIDGET
+    doomed = NO_WIDGET
     _r = root_vstack(4) {
         alive = text("still here")
         holder = vstack(4) {

@@ -14,7 +14,7 @@
 // is not a move" fails.
 
 import ui
-import ui (root_vstack, hstack, btn, reorderable, reorder_deliver)
+import ui (NO_WIDGET, root_vstack, hstack, btn, reorderable, reorder_deliver)
 
 extern exit(code: int)
 
@@ -35,8 +35,8 @@ reset() {
 }
 
 main() {
-    row = 0 as Widget
-    other = 0 as Widget
+    row = NO_WIDGET
+    other = NO_WIDGET
     _r = root_vstack(4) {
         row = hstack(6) {
             _a = btn("A") callback { }

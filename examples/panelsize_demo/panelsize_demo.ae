@@ -11,18 +11,18 @@
 // request.
 
 import ui
-import ui (root_vstack, text, vstack, splitview, split_set_position,
+import ui (NO_WIDGET, root_vstack, text, vstack, splitview, split_set_position,
     set_width, get_width, app_quit, timer, timer_cancel, set_text,
     enable_test_server_root)
 import std.os (os_getenv)
 
 main() {
-    left = 0 as Widget
-    stage = 0 as Widget
-    right = 0 as Widget
-    report = 0 as Widget
-    split = 0 as Widget
-    inner = 0 as Widget
+    left = NO_WIDGET
+    stage = NO_WIDGET
+    right = NO_WIDGET
+    report = NO_WIDGET
+    split = NO_WIDGET
+    inner = NO_WIDGET
 
     main_root = root_vstack(4) {
         report = text("panels: pending")

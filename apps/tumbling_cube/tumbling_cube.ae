@@ -31,7 +31,7 @@
 // Run: DISPLAY=:0 ./target/build/apps/tumbling_cube/bin/tumbling_cube
 //   Drag to tumble. Release with speed to throw.
 
-import ui (
+import ui (NO_WIDGET,
     window, vstack, hstack, text, toggle, set_toggle, enable_test_server,
     canvas_on_click, canvas_on_move, canvas_on_release,
     ui_state_s, ui_set_s, bind_text
@@ -140,8 +140,8 @@ mk_spin() -> *Spin {
     s.word = null
     s.spin_on = 1
     s.alpha = AEVG_FACE_ALPHA
-    s.cb_spin = 0 as Widget
-    s.cb_glass = 0 as Widget
+    s.cb_spin = NO_WIDGET
+    s.cb_glass = NO_WIDGET
     s.lbl_spin = null
     s.lbl_glass = null
     if os_getenv("AEVG_FREEZE") != null { s.frozen = 1 }

@@ -23,7 +23,7 @@
 // the same block again deselects. State is a heap *Col carrying the active id.
 
 import ui
-import ui (window, vstack, text, enable_test_server, set_text)
+import ui (NO_WIDGET, window, vstack, text, enable_test_server, set_text)
 import vg.live (vg)
 import vg
 import vg (view_box, circle, rect, line, path, text_sized, g, fill, stroke, opacity,
@@ -43,7 +43,7 @@ struct Col {
 mk_col() -> *Col {
     c = malloc(sizeof(Col)) as *Col
     c.active = 0
-    c.status = 0 as Widget
+    c.status = NO_WIDGET
     return c
 }
 

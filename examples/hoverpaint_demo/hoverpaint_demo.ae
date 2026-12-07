@@ -13,12 +13,12 @@
 //   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server (9222).
 
 import ui
-import ui (window, vstack, text, root_vstack, hstack,
+import ui (NO_WIDGET, window, vstack, text, root_vstack, hstack,
     style_bg_color, style_hover, style_active, enable_test_server_root)
 import std.os (os_getenv)
 
 main() {
-    row = 0 as Widget
+    row = NO_WIDGET
     main_root = root_vstack(10) {
         text("Hover paint demo")
         row = hstack(0) {

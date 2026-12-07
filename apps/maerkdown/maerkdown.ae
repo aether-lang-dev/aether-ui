@@ -39,7 +39,7 @@
 //
 // Run: DISPLAY=:0 ./target/build/apps/maerkdown/bin/maerkdown
 
-import ui (
+import ui (NO_WIDGET,
     window, vstack, hstack, text, text_wrapped, btn, enable_test_server,
     canvas_on_click, canvas_on_key,
     canvas_read_pixel, canvas_widget, width, height, widget_shortcut, scrollview,
@@ -665,15 +665,15 @@ main() {
     ed.cur_path = ""
     ed.dark = 0
     if is_dark_mode() == 1 { ed.dark = 1 }
-    ed.tb_bold = 0 as Widget
-    ed.tb_italic = 0 as Widget
-    ed.tb_under = 0 as Widget
-    ed.tb_code = 0 as Widget
-    ed.tb_mark = 0 as Widget
-    ed.tb_spoil = 0 as Widget
-    ed.tb_sup = 0 as Widget
-    ed.tb_sub = 0 as Widget
-    ed.ta = 0 as Widget
+    ed.tb_bold = NO_WIDGET
+    ed.tb_italic = NO_WIDGET
+    ed.tb_under = NO_WIDGET
+    ed.tb_code = NO_WIDGET
+    ed.tb_mark = NO_WIDGET
+    ed.tb_spoil = NO_WIDGET
+    ed.tb_sup = NO_WIDGET
+    ed.tb_sub = NO_WIDGET
+    ed.ta = NO_WIDGET
 
     // which view: --view=text or --view=words, else MAERKDOWN_VIEW, else words
     text_view = false

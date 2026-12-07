@@ -11,13 +11,13 @@
 // canvas_size takes the canvas id, so the chip gets its size and the panel
 // keeps its own.
 import ui
-import ui (window, vstack, hstack, text, canvas_create, canvas_widget,
+import ui (NO_WIDGET, window, vstack, hstack, text, canvas_create, canvas_widget,
     canvas_size, fill_width, fill_height, get_width, timer, timer_cancel,
     app_quit, enable_test_server, a11y_label)
 import std.os (os_getenv)
 
 main() {
-    right = 0 as Widget
+    right = NO_WIDGET
     chip = 0
 
     window("panel canvas", 1200, 700) {

@@ -14,7 +14,7 @@
 // up; drop the owner check and the dead container renders again.
 
 import ui
-import ui (root_vstack, vstack, text, ui_state_s, ui_get_s, ui_set_s,
+import ui (NO_WIDGET, root_vstack, vstack, text, ui_state_s, ui_get_s, ui_set_s,
     ui_state_list, ui_set_list, each, each_bind, computed_s, ui_batch,
     clear_children)
 import std.string
@@ -86,7 +86,7 @@ main() {
     check_s("unbatched result", ui_get_s(full), "Ada King")
 
     // --- an owned observer dies with its owner ------------------------
-    holder = 0 as Widget
+    holder = NO_WIDGET
     grp = null
     rows = ui_state_list(list.new())
     _r = root_vstack(4) {

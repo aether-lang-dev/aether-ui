@@ -11,13 +11,13 @@
 //   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server (9222).
 
 import ui
-import ui (window, vstack, hstack, text, root_vstack, textfield, securefield, textarea,
+import ui (NO_WIDGET, window, vstack, hstack, text, root_vstack, textfield, securefield, textarea,
     btn, set_text, a11y_label, backend_name, enable_test_server_root)
 import std.os (os_getenv)
 
 main() {
-    cell = 0 as Widget
-    plain = 0 as Widget
+    cell = NO_WIDGET
+    plain = NO_WIDGET
     main_root = root_vstack(10) {
         text("Placeholder demo")
         _be = a11y_label(text("backend: ${backend_name()}"), "backend")

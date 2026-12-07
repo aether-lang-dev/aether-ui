@@ -2,13 +2,13 @@
 // particular widget has focus. Two fields; Enter means different things
 // depending on which is focused (and nothing when neither is).
 import ui
-import ui (window, vstack, hstack, text, textfield, widget_shortcut, on_key,
+import ui (NO_WIDGET, window, vstack, hstack, text, textfield, widget_shortcut, on_key,
     focus, enable_test_server)
 import std.os (os_getenv)
 
 
 main() {
-    status_h = 0 as Widget
+    status_h = NO_WIDGET
     window("per-widget shortcut", 360, 220) {
         vstack(8) {
             status = text("status: idle")

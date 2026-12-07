@@ -202,12 +202,12 @@ main() {
         // already-valid pointer sidestep the whole issue, since the
         // POINTER itself is assigned once, before any closure exists.
         app_state = malloc(sizeof(TurtleUiState)) as *TurtleUiState
-        app_state.editor = 0 as Widget
+        app_state.editor = ui.NO_WIDGET
         app_state.canvas = 0
         app_state.scale = 1.0
         app_state.panx = 0.0
         app_state.pany = 0.0
-        app_state.status = 0 as Widget
+        app_state.status = ui.NO_WIDGET
 
         root = ui.hstack(12) {
 

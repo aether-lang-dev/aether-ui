@@ -9,7 +9,7 @@
 //   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server (9222).
 
 import ui
-import ui (window, vstack, hstack, text, root_vstack, text_editor, onchange, btn, set_text, a11y_label,
+import ui (NO_WIDGET, window, vstack, hstack, text, root_vstack, text_editor, onchange, btn, set_text, a11y_label,
     enable_test_server_root, monospace, nowrap, line_numbers, own_undo, onkey, onselect, onscroll,
     textarea_get_text, textarea_set_text, textarea_select, textarea_replace, textarea_selection,
     textarea_color, textarea_mark, textarea_clear_colors, textarea_scroll_to, textarea_read_only,
@@ -28,15 +28,15 @@ code_view(_ctx: ptr) {
 }
 
 main() {
-    keys = 0 as Widget
-    sel = 0 as Widget
-    scr = 0 as Widget
-    probe = 0 as Widget
-    presses = 0 as Widget
-    point = 0 as Widget
-    pointer = 0 as Widget
-    origin = 0 as Widget
-    ta = 0 as Widget
+    keys = NO_WIDGET
+    sel = NO_WIDGET
+    scr = NO_WIDGET
+    probe = NO_WIDGET
+    presses = NO_WIDGET
+    point = NO_WIDGET
+    pointer = NO_WIDGET
+    origin = NO_WIDGET
+    ta = NO_WIDGET
     main_root = root_vstack(6) {
         keys = a11y_label(text("key -"), "key")
         sel = a11y_label(text("sel -"), "selection")

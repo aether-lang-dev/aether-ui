@@ -18,7 +18,7 @@
 //
 //   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server (9222).
 import ui
-import ui (window, vstack, hstack, text, btn, textfield, divider,
+import ui (NO_WIDGET, window, vstack, hstack, text, btn, textfield, divider,
     add_css_class, color_scheme, role, scheme_sheet, use_styles,
     scheme, primary, on_primary, surface, on_surface, error_role,
     on_error, accent, outline,
@@ -72,7 +72,7 @@ _dark() -> ptr {
 }
 
 main() {
-    status = 0 as Widget
+    status = NO_WIDGET
     window("roles demo", 460, 300) {
         vstack(10) {
             status = text("theme: none")

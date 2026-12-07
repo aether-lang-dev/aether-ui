@@ -7,15 +7,15 @@
 // driver route POST /widget/{id}/tab_select?i=N switches programmatically.
 
 import ui
-import ui (content_inset, window, vstack, hstack, text, btn, divider, tabs, tab,
+import ui (NO_WIDGET, content_inset, window, vstack, hstack, text, btn, divider, tabs, tab,
     on_tab_change, tab_select, tab_selected, enable_test_server)
 import std.os (os_getenv)
 import std.string
 
 
 main() {
-    status = 0 as Widget
-    tv = 0 as Widget
+    status = NO_WIDGET
+    tv = NO_WIDGET
     window("tabs demo", 460, 320) {
         root = vstack(8) {
             status = text("active: 0")

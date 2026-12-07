@@ -16,13 +16,13 @@
 //   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server (9222).
 
 import ui
-import ui (text, btn, root_vstack, timer, enable_test_server_root)
+import ui (NO_WIDGET, text, btn, root_vstack, timer, enable_test_server_root)
 import std.os (os_getenv)
 
 
 main() {
     frames = 0
-    label = 0 as Widget
+    label = NO_WIDGET
     slow = 0
 
     main_root = root_vstack(10) {
