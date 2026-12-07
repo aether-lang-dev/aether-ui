@@ -2495,7 +2495,7 @@ int aether_ui_vstack_create(int spacing) {
 // side). The ABI follows GTK, so the flag is inverted on the way in.
 // ---------------------------------------------------------------------------
 @interface AeuiSplitHold : NSObject <NSSplitViewDelegate>
-@property CGFloat want;
+@property (nonatomic) CGFloat want;
 @property BOOL pending;  // asked for before the split view had room for it
 @property BOOL quiet;    // our own setPosition:, not a drag
 @property int asks;      // setPosition: asks inside layout passes, this want
