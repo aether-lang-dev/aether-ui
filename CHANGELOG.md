@@ -319,6 +319,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A split position below a pane's minimum no longer crashes on AppKit.**
+  `split_set_position` (or the driver's `split_position`) asked for a
+  position under the start pane's `set_min_width`: the minimum held the
+  divider there, and the split view asked for the position again on every
+  constraint pass until AppKit threw ("more Update Constraints passes than
+  there are views"). It now asks at most three times inside layout passes,
+  then once after the pass, and keeps where the divider lands, the
+  minimum. `splithold_demo`'s split D (a sidebar row sized by `on_layout`,
+  120 px minimum) is the regression: 60 stops at 120 on AppKit and GTK.
+
 - **A weighted child's stack expands, and a row's columns take its height,
   on every backend.** `window { vstack { header; weight(body, 1); status } }`
   filled the window on AppKit and stayed at its content height on GTK4, Win32

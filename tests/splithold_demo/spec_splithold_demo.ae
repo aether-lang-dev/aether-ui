@@ -11,8 +11,12 @@ import std.string
 split_of(txt: string) -> int {
     lbl = uidriver.widget_id_by_text(txt)
     if lbl == 0 { return 0 }
-    pane = uidriver.widget_int_field_by_id(lbl, "parent")
-    return uidriver.widget_int_field_by_id(pane, "parent")
+    // The split view is the nearest splitview above the label.
+    p = uidriver.widget_int_field_by_id(lbl, "parent")
+    while p > 0 && string.contains(uidriver.get_body("/widget/${p}"), "\"type\":\"splitview\"") == 0 {
+        p = uidriver.widget_int_field_by_id(p, "parent")
+    }
+    return p
 }
 
 at(sv: int, px: int) -> int {
@@ -83,6 +87,18 @@ main() {
             uidriver.resize_window(800, 380)
             spec.assert_true(at(sv, 240) == 1,
                 "A still at 240 after a resize (${uidriver.widget_int_field_by_id(sv, "splitPosition")})")
+        }
+        spec.it("a position below the start pane's minimum stops at the minimum") callback {
+            // AppKit asked for the position again on every constraint pass
+            // while the minimum held the divider elsewhere, and threw.
+            sv = split_of("D-left")
+            spec.assert_true(at(sv, 160) == 1, "D at 160")
+            uidriver.post_ok("/widget/${sv}/split_position?px=60", "move D to 60")
+            spec.assert_true(at(sv, 120) == 1,
+                "D at its pane's 120 minimum (${uidriver.widget_int_field_by_id(sv, "splitPosition")})")
+            uidriver.post_ok("/widget/${sv}/split_position?px=200", "move D to 200")
+            spec.assert_true(at(sv, 200) == 1,
+                "and moves on from it (${uidriver.widget_int_field_by_id(sv, "splitPosition")})")
         }
     }
     return spec.run_summary(fw)

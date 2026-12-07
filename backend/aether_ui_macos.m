@@ -2498,22 +2498,55 @@ int aether_ui_vstack_create(int spacing) {
 @property CGFloat want;
 @property BOOL pending;  // asked for before the split view had room for it
 @property BOOL quiet;    // our own setPosition:, not a drag
+@property int asks;      // setPosition: asks inside layout passes, this want
+@property BOOL settling; // a settle after the layout pass is queued
 @end
 @implementation AeuiSplitHold
-- (void)apply:(NSSplitView*)sv {
+- (void)setWant:(CGFloat)w { _want = w; _asks = 0; }
+- (CGFloat)at:(NSSplitView*)sv {
+    NSRect f = [(NSView*)[sv subviews][0] frame];
+    return [sv isVertical] ? f.size.width : f.size.height;
+}
+- (BOOL)room:(NSSplitView*)sv {
     CGFloat total = [sv isVertical] ? [sv bounds].size.width : [sv bounds].size.height;
-    if (total < self.want + [sv dividerThickness] + 1) { self.pending = YES; return; }
+    return total >= self.want + [sv dividerThickness] + 1;
+}
+- (void)apply:(NSSplitView*)sv {
+    if (![self room:sv]) { self.pending = YES; return; }
     self.pending = NO;
     // Only when the divider is elsewhere: setPosition: asks for a layout,
     // and the split view's layout comes back here.
-    NSArray* subs = [sv subviews];
-    if ([subs count] < 1) return;
-    NSRect f = [(NSView*)subs[0] frame];
-    CGFloat at = [sv isVertical] ? f.size.width : f.size.height;
-    if (fabs(at - self.want) < 0.5) return;
-    self.quiet = YES;
-    [sv setPosition:self.want ofDividerAtIndex:0];
-    self.quiet = NO;
+    if ([[sv subviews] count] < 1) return;
+    if (fabs([self at:sv] - self.want) < 0.5) return;
+    // A few asks inside layout passes: a split view still taking its size
+    // can need more than one.
+    if (self.asks < 3) {
+        self.asks = self.asks + 1;
+        self.quiet = YES;
+        [sv setPosition:self.want ofDividerAtIndex:0];
+        self.quiet = NO;
+        return;
+    }
+    // Asked and the divider is still elsewhere: a pane's minimum
+    // (set_min_width) holds it there. Asking on every pass would ask for
+    // another constraint pass each time, which AppKit ends by throwing. So
+    // settle once, after the pass: ask, lay the split view out, and keep
+    // where the divider lands.
+    if (self.settling) return;
+    self.settling = YES;
+    __weak NSSplitView* wsv = sv;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self.settling = NO;
+        NSSplitView* s2 = wsv;
+        if (!s2 || [[s2 subviews] count] < 1 || ![self room:s2]) return;
+        if (fabs([self at:s2] - self.want) < 0.5) return;
+        self.quiet = YES;
+        [s2 setPosition:self.want ofDividerAtIndex:0];
+        [s2 layoutSubtreeIfNeeded];
+        self.quiet = NO;
+        CGFloat landed = [self at:s2];
+        if (fabs(landed - self.want) >= 0.5) _want = landed;
+    });
 }
 - (void)splitViewDidResizeSubviews:(NSNotification*)n {
     if (self.quiet || !self.pending) return;

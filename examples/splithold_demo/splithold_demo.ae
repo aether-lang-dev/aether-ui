@@ -2,10 +2,11 @@
 // set as the window is built (A), from the split view's on_layout (B), or
 // once the window has settled (C), the start pane keeps it as the window
 // resizes, the end pane taking the change; a position moved later holds the
-// same way. Driven by tests/splithold_demo.
-import ui (window, vstack, text, splitview, split_set_position, on_layout,
-    timer_once, weight, enable_test_server)
-import std.os (os_getenv)
+// same way; and one below the start pane's own minimum (D) stops at it.
+// Driven by tests/splithold_demo.
+import ui(NO_WIDGET, window, vstack, text, splitview, split_set_position, on_layout,
+    timer_once, weight, set_min_width, hstack, width, height, enable_test_server)
+import std.os(os_getenv)
 
 main() {
     window("split hold demo", 700, 360) {
@@ -21,7 +22,7 @@ main() {
                 vstack(4) { text("B-left") }
                 vstack(4) { text("B-right") }
             }
-            on_layout(b) callback |w: int, h: int| {
+            on_layout(b) callback | w: int, h: int | {
                 split_set_position(b, 160)
             }
             weight(b, 1)
@@ -34,6 +35,29 @@ main() {
                 split_set_position(c, 160)
             }
             weight(c, 1)
+
+            // D's start pane is a sidebar as apps build one: a row whose
+            // columns on_layout sizes to the row's height, and a minimum.
+            rail = NO_WIDGET
+            list = NO_WIDGET
+            d = splitview("h") {
+                dl = vstack(0) {
+                    row = hstack(0) {
+                        rail = vstack(4) { text("D-left") }
+                        width(rail, 40)
+                        list = vstack(4) { text("D-list") }
+                    }
+                    on_layout(row) callback | w: int, h: int | {
+                        height(rail, h)
+                        height(list, h)
+                    }
+                    weight(row, 1)
+                }
+                set_min_width(dl, 120)
+                vstack(4) { text("D-right") }
+            }
+            split_set_position(d, 160)
+            weight(d, 1)
         }
         if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
     }
