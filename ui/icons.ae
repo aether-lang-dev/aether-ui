@@ -26,7 +26,7 @@ exports (
     ICON_CHECK, ICON_SORT, ICON_FILTER, ICON_CHEVRON_DOWN, ICON_CHEVRON_UP
 )
 
-import ui (hstack, text, width, canvas_widget, Widget)
+import ui (hstack, text, style_width, canvas_widget, Widget)
 import vg.live (vg)
 import vg (view_box, path, fill, stroke, node_scene, scene_canvas)
 
@@ -118,7 +118,7 @@ icon(_ctx: ptr, id: int, size: int, color: string) -> int {
     // stretching even after the hexpand fix.
     if cid != 0 {
         wh = canvas_widget(cid)
-        if wh != 0 { _w = width(wh, size) }
+        if wh != 0 { _w = style_width(wh, size) }
     }
     return cid
 }

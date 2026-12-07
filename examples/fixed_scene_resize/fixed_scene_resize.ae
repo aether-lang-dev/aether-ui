@@ -17,7 +17,7 @@
 // "scene WxH". Drag the window wider and taller, then narrower and shorter.
 
 import ui
-import ui (NO_WIDGET, root_vstack, window_run, hstack, text, on_layout, canvas_widget, width, height,
+import ui (NO_WIDGET, root_vstack, window_run, hstack, text, on_layout, canvas_widget, style_width, style_height,
     enable_test_server_root)
 import vg.live (vg)
 import vg
@@ -58,8 +58,8 @@ main() {
             cw = canvas_widget(vg.scene_canvas(node_scene(node)))
         }
         if no_scene == 0 {
-            if pin_w == 1 { _w = width(cw, 776) }
-            _h = height(cw, 410)
+            if pin_w == 1 { _w = style_width(cw, 776) }
+            _h = style_height(cw, 410)
         }
     }
     on_layout(root) callback |w: int, h: int| {
@@ -70,8 +70,8 @@ main() {
             sh = h - KEEP_H
             if sw < 64 { sw = 64 }
             if sh < 48 { sh = 48 }
-            if pin_w == 1 { _w2 = width(cw, sw) }
-            _h2 = height(cw, sh)
+            if pin_w == 1 { _w2 = style_width(cw, sw) }
+            _h2 = style_height(cw, sh)
             println("scene ${sw}x${sh}")
         }
     }

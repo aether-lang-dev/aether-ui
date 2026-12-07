@@ -227,7 +227,7 @@ main() {
                 ui.picker_add(examples, "house")
 
                 app_state.editor = ui.textarea("forward 50 ...") callback |val: string| { }
-                ui.width(app_state.editor, 300)
+                ui.style_width(app_state.editor, 300)
 
                 run = ui.btn("Run") callback { redraw(app_state) }
 
@@ -252,7 +252,7 @@ main() {
                 }
                 app_state.status = ui.text("zoom: 100%  (+ / - to zoom; scroll works where the trackpad sends it)")
             }
-            ui.width(left, 320)
+            ui.style_width(left, 320)
 
             ui.divider()
 

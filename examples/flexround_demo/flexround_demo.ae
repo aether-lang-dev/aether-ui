@@ -8,7 +8,7 @@
 // Row 2: weights 16 / 62 / 22 divide the row proportionally, and the shares
 // still add up to exactly the row.
 import ui
-import ui (window, vstack, hstack, btn, weight, width, enable_test_server)
+import ui (window, vstack, hstack, btn, style_weight, style_width, enable_test_server)
 import std.os (os_getenv)
 
 main() {
@@ -19,14 +19,14 @@ main() {
                 b2 = btn("Two") callback { }
                 b3 = btn("Three") callback { }
             }
-            width(row, 302)
+            style_width(row, 302)
             prow = hstack(0) {
                 p1 = btn("Left") callback { }
-                weight(p1, 16)
+                style_weight(p1, 16)
                 p2 = btn("Centre") callback { }
-                weight(p2, 62)
+                style_weight(p2, 62)
                 p3 = btn("Right") callback { }
-                weight(p3, 22)
+                style_weight(p3, 22)
             }
         }
         if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }

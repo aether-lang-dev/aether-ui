@@ -60,7 +60,7 @@ main() {
 
         // Click the handle to open the sidebar.
         d.sidebar = ui.vstack(0)
-        ui.width(d.sidebar, 180)
+        ui.style_width(d.sidebar, 180)
         ui.style_bg_color(d.sidebar, 0.12, 0.14, 0.19, 1.0)
         ui.margin_of(d.sidebar, 16, 16, 16, 16)
         ui.set_hidden(d.sidebar, 1)

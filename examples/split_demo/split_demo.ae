@@ -11,7 +11,7 @@
 
 import ui
 import ui (NO_WIDGET, content_inset, window, vstack, hstack, text, btn, divider, splitview,
-    split_position, split_set_position, on_layout, weight, wrap,
+    split_position, split_set_position, on_layout, style_weight, wrap,
     canvas_create, canvas_size, canvas_widget, fill_width,
     enable_test_server)
 import std.os (os_getenv)
@@ -50,8 +50,8 @@ main() {
                 _fx = text("fixed")
                 wa = text("one")
                 wb = text("three")
-                weight(wa, 1)
-                weight(wb, 3)
+                style_weight(wa, 1)
+                style_weight(wb, 3)
             }
             divider()
             // wrap: chips flow onto more lines as the window narrows.

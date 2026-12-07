@@ -14,12 +14,12 @@ import std.os (os_getenv)
 main() {
     window("bar + body", 460, 400) {
         vstack(0) {
-            bar = hstack(6) {
-                _b1 = btn("Open") callback { }
-                _b2 = btn("Save") callback { }
-                _t = text("toolbar")
+            hstack(6) {
+                height(56)     // in-block: the bar this block is of
+                btn("Open") callback { }
+                btn("Save") callback { }
+                text("toolbar")
             }
-            height(bar, 56)
 
             // Second shape from the report: a row with NO explicit height
             // next to a filling body. The claim was that two low-hugging

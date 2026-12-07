@@ -30,7 +30,7 @@
 
 exports (svg_image, svg_image_sized)
 
-import ui (NO_WIDGET, canvas_create, canvas_widget, width, height, Widget)
+import ui (NO_WIDGET, canvas_create, canvas_widget, style_width, style_height, Widget)
 import vg.svg.loader
 import vg.backend.gtk
 import std.fs (read)
@@ -81,8 +81,8 @@ svg_image_sized(_ctx: ptr, path: string, w: int, h: int) -> Widget {
     // case: without pinning, a 120x60 badge is stretched across the whole
     // row and its aspect ratio, computed carefully just above, is thrown
     // away. ui/icons.ae hit exactly this and documents the same fix.
-    _pw = width(wh, w)
-    _ph = height(wh, h)
+    _pw = style_width(wh, w)
+    _ph = style_height(wh, h)
     return wh
 }
 

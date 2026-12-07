@@ -28,7 +28,7 @@
 import ui (
     window, vstack, hstack, text, btn, enable_test_server,
     canvas_on_click, canvas_on_move, canvas_on_release,
-    canvas_read_pixel, canvas_widget, width, height,
+    canvas_read_pixel, canvas_widget, style_width, style_height,
     ui_state_s, ui_set_s, bind_text
 )
 import vg.live (vg, canvas_region, region_set_animated)
@@ -202,8 +202,8 @@ main() {
                 root_node = vg_root(node_scene(anchor))
                 app.scene = node_scene(root_node)
                 app.canvas = scene_canvas(node_scene(root_node))
-                _w = width(canvas_widget(app.canvas), SK_W)
-                _h = height(canvas_widget(app.canvas), SK_H)
+                _w = style_width(canvas_widget(app.canvas), SK_W)
+                _h = style_height(canvas_widget(app.canvas), SK_H)
                 reg = canvas_region(root_node, 0.0, 0.0, SK_W * 1.0, SK_H * 1.0)
                     callback |rn: ptr, t: float| {
                         draw_board(app, rn)

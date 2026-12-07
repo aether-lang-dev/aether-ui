@@ -15,7 +15,7 @@
 import ui
 import ui (NO_WIDGET, root_vstack, hstack, vstack, text, set_width, set_min_width,
     set_min_height, get_width, get_height, get_min_width, get_min_height,
-    weight, backend_name, min_width, min_height, detach)
+    style_weight, backend_name, min_width, min_height, detach)
 
 extern exit(code: int)
 extern aether_ui_widget_parent_impl(handle: Widget) -> Widget
@@ -93,7 +93,7 @@ main() {
         flexible = vstack(row as int, 0) {
             text("x")
         }
-        weight(flexible, 1)
+        style_weight(flexible, 1)
         _ = set_min_width(flexible, 100)
         check_ge("a floored child grows past its floor", get_width(flexible), 101)
     } else {

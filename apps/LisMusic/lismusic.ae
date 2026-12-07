@@ -13,7 +13,7 @@
 // bar, in a vstack; the login is a modal overlay.
 
 import ui
-import ui (window, vstack, splitview, weight, scrollview, timer,
+import ui (window, vstack, splitview, style_weight, scrollview, timer,
     ui_state_s, ui_state_b, ui_state_i, enable_test_server)
 import std.os (os_getenv)
 import std.string
@@ -55,7 +55,7 @@ main() {
                 // Right page: top bar + tabbed page stack.
                 _tv = build_right(c)
             }
-            weight(top, 1)   // the split takes all vertical space above the bar
+            style_weight(top, 1)   // the split takes all vertical space above the bar
 
             // Bottom: the now-playing player bar (fixed height row).
             build_bottom(c)

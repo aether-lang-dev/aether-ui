@@ -5,7 +5,7 @@
 // same way; and one below the start pane's own minimum (D) stops at it.
 // Driven by tests/splithold_demo.
 import ui(NO_WIDGET, window, vstack, text, splitview, split_set_position, on_layout,
-    timer_once, weight, set_min_width, hstack, width, height, enable_test_server)
+    timer_once, style_weight, set_min_width, hstack, style_width, style_height, enable_test_server)
 import std.os(os_getenv)
 
 main() {
@@ -16,7 +16,7 @@ main() {
                 vstack(4) { text("A-right") }
             }
             split_set_position(a, 160)
-            weight(a, 1)
+            style_weight(a, 1)
 
             b = splitview("h") {
                 vstack(4) { text("B-left") }
@@ -25,7 +25,7 @@ main() {
             on_layout(b) callback | w: int, h: int | {
                 split_set_position(b, 160)
             }
-            weight(b, 1)
+            style_weight(b, 1)
 
             c = splitview("h") {
                 vstack(4) { text("C-left") }
@@ -34,7 +34,7 @@ main() {
             timer_once(150) callback {
                 split_set_position(c, 160)
             }
-            weight(c, 1)
+            style_weight(c, 1)
 
             // D's start pane is a sidebar as apps build one: a row whose
             // columns on_layout sizes to the row's height, and a minimum.
@@ -44,20 +44,20 @@ main() {
                 dl = vstack(0) {
                     row = hstack(0) {
                         rail = vstack(4) { text("D-left") }
-                        width(rail, 40)
+                        style_width(rail, 40)
                         list = vstack(4) { text("D-list") }
                     }
                     on_layout(row) callback | w: int, h: int | {
-                        height(rail, h)
-                        height(list, h)
+                        style_height(rail, h)
+                        style_height(list, h)
                     }
-                    weight(row, 1)
+                    style_weight(row, 1)
                 }
                 set_min_width(dl, 120)
                 vstack(4) { text("D-right") }
             }
             split_set_position(d, 160)
-            weight(d, 1)
+            style_weight(d, 1)
         }
         if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
     }

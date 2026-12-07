@@ -6,7 +6,8 @@
 // height, so there was no leftover); and the row's columns take its full
 // height, as a box fills its children across (AppKit centred them at their
 // own height when the row's height came from weight()). Driven by
-// tests/fillacross_demo.
+// tests/fillacross_demo. Sized with the in-block words, weight(n) and
+// width(px), which act on the element their block is of.
 import ui (window, vstack, hstack, text, weight, width, enable_test_server)
 import std.os (os_getenv)
 
@@ -14,13 +15,17 @@ main() {
     window("fill across demo", 600, 500) {
         vstack(0) {
             text("header")
-            body = hstack(0) {
-                side = vstack(4) { text("side column") }
-                width(side, 140)
-                pane = vstack(4) { text("main pane") }
-                weight(pane, 1)
+            hstack(0) {
+                weight(1)
+                vstack(4) {
+                    width(140)
+                    text("side column")
+                }
+                vstack(4) {
+                    weight(1)
+                    text("main pane")
+                }
             }
-            weight(body, 1)
             text("status")
         }
         if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }

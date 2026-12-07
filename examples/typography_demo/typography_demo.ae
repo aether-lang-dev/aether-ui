@@ -5,15 +5,15 @@
 // falls in a screenshot.
 
 import ui
-import ui (content_inset, window, vstack, hstack, text, width, height, style_bg_color,
+import ui (content_inset, window, vstack, hstack, text, style_width, style_height, style_bg_color,
     style_text_color, style_font_size, style_typography, enable_test_server)
 import std.os (os_getenv)
 
 // A label in its box, the ink black on white.
 boxed(_ctx: ptr, s: string) -> Widget {
     h = text(_ctx, s)
-    _w = width(h, 160)
-    _h = height(h, 56)
+    _w = style_width(h, 160)
+    _h = style_height(h, 56)
     _b = style_bg_color(h, 1.0, 1.0, 1.0, 1.0)
     _c = style_text_color(h, 0.0, 0.0, 0.0)
     _s = style_font_size(h, 18.0)

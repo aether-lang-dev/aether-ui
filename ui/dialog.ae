@@ -20,7 +20,7 @@
 exports (dialog_header, dialog_title_of, dialog_close_of)
 
 import ui (
-    hstack, vstack, text, btn, divider, width, spacer,
+    hstack, vstack, text, btn, divider, style_width, spacer,
     style_font_size, style_font_bold, style_text_color,
     style_corner_radius, style_hover, edge_insets, a11y_label, Widget
 )
@@ -55,7 +55,7 @@ dialog_header(_ctx: ptr, title: string, on_close: fn) -> ptr {
     // drivable and a11y-labelled.
     x = btn(row as int, "×") callback { on_close() }
     _xf = style_font_size(x, 16.0)
-    _xw = width(x, 32)
+    _xw = style_width(x, 32)
     _xp = edge_insets(x, 4.0, 4.0, 4.0, 4.0)
     _xr = style_corner_radius(x, 6.0)
     _xh = style_hover(x, 0.92, 0.93, 0.94)

@@ -42,7 +42,7 @@
 import ui (NO_WIDGET,
     window, vstack, hstack, text, text_wrapped, btn, enable_test_server,
     canvas_on_click, canvas_on_key,
-    canvas_read_pixel, canvas_widget, width, height, widget_shortcut, scrollview,
+    canvas_read_pixel, canvas_widget, style_width, style_height, widget_shortcut, scrollview,
     ui_state_s, ui_set_s, bind_text,
     menu_bar, menu, menu_item, menu_item_accel, menu_separator, menu_bar_add,
     attach_menu_bar_to_window, open_file, save_file,
@@ -789,8 +789,8 @@ main() {
                         return 0
                     }
                 }
-                _tw = width(ed.ta, SC_W)
-                _th = height(ed.ta, SC_H)
+                _tw = style_width(ed.ta, SC_W)
+                _th = style_height(ed.ta, SC_H)
                 set_source(ed, src_text)
             } else {
                 vg(view_box(0, 0, 560, 430), SC_W, SC_H) {
@@ -798,8 +798,8 @@ main() {
                     root_node = vg_root(node_scene(anchor))
                     ed.scene = node_scene(root_node)
                     ed.canvas = scene_canvas(node_scene(root_node))
-                    _w = width(canvas_widget(ed.canvas), SC_W)
-                    _h = height(canvas_widget(ed.canvas), SC_H)
+                    _w = style_width(canvas_widget(ed.canvas), SC_W)
+                    _h = style_height(canvas_widget(ed.canvas), SC_H)
                     reg = canvas_region(root_node, 0.0, 0.0, SC_W * 1.0, SC_H * 1.0)
                         callback |rn: ptr, tt: float| {
                             draw_page(ed, rn)
@@ -839,7 +839,7 @@ main() {
                 t_src = text_wrapped("source: (press Source)", 560)
                 bind_text(t_src, src)
             }
-            _sh = height(src_scroll, 120)
+            _sh = style_height(src_scroll, 120)
             t_i = text("dark: unprobed")
             bind_text(t_i, inkl)
         }

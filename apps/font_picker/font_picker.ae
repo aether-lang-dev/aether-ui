@@ -32,7 +32,7 @@ import ui (NO_WIDGET,
     window, vstack, hstack, text, btn, textfield,
     listbox, listbox_update, listbox_select, listbox_count, on_select,
     style_font_family, style_font_size,
-    picker, picker_add, enable_test_server, shortcut, scrollview, height,
+    picker, picker_add, enable_test_server, shortcut, scrollview, style_height,
     edge_insets, content_inset, style_corner_radius, style_border, style_bg_color,
     style_text_color, style_hover,
     ui_state_s, ui_set_s, bind_text, set_min_height, canvas_widget
@@ -468,7 +468,7 @@ main() {
             // That is why the preview's black rect only appeared "sometimes" —
             // it depended on how many fonts the box happened to have installed.
             list_scroll = scrollview()
-            _lsh = height(list_scroll, 260)
+            _lsh = style_height(list_scroll, 260)
             app.lb = listbox(list_scroll as int, 2) callback |item: ptr, i: int, row: Widget| {
                 r = item as *Row
                 nm = text(row as int, r.label)

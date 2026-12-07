@@ -263,6 +263,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`weight(n)`, `width(px)` and `height(px)` are in-block words; by handle
+  they are `style_weight`, `style_width` and `style_height`.** Inside a
+  block they act on the element the block is of, as `bg_color`, `font_size`
+  and `min_width` do, so a layout is sized where it is written:
+  `vstack(4) { width(140); weight(1); ... }`. This follows the toolkit's
+  rule that the bare noun is the in-block word and `style_` takes a handle.
+  Every caller in this repo moved, and so did sae, OpenDisk-ae and
+  fight-flash-fraud-port. A stale `width(h, 100)` does not compile: a handle
+  is not a block's context. `set_width` and `set_height` (exact pins) are
+  unchanged. `fillacross_demo` and `barfill_demo` now use the in-block
+  forms, and their specs fail when the words are made to do nothing.
+
 - **The driver answers no 5xx for things that are not server failures.** A
   5xx says the server broke; these were the app answering honestly that it
   could not.

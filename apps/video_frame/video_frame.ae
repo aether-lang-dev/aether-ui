@@ -19,7 +19,7 @@
 //
 import ui
 import ui (window, vstack, hstack, text, btn, enable_test_server,
-           ui_state_s, ui_set_s, bind_text, canvas_widget, width, height,
+           ui_state_s, ui_set_s, bind_text, canvas_widget, style_width, style_height,
            canvas_on_click, canvas_on_move, canvas_on_release)
 import vg.live (vg, canvas_region, region_set_animated)
 import vg (view_box, rect, text_sized, fill, stroke, vg_root, node_scene,
@@ -274,8 +274,8 @@ main() {
                 // the frames drew but never dragged -- and nothing errored,
                 // because registering a handler on a bogus id is silent.
                 app.canvas = scene_canvas(app.scene)
-                _cw = width(canvas_widget(app.canvas), CW)
-                _ch = height(canvas_widget(app.canvas), CH)
+                _cw = style_width(canvas_widget(app.canvas), CW)
+                _ch = style_height(canvas_widget(app.canvas), CH)
                 scene_set_refreshing(app.scene, 1)
                 host = frames(app.scene, 0.0, 0.0, CW * 1.0, CH * 1.0) {
                     // A static frame BESIDE the video, to prove the point:

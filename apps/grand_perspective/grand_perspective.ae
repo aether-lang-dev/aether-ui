@@ -77,7 +77,7 @@
 import ui
 import ui (window, vstack, hstack, btn, text, enable_test_server,
     canvas_on_click, canvas_on_move, canvas_on_key, timer,
-    toggle, toggle_group, each, each_parent, scrollview, width, transition,
+    toggle, toggle_group, each, each_parent, scrollview, style_width, transition,
     ui_state_b, ui_set_b, bind_enabled, shortcut, context_menu_item_accel,
     table_cols, table_col, table, table_on_select,
     context_menu_item, clipboard_write, margin_of)
@@ -260,7 +260,7 @@ main() {
                 }
             }
           }
-          _lw = width(lpane, 280)
+          _lw = style_width(lpane, 280)
 
           vg(view_box(0, 0, 1076, 600), 1076, 600) {
             // A BARE shape verb gets _ctx injected; derive the vg root from it.

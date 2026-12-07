@@ -101,6 +101,25 @@ loop. Splitting the one verb into three surface kinds makes the lifecycle
 honest — and means "applications need not have a fat UI": a program can open a
 `record` or `render_to` surface, draw, and exit, never touching a window loop.
 
+### Sizing inside a block
+
+`weight(n)`, `width(px)` and `height(px)` act on the element their block is
+of, as `bg_color` and `min_width` do, so a layout is sized where it is
+written, with no handle kept for later:
+
+```aether
+hstack(0) {
+    weight(1)                 // this row takes its stack's leftover
+    vstack(4) { width(140); text("side") }
+    vstack(4) { weight(1); text("main") }
+}
+```
+
+By handle they are `style_weight(h, n)`, `style_width(h, px)` and
+`style_height(h, px)`. `set_width` and `set_height` are different: they pin
+an exact size that a weight cannot stretch and a splitview divider cannot
+drag.
+
 ## Composite widgets take a block too
 
 A composite like the data grid is configured the same way a button is: its
@@ -153,7 +172,7 @@ on_cell_edit((r, c, t) => …) })`, `text("⋮", () => { ondrag(…) })`,
 The `_ctx` axis above styles the *ambient* widget inside a block
 (`button("OK") { corner_radius(8); tooltip("…") }`). The complementary case
 is styling a widget you captured *by name* — and that's where UFCS reads best.
-Every explicit-handle modifier (`style_*`, `width`, `height`, `fill_*`,
+Every explicit-handle modifier (`style_*`, `fill_*`,
 `alignment`, `distribution`, `edge_insets`, `margin_of`, the `set_*` state
 mutators, the `on_*` handlers, and the `tray_set_*` setters) returns its
 handle, so `x.f(a)` (which desugars to `f(x, a)`) chains:

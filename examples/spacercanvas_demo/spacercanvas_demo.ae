@@ -18,7 +18,7 @@
 //   UI_SPEC=spacercanvas_demo/spec_spacercanvas_demo tests/run_spec.sh
 
 import ui
-import ui (window, vstack, hstack, text, spacer, height, enable_test_server)
+import ui (window, vstack, hstack, text, spacer, style_height, enable_test_server)
 import vg.live (vg)
 import vg
 import vg (view_box, rect, fill)
@@ -49,7 +49,7 @@ main() {
                     spacer()
                 }
             }
-            height(col, 200)
+            style_height(col, 200)
         }
         if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
     }

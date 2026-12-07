@@ -22,7 +22,7 @@
 
 import ui (
     window, vstack, hstack, text, btn, enable_test_server,
-    canvas_read_pixel, canvas_widget, width, height,
+    canvas_read_pixel, canvas_widget, style_width, style_height,
     ui_state_s, ui_set_s, bind_text
 )
 import vg.live (vg)
@@ -134,8 +134,8 @@ main() {
                     // ~29% larger — 77% agreement and 295-vs-228 ink that
                     // looked exactly like a renderer divergence. GTK had
                     // merely been stretching both canvases EQUALLY.
-                    _wn = width(canvas_widget(app.cv_native), SD_W)
-                    _hn = height(canvas_widget(app.cv_native), SD_H)
+                    _wn = style_width(canvas_widget(app.cv_native), SD_W)
+                    _hn = style_height(canvas_widget(app.cv_native), SD_H)
                     bg1 = rect(0.0, 0.0, 240.0, 140.0)
                     fill(bg1, "#101018")
                     p1 = path(zigzag_d())
@@ -147,8 +147,8 @@ main() {
                 vg(view_box(0, 0, 240, 140), SD_W, SD_H) {
                     anchor_g = rect(0.0, 0.0, 0.0, 0.0)
                     app.cv_geom = scene_canvas(node_scene(anchor_g))
-                    _wg = width(canvas_widget(app.cv_geom), SD_W)
-                    _hg = height(canvas_widget(app.cv_geom), SD_H)
+                    _wg = style_width(canvas_widget(app.cv_geom), SD_W)
+                    _hg = style_height(canvas_widget(app.cv_geom), SD_H)
                     bg2 = rect(0.0, 0.0, 240.0, 140.0)
                     fill(bg2, "#101018")
                     zz = mk_zigzag()

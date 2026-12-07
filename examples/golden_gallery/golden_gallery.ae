@@ -25,7 +25,7 @@
 
 import ui (
     window, vstack, hstack, text, btn, enable_test_server,
-    canvas_read_pixel, canvas_widget, canvas_write_png, width, height,
+    canvas_read_pixel, canvas_widget, canvas_write_png, style_width, style_height,
     backend_name, ui_state_s, ui_set_s, bind_text
 )
 import vg.live (vg, canvas_region, region_set_animated)
@@ -239,8 +239,8 @@ run_check(app: *App) {
 
 // ─── The four scenes ────────────────────────────────────────────────────────
 pin(cid: int) {
-    _w = width(canvas_widget(cid), GG_W)
-    _h = height(canvas_widget(cid), GG_H)
+    _w = style_width(canvas_widget(cid), GG_W)
+    _h = style_height(canvas_widget(cid), GG_H)
 }
 
 main() {
