@@ -39,7 +39,7 @@ C_FILE="${OUTPUT}.c"
 # so strip the overlap from the cflags side and keep the explicit baseline.
 ae_libs() {
     ae cflags --libs 2>/dev/null | tr ' ' '\n' \
-        | grep -vxE '\-laether|\-lm|\-pthread' | tr '\n' ' '
+        | grep -vxE -e '-laether|-lm|-pthread' | tr '\n' ' '
 }
 
 # Contrib archives: `ae cflags --libs` can't emit these (ae doesn't see the
