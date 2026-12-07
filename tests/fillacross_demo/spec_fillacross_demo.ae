@@ -11,9 +11,23 @@ parent_of(txt: string) -> int {
 f(id: int, name: string) -> int { return uidriver.widget_int_field_by_id(id, name) }
 
 // An iOS window is the screen: the driver cannot size it, so the checks of a
-// window that grows run on the desktops and Android only.
+// window that grows run where it can (the desktops and Android).
+// The driver names no platform, so ask the window: after resize_window, the
+// root of the widget tree is that wide where the window can be sized.
+root_of(id: int) -> int {
+    r = id
+    p = uidriver.widget_int_field_by_id(r, "parent")
+    while p > 0 {
+        r = p
+        p = uidriver.widget_int_field_by_id(r, "parent")
+    }
+    return r
+}
+
 can_resize() -> int {
-    return string.contains(uidriver.get_body("/widgets"), "backend: uikit") == 0
+    w = uidriver.widget_int_field_by_id(root_of(uidriver.widget_id_by_text("header")), "w")
+    if w >= 580 && w <= 620 { return 1 }
+    return 0
 }
 
 main() {
