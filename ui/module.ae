@@ -33,7 +33,7 @@ exports (
     datagrid_cursor_col, datagrid_anchor_row, datagrid_anchor_col, datagrid_is_selected,
     datagrid_on_select, datagrid_on_activate, datagrid_col_width, datagrid_set_col_width,
     datagrid_col_limits, datagrid_move_col, datagrid_col_model, datagrid_on_col_resize,
-    datagrid_on_col_move, datagrid_on_header_click, datagrid_add_area, datagrid_clear_areas, datagrid_areas, datagrid_set_height, datagrid_fit_height, datagrid_height, datagrid_freeze_cols, datagrid_frozen_cols, datagrid_show_header, datagrid_header_shown, datagrid_cell_picture, datagrid_float, datagrid_float_move, datagrid_float_remove, datagrid_float_takes_clicks, datagrid_floats, datagrid_set_row_heights, datagrid_row_heights, datagrid_selection_glide, datagrid_glide_ms, datagrid_gliding, datagrid_glide_box, datagrid_on_edit, datagrid_edit, datagrid_edit_commit, datagrid_set_view_only, datagrid_view_only, datagrid_on_edit_cancel,
+    datagrid_on_col_move, datagrid_on_header_click, datagrid_add_area, datagrid_clear_areas, datagrid_areas, datagrid_set_height, datagrid_fit_height, datagrid_set_rows, datagrid_set_cols, datagrid_rows, datagrid_cols, datagrid_height, datagrid_freeze_cols, datagrid_frozen_cols, datagrid_show_header, datagrid_header_shown, datagrid_cell_picture, datagrid_float, datagrid_float_move, datagrid_float_remove, datagrid_float_takes_clicks, datagrid_floats, datagrid_set_row_heights, datagrid_row_heights, datagrid_selection_glide, datagrid_glide_ms, datagrid_gliding, datagrid_glide_box, datagrid_on_edit, datagrid_edit, datagrid_edit_commit, datagrid_set_view_only, datagrid_view_only, datagrid_on_edit_cancel,
     datagrid_edit_cancel, datagrid_editor, datagrid_hide_row, datagrid_hide_col,
     datagrid_row_hidden, datagrid_col_hidden, datagrid_row_model, datagrid_row_view,
     datagrid_freeze_rows, datagrid_frozen_rows, datagrid_cell_tooltip, cell_tooltip,
@@ -2092,6 +2092,10 @@ text_editor(_ctx: ptr, placeholder: string) {
 // The same, for the textarea whose block this is.
 _ambient(_ctx: ptr) -> Widget {
     if _ctx == null { return NO_WIDGET }
+    // Inside a datagrid block _ctx is the grid, not a handle: weight(1),
+    // width(n), margin(...) there are the grid's (what its parent holds).
+    gw = _datagrid_outer_of(_ctx)
+    if gw != NO_WIDGET { return gw }
     return aether_ui_ctx_to_handle_impl(_ctx)
 }
 nowrap(_ctx: ptr) { _h = textarea_wrap(_ambient(_ctx), false) }
@@ -5004,12 +5008,12 @@ set_min_height(handle: Widget, px: int) -> Widget {
 //   button("Expert") { min_width(125); min_height(35) }
 min_width(_ctx: ptr, px: int) {
     if _ctx == null { return }
-    aether_ui_set_min_width_impl(aether_ui_ctx_to_handle_impl(_ctx), px)
+    aether_ui_set_min_width_impl(_ambient(_ctx), px)
 }
 
 min_height(_ctx: ptr, px: int) {
     if _ctx == null { return }
-    aether_ui_set_min_height_impl(aether_ui_ctx_to_handle_impl(_ctx), px)
+    aether_ui_set_min_height_impl(_ambient(_ctx), px)
 }
 
 // get_min_width(h) / get_min_height(h): the floor as REQUESTED, 0 where none
@@ -6970,8 +6974,28 @@ vlist_native(vp: ptr) -> int {
 //
 // A grid of `rows` x `cols` cells whose text comes from `cell(r, c)` when a
 // cell is shown, so a model of 100,000 rows costs nothing until scrolled to.
-// Only vis_rows x (frozen + vis_cols) cell widgets exist, made once: scrolling
-// rewrites their text, never adds or removes widgets. The header row and the
+// Only vis_rows x (frozen + vis_cols) cell widgets exist: scrolling rewrites
+// their text, never adds or removes widgets.
+//
+// Made with 0 visible rows and 0 visible columns, the grid FILLS the room it
+// is given (a results grid above a query box, in a split view's pane): it
+// shows as many rows and columns as fit, builds more cell widgets when the
+// window grows and hides those that no longer fit when it shrinks, and what
+// it has built is never a minimum, so the window and a split view beside it
+// can still shrink it. It takes its parent's leftover as weight(1) does:
+//
+//   results = datagrid(0, 0, 0, 0, 0) {          // empty until a query runs
+//       cells() callback |r: int, c: int| { return cell_text(r, c) }
+//       headers() callback |c: int| { return column_name(c) }
+//   }
+//   ...
+//   datagrid_set_rows(results, n_rows)           // each new result
+//   datagrid_set_cols(results, n_cols)
+//
+// datagrid_set_rows(g, n) / datagrid_set_cols(g, n) give any grid a model
+// of another size (a new query's result, rows added or deleted); never
+// write g.rows. Inside a datagrid block the in-block layout words (weight,
+// width, height, min_width, margin) are the grid's. The header row and the
 // `frozen` leading columns stay put (they are not in what scrolls), so the
 // header is sticky and a row-number column stays at the left. Two native
 // scrollbars (ui.scrollbar: the thumb the share in view) scroll it, one
@@ -7131,6 +7155,15 @@ struct DataGrid {
     change_due: int   // 1 while a change is waiting to be reported
     bodybox: Widget      // the zstack holding the body and the floats
     floats: ptr       // intarr: DATAGRID_FLOATS floats of 8 ints: handle (0 free), row, model column, dx, dy, w, h, 0
+    outer: Widget     // what the grid's parent holds: root, or (filling) the zstack root is placed in
+    sizer: Widget     // a filling grid: the empty stack that is its zstack's size
+    body: Widget      // the vstack of rows (and the strips above them)
+    fill: int         // 1: made with 0 visible rows or columns, it shows as many as fit
+    ask_rows: int     // the vis_rows it was asked for (0: as many as fit)
+    ask_cols: int     // the vis_cols it was asked for (0: as many as fit)
+    width_px: int     // the width the shown positions may take (0: all of them, at their widths)
+    fit_w: int        // a filling grid's size at its last layout (0 before it)
+    fit_h: int
 }
 
 // A data bar's colour when a style gives --fill and no --fill-color (Excel's
@@ -7164,6 +7197,9 @@ const DATAGRID_FLOATS = 256
 const DATAGRID_FLOAT_N = 10
 // Where a float is put when its cell is too far from the window to place.
 const DATAGRID_FAR = 1000000
+// The rows (and columns) a filling grid builds before its first layout says
+// how many fit.
+const DATAGRID_FILL_START = 4
 
 // The grid an ambient verb's _ctx is, or null: inside a datagrid block _ctx
 // is the grid; inside any other block it is a widget handle (a small int,
@@ -7178,6 +7214,17 @@ _datagrid_ctx(_ctx: @keep ptr) -> ptr {
     g = _ctx as *DataGrid
     if g.magic != DATAGRID_MAGIC { return null }
     return _ctx
+}
+
+// What a grid's parent holds, when _ctx is a grid (as _datagrid_ctx tells),
+// else NO_WIDGET: for _ambient, which only borrows _ctx.
+_datagrid_outer_of(_ctx: ptr) -> Widget {
+    if _ctx == null { return NO_WIDGET }
+    addr = aether_mem_ptr_to_long(_ctx)
+    if addr >= 0 && addr < 1048576 { return NO_WIDGET }
+    g = _ctx as *DataGrid
+    if g.magic != DATAGRID_MAGIC { return NO_WIDGET }
+    return g.outer
 }
 
 _datagrid_invoke_cell(cb: fn, r: int, c: int) -> string {
@@ -7197,15 +7244,19 @@ datagrid(_ctx: ptr, rows: int, cols: int, vis_rows: int, vis_cols: int, frozen: 
     if fz > cols { fz = cols }
     g.frozen = fz
     g.frozen0 = fz
-    vc = vis_cols
-    if vc > cols - fz { vc = cols - fz }
-    if vc < 0 { vc = 0 }
-    g.npos = fz + vc
-    vr = vis_rows
-    if vr > rows { vr = rows }
-    if vr < 0 { vr = 0 }
-    g.vis_rows = vr
-    g.vis_cols = vc
+    // 0 (or less) visible rows or columns: the grid fills the room it is
+    // given, showing as many as fit, and grows and shrinks with it.
+    g.fill = 0
+    if vis_rows <= 0 || vis_cols <= 0 { g.fill = 1 }
+    g.ask_rows = vis_rows
+    if g.ask_rows < 0 { g.ask_rows = 0 }
+    g.ask_cols = vis_cols
+    if g.ask_cols < 0 { g.ask_cols = 0 }
+    vr = _datagrid_rows_wanted(g, DATAGRID_FILL_START)
+    vc = _datagrid_cols_wanted(g, DATAGRID_FILL_START)
+    g.vis_rows = 0
+    g.vis_cols = 0
+    g.npos = 0
     g.col_w = 96
     g.row_h = 24
     g.first_row = 0
@@ -7229,9 +7280,12 @@ datagrid(_ctx: ptr, rows: int, cols: int, vis_rows: int, vis_cols: int, frozen: 
     g.glide_ms = 0
     g.glide_on = 0
     g.glide_frame = 0
-    g.box_r = 0 - 1
-    g.box_c = 0 - 1
+    g.box_r = -1
+    g.box_c = -1
     g.height_px = 0
+    g.width_px = 0
+    g.fit_w = 0
+    g.fit_h = 0
     g.drag_far = 0.0
     g.min_w = 24
     g.max_w = 1000
@@ -7249,46 +7303,89 @@ datagrid(_ctx: ptr, rows: int, cols: int, vis_rows: int, vis_cols: int, frozen: 
     g.col_hid = intarr_new_raw(cols + 1)
     g.vcols = intarr_new_raw(cols + 1)
     g.scols = intarr_new_raw(cols + 1)
-    oi = 0
-    while oi < cols {
+    for (oi = 0; oi < cols; oi++) {
         intarr_set_raw(g.widths, oi, g.col_w)
         intarr_set_raw(g.order, oi, oi)
         intarr_set_raw(g.col_hid, oi, 0)
-        oi = oi + 1
     }
     g.row_hid = null
     g.hid_rows = null
     g.n_hid = 0
     g.hid_cap = 0
     _datagrid_col_lists(g)
-    g.slot_row = intarr_new_raw(vr + 1)
-    g.slot_off = intarr_new_raw(vr + 1)
-    g.gap_on = intarr_new_raw(vr + 1)
-    g.gaps = intarr_new_raw(vr + 1)
-    g.gap_boxes = intarr_new_raw(vr + 1)
-    si = 0
-    while si < vr {
-        intarr_set_raw(g.slot_row, si, si)
-        intarr_set_raw(g.slot_off, si, 0)
-        intarr_set_raw(g.gap_on, si, 0)
-        intarr_set_raw(g.slot_h, si, g.row_h)
-        si = si + 1
-    }
-    g.slot_col = intarr_new_raw(fz + vc + 1)
-    g.pos_off = intarr_new_raw(fz + vc + 1)
-    pi = 0
-    while pi < fz + vc {
-        if pi < fz { intarr_set_raw(g.slot_col, pi, pi) } else { intarr_set_raw(g.slot_col, pi, fz + (pi - fz)) }
-        intarr_set_raw(g.pos_off, pi, 0)
-        pi = pi + 1
-    }
-    g.shown_w = intarr_new_raw(fz + vc + 1)
+    // The per-row, per-position and per-cell lists: _datagrid_grow makes
+    // them, and makes them again larger when a filling grid needs more.
+    g.slot_row = null
+    g.slot_off = null
+    g.gap_on = null
+    g.gaps = null
+    g.gap_boxes = null
+    g.slot_h = null
+    g.row_boxes = null
+    g.slot_col = null
+    g.pos_off = null
+    g.shown_w = null
+    g.hdr_cells = null
+    g.hdr_boxes = null
+    g.hdr_grips = null
+    g.cells = null
+    g.painted = null
+    g.boxes = null
+    g.style_hash = null
+    g.style_bg = null
+    g.style_fx = null
+    g.tip_hash = null
+    g.pic_hash = null
+    g.pic_view = null
+    g.cell_w = null
+    g.cell_lines = null
+    g.cell_off = null
+    g.tip = null
+    g.pic = null
+    g.merges = null
+    g.n_merge = 0
+    g.merge_cap = 0
+    g.row_hs = null
+    g.on_edit_change = null
+    g.change_due = 0
     gp = g as ptr
+    // A filling grid sits in a zstack whose size is its own first child, an
+    // empty stack, so what the grid has built is never a minimum: the window
+    // and a split view beside it can shrink it, and it shows what fits
+    // (_datagrid_fit, from on_layout). The grid itself is placed over that
+    // child at (0, 0), clipped to the zstack.
+    outer = NO_WIDGET
+    g.sizer = NO_WIDGET
+    if g.fill == 1 {
+        a11y_next_role("none")
+        outer = zstack(_ctx)
+        _oa = a11y_role(outer, "none")
+        // A stack that fills the zstack, holding nothing but a spacer: a
+        // stack so that its on_layout is heard on every backend (a zstack's
+        // is not on GTK), the spacer so that it can grow (an empty AppKit
+        // stack is held to its content, nothing, by its own packing slack,
+        // and held the grid at 0 high).
+        a11y_next_role("none")
+        sizer = vstack(outer as int, 0)
+        _sa = a11y_role(sizer, "none")
+        _sw = fill_width(sizer)
+        _sh = fill_height(sizer)
+        _ssp = spacer(sizer as int)
+        g.sizer = sizer
+    }
     // Accessible structure (phase 5): a grid of rows + 1 (the header row is
     // row 0) by cols; the roles are given at construction for GTK's sake.
     a11y_next_role("grid")
-    root = vstack(_ctx, 0)
+    root = NO_WIDGET
+    if g.fill == 1 {
+        root = vstack(outer as int, 0)
+        _pl = zstack_place(root, 0, 0)
+    } else {
+        root = vstack(_ctx, 0)
+        outer = root
+    }
     g.root = root
+    g.outer = outer
     _ag = a11y_grid(root, rows + 1, cols)
     set_focusable(root, 1)
     // The header row: not in what scrolls, so it stays at the top.
@@ -7298,14 +7395,166 @@ datagrid(_ctx: ptr, rows: int, cols: int, vis_rows: int, vis_cols: int, frozen: 
     g.hdr_h = g.row_h
     g.hdr_off = 0
     _agr = a11y_grid_row(hdr, 0)
-    g.hdr_cells = intarr_new_raw(fz + vc + 1)
-    g.hdr_boxes = intarr_new_raw(fz + vc + 1)
-    g.hdr_grips = intarr_new_raw(fz + vc + 1)
-    hi = 0
-    while hi < fz + vc {
+    mid = hstack(root as int, 0)
+    bodybox = zstack(mid as int)
+    g.bodybox = bodybox
+    g.floats = intarr_new_raw(DATAGRID_FLOATS * DATAGRID_FLOAT_N + 1)
+    for (fi = 0; fi < DATAGRID_FLOATS * DATAGRID_FLOAT_N; fi++) {
+        intarr_set_raw(g.floats, fi, 0)
+    }
+    g.body = vstack(bodybox as int, 0)
+    _datagrid_grow(g, vr, fz + vc)
+    // The scrollbars: a window of the shown rows (columns) onto the places
+    // there are to scroll to, so the thumb is the share in view. The value
+    // is the index of the first one shown among those not hidden;
+    // _datagrid_scroll_to keeps the range, the window and the value up to
+    // date as rows and columns are hidden, resized or scrolled.
+    maxr = rows - vr
+    if maxr < 0 { maxr = 0 }
+    maxc = cols - fz - vc
+    if maxc < 0 { maxc = 0 }
+    g.vsl = scrollbar(mid as int, 1, 0.0, (maxr + vr) * 1.0, vr * 1.0, 0.0) callback |v: float| {
+        gv = gp as *DataGrid
+        _datagrid_scroll_index(gv, _datagrid_vbase(gv) + ((v + 0.5) as int), -1)
+    }
+    _vh = style_height(g.vsl, vr * g.row_h)
+    g.hsl = scrollbar(root as int, 0, 0.0, (maxc + vc) * 1.0, vc * 1.0, 0.0) callback |v: float| {
+        gh = gp as *DataGrid
+        _datagrid_scroll_index(gh, -1, (v + 0.5) as int)
+    }
+    _hw2 = style_width(g.hsl, (fz + vc) * g.col_w)
+    on_key(root) callback |k: string, m: int| {
+        _datagrid_key(gp, k, m)
+    }
+    // Focus leaving the grid (a click on another control, Tab out) commits
+    // an open editor, as a spreadsheet does; focus moving inside it (the
+    // editor taking it, the grid taking it back) is not leaving.
+    _fc = on_focus_change(root) callback |inside: int| {
+        if inside == 0 { _datagrid_focus_left(gp) }
+    }
+    // While an editor is open (and has the focus) Tab, Shift+Tab and Escape
+    // are the grid's: as shortcuts they come before the window's own focus
+    // traversal, which takes Tab before any key handler on GTK.
+    shortcut_when("Tab", || { return _datagrid_editing_here(gp) }) callback {
+        _datagrid_edit_tab(gp, 1)
+    }
+    shortcut_when("Shift+Tab", || { return _datagrid_editing_here(gp) }) callback {
+        _datagrid_edit_tab(gp, -1)
+    }
+    shortcut_when("Escape", || { return _datagrid_editing_here(gp) }) callback {
+        datagrid_edit_cancel(gp)
+    }
+    if g.fill == 1 {
+        // It takes its parent's leftover as a weighted child does (the app's
+        // own weight(n) in its block replaces this one), and fits itself to
+        // the room it gets each time that changes.
+        style_weight(outer, 1)
+        on_layout(g.sizer) callback |w: int, h: int| {
+            _datagrid_fit(gp as *DataGrid, w, h)
+        }
+    }
+    _datagrid_bind(g)
+    return gp
+}
+
+// The rows (columns) a grid shows: what it was asked for, or for a filling
+// grid `fit`, never more than it has (its scrolling columns, for columns).
+_datagrid_rows_wanted(g: *DataGrid, fit: int) -> int {
+    n = g.ask_rows
+    if n <= 0 { n = fit }
+    if n > g.rows { n = g.rows }
+    if n < 0 { n = 0 }
+    return n
+}
+_datagrid_cols_wanted(g: *DataGrid, fit: int) -> int {
+    n = g.ask_cols
+    if n <= 0 { n = fit }
+    if n > g.cols - g.frozen0 { n = g.cols - g.frozen0 }
+    if n < 0 { n = 0 }
+    return n
+}
+
+// A copy of an intarr (longarr) of n entries, k to a row, as one of m
+// entries k2 to a row: entries past the old ones are `fill`.
+_datagrid_regrid(a: ptr, rows: int, k: int, rows2: int, k2: int, fill: int) -> ptr {
+    b = intarr_new_raw(rows2 * k2 + 1)
+    for (r = 0; r < rows2; r++) {
+        for (c = 0; c < k2; c++) {
+            v = fill
+            if a != null && r < rows && c < k { v = intarr_get_raw(a, r * k + c) }
+            intarr_set_raw(b, r * k2 + c, v)
+        }
+    }
+    return b
+}
+_datagrid_regrid_long(a: ptr, rows: int, k: int, rows2: int, k2: int) -> ptr {
+    b = longarr_new_raw(rows2 * k2 + 1)
+    for (r = 0; r < rows2; r++) {
+        for (c = 0; c < k2; c++) {
+            if a != null && r < rows && c < k {
+                longarr_set_raw(b, r * k2 + c, longarr_get_raw(a, r * k + c))
+            } else {
+                longarr_set_raw(b, r * k2 + c, 0)
+            }
+        }
+    }
+    return b
+}
+
+// _datagrid_grow(g, nvr, npos): the grid has at least nvr shown rows and
+// npos column positions (frozen ones first), building the header cells, the
+// rows and the cells it lacks and keeping every widget it has. Its lists of
+// what each shown row, position and cell holds are made again at the new
+// size, what they held kept. Nothing is ever taken away: a filling grid that
+// shrinks hides what does not fit (height_px, width_px).
+_datagrid_grow(g: *DataGrid, nvr0: int, npos0: int) {
+    ovr = g.vis_rows
+    onp = g.npos
+    nvr = nvr0
+    if nvr < ovr { nvr = ovr }
+    npos = npos0
+    if npos < onp { npos = onp }
+    if nvr == ovr && npos == onp && g.slot_row != null { return }
+    if g.edit_field != NO_WIDGET { _datagrid_edit_finish(g, 1) }
+    fz = g.frozen0
+    gp = g as ptr
+    // Per shown row.
+    g.slot_row = _datagrid_regrid(g.slot_row, ovr, 1, nvr, 1, -1)
+    g.slot_off = _datagrid_regrid(g.slot_off, ovr, 1, nvr, 1, 0)
+    g.gap_on = _datagrid_regrid(g.gap_on, ovr, 1, nvr, 1, 0)
+    g.gaps = _datagrid_regrid(g.gaps, ovr, 1, nvr, 1, 0)
+    g.gap_boxes = _datagrid_regrid(g.gap_boxes, ovr, 1, nvr, 1, 0)
+    g.slot_h = _datagrid_regrid(g.slot_h, ovr, 1, nvr, 1, g.row_h)
+    g.row_boxes = _datagrid_regrid(g.row_boxes, ovr, 1, nvr, 1, 0)
+    // Per position.
+    g.slot_col = _datagrid_regrid(g.slot_col, 1, onp, 1, npos, -1)
+    g.pos_off = _datagrid_regrid(g.pos_off, 1, onp, 1, npos, 0)
+    g.shown_w = _datagrid_regrid(g.shown_w, 1, onp, 1, npos, g.col_w)
+    g.hdr_cells = _datagrid_regrid(g.hdr_cells, 1, onp, 1, npos, 0)
+    g.hdr_boxes = _datagrid_regrid(g.hdr_boxes, 1, onp, 1, npos, 0)
+    g.hdr_grips = _datagrid_regrid(g.hdr_grips, 1, onp, 1, npos, 0)
+    // Per cell, row by row.
+    g.cells = _datagrid_regrid(g.cells, ovr, onp, nvr, npos, 0)
+    g.painted = _datagrid_regrid(g.painted, ovr, onp, nvr, npos, -1)
+    g.boxes = _datagrid_regrid(g.boxes, ovr, onp, nvr, npos, 0)
+    g.style_hash = _datagrid_regrid_long(g.style_hash, ovr, onp, nvr, npos)
+    g.style_bg = _datagrid_regrid(g.style_bg, ovr, onp, nvr, npos, -1)
+    g.style_fx = _datagrid_regrid(g.style_fx, ovr, onp, nvr, npos, 0)
+    g.tip_hash = _datagrid_regrid_long(g.tip_hash, ovr, onp, nvr, npos)
+    g.pic_hash = _datagrid_regrid_long(g.pic_hash, ovr, onp, nvr, npos)
+    g.pic_view = _datagrid_regrid(g.pic_view, ovr, onp, nvr, npos, 0)
+    g.cell_w = _datagrid_regrid(g.cell_w, ovr, onp, nvr, npos, g.col_w)
+    g.cell_off = _datagrid_regrid(g.cell_off, ovr, onp, nvr, npos, 0)
+    g.cell_lines = _datagrid_regrid(g.cell_lines, ovr, onp, nvr, npos, 1)
+    g.npos = npos
+    g.vis_rows = nvr
+    g.vis_cols = npos - g.frozen
+    if g.vis_cols < 0 { g.vis_cols = 0 }
+    // The header cells the new positions need.
+    for (hi = onp; hi < npos; hi++) {
         // A header cell: its label, and at its right edge a grip that
         // resizes the column (with the col-resize pointer over it).
-        hb = hstack(hdr as int, 0)
+        hb = hstack(g.hdr_row as int, 0)
         _hbw = style_width(hb, g.col_w)
         _hbh = style_height(hb, g.row_h)
         intarr_set_raw(g.hdr_boxes, hi, hb as int)
@@ -7338,46 +7587,19 @@ datagrid(_ctx: ptr, rows: int, cols: int, vis_rows: int, vis_cols: int, frozen: 
         _gdc = on_double_click(grip) callback {
             _f = datagrid_fit_col(gp, _datagrid_col_at(gp as *DataGrid, hpos))
         }
-        hi = hi + 1
     }
-    mid = hstack(root as int, 0)
-    bodybox = zstack(mid as int)
-    g.bodybox = bodybox
-    g.floats = intarr_new_raw(DATAGRID_FLOATS * DATAGRID_FLOAT_N + 1)
-    fi = 0
-    while fi < DATAGRID_FLOATS * DATAGRID_FLOAT_N {
-        intarr_set_raw(g.floats, fi, 0)
-        fi = fi + 1
+    // The rows it had gain the new positions' cells.
+    for (ri = 0; ri < ovr; ri++) {
+        for (ci = onp; ci < npos; ci++) {
+            _datagrid_build_cell(g, ri, ci)
+        }
     }
-    body = vstack(bodybox as int, 0)
-    g.cells = intarr_new_raw(vr * (fz + vc) + 1)
-    g.painted = intarr_new_raw(vr * (fz + vc) + 1)
-    g.boxes = intarr_new_raw(vr * (fz + vc) + 1)
-    g.style_hash = longarr_new_raw(vr * (fz + vc) + 1)
-    g.style_bg = intarr_new_raw(vr * (fz + vc) + 1)
-    g.style_fx = intarr_new_raw(vr * (fz + vc) + 1)
-    g.tip = null
-    g.tip_hash = longarr_new_raw(vr * (fz + vc) + 1)
-    g.pic = null
-    g.pic_hash = longarr_new_raw(vr * (fz + vc) + 1)
-    g.pic_view = intarr_new_raw(vr * (fz + vc) + 1)
-    g.merges = null
-    g.n_merge = 0
-    g.merge_cap = 0
-    g.cell_w = intarr_new_raw(vr * (fz + vc) + 1)
-    g.row_hs = null
-    g.on_edit_change = null
-    g.change_due = 0
-    g.slot_h = intarr_new_raw(vr + 1)
-    g.cell_lines = intarr_new_raw(vr * (fz + vc) + 1)
-    g.cell_off = intarr_new_raw(vr * (fz + vc) + 1)
-    ri = 0
-    g.row_boxes = intarr_new_raw(vr + 1)
-    while ri < vr {
+    // The new rows, each with a cell at every position.
+    for (ri = ovr; ri < nvr; ri++) {
         // The strip above the row that marks hidden rows (hidden itself
         // until rows are): a coloured box in the frozen columns' width.
         a11y_next_role("none")
-        gap = hstack(body as int, 0)
+        gap = hstack(g.body as int, 0)
         _gph = style_height(gap, DATAGRID_GAP)
         _gpa = a11y_role(gap, "none")
         a11y_next_role("none")
@@ -7392,91 +7614,114 @@ datagrid(_ctx: ptr, rows: int, cols: int, vis_rows: int, vis_cols: int, frozen: 
         intarr_set_raw(g.gaps, ri, gap as int)
         intarr_set_raw(g.gap_boxes, ri, gbx as int)
         a11y_next_role("row")
-        row = hstack(body as int, 0)
+        row = hstack(g.body as int, 0)
         intarr_set_raw(g.row_boxes, ri, row as int)
-        ci = 0
-        while ci < fz + vc {
-            // Each cell is a zstack holding its text, so an editor can be
-            // laid over exactly that cell (phase 4).
-            cb = zstack(row as int)
-            _bw = style_width(cb, g.col_w)
-            _bh = style_height(cb, g.row_h)
-            intarr_set_raw(g.boxes, ri * (fz + vc) + ci, cb as int)
-            a11y_next_role("gridcell")
-            ch = text(cb as int, "")
-            _cw = style_width(ch, g.col_w)
-            _chh = style_height(ch, g.row_h)
-            text_truncate(ch, "tail")
-            if ci < fz {
-                add_css_class(ch, "aui-grid-frozen")
-            } else {
-                add_css_class(ch, "aui-grid-cell")
-            }
-            intarr_set_raw(g.cells, ri * (fz + vc) + ci, ch as int)
-            intarr_set_raw(g.painted, ri * (fz + vc) + ci, -1)
-            longarr_set_raw(g.style_hash, ri * (fz + vc) + ci, 0)
-            intarr_set_raw(g.style_bg, ri * (fz + vc) + ci, 0 - 1)
-            intarr_set_raw(g.style_fx, ri * (fz + vc) + ci, 0)
-            intarr_set_raw(g.cell_w, ri * (fz + vc) + ci, g.col_w)
-            intarr_set_raw(g.cell_off, ri * (fz + vc) + ci, 0)
-            intarr_set_raw(g.cell_lines, ri * (fz + vc) + ci, 1)
-            longarr_set_raw(g.tip_hash, ri * (fz + vc) + ci, 0)
-            longarr_set_raw(g.pic_hash, ri * (fz + vc) + ci, 0)
-            intarr_set_raw(g.pic_view, ri * (fz + vc) + ci, 0)
-            vr2 = ri
-            vc2 = ci
-            _hc = on_click(ch) callback {
-                _datagrid_clicked(gp, vr2, vc2)
-            }
-            _hdc = on_double_click(ch) callback {
-                _datagrid_double_clicked(gp, vr2, vc2)
-            }
-            ci = ci + 1
+        intarr_set_raw(g.slot_row, ri, ri)
+        for (ci = 0; ci < npos; ci++) {
+            _datagrid_build_cell(g, ri, ci)
         }
-        ri = ri + 1
     }
-    maxr = rows - vr
-    if maxr < 0 { maxr = 0 }
-    maxc = cols - fz - vc
-    if maxc < 0 { maxc = 0 }
-    // The scrollbars: a window of the shown rows (columns) onto the places
-    // there are to scroll to, so the thumb is the share in view. The value
-    // is the index of the first one shown among those not hidden;
-    // _datagrid_scroll_to keeps the range, the window and the value up to
-    // date as rows and columns are hidden, resized or scrolled.
-    g.vsl = scrollbar(mid as int, 1, 0.0, (maxr + vr) * 1.0, vr * 1.0, 0.0) callback |v: float| {
-        gv = gp as *DataGrid
-        _datagrid_scroll_index(gv, _datagrid_vbase(gv) + ((v + 0.5) as int), 0 - 1)
+}
+
+// One body cell, at shown row ri and position ci, at the end of its row:
+// a zstack holding its text, so an editor can be laid over exactly that
+// cell (phase 4). It is as wide as its position is shown and as tall as its
+// row, so a cell made after a column was resized starts at that width.
+_datagrid_build_cell(g: *DataGrid, ri: int, ci: int) {
+    w = g.npos
+    gp = g as ptr
+    cw = intarr_get_raw(g.shown_w, ci)
+    rh = intarr_get_raw(g.slot_h, ri)
+    row = intarr_get_raw(g.row_boxes, ri) as Widget
+    cb = zstack(row as int)
+    _bw = style_width(cb, cw)
+    _bh = style_height(cb, rh)
+    intarr_set_raw(g.boxes, ri * w + ci, cb as int)
+    a11y_next_role("gridcell")
+    ch = text(cb as int, "")
+    _cw = style_width(ch, cw)
+    _chh = style_height(ch, rh)
+    text_truncate(ch, "tail")
+    if ci < g.frozen0 {
+        add_css_class(ch, "aui-grid-frozen")
+    } else {
+        add_css_class(ch, "aui-grid-cell")
     }
-    _vh = style_height(g.vsl, vr * g.row_h)
-    g.hsl = scrollbar(root as int, 0, 0.0, (maxc + vc) * 1.0, vc * 1.0, 0.0) callback |v: float| {
-        gh = gp as *DataGrid
-        _datagrid_scroll_index(gh, 0 - 1, (v + 0.5) as int)
+    // A position hidden now (past the last column) starts hidden.
+    if intarr_get_raw(g.pos_off, ci) == 1 { _cbh = set_hidden(cb, 1) }
+    intarr_set_raw(g.cells, ri * w + ci, ch as int)
+    intarr_set_raw(g.cell_w, ri * w + ci, cw)
+    vr2 = ri
+    vc2 = ci
+    _hc = on_click(ch) callback {
+        _datagrid_clicked(gp, vr2, vc2)
     }
-    _hw2 = style_width(g.hsl, (fz + vc) * g.col_w)
-    on_key(root) callback |k: string, m: int| {
-        _datagrid_key(gp, k, m)
+    _hdc = on_double_click(ch) callback {
+        _datagrid_double_clicked(gp, vr2, vc2)
     }
-    // Focus leaving the grid (a click on another control, Tab out) commits
-    // an open editor, as a spreadsheet does; focus moving inside it (the
-    // editor taking it, the grid taking it back) is not leaving.
-    _fc = on_focus_change(root) callback |inside: int| {
-        if inside == 0 { _datagrid_focus_left(gp) }
+}
+
+// A filling grid given w x h (its zstack's size, from on_layout): the rows
+// take what the header and the horizontal scrollbar leave, the positions
+// what the vertical scrollbar leaves, and it builds the rows and positions
+// that room needs and it lacks. Once the grid has been laid out the header's
+// and the scrollbars' own sizes are read off it; before that the header's
+// built height and DATAGRID_SCROLLBAR_ROOM stand in.
+_datagrid_fit(g: *DataGrid, w: int, h: int) {
+    if w <= 0 || h <= 0 { return }
+    g.fit_w = w
+    g.fit_h = h
+    hdr = 0
+    if g.hdr_off == 0 {
+        hdr = get_height(g.hdr_row)
+        if hdr <= 0 { hdr = g.hdr_h }
     }
-    // While an editor is open (and has the focus) Tab, Shift+Tab and Escape
-    // are the grid's: as shortcuts they come before the window's own focus
-    // traversal, which takes Tab before any key handler on GTK.
-    shortcut_when("Tab", || { return _datagrid_editing_here(gp) }) callback {
-        _datagrid_edit_tab(gp, 1)
+    bar = get_height(g.hsl)
+    if bar <= 0 { bar = DATAGRID_SCROLLBAR_ROOM }
+    vbar = get_width(g.vsl)
+    if vbar <= 0 { vbar = DATAGRID_SCROLLBAR_ROOM }
+    rows_px = h - hdr - bar
+    if rows_px < g.row_h { rows_px = g.row_h }
+    cols_px = w - vbar
+    if cols_px < g.min_w { cols_px = g.min_w }
+    g.height_px = rows_px
+    g.width_px = cols_px
+    _datagrid_fill_grow(g)
+    _vh = style_height(g.vsl, _datagrid_full_h(g))
+    _d = datagrid_scroll_to(g as ptr, g.first_row, g.first_col)
+}
+
+// The rows and positions a filling grid needs for its room, from its
+// first row and column shown, built if it lacks them.
+_datagrid_fill_grow(g: *DataGrid) {
+    if g.fill == 0 || g.fit_h <= 0 { return }
+    nr = g.vis_rows
+    if g.ask_rows <= 0 {
+        // Frozen rows, then as many of the grid's row height as start in
+        // the room (the last one partly shown).
+        nr = g.frozen_rows + (g.height_px + g.row_h - 1) / g.row_h
+        if nr > g.rows { nr = g.rows }
     }
-    shortcut_when("Shift+Tab", || { return _datagrid_editing_here(gp) }) callback {
-        _datagrid_edit_tab(gp, 0 - 1)
+    np = g.npos
+    if g.ask_cols <= 0 {
+        // The frozen positions, then the scrolling columns from the first
+        // one shown, as many as start in what the frozen ones leave.
+        used = 0
+        for (j = 0; j < g.frozen; j++) {
+            if j < g.cols && _datagrid_col_hidden(g, j) == 0 { used = used + intarr_get_raw(g.widths, _datagrid_model(g, j)) }
+        }
+        k = _datagrid_index_in(g.scols, g.n_scols, g.first_col)
+        n = 0
+        while k < g.n_scols && used < g.width_px {
+            used = used + intarr_get_raw(g.widths, _datagrid_model(g, intarr_get_raw(g.scols, k)))
+            n = n + 1
+            k = k + 1
+        }
+        if n < 1 { n = 1 }
+        np = g.frozen + n
+        if np > g.cols { np = g.cols }
     }
-    shortcut_when("Escape", || { return _datagrid_editing_here(gp) }) callback {
-        datagrid_edit_cancel(gp)
-    }
-    _datagrid_bind(g)
-    return gp
+    if nr > g.vis_rows || np > g.npos { _datagrid_grow(g, nr, np) }
 }
 
 // The view column a shown position holds (-1 for none): frozen ones are
@@ -8173,7 +8418,11 @@ _datagrid_layout(g: *DataGrid) {
     }
     // Positions: frozen ones are their own column (hidden with it), the
     // rest the scrolling columns not hidden, from the first one shown.
+    // With a width to keep to (a filling grid), the scrolling positions
+    // past it are hidden too: the first one is always shown, and the last
+    // one starting inside it is narrowed to fit (_datagrid_size).
     si = _datagrid_index_in(g.scols, g.n_scols, g.first_col)
+    usedw = 0
     j = 0
     while j < w {
         col = 0 - 1
@@ -8184,7 +8433,12 @@ _datagrid_layout(g: *DataGrid) {
         } else {
             k = si + (j - g.frozen)
             if k < g.n_scols { col = intarr_get_raw(g.scols, k) } else { poff = 1 }
+            if col >= 0 && g.width_px > 0 && j > g.frozen && usedw >= g.width_px {
+                col = -1
+                poff = 1
+            }
         }
+        if col >= 0 && poff == 0 { usedw = usedw + intarr_get_raw(g.widths, _datagrid_model(g, col)) }
         intarr_set_raw(g.slot_col, j, col)
         if intarr_get_raw(g.pos_off, j) != poff {
             intarr_set_raw(g.pos_off, j, poff)
@@ -8689,12 +8943,19 @@ _datagrid_size(g: *DataGrid) {
             continue
         }
         cw = intarr_get_raw(g.widths, _datagrid_model(g, _datagrid_col_at(g, j)))
+        // The last scrolling position starting inside a filling grid's width
+        // is narrowed to end at it.
+        if g.width_px > 0 && j >= g.frozen && total + cw > g.width_px && total < g.width_px {
+            cw = g.width_px - total
+        }
         total = total + cw
         if j < g.frozen { fzw = fzw + cw }
         if intarr_get_raw(g.shown_w, j) != cw {
             intarr_set_raw(g.shown_w, j, cw)
+            hw = cw - DATAGRID_GRIP
+            if hw < 1 { hw = 1 }
             _hbw = style_width(intarr_get_raw(g.hdr_boxes, j) as Widget, cw)
-            _hw = style_width(intarr_get_raw(g.hdr_cells, j) as Widget, cw - DATAGRID_GRIP)
+            _hw = style_width(intarr_get_raw(g.hdr_cells, j) as Widget, hw)
             r = 0
             while r < g.vis_rows {
                 _cw = style_width(intarr_get_raw(g.cells, r * w + j) as Widget, cw)
@@ -9588,7 +9849,7 @@ _datagrid_set(g: *DataGrid, ar: int, ac: int, r: int, c: int) {
         ic = _datagrid_index_in(g.scols, g.n_scols, nc)
         c0 = _datagrid_index_in(g.scols, g.n_scols, g.first_col)
         if ic < c0 { fc = nc }
-        if ic > c0 + g.vis_cols - 1 { fc = intarr_get_raw(g.scols, ic - g.vis_cols + 1) }
+        if ic > c0 + _datagrid_cols_from(g, c0) - 1 { fc = intarr_get_raw(g.scols, _datagrid_cstart_for(g, ic)) }
     }
     if fr != g.first_row || fc != g.first_col {
         datagrid_scroll_to(g as ptr, fr, fc)
@@ -9987,7 +10248,11 @@ datagrid_scroll_to(gp: @keep ptr, row: int, col: int) -> ptr {
     if r < 0 { r = g.frozen_rows }
     // Columns likewise, among the scrolling ones shown (a frozen column is
     // always shown, so col below `frozen` reads as the first of them).
-    maxci = g.n_scols - g.vis_cols
+    // The window: the positions it has, or with a width to keep to, the
+    // last columns that show whole in it.
+    vc = g.vis_cols
+    if g.width_px > 0 && g.n_scols > 0 { vc = g.n_scols - _datagrid_cstart_for(g, g.n_scols - 1) }
+    maxci = g.n_scols - vc
     if maxci < 0 { maxci = 0 }
     ci = _datagrid_index_in(g.scols, g.n_scols, col)
     if ci > maxci { ci = maxci }
@@ -9995,11 +10260,191 @@ datagrid_scroll_to(gp: @keep ptr, row: int, col: int) -> ptr {
     if ci < g.n_scols { c = intarr_get_raw(g.scols, ci) }
     g.first_row = r
     g.first_col = c
+    // A filling grid scrolled to narrower columns may need more positions.
+    _datagrid_fill_grow(g)
     vpl = _datagrid_vplaces(g)
     _sv = scrollbar_set(g.vsl, 0.0, (vpl + g.vis_rows) * 1.0, g.vis_rows * 1.0, (ri - base) * 1.0)
-    _sh = scrollbar_set(g.hsl, 0.0, (maxci + g.vis_cols) * 1.0, g.vis_cols * 1.0, ci * 1.0)
+    _sh = scrollbar_set(g.hsl, 0.0, (maxci + vc) * 1.0, vc * 1.0, ci * 1.0)
     _datagrid_bind(g)
     return gp
+}
+
+// The width of the scrolling column at index k among those shown.
+_datagrid_scol_w(g: *DataGrid, k: int) -> int {
+    return intarr_get_raw(g.widths, _datagrid_model(g, intarr_get_raw(g.scols, k)))
+}
+
+// What a filling grid's width leaves the scrolling columns: less the frozen
+// ones shown.
+_datagrid_scroll_room(g: *DataGrid) -> int {
+    room = g.width_px
+    for (j = 0; j < g.frozen; j++) {
+        if j < g.cols && _datagrid_col_hidden(g, j) == 0 { room = room - intarr_get_raw(g.widths, _datagrid_model(g, j)) }
+    }
+    return room
+}
+
+// How many scrolling columns from index i0 show whole: the positions the
+// grid has, or with a width to keep to, as many as fit it (one at least).
+_datagrid_cols_from(g: *DataGrid, i0: int) -> int {
+    if g.width_px <= 0 { return g.vis_cols }
+    room = _datagrid_scroll_room(g)
+    used = 0
+    n = 0
+    k = i0
+    while k < g.n_scols && n < g.vis_cols && used + _datagrid_scol_w(g, k) <= room {
+        used = used + _datagrid_scol_w(g, k)
+        n = n + 1
+        k = k + 1
+    }
+    if n < 1 { n = 1 }
+    return n
+}
+
+// The scrolling index to start from for the column at index ic to show
+// whole, as far left as it can be.
+_datagrid_cstart_for(g: *DataGrid, ic: int) -> int {
+    if g.width_px <= 0 {
+        s = ic - g.vis_cols + 1
+        if s < 0 { s = 0 }
+        return s
+    }
+    room = _datagrid_scroll_room(g)
+    used = _datagrid_scol_w(g, ic)
+    k = ic
+    n = 1
+    while k > 0 && n < g.vis_cols && used + _datagrid_scol_w(g, k - 1) <= room {
+        k = k - 1
+        used = used + _datagrid_scol_w(g, k)
+        n = n + 1
+    }
+    return k
+}
+
+// datagrid_set_rows(g, n) / datagrid_set_cols(g, n): the model has n rows
+// (columns) now: a new query's result, rows added or deleted. What is
+// shown, the scrollbars, the cursor and the selection follow; the rows and
+// columns still there keep their heights, widths, order and hidden state,
+// and new columns come at the end at the grid's column width. A grid made
+// with too few rows or columns to show all it was asked for (made empty,
+// before the first result) builds the rest as they arrive.
+// datagrid_rows(g) / datagrid_cols(g) read them.
+datagrid_set_rows(gp: @keep ptr, n0: int) -> ptr {
+    g = gp as *DataGrid
+    n = n0
+    if n < 0 { n = 0 }
+    if n == g.rows { return gp }
+    if g.edit_field != NO_WIDGET { _datagrid_edit_finish(g, 1) }
+    old = g.rows
+    if g.row_hs != null { g.row_hs = _datagrid_regrid(g.row_hs, old, 1, n, 1, 0) }
+    if g.row_hid != null { g.row_hid = _datagrid_regrid(g.row_hid, old, 1, n, 1, 0) }
+    if g.hid_rows != null {
+        k2 = 0
+        for (k = 0; k < g.n_hid; k++) {
+            r = intarr_get_raw(g.hid_rows, k)
+            if r < n {
+                intarr_set_raw(g.hid_rows, k2, r)
+                k2 = k2 + 1
+            }
+        }
+        g.n_hid = k2
+    }
+    g.rows = n
+    if g.frozen_rows > n { g.frozen_rows = n }
+    _datagrid_keep_merges(g)
+    _datagrid_clamp_selection(g)
+    _ag = a11y_grid(g.root, n + 1, g.cols)
+    if g.fill == 1 {
+        _datagrid_fill_grow(g)
+    } else {
+        want = _datagrid_rows_wanted(g, 0)
+        if want > g.vis_rows { _datagrid_grow(g, want, g.npos) }
+    }
+    _vh = style_height(g.vsl, _datagrid_full_h(g))
+    return datagrid_scroll_to(gp, g.first_row, g.first_col)
+}
+
+datagrid_set_cols(gp: @keep ptr, n0: int) -> ptr {
+    g = gp as *DataGrid
+    n = n0
+    if n < 0 { n = 0 }
+    if n == g.cols { return gp }
+    if g.edit_field != NO_WIDGET { _datagrid_edit_finish(g, 1) }
+    old = g.cols
+    // Widths and hidden marks are by model column; the view keeps the order
+    // of the model columns still there, the new ones after them.
+    g.widths = _datagrid_regrid(g.widths, 1, old, 1, n, g.col_w)
+    g.col_hid = _datagrid_regrid(g.col_hid, 1, old, 1, n, 0)
+    order = intarr_new_raw(n + 1)
+    k = 0
+    for (v = 0; v < old; v++) {
+        m = intarr_get_raw(g.order, v)
+        if m < n {
+            intarr_set_raw(order, k, m)
+            k = k + 1
+        }
+    }
+    for (m2 = old; m2 < n; m2++) {
+        intarr_set_raw(order, k, m2)
+        k = k + 1
+    }
+    g.order = order
+    g.vcols = intarr_new_raw(n + 1)
+    g.scols = intarr_new_raw(n + 1)
+    g.cols = n
+    if g.frozen > n { g.frozen = n }
+    _datagrid_col_lists(g)
+    _datagrid_keep_merges(g)
+    _datagrid_clamp_selection(g)
+    _ag = a11y_grid(g.root, g.rows + 1, n)
+    if g.fill == 1 {
+        _datagrid_fill_grow(g)
+    } else {
+        want = _datagrid_cols_wanted(g, 0)
+        if g.frozen0 + want > g.npos { _datagrid_grow(g, g.vis_rows, g.frozen0 + want) }
+    }
+    return datagrid_scroll_to(gp, g.first_row, g.first_col)
+}
+
+datagrid_rows(gp: ptr) -> int { return (gp as *DataGrid).rows }
+datagrid_cols(gp: ptr) -> int { return (gp as *DataGrid).cols }
+
+// The merges that still lie inside the grid, cut to fit it.
+_datagrid_keep_merges(g: *DataGrid) {
+    k2 = 0
+    for (k = 0; k < g.n_merge; k++) {
+        r0 = intarr_get_raw(g.merges, k * 4)
+        c0 = intarr_get_raw(g.merges, k * 4 + 1)
+        nr = intarr_get_raw(g.merges, k * 4 + 2)
+        nc = intarr_get_raw(g.merges, k * 4 + 3)
+        if r0 + nr > g.rows { nr = g.rows - r0 }
+        if c0 + nc > g.cols { nc = g.cols - c0 }
+        if nr >= 1 && nc >= 1 && (nr > 1 || nc > 1) {
+            intarr_set_raw(g.merges, k2 * 4, r0)
+            intarr_set_raw(g.merges, k2 * 4 + 1, c0)
+            intarr_set_raw(g.merges, k2 * 4 + 2, nr)
+            intarr_set_raw(g.merges, k2 * 4 + 3, nc)
+            k2 = k2 + 1
+        }
+    }
+    g.n_merge = k2
+}
+
+// The cursor and the anchor inside the grid (none when it is empty), and
+// the selection one area again.
+_datagrid_clamp_selection(g: *DataGrid) {
+    g.n_areas = 0
+    if g.rows <= 0 || g.cols <= 0 {
+        g.cur_r = -1
+        g.cur_c = -1
+        g.anc_r = -1
+        g.anc_c = -1
+        return
+    }
+    if g.cur_r >= g.rows { g.cur_r = g.rows - 1 }
+    if g.anc_r >= g.rows { g.anc_r = g.rows - 1 }
+    if g.cur_c >= g.cols { g.cur_c = g.cols - 1 }
+    if g.anc_c >= g.cols { g.anc_c = g.cols - 1 }
 }
 
 // datagrid_refresh(g): the model changed; show it again.

@@ -1,0 +1,45 @@
+// gridfill_demo — a datagrid made with 0 visible rows and columns fills the
+// region it is given: as many rows and columns as fit, following the window
+// both ways, its size never a minimum (the window and the split view beside
+// it can still shrink it). It starts empty, and datagrid_set_rows /
+// datagrid_set_cols give it a big result, a small one, or none, as a query
+// tool's results grid. Driven by tests/gridfill_demo.
+import ui (window, vstack, hstack, text, btn, splitview, split_set_position,
+    weight, width, height, datagrid, cells, headers, datagrid_set_rows,
+    datagrid_set_cols, enable_test_server)
+import std.os (os_getenv)
+
+show(g: @keep ptr, rows: int, cols: int) {
+    _r = datagrid_set_rows(g, rows)
+    _c = datagrid_set_cols(g, cols)
+}
+
+main() {
+    window("grid fill demo", 1424, 768) {
+        hstack(0) {
+            vstack(0) { width(72); text("rail") }
+            sp = splitview("h") {
+                weight(1)
+                vstack(0) { text("tables") }
+                vstack(0) {
+                    grid = datagrid(0, 0, 0, 0, 0) {
+                        cells() callback |r: int, c: int| { return "r${r}c${c}" }
+                        headers() callback |c: int| { return "col ${c}" }
+                    }
+                    vstack(4) {
+                        height(150)
+                        text("query box")
+                        hstack(4) {
+                            btn("big") callback { show(grid, 100000, 40) }
+                            btn("small") callback { show(grid, 3, 2) }
+                            btn("none") callback { show(grid, 0, 0) }
+                        }
+                    }
+                }
+            }
+            split_set_position(sp, 200)
+            vstack(0) { width(400); text("detail") }
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}

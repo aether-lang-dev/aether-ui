@@ -147,6 +147,8 @@ SUITES=(
   "fillacross|examples/fillacross_demo|fillacross_demo/spec_fillacross_demo|"
   "fillnest|examples/fillnest_demo|fillnest_demo/spec_fillnest_demo|"
   "splitfill|examples/splitfill_demo|splitfill_demo/spec_splitfill_demo|"
+  "splitcol|examples/splitcol_demo|splitcol_demo/spec_splitcol_demo|"
+  "gridfill|examples/gridfill_demo|gridfill_demo/spec_gridfill_demo|"
   "shortcut|examples/shortcut_demo|shortcut_demo/spec_shortcut_demo|"
   "polish|examples/polish_demo|polish_demo/spec_polish_demo|"
   "vlist|examples/vlist_demo|vlist_demo/spec_vlist_demo|"
