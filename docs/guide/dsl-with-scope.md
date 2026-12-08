@@ -126,6 +126,9 @@ outside its block (a listbox row's widgets, or a widget restyled later):
 | `column_width(px)` | `datagrid_set_col_widths(g, px)` | a grid's columns |
 | `on_cell_select()`, `on_cell_activate()`, `on_cell_double_click()` | `datagrid_on_select(g)`, `datagrid_on_activate(g)`, `datagrid_on_double_click(g)` | a grid's events |
 
+In a grid's block the layout words in the top half of the table (`weight`,
+`width`, `height`, `min_width`, `margin`) size the grid itself.
+
 `set_width(h, px)` and `set_height(h, px)` are something else: an exact
 size that a weight cannot stretch and a splitview divider cannot drag.
 
@@ -182,6 +185,24 @@ g = datagrid(100000, 50, 20, 6, 1) {      // rows, cols, shown rows, shown cols,
 // handle form after the block.
 g.datagrid_on_select() callback |r: int, c: int| { show(datagrid_anchor_row(g), r) }
 ```
+
+A grid that should fill a region (a results grid above a query box) is
+made with 0 shown rows and 0 shown columns: it shows as many as fit, and
+follows the window as it grows and shrinks. A grid whose model changes size
+(each query's result) is told with `datagrid_set_rows(g, n)` and
+`datagrid_set_cols(g, n)`; it can start empty:
+
+```aether
+results = datagrid(0, 0, 0, 0, 0) {           // fills its region; no rows yet
+    cells() callback |r: int, c: int| { return cell_text(r, c) }
+    headers() callback |c: int| { return column_name(c) }
+}
+// ... when a result arrives:
+datagrid_set_rows(results, n_rows)
+datagrid_set_cols(results, n_cols)
+```
+
+`examples/gridfill_demo` is the whole pattern, with its spec.
 
 The grid's verbs (`cells`, `headers`, `column_width`, `column_limits`,
 `on_cell_click`, `on_cell_double_click`, `on_cell_select`, `on_cell_activate`, `on_cell_edit`,

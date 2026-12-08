@@ -14,6 +14,7 @@ and what to look at in it. Every example has a driver spec under
 | A bar of fixed height over a filling body | `examples/barfill_demo`: `height(56)` in the bar's block |
 | A weighted area beside a fixed-height box, in a split view's pane | `examples/splitfill_demo` |
 | A weighted row of columns in a pane | `examples/fillnest_demo` |
+| A pane that is a row: a weighted column beside a fixed-width one | `examples/splitcol_demo` |
 | A split view whose divider opens at a position and holds it | `examples/splithold_demo`, `examples/split_demo` |
 | Tabs | `examples/tabs_demo` |
 
@@ -33,7 +34,8 @@ The in-block words and their handle forms are tabled in
 | To | Look at |
 |---|---|
 | A list whose rows are built by a callback, and its selection | `examples/listbox_demo`; `apps/font_picker` for `listbox` with `on_select` |
-| A large virtualised grid configured in its own block | `examples/datagrid_demo`: `datagrid(…) { cells() callback …; headers() callback … }`; `datagrid_fit_height` to make it fill a region |
+| A large virtualised grid configured in its own block | `examples/datagrid_demo`: `datagrid(…) { cells() callback …; headers() callback … }` |
+| A results grid that fills its region and takes a new result of any size | `examples/gridfill_demo`: `datagrid(0, 0, 0, 0, 0) { … }` (0 shown rows and columns: as many as fit), `datagrid_set_rows`, `datagrid_set_cols` |
 | A grid's row double-click | `examples/dblclick_demo` |
 | A multi-line editor with key handling | `examples/textarea_demo`: `text_editor(…) { onkey() callback … }`; `apps/maerkdown` for a whole editor |
 
@@ -50,5 +52,6 @@ The in-block words and their handle forms are tabled in
 
 | To | Look at |
 |---|---|
-| Arm the driver and drive an app from a spec | `examples/testable` and `tests/testable/`; `tests/lib/uidriver.ae` for the verbs |
-| Read layout back as numbers, not screenshots | any `tests/*demo/spec_*.ae` reading `widget_int_field_by_id(id, "h")`, e.g. `tests/splitfill_demo` |
+| Arm the driver and drive an app from a spec | `examples/testable` and `tests/testable/`; `tests/lib/uidriver.ae` for the verbs. Build with `AETHER_UI_WITH_DRIVER=1`, or the app never opens its port ([porting.md](porting.md), "Testing") |
+| Read layout back as numbers, not screenshots | any `tests/*demo/spec_*.ae` reading `widget_int_field_by_id(id, "h")`, e.g. `tests/splitfill_demo`; `tests/gridfill_demo` checks a region is filled, at several window sizes |
+| Port a whole app, test-first | [porting.md](porting.md) |

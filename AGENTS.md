@@ -31,7 +31,9 @@ Before writing UI code, read:
 - [docs/guide/state-and-binding.md](docs/guide/state-and-binding.md) for
   anything shown in more than one place or changed from more than one place;
 - [docs/guide/by-task.md](docs/guide/by-task.md): the example that already
-  does what you are about to write.
+  does what you are about to write;
+- [docs/guide/porting.md](docs/guide/porting.md) when the job is a whole
+  app: the order of work, building with the driver, and testing.
 
 Then check the code against this list:
 
@@ -43,7 +45,8 @@ Then check the code against this list:
 | `style_enabled(btn, 0)` … `style_enabled(btn, 1)` around work | `bind_enabled(btn, busy, 1)` on a `ui_state_b` |
 | `g.datagrid_cells() callback …` after creating the grid | `datagrid(…) { cells() callback …; headers() callback … }` |
 | `on_layout(x) { height(y, h - 174) }` to make something fill | `weight(1)`; if weight does not fill, it is an aether-ui bug: write a repro and fix it in the backend |
-| `datagrid_set_height(g, host_h)` to fill a region | `datagrid_fit_height(g, h)`: header and scrollbar included |
+| `datagrid(1000000, 32, 20, 5, 0)`, columns hidden, `datagrid_set_height` to fill a region | `datagrid(0, 0, 0, 0, 0) { … }`: 0 shown rows and columns fill the region, whatever its size |
+| `g.rows = n` (or a grid made huge up front) | `datagrid_set_rows(g, n)`, `datagrid_set_cols(g, n)` for each new result |
 | `string.concat(string.concat("n: ", string.from_int(n)), " rows")` | `"n: ${n} rows"` |
 | `i = 0` / `while i < n { … i = i + 1 }` | `for (i = 0; i < n; i++) { … }` |
 | `x = 0 - 1` | `x = -1` |
