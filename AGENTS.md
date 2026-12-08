@@ -17,6 +17,37 @@ A declarative widget DSL for Aether, porting the Perry UI framework. It supports
 - **Report the EFFECTIVE state, never the requested one**: when a backend cannot do exactly what was asked, it applies the closest honest thing and its getter says which. A Win32 `STATIC` has no head ellipsis, so `text_truncate(h, "head")` applies tail and reports `tail`; contain and cover on an image apply as original there and report `original`; a `"blur"` scrim material degrades to `"tint"` and `overlay_material_effective` says so. A getter that echoes the request back cannot distinguish "applied" from "silently ignored", which makes any spec built on it green against the bug.
 - **State cross-platform defaults explicitly**: two toolkits will each have their own, and an unset default silently means different behaviour per backend. `GtkPicture` defaults to CONTAIN while `NSImageView` defaults to ProportionallyDown, so an image with no `image_fill` call behaved differently on Linux and macOS until both were set at creation.
 
+## Write app code like this (read before writing any)
+
+aether-ui's surface is a builder DSL: each thing is declared where it lives
+and configured inside its own block. Code that reads like C with closures
+(handles declared up front and styled after, a label `set_text` in ten
+places, layout fixed up in `on_layout`) works, but it is the wrong shape.
+Before writing UI code, read:
+
+- `examples/calculator/calculator.ae`, the shape in 90 lines;
+- [docs/guide/dsl-with-scope.md](docs/guide/dsl-with-scope.md), above all
+  its table of in-block words and their handle forms;
+- [docs/guide/state-and-binding.md](docs/guide/state-and-binding.md) for
+  anything shown in more than one place or changed from more than one place;
+- [docs/guide/by-task.md](docs/guide/by-task.md): the example that already
+  does what you are about to write.
+
+Then check the code against this list:
+
+| Instead of | Write |
+|---|---|
+| `nav = NO_WIDGET` … `style_width(nav, 72)` after its block | `vstack(4) { width(72); … }`: size and style inside the block |
+| `_sp = spacer()`, `_title = text("x")` | `spacer()`, `text("x")`: name only what is used later |
+| `set_text(status, …)` in every task | `status = ui_state_s("")`, `bind_text(text(""), status)` once, then `ui_set_s(status, …)` |
+| `style_enabled(btn, 0)` … `style_enabled(btn, 1)` around work | `bind_enabled(btn, busy, 1)` on a `ui_state_b` |
+| `g.datagrid_cells() callback …` after creating the grid | `datagrid(…) { cells() callback …; headers() callback … }` |
+| `on_layout(x) { height(y, h - 174) }` to make something fill | `weight(1)`; if weight does not fill, it is an aether-ui bug: write a repro and fix it in the backend |
+| `datagrid_set_height(g, host_h)` to fill a region | `datagrid_fit_height(g, h)`: header and scrollbar included |
+| `string.concat(string.concat("n: ", string.from_int(n)), " rows")` | `"n: ${n} rows"` |
+| `i = 0` / `while i < n { … i = i + 1 }` | `for (i = 0; i < n; i++) { … }` |
+| `x = 0 - 1` | `x = -1` |
+
 ## Branching: there isn't any
 Nic and Paul commit and push **direct to `main`**. No feature branches, no PRs.
 If you are an assistant here: put the commit on `main` and push it — do NOT

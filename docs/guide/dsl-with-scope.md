@@ -101,24 +101,66 @@ loop. Splitting the one verb into three surface kinds makes the lifecycle
 honest — and means "applications need not have a fat UI": a program can open a
 `record` or `render_to` surface, draw, and exit, never touching a window loop.
 
-### Sizing inside a block
+### In-block words and their handle forms
 
-`weight(n)`, `width(px)` and `height(px)` act on the element their block is
-of, as `bg_color` and `min_width` do, so a layout is sized where it is
-written, with no handle kept for later:
+Inside a widget's block, configure it with the in-block word: it acts on
+the element the block is of, so the layout is sized and styled where it is
+written. Each also has a handle form, for a widget you hold by name from
+outside its block (a listbox row's widgets, or a widget restyled later):
+
+| In the block | By handle | |
+|---|---|---|
+| `weight(n)` | `style_weight(h, n)` | take `n` shares of the parent's leftover |
+| `width(px)`, `height(px)` | `style_width(h, px)`, `style_height(h, px)` | its size (a minimum where it is weighted) |
+| `min_width(px)`, `min_height(px)` | `set_min_width(h, px)`, `set_min_height(h, px)` | a floor a divider drag stops at |
+| `margin(t, r, b, l)` | `margin_of(h, t, r, b, l)` | outer spacing |
+| `bg_color(r, g, b, a)` | `style_bg_color(h, r, g, b, a)` | background |
+| `text_color(r, g, b)` | `style_text_color(h, r, g, b)` | text colour |
+| `font_size(pt)`, `font_bold()` | `style_font_size(h, pt)`, `style_font_bold(h)` | text |
+| `corner_radius(r)`, `opacity(a)` | `style_corner_radius(h, r)`, `style_opacity(h, a)` | shape and fade |
+| `enabled(0)` | `style_enabled(h, 0)` | greyed (or bind it, [state-and-binding.md](state-and-binding.md)) |
+| `tooltip("…")` | `style_tooltip(h, "…")` | hover text |
+| `onclick() callback { … }` | `on_click(h) callback { … }` | a click |
+| `read_only()`, `monospace(pt)`, `onkey() callback` | `textarea_read_only(h, true)`, `textarea_font(h, "monospace", pt)`, `textarea_on_key(h) callback` | a text editor |
+| `cells() callback`, `headers() callback`, `cell_style() callback` | `datagrid_cells(g)`, `datagrid_header(g)`, `datagrid_cell_style(g)` | a grid's content |
+| `column_width(px)` | `datagrid_set_col_widths(g, px)` | a grid's columns |
+| `on_cell_select()`, `on_cell_activate()`, `on_cell_double_click()` | `datagrid_on_select(g)`, `datagrid_on_activate(g)`, `datagrid_on_double_click(g)` | a grid's events |
+
+`set_width(h, px)` and `set_height(h, px)` are something else: an exact
+size that a weight cannot stretch and a splitview divider cannot drag.
+
+So write
 
 ```aether
 hstack(0) {
-    weight(1)                 // this row takes its stack's leftover
-    vstack(4) { width(140); text("side") }
+    weight(1)                          // this row takes its stack's leftover
+    vstack(4) {
+        width(72)
+        bg_color(0.2, 0.25, 0.35, 1.0)
+        text("rail")
+    }
     vstack(4) { weight(1); text("main") }
 }
 ```
 
-By handle they are `style_weight(h, n)`, `style_width(h, px)` and
-`style_height(h, px)`. `set_width` and `set_height` are different: they pin
-an exact size that a weight cannot stretch and a splitview divider cannot
-drag.
+and not
+
+```aether
+nav = NO_WIDGET                        // declared ahead only to style it later
+row = hstack(0) {
+    nav = vstack(4) { text("rail") }
+    style_bg_color(nav, 0.2, 0.25, 0.35, 1.0)
+    style_width(nav, 72)
+    main = vstack(4) { text("main") }
+    style_weight(main, 1)
+}
+style_weight(row, 1)
+```
+
+Keep a name only for a widget something else needs later: a label a
+binding follows, a split view whose divider is set after its block, a grid
+the app refreshes. A builder whose result nothing reads needs no name:
+write `spacer()`, not `_sp = spacer()`.
 
 ## Composite widgets take a block too
 

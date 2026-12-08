@@ -169,6 +169,11 @@ event loop. No trailing `app_run(root)`: the surface *is* the entry point.
 frame; it is opt-in, because a container's geometry is a contract apps read
 (`on_layout`, pointer mapping), so nothing insets a window behind your back.
 
+The in-block words (`weight(1)`, `width(72)`, `bg_color(...)`,
+`cells() callback`, …) and their handle forms are tabled in
+[docs/guide/dsl-with-scope.md](docs/guide/dsl-with-scope.md), with the shape
+to write and the one not to.
+
 ## Surfaces (window / render_to / record)
 
 A **surface** is the ambient destination a widget/drawing block populates.
@@ -512,6 +517,21 @@ ui.ui_batch() callback {
 
 An `each_bind` stops when its each group's container is destroyed.
 
+Cells are typed (`ui_state_s`, `ui_state_i`, `ui_state_b`, `ui_state`), and a
+widget binds to one once, so the code that changes it never touches a widget:
+
+```aether
+status = ui.ui_state_s("ready")
+busy = ui.ui_state_b(0)
+ui.bind_text(ui.text(""), status)        // the label follows `status`
+ui.bind_enabled(save, busy, 1)           // greyed while `busy` is 1
+ui.ui_set_s(status, "saving...")         // every bound widget follows
+```
+
+[docs/guide/state-and-binding.md](docs/guide/state-and-binding.md) has the
+whole set (`bind_hidden`, `bind_value`, `textfield_bound`, derived state) and a
+worked example.
+
 ## Background work
 
 ```aether
@@ -774,6 +794,9 @@ command's own `command(label, accel)` key stops firing on its own, and a
 when a bind, unbind or register changes it.
 
 ## Examples
+
+To find the example that already does what you are writing, start from
+[docs/guide/by-task.md](docs/guide/by-task.md).
 
 | Example | Widgets demonstrated |
 |---------|---------------------|

@@ -1,0 +1,54 @@
+# Examples by task
+
+Before writing a piece of UI, open the example that already does it and
+copy its shape. Each line names the example, under `examples/` or `apps/`,
+and what to look at in it. Every example has a driver spec under
+`tests/<name>/` showing how to test the same thing.
+
+## Laying out a window
+
+| To | Look at |
+|---|---|
+| Build a window as nested blocks, styled where written | `examples/calculator`: `window { vstack { grid { … } } }`, `bg_color` and `margin` inside the blocks, closures that write the variables around them |
+| Size inside the block: a row that takes the leftover, a fixed-width column | `examples/fillacross_demo`: `weight(1)`, `width(140)` |
+| A bar of fixed height over a filling body | `examples/barfill_demo`: `height(56)` in the bar's block |
+| A weighted area beside a fixed-height box, in a split view's pane | `examples/splitfill_demo` |
+| A weighted row of columns in a pane | `examples/fillnest_demo` |
+| A split view whose divider opens at a position and holds it | `examples/splithold_demo`, `examples/split_demo` |
+| Tabs | `examples/tabs_demo` |
+
+The in-block words and their handle forms are tabled in
+[dsl-with-scope.md](dsl-with-scope.md).
+
+## State that widgets follow
+
+| To | Look at |
+|---|---|
+| A status line, a greyed button, a spinner, bound to state | [state-and-binding.md](state-and-binding.md), then `examples/bindings_demo`: `ui_state_s`, `bind_text`, `bind_enabled`, `bind_hidden` |
+| A text field two-way bound to a string | `examples/bindings_demo`, `examples/submit_demo`: `textfield_bound` |
+| A value derived from two others, a list rebuilt from list state | `examples/rbind_demo`: `computed_s`, `each_bind` |
+
+## Lists, grids and text
+
+| To | Look at |
+|---|---|
+| A list whose rows are built by a callback, and its selection | `examples/listbox_demo`; `apps/font_picker` for `listbox` with `on_select` |
+| A large virtualised grid configured in its own block | `examples/datagrid_demo`: `datagrid(…) { cells() callback …; headers() callback … }`; `datagrid_fit_height` to make it fill a region |
+| A grid's row double-click | `examples/dblclick_demo` |
+| A multi-line editor with key handling | `examples/textarea_demo`: `text_editor(…) { onkey() callback … }`; `apps/maerkdown` for a whole editor |
+
+## Doing work, and talking to the user
+
+| To | Look at |
+|---|---|
+| Work off the UI thread, the result back on it | `apps/LisMusic`, `lis_net.ae`: `worker.run(|| { … }, |r| { … })`; the done closure runs on the UI thread |
+| Open and save dialogs, answerable from a test | `examples/prompt_demo`: `open_file`, and the driver's queued answers |
+| Keyboard shortcuts, chords, shortcuts in a scope | `examples/shortcut_demo` |
+| A context menu | `examples/context_menu` |
+
+## Testing it
+
+| To | Look at |
+|---|---|
+| Arm the driver and drive an app from a spec | `examples/testable` and `tests/testable/`; `tests/lib/uidriver.ae` for the verbs |
+| Read layout back as numbers, not screenshots | any `tests/*demo/spec_*.ae` reading `widget_int_field_by_id(id, "h")`, e.g. `tests/splitfill_demo` |
