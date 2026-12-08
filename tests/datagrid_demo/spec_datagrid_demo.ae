@@ -1321,6 +1321,17 @@ main() {
             spec.assert_eq(uidriver.widget_int_field_by_id(v, "h"), h0, "and back to all twenty")
             spec.assert_true(cell_texts() > 60, "more rows of cells again (${cell_texts()})")
         }
+        spec.it("datagrid_fit_height makes the whole grid that high, header and scrollbar too") callback {
+            v = nth_of("scrollbar", 0)
+            root = uidriver.widget_int_field_by_id(uidriver.widget_int_field_by_id(v, "parent"), "parent")
+            press("Grid 300 high")
+            i = 0
+            while i < 30 && uidriver.widget_int_field_by_id(root, "h") != 300 { sleep(100); i = i + 1 }
+            spec.assert_eq(uidriver.widget_int_field_by_id(root, "h"), 300,
+                "the grid is 300 high (its rows ${uidriver.widget_int_field_by_id(v, "h")})")
+            spec.assert_true(uidriver.widget_int_field_by_id(v, "h") < 300, "its rows less than that")
+            press("All rows high")
+        }
     }
 
     spec.describe(fw, "columns frozen at run time") {

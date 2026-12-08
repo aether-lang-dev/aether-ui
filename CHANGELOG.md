@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`datagrid_fit_height(g, px)`: the whole grid, header and horizontal
+  scrollbar included, `px` tall.** `datagrid_set_height` sizes the rows
+  alone, so a grid given its region's height came out a header and a
+  scrollbar taller (341 for 300 on AppKit). On AppKit a window grows to fit
+  what it holds and does not shrink back, so a grid built that way grew the
+  window. After the grid's first layout the real header and scrollbar heights
+  are used. Before it, the header's built height and an upper bound for a
+  scrollbar are, so a grid sized as it is built never asks for more than
+  `px`. In the Aether module, so the same on every backend. `datagrid_demo`'s
+  spec checks the grid comes out at exactly 300, and fails with
+  `datagrid_set_height` in its place (AppKit; GTK4 on cachyos).
+
 - **`datagrid_on_double_click(g)` / `on_cell_double_click()`: a datagrid's
   double click, the app's to hear.** `|r, c|` as `on_click` gives them, a
   merge's top-left cell. A view-only grid did nothing with a double click and
@@ -352,6 +364,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gone and `asks/aether-closure-drain-through-fn-store.md` is RESOLVED.
 
 ### Fixed
+
+- **AppKit: a weighted stack in a split view's pane takes the pane's
+  leftover.** Next to a fixed-height box, as a grid's host above a query
+  box, it stayed at its content height (16 of 544) while the pane's packing
+  slack took the rest: the pane's slack (153) was cheaper than an expanding
+  stack's (155). An expanding stack's slack is now half a step below its
+  parent's wherever that parent's is the cheaper one (a pane, or a column
+  stretched across a row); every other layout's priorities are unchanged.
+  `splitfill_demo` is the regression test. Its spec fails on the old backend,
+  passes on AppKit and GTK4 (cachyos), and the Mac Catalyst probe's new
+  `check_split_fill` holds UIKit to it. Registered in `ci.sh` and
+  `spec_matrix.sh`.
 
 - **A weighted row of columns fills its stack at any depth on AppKit.** The
   fill-across fix stretched a row's container children to its height, but

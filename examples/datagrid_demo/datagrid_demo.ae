@@ -19,7 +19,7 @@ import ui (window, vstack, text, textfield_bound, btn, datagrid, datagrid_refres
     datagrid_anchor_row, datagrid_anchor_col, datagrid_hide_row, datagrid_hide_col,
     datagrid_row_hidden, datagrid_row_model, datagrid_col_model,
     datagrid_freeze_rows, datagrid_frozen_rows, datagrid_merge, datagrid_unmerge, datagrid_merge_of,
-    datagrid_set_row_height, datagrid_row_height, datagrid_fit_row, datagrid_set_height, datagrid_freeze_cols,
+    datagrid_set_row_height, datagrid_row_height, datagrid_fit_row, datagrid_set_height, datagrid_fit_height, datagrid_freeze_cols,
     ui_state_s, ui_set_s, text_bound, enable_test_server,
     datagrid_float, datagrid_float_move, datagrid_float_remove, datagrid_float_takes_clicks, datagrid_floats, style_bg_color)
 import vg.live (vg)
@@ -215,6 +215,10 @@ main() {
             }
             _all = btn("All rows high") callback {
                 _sh2 = datagrid_set_height(g, 0)
+            }
+            // The whole grid, header and scrollbar with its rows, 300 high.
+            _fit = btn("Grid 300 high") callback {
+                _fh = datagrid_fit_height(g, 300)
             }
             _hidec = btn("Hide C") callback {
                 vc = 0

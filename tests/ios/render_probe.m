@@ -280,6 +280,46 @@ static void check_nested_fill(void) {
     }
 }
 
+// A weighted vstack beside a fixed-height one, in a vstack that is a split
+// view's pane (splitfill_demo's shape): the weighted one takes the pane's
+// leftover. AppKit left it at its content height, the pane's slack being the
+// cheaper; this holds UIKit to the same.
+static void check_split_fill(void) {
+    UIView *host=[[UIView alloc] initWithFrame:CGRectMake(0,0,600,500)];
+    int root=aether_ui_vstack_create(0);
+    UIView *rv=(__bridge UIView *)aether_ui_get_widget(root);
+    [host addSubview:rv];
+    [NSLayoutConstraint activateConstraints:@[
+        [rv.leadingAnchor constraintEqualToAnchor:host.leadingAnchor],
+        [rv.trailingAnchor constraintEqualToAnchor:host.trailingAnchor],
+        [rv.topAnchor constraintEqualToAnchor:host.topAnchor],
+        [rv.bottomAnchor constraintEqualToAnchor:host.bottomAnchor]]];
+    int sv=aether_ui_splitview_create(0);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)root,sv);
+    aether_ui_set_height_impl(sv,440);
+    int left=aether_ui_vstack_create(4);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)sv,left);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)left,aether_ui_text_create("left"));
+    int pane=aether_ui_vstack_create(4);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)sv,pane);
+    int grows=aether_ui_vstack_create(0);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)pane,grows);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)grows,aether_ui_text_create("grows"));
+    aether_ui_widget_weight_impl(grows,1);
+    int fixed=aether_ui_vstack_create(4);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)pane,fixed);
+    aether_ui_widget_add_child_ctx((void *)(intptr_t)fixed,aether_ui_text_create("fixed box"));
+    aether_ui_set_height_impl(fixed,170);
+    [host setNeedsLayout]; [host layoutIfNeeded];
+    CGRect p=((__bridge UIView *)aether_ui_get_widget(pane)).frame;
+    CGRect g=((__bridge UIView *)aether_ui_get_widget(grows)).frame;
+    CGRect f=((__bridge UIView *)aether_ui_get_widget(fixed)).frame;
+    printf("  splitfill: pane %g, grows %g, fixed %g\n",p.size.height,g.size.height,f.size.height);
+    if (p.size.height<300) { printf("FAIL splitfill: the pane has room\n"); failures++; }
+    if (fabs(f.size.height-170)>2) { printf("FAIL splitfill: the fixed box keeps its 170\n"); failures++; }
+    if (g.size.height<p.size.height-f.size.height-12) { printf("FAIL splitfill: the weighted stack takes the rest\n"); failures++; }
+}
+
 int main(void) {
     const int N = 300;
     int cid = aether_ui_canvas_create_impl(N, N);
@@ -305,6 +345,7 @@ int main(void) {
     check_scroll_layout();
     check_fill_layout();
     check_nested_fill();
+    check_split_fill();
 
     const char* png = getenv("AETHER_UI_RENDER_PROBE_PNG");
     if (png && png[0]) {

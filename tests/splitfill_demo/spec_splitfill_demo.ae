@@ -1,0 +1,47 @@
+// spec_splitfill_demo.ae — a weighted vstack beside a fixed-height one, in a
+// vstack that is a split view's pane, takes the pane's leftover height and
+// follows the window, on every backend. On AppKit the pane's packing slack
+// was cheaper than the weighted stack's, so the stack stayed at its content
+// height (16 of 544) and the fixed box sat right under it.
+import std.spec
+import uidriver
+
+f(id: int, name: string) -> int { return uidriver.widget_int_field_by_id(id, name) }
+
+// The stack holding the label `txt`.
+box_of(txt: string) -> int { return f(uidriver.widget_id_by_text(txt), "parent") }
+
+check(where: string) {
+    grows = box_of("grows")
+    pane = f(grows, "parent")
+    fixed_box = box_of("fixed box")
+    spec.assert_true(f(pane, "h") >= 300, "${where}: the pane has room (${f(pane, "h")})")
+    spec.assert_true(f(fixed_box, "h") >= 168 && f(fixed_box, "h") <= 172,
+        "${where}: the fixed box keeps its 170 (${f(fixed_box, "h")})")
+    spec.assert_true(f(grows, "h") >= f(pane, "h") - f(fixed_box, "h") - 12,
+        "${where}: the weighted stack takes the rest (${f(grows, "h")} of ${f(pane, "h")})")
+    bottom = f(fixed_box, "y") + f(fixed_box, "h")
+    spec.assert_true(f(pane, "y") + f(pane, "h") - bottom <= 2,
+        "${where}: the fixed box sits at the pane's foot (${bottom} of ${f(pane, "y") + f(pane, "h")})")
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "a weighted stack fills a split view's pane") {
+        spec.it("at the window's size") callback {
+            check("start")
+        }
+        spec.it("and as the window grows") callback {
+            grows = box_of("grows")
+            was = f(grows, "h")
+            if uidriver.resize_window(1000, 760) == 1 {
+                spec.assert_true(uidriver.wait_int_field_change(grows, "h", was, 30) == 1,
+                    "the weighted stack grew with the window")
+            }
+            check("grown")
+        }
+    }
+    return spec.run_summary(fw)
+}

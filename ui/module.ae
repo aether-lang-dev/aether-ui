@@ -33,7 +33,7 @@ exports (
     datagrid_cursor_col, datagrid_anchor_row, datagrid_anchor_col, datagrid_is_selected,
     datagrid_on_select, datagrid_on_activate, datagrid_col_width, datagrid_set_col_width,
     datagrid_col_limits, datagrid_move_col, datagrid_col_model, datagrid_on_col_resize,
-    datagrid_on_col_move, datagrid_on_header_click, datagrid_add_area, datagrid_clear_areas, datagrid_areas, datagrid_set_height, datagrid_height, datagrid_freeze_cols, datagrid_frozen_cols, datagrid_show_header, datagrid_header_shown, datagrid_cell_picture, datagrid_float, datagrid_float_move, datagrid_float_remove, datagrid_float_takes_clicks, datagrid_floats, datagrid_set_row_heights, datagrid_row_heights, datagrid_selection_glide, datagrid_glide_ms, datagrid_gliding, datagrid_glide_box, datagrid_on_edit, datagrid_edit, datagrid_edit_commit, datagrid_set_view_only, datagrid_view_only, datagrid_on_edit_cancel,
+    datagrid_on_col_move, datagrid_on_header_click, datagrid_add_area, datagrid_clear_areas, datagrid_areas, datagrid_set_height, datagrid_fit_height, datagrid_height, datagrid_freeze_cols, datagrid_frozen_cols, datagrid_show_header, datagrid_header_shown, datagrid_cell_picture, datagrid_float, datagrid_float_move, datagrid_float_remove, datagrid_float_takes_clicks, datagrid_floats, datagrid_set_row_heights, datagrid_row_heights, datagrid_selection_glide, datagrid_glide_ms, datagrid_gliding, datagrid_glide_box, datagrid_on_edit, datagrid_edit, datagrid_edit_commit, datagrid_set_view_only, datagrid_view_only, datagrid_on_edit_cancel,
     datagrid_edit_cancel, datagrid_editor, datagrid_hide_row, datagrid_hide_col,
     datagrid_row_hidden, datagrid_col_hidden, datagrid_row_model, datagrid_row_view,
     datagrid_freeze_rows, datagrid_frozen_rows, datagrid_cell_tooltip, cell_tooltip,
@@ -7036,6 +7036,7 @@ struct DataGrid {
     hdr_cells: ptr    // intarr of the header labels: frozen, then vis_cols
     hdr_row: Widget      // the header row (datagrid_show_header hides it)
     hdr_off: int      // 1 while it is hidden
+    hdr_h: int        // the header row's height, as it was built
     hdr_boxes: ptr    // intarr of the header cells (label + grip)
     hdr_grips: ptr    // intarr of the grips at the header cells' right edges
     cells: ptr        // intarr of text handles, row-major
@@ -7139,6 +7140,9 @@ const DATAGRID_FILL_COLOUR = 6524614   // #638ec6
 // The strip that marks hidden rows above a row: as tall as Excel's double
 // line, in the frozen columns' width.
 const DATAGRID_GAP = 3
+// The room a horizontal scrollbar may take before the grid's first layout
+// says what this platform's does (AppKit's and Win32's are 17 px).
+const DATAGRID_SCROLLBAR_ROOM = 24
 const DATAGRID_GAP_COLOUR = 9079451   // #8a8a9b
 
 // The cursor's border.
@@ -7291,6 +7295,7 @@ datagrid(_ctx: ptr, rows: int, cols: int, vis_rows: int, vis_cols: int, frozen: 
     a11y_next_role("row")
     hdr = hstack(root as int, 0)
     g.hdr_row = hdr
+    g.hdr_h = g.row_h
     g.hdr_off = 0
     _agr = a11y_grid_row(hdr, 0)
     g.hdr_cells = intarr_new_raw(fz + vc + 1)
@@ -7718,6 +7723,29 @@ datagrid_set_height(gp: @keep ptr, px: int) -> ptr {
     if g.edit_field != 0 { _datagrid_edit_finish(g, 1) }
     _d = datagrid_scroll_to(gp, g.first_row, g.first_col)
     return gp
+}
+
+// datagrid_fit_height(g, px): the whole grid, its header, rows and
+// horizontal scrollbar, px tall, the rows getting what the other two leave
+// (datagrid_set_height sizes the rows alone). A grid filling a region is
+// given the region's height with this. Once the grid has been laid out the
+// header's and the scrollbar's own heights are read off it; before that the
+// header's built height and DATAGRID_SCROLLBAR_ROOM, an upper bound, stand
+// in, so a grid sized as it is built never asks for more than px (on AppKit
+// a window grows to fit what it holds, and does not shrink back).
+datagrid_fit_height(gp: @keep ptr, px: int) -> ptr {
+    g = gp as *DataGrid
+    hdr = 0
+    bar = DATAGRID_SCROLLBAR_ROOM
+    if get_height(g.root) > 0 {
+        bar = get_height(g.hsl)
+        if g.hdr_off == 0 { hdr = get_height(g.hdr_row) }
+    } else {
+        if g.hdr_off == 0 { hdr = g.hdr_h }
+    }
+    rows = px - hdr - bar
+    if rows < g.row_h { rows = g.row_h }
+    return datagrid_set_height(gp, rows)
 }
 
 datagrid_height(gp: ptr) -> int {

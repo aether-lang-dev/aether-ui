@@ -2209,7 +2209,22 @@ static NSLayoutPriority aeui_slack_priority(NSView* stack) {
         ? NSLayoutConstraintOrientationVertical : NSLayoutConstraintOrientationHorizontal];
     if ([[stack superview] isKindOfClass:[NSSplitView class]]) return AEUI_SLACK_PANE;
     if (objc_getAssociatedObject(stack, "aeui_tall")) return AEUI_SLACK_FILLED;
-    if (hug < AEUI_SLACK_BASE) return AEUI_SLACK_EXPANDING;
+    if (hug < AEUI_SLACK_BASE) {
+        // An expanding stack takes its parent's leftover only if its own
+        // slack is the cheaper of the two. A pane's slack (AEUI_SLACK_PANE)
+        // and a stretched column's (AEUI_SLACK_FILLED) are cheaper than
+        // AEUI_SLACK_EXPANDING, so a weighted stack in one (the grid's host
+        // above a fixed-height query box, in a split view's pane) stayed at
+        // its content height while the pane's slack took the rest. Half a
+        // step under the parent's slack, and still above a canvas's natural
+        // size (150).
+        NSView* up = [stack superview];
+        if ([up isKindOfClass:[AetherStackView class]]) {
+            NSLayoutPriority upp = aeui_slack_priority(up);
+            if (upp < AEUI_SLACK_EXPANDING) return MAX(upp - 0.5f, 150.5f);
+        }
+        return AEUI_SLACK_EXPANDING;
+    }
     int depth = 0;
     for (NSView* p = [stack superview]; p && depth < AEUI_SLACK_MAX_DEPTH; p = [p superview]) {
         if ([p isKindOfClass:[NSStackView class]]) depth++;

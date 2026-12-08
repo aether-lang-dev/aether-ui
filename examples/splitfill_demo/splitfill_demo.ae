@@ -1,0 +1,31 @@
+// splitfill_demo — a weighted vstack beside a fixed-height one, in a vstack
+// that is a split view's pane: the weighted one takes the pane's leftover
+// height, and follows the window. Driven by tests/splitfill_demo.
+import ui (window, vstack, hstack, text, splitview, text_editor, weight, height,
+    enable_test_server)
+import std.os (os_getenv)
+
+main() {
+    window("split fill demo", 900, 600) {
+        vstack(0) {
+            text("header")
+            splitview("h") {
+                weight(1)
+                vstack(4) { text("left pane") }
+                vstack(4) {
+                    vstack(0) {
+                        weight(1)
+                        text("grows")
+                    }
+                    vstack(4) {
+                        height(170)
+                        text("fixed box")
+                        text_editor("query") { }
+                    }
+                }
+            }
+            text("status")
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}
