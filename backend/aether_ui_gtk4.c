@@ -12061,7 +12061,13 @@ void aether_ui_widget_add_child_ctx(void* parent_ctx, int child_handle) {
     }
     if (GTK_IS_BOX(parent)) {
         if (aeui_box_orientation(parent) == GTK_ORIENTATION_HORIZONTAL) {
-            if (gtk_widget_get_hexpand(child) && gtk_widget_get_vexpand(child)) {
+            // Not a split view: it is made expanding both ways, and a row
+            // holding one must grow down as well as across, as on AppKit.
+            // Without its vexpand nothing in its panes -- a weighted stack, a
+            // grid filling its region -- could make the row taller than its
+            // content (18 of 745 px).
+            if (gtk_widget_get_hexpand(child) && gtk_widget_get_vexpand(child)
+                && !GTK_IS_PANED(child)) {
                 gtk_widget_set_vexpand(child, FALSE);
             }
         }

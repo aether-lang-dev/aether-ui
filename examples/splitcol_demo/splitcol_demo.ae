@@ -1,0 +1,33 @@
+// splitcol_demo — a split view's pane holding a weighted column beside a
+// fixed-width one still fills the pane's height, and the window keeps its
+// size. Driven by tests/splitcol_demo.
+import ui (window, vstack, hstack, text, splitview, text_editor, weight, width,
+    height, enable_test_server)
+import std.os (os_getenv)
+
+main() {
+    window("split column demo", 800, 600) {
+        vstack(0) {
+            splitview("h") {
+                weight(1)
+                vstack(0) { text("left pane") }
+                hstack(0) {
+                    vstack(0) {
+                        weight(1)
+                        vstack(0) { weight(1); text("grows") }
+                        vstack(0) {
+                            height(120)
+                            text("query box")
+                            text_editor("select 1") { }
+                        }
+                    }
+                    vstack(0) {
+                        width(400)
+                        text("detail")
+                    }
+                }
+            }
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}

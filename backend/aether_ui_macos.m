@@ -1962,6 +1962,7 @@ void aether_ui_shortcut_chord_impl(const char* first_combo,
 @property (weak) NSView* aeuiSlackCut;
 @property (strong) NSLayoutConstraint* aeuiSlackLen;
 - (void)aeuiRepack;
+- (void)aeuiRepriceTree;
 @end
 
 static void aeui_canvas_set_focusable(NSView* v, int on);   // a canvas drawn as a control; below, with its class
@@ -2218,10 +2219,20 @@ static NSLayoutPriority aeui_slack_priority(NSView* stack) {
         // its content height while the pane's slack took the rest. Half a
         // step under the parent's slack, and still above a canvas's natural
         // size (150).
-        NSView* up = [stack superview];
-        if ([up isKindOfClass:[AetherStackView class]]) {
+        //
+        // The parent that matters is the nearest stack along the same axis:
+        // a row of buttons stretched across a column, in a pane, in a row
+        // the split view is weighted in, priced 155 like that outer row, and
+        // the tie left the leftover in the outer row's slack (the split view
+        // 199 of 952 pt). Half a step under it, so a leftover flows down to
+        // the innermost box that expands along it, as GTK hands it down.
+        NSUserInterfaceLayoutOrientation axis = [(NSStackView*)stack orientation];
+        for (NSView* up = [stack superview]; up; up = [up superview]) {
+            if (![up isKindOfClass:[AetherStackView class]]) continue;
+            if ([(NSStackView*)up orientation] != axis) continue;
             NSLayoutPriority upp = aeui_slack_priority(up);
-            if (upp < AEUI_SLACK_EXPANDING) return MAX(upp - 0.5f, 150.5f);
+            if (upp <= AEUI_SLACK_EXPANDING) return MAX(upp - 0.5f, 150.5f);
+            break;
         }
         return AEUI_SLACK_EXPANDING;
     }
@@ -2254,6 +2265,17 @@ static void aeui_stack_enable_packing(AetherStackView* sv) {
     cross.active = YES;
     sv.aeuiSlackLen = len;
     sv.aeuiSlack = slack;
+    // A stack let go of its content before it had a slack (a split view's
+    // pane is let go as it is added, still empty) lets go of it now: the
+    // setContentHuggingPriority override passes a let-go hugging on to the
+    // stack's own only once the slack exists, so an empty pane kept 250 and
+    // held a weighted split view to its labels (224 of 952 pt).
+    for (int o = 0; o < 2; o++) {
+        NSLayoutConstraintOrientation orient = (NSLayoutConstraintOrientation)o;
+        NSLayoutPriority ch = [sv contentHuggingPriorityForOrientation:orient];
+        if (ch < AEUI_SLACK_BASE && [sv huggingPriorityForOrientation:orient] > ch)
+            [sv setHuggingPriority:ch forOrientation:orient];
+    }
     [sv aeuiRepack];
 }
 
@@ -2462,10 +2484,52 @@ static int aeui_reorder_gap_at(AetherStackView* s, NSPoint p) {
         objc_setAssociatedObject(child, "aeui_tall", tall, OBJC_ASSOCIATION_RETAIN);
         [child setContentHuggingPriority:1
                           forOrientation:NSLayoutConstraintOrientationVertical];
+        // A stack's slack is priced from its parent's (aeui_slack_priority),
+        // and constraints are updated leaves first, so the stacks inside the
+        // child were priced before it was stretched: a weighted stack in it
+        // kept 155 against the child's new 151, and stayed at its content
+        // height (16 of 456) while the child's slack took the rest.
+        if ([child isKindOfClass:[AetherStackView class]]) [(AetherStackView*)child aeuiRepriceTree];
+    }
+}
+// The same down a column: in a vertical stack that expands across (weighted
+// in its row, holding an expander, fill_width: its horizontal hugging let
+// go), a container child lets go of its content across too. The child is
+// already stretched to the column's width by a 490 equality (aeui-inset-trail),
+// but at its default hugging (250) it held the column, through that equality,
+// to its content width, above the row's slack (160+): a weighted column in a
+// row stayed 61 of 800 wide. GTK fills a box's children across with no
+// hugging at all. Only in an expanding column, as aeuiFillAcross.
+- (void)aeuiFillDown {
+    if ([self orientation] != NSUserInterfaceLayoutOrientationVertical) return;
+    if ([self huggingPriorityForOrientation:NSLayoutConstraintOrientationHorizontal]
+            >= AEUI_SLACK_BASE) return;
+    for (NSView* child in [self arrangedSubviews]) {
+        if (child == self.aeuiSlack || objc_getAssociatedObject(child, "aeui_wide")) continue;
+        int ct = get_widget_type(handle_for_view(child));
+        if (!(ct == AUI_HSTACK || ct == AUI_VSTACK || ct == AUI_ZSTACK ||
+              ct == AUI_FORM_SECTION || ct == AUI_NAVSTACK || ct == AUI_SPLITVIEW ||
+              ct == AUI_WRAP || ct == AUI_TABS)) continue;
+        objc_setAssociatedObject(child, "aeui_wide", @YES, OBJC_ASSOCIATION_RETAIN);
+        [child setContentHuggingPriority:1
+                          forOrientation:NSLayoutConstraintOrientationHorizontal];
+        if ([child isKindOfClass:[AetherStackView class]]) [(AetherStackView*)child aeuiRepriceTree];
+    }
+}
+// Price this stack's slack again, and every stack's inside it, from the
+// parents they have now.
+- (void)aeuiRepriceTree {
+    if (self.aeuiSlackLen) {
+        NSLayoutPriority p = aeui_slack_priority(self);
+        if (self.aeuiSlackLen.priority != p) self.aeuiSlackLen.priority = p;
+    }
+    for (NSView* child in [self arrangedSubviews]) {
+        if ([child isKindOfClass:[AetherStackView class]]) [(AetherStackView*)child aeuiRepriceTree];
     }
 }
 - (void)updateConstraints {
     [self aeuiFillAcross];
+    [self aeuiFillDown];
     if (self.aeuiSlackLen) {
         NSLayoutPriority p = aeui_slack_priority(self);
         if (self.aeuiSlackLen.priority != p) self.aeuiSlackLen.priority = p;
@@ -2811,6 +2875,10 @@ void aether_ui_split_set_position_impl(int handle, int px) {
         [sv setDelegate:hold];
     }
     hold.want = (CGFloat)px;
+    // The start pane holds its size above a stack's leftover (the panes are
+    // added at 149, below it, so a weighted split view can grow): the end
+    // pane takes what the split view gains or loses, a sidebar's behaviour.
+    [sv setHoldingPriority:251 forSubviewAtIndex:0];
     [hold apply:sv];
     [sv layoutSubtreeIfNeeded];
 }
@@ -2903,6 +2971,7 @@ static void aeui_apply_flex(NSStackView* stack) {
     [stack setNeedsLayout:YES];
 }
 
+static void aeui_mark_expand(NSView* v, int bits);
 void aether_ui_widget_weight_impl(int handle, int n) {
     if (handle < 1 || handle > widget_count || n < 1) return;
     NSView* v = (__bridge NSView*)aether_ui_get_widget(handle);
@@ -2917,6 +2986,15 @@ void aether_ui_widget_weight_impl(int handle, int n) {
     NSView* parent = [v superview];
     if ([parent isKindOfClass:[NSStackView class]]) {
         aeui_apply_flex((NSStackView*)parent);
+        // A weighted child expands along its parent's axis, and so does every
+        // box holding it, as GTK computes expand (a weight sets hexpand or
+        // vexpand there): aeui_mark_expand carries it to the root, as for a
+        // canvas. Without it a weighted stack two boxes down -- a grid's host
+        // above a query box, in a column of a row that is a split view's pane
+        // -- grew in its own box while the boxes above kept their content
+        // size: the split view stayed 136 of 576 tall.
+        BOOL horiz = [(NSStackView*)parent orientation] == NSUserInterfaceLayoutOrientationHorizontal;
+        aeui_mark_expand(v, horiz ? AEUI_EXPAND_H : AEUI_EXPAND_V);
     }
 }
 
@@ -5594,6 +5672,11 @@ void aether_ui_match_parent_width(int handle) {
     if (!v) return;
     [v setContentHuggingPriority:1
                   forOrientation:NSLayoutConstraintOrientationHorizontal];
+    // A stack is held to its content by NSStackView's own hugging, which the
+    // content-hugging override lowers only once the stack packs children: an
+    // empty stack told to fill stayed at 0.
+    if ([v isKindOfClass:[NSStackView class]])
+        [(NSStackView*)v setHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
     aeui_fixed_size_to_floor(v, NSLayoutAttributeWidth, @"aeui-width");
 }
 
@@ -5602,6 +5685,11 @@ void aether_ui_match_parent_height(int handle) {
     if (!v) return;
     [v setContentHuggingPriority:1
                   forOrientation:NSLayoutConstraintOrientationVertical];
+    // A stack is held to its content by NSStackView's own hugging, which the
+    // content-hugging override lowers only once the stack packs children: an
+    // empty stack told to fill stayed at 0.
+    if ([v isKindOfClass:[NSStackView class]])
+        [(NSStackView*)v setHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
     aeui_fixed_size_to_floor(v, NSLayoutAttributeHeight, @"aeui-height");
 }
 
@@ -10066,6 +10154,22 @@ void aether_ui_widget_add_child_ctx(void* parent_ctx, int child_handle) {
         if ([[sv subviews] count] >= 2) return;
         [child setTranslatesAutoresizingMaskIntoConstraints:YES];
         [sv addSubview:child];
+        // A pane is the size the split view and its divider give it, as
+        // GtkPaned allocates each child its whole side: it does not hold the
+        // split view to its content. At a stack's default hugging (250) it
+        // did, above the leftover of the row the split view is weighted in
+        // (155): a split view beside a 400 pt column took 262 of 1352 pt,
+        // its end pane as wide as the label in it.
+        [child setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [child setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
+        // NSSplitView holds each pane at its size with a fallback constraint
+        // at the pane's holding priority, 250 by default: above the leftover
+        // of a stack the split view is weighted in (151-166), so a weighted
+        // split view in a row stayed the width its panes were built at, 224
+        // of 952 pt. Below every stack's slack, as GtkPaned gives a resize
+        // to its panes; both panes alike, so they still share a resize, and
+        // split_set_position's pin (751) still outranks it.
+        [sv setHoldingPriority:149 forSubviewAtIndex:(NSInteger)[[sv subviews] count] - 1];
         return;
     }
 

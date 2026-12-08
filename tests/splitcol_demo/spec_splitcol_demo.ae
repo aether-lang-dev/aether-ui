@@ -1,0 +1,52 @@
+// spec_splitcol_demo.ae — a split view's pane that is a row (a weighted
+// column beside a 400-wide one) fills the split view's height, and the
+// split view the window's: the weighted column takes the row's leftover
+// width, the weighted stack in it the column's leftover height, and the
+// fixed box sits at the foot. On AppKit the split view stayed 136 of 576
+// tall and the weighted column 61 of 745 wide: a weight was not carried to
+// the boxes above it, and a column stretched across a row held the row to
+// its content. Follows the window.
+import std.spec
+import uidriver
+
+f(id: int, name: string) -> int { return uidriver.widget_int_field_by_id(id, name) }
+box_of(txt: string) -> int { return f(uidriver.widget_id_by_text(txt), "parent") }
+
+check(where: string) {
+    grows = box_of("grows")
+    column = f(grows, "parent")
+    pane = f(column, "parent")
+    detail = box_of("detail")
+    query = box_of("query box")
+    split = f(pane, "parent")
+    // The window's root: the split view's box, and that box's parent. The
+    // driver's banner takes a strip at the top on some backends.
+    win_h = f(f(f(split, "parent"), "parent"), "h")
+    spec.assert_true(f(split, "h") >= win_h - 30, "${where}: the split view fills the window's height (${f(split, "h")} of ${win_h})")
+    spec.assert_true(f(pane, "h") >= f(split, "h") - 4, "${where}: the pane fills the split view (${f(pane, "h")})")
+    spec.assert_true(f(detail, "w") >= 398 && f(detail, "w") <= 402, "${where}: the detail column keeps its 400 (${f(detail, "w")})")
+    spec.assert_true(f(column, "w") >= f(pane, "w") - 400 - 4, "${where}: the weighted column takes the rest across (${f(column, "w")} of ${f(pane, "w")})")
+    spec.assert_true(f(query, "h") >= 118 && f(query, "h") <= 122, "${where}: the query box keeps its 120 (${f(query, "h")})")
+    spec.assert_true(f(grows, "h") >= f(column, "h") - 120 - 6, "${where}: the weighted stack takes the rest down (${f(grows, "h")} of ${f(column, "h")})")
+    foot = f(query, "y") + f(query, "h")
+    spec.assert_true(f(column, "y") + f(column, "h") - foot <= 2, "${where}: the query box sits at the foot (${foot})")
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    spec.describe(fw, "a row as a split view's pane fills it") {
+        spec.it("at the window's size") callback {
+            check("start")
+        }
+        spec.it("and as the window grows") callback {
+            grows = box_of("grows")
+            was = f(grows, "h")
+            if uidriver.resize_window(1000, 700) == 1 {
+                spec.assert_true(uidriver.wait_int_field_change(grows, "h", was, 30) == 1, "the weighted stack grew with the window")
+            }
+            check("grown")
+        }
+    }
+    return spec.run_summary(fw)
+}
