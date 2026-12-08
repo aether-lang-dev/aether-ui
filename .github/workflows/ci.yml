@@ -389,7 +389,11 @@ jobs:
       # v0.351 hashes files with cryptography.sha256_file, which Aether 0.966.0
       # removed, so every node failed to compile (E0303); v0.351 hashes them
       # with cache.hash_file. Verified: see the commit.
-      AEB_REF: ${{ vars.AEB_REF || 'v0.351' }}
+      # v0.352 (2026-12-08): a tracking bump, no new primitive needed and no
+      # build-file change. v0.352 skips up-to-date c, cpp, zig, dart and moonbit
+      # steps and works out regen caps over a module's whole import closure; its
+      # floor is still Aether 0.967.0. Verified: the build compiles (see the commit).
+      AEB_REF: ${{ vars.AEB_REF || 'v0.352' }}
     # A hung step otherwise runs until the 6 hour default. Linux runs the full
     # pipeline in about 25 minutes; 45 leaves room without letting a hang sit.
     # The macOS runner rebuilt every aeb node cold and was still passing
