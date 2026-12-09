@@ -173,6 +173,8 @@ static int* widget_weights = NULL;
 static int* widget_expand = NULL;
 #define AEUI_EXPAND_H 1
 #define AEUI_EXPAND_V 2
+static void aeui_zstack_expand(NSView* v, int bits);
+static void aeui_zstack_release(NSView* zs, int bits);
 // Radio-group leader for a toggle (0 = ungrouped). GTK renders grouped check
 // buttons as radios and enforces exactly-one-active itself; AppKit does not,
 // so exclusivity is enforced here.
@@ -5677,6 +5679,7 @@ void aether_ui_match_parent_width(int handle) {
     // empty stack told to fill stayed at 0.
     if ([v isKindOfClass:[NSStackView class]])
         [(NSStackView*)v setHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    aeui_zstack_expand(v, AEUI_EXPAND_H);
     aeui_fixed_size_to_floor(v, NSLayoutAttributeWidth, @"aeui-width");
 }
 
@@ -5690,6 +5693,7 @@ void aether_ui_match_parent_height(int handle) {
     // empty stack told to fill stayed at 0.
     if ([v isKindOfClass:[NSStackView class]])
         [(NSStackView*)v setHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
+    aeui_zstack_expand(v, AEUI_EXPAND_V);
     aeui_fixed_size_to_floor(v, NSLayoutAttributeHeight, @"aeui-height");
 }
 
@@ -7434,6 +7438,9 @@ typedef struct {
     AeClosure* on_resize;  // allocation change (w,h) — vg re-maps its viewBox
     AeClosure* on_scroll;  // wheel / two-finger scroll (dx,dy); see scrollWheel:
     AeClosure* on_text;    // committed text (insertText:), canvas_on_text
+    AeClosure* on_right_press;   // secondary button down (x,y): a held button
+    AeClosure* on_right_release; // secondary button up (x,y)
+    AeClosure* on_pointer_delta; // relative motion (dx,dy), points
     int last_w, last_h;    // on_resize fires on CHANGE only, never per-frame
     double* paint_clip_rects;
     int paint_clip_count;
@@ -7534,6 +7541,23 @@ static void aeui_key_name_for_event(NSEvent* ev, char* out, int outsize) {
         out[0] = '\0';
     }
 }
+
+// The modifier keys a canvas reports on their own, by GDK name: their key
+// code, the device-dependent bit that says THIS key is down, and the
+// device-independent flag it sets.
+static const struct { unsigned short code; const char* name; NSEventModifierFlags device; NSEventModifierFlags flag; }
+aeui_modifier_keys[] = {
+    {56, "Shift_L", 0x2, NSEventModifierFlagShift},     {60, "Shift_R", 0x4, NSEventModifierFlagShift},
+    {59, "Control_L", 0x1, NSEventModifierFlagControl}, {62, "Control_R", 0x2000, NSEventModifierFlagControl},
+    {58, "Alt_L", 0x20, NSEventModifierFlagOption},     {61, "Alt_R", 0x40, NSEventModifierFlagOption},
+    {55, "Super_L", 0x8, NSEventModifierFlagCommand},   {54, "Super_R", 0x10, NSEventModifierFlagCommand},
+};
+#define AEUI_MODIFIER_KEYS (sizeof(aeui_modifier_keys) / sizeof(aeui_modifier_keys[0]))
+
+// The canvas holding the pointer (canvas_capture_pointer), 0 for none, and
+// the capture it has (1 held).
+static int aeui_captured_canvas = 0;
+static int aeui_capture_mode = 0;
 
 @interface AetherCanvasView : NSView <NSTextInputClient>
 @property (assign) int canvasId;
@@ -8108,9 +8132,34 @@ int aether_ui_canvas_render_range_rgba_impl(int canvas_id, int start, int end,
 
 - (void)mouseMoved:(NSEvent*)event {
     CanvasState* cs = get_canvas_state(self.canvasId);
-    if (!cs || !cs->on_move || !cs->on_move->fn) return;
+    if (!cs) return;
+    // The movement itself, before where it ended: while the pointer is
+    // captured it does not move at all, and the delta is all there is.
+    // AppKit's deltaY grows downward, as the canvas's y does.
+    if (cs->on_pointer_delta && cs->on_pointer_delta->fn && ([event deltaX] != 0 || [event deltaY] != 0))
+        ((void(*)(void*, double, double))cs->on_pointer_delta->fn)(cs->on_pointer_delta->env,
+                                                                    [event deltaX], [event deltaY]);
+    cs = get_canvas_state(self.canvasId);   // the handler may have grown the table
+    if (!cs || !cs->on_move || !cs->on_move->fn || aeui_captured_canvas == self.canvasId) return;
     NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
     ((void(*)(void*, double, double))cs->on_move->fn)(cs->on_move->env, p.x, p.y);
+}
+
+// A look while the secondary button is held (aiming) is a move too.
+- (void)rightMouseDragged:(NSEvent*)event { [self mouseMoved:event]; }
+- (void)otherMouseDragged:(NSEvent*)event { [self mouseMoved:event]; }
+
+// The secondary button's press: a held button (a game's aim), apart from the
+// click a context menu answers on the release.
+- (void)rightMouseDown:(NSEvent*)event {
+    CanvasState* cs = get_canvas_state(self.canvasId);
+    [[self window] makeFirstResponder:self];
+    if (!cs || !cs->on_right_press || !cs->on_right_press->fn) {
+        [super rightMouseDown:event];
+        return;
+    }
+    NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
+    ((void(*)(void*, double, double))cs->on_right_press->fn)(cs->on_right_press->env, p.x, p.y);
 }
 
 // The view is isFlipped, so its coords are already canvas coords (top-left
@@ -8134,12 +8183,18 @@ int aether_ui_canvas_render_range_rgba_impl(int canvas_id, int start, int end,
 // (a control-click is NOT a right click here: AppKit routes it to mouseDown).
 - (void)rightMouseUp:(NSEvent*)event {
     CanvasState* cs = get_canvas_state(self.canvasId);
-    if (!cs || !cs->on_right_click || !cs->on_right_click->fn) {
-        [super rightMouseUp:event];
-        return;
-    }
     NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
-    ((void(*)(void*, double, double))cs->on_right_click->fn)(cs->on_right_click->env, p.x, p.y);
+    int heard = 0;
+    if (cs && cs->on_right_release && cs->on_right_release->fn) {
+        ((void(*)(void*, double, double))cs->on_right_release->fn)(cs->on_right_release->env, p.x, p.y);
+        heard = 1;
+        cs = get_canvas_state(self.canvasId);
+    }
+    if (cs && cs->on_right_click && cs->on_right_click->fn) {
+        ((void(*)(void*, double, double))cs->on_right_click->fn)(cs->on_right_click->env, p.x, p.y);
+        heard = 1;
+    }
+    if (!heard) [super rightMouseUp:event];
 }
 
 - (void)mouseUp:(NSEvent*)event {
@@ -8281,6 +8336,25 @@ static void aeui_canvas_text_fire(int canvas_id, NSString* str) {
     return self.window ? [self.window convertRectToScreen:r] : r;
 }
 - (NSUInteger)characterIndexForPoint:(NSPoint)point { (void)point; return NSNotFound; }
+
+// A modifier key alone (Shift to sprint, Ctrl to crouch): AppKit
+// sends no keyDown: for one, only flagsChanged:, so its press and release
+// are told apart here by the device bit of that very key, and named as GDK
+// names them ("Shift_L", "Control_R", "Alt_L", "Super_R"), as GTK4 reports them.
+- (void)flagsChanged:(NSEvent*)event {
+    CanvasState* cs = get_canvas_state(self.canvasId);
+    for (size_t i = 0; cs && i < AEUI_MODIFIER_KEYS; i++) {
+        if ([event keyCode] != aeui_modifier_keys[i].code) continue;
+        int down = ([event modifierFlags] & aeui_modifier_keys[i].device) != 0;
+        AeClosure* c = down ? cs->on_key : cs->on_key_release;
+        if (c && c->fn) {
+            ((void(*)(void*, const char*))c->fn)(c->env, aeui_modifier_keys[i].name);
+            return;
+        }
+        break;
+    }
+    [super flagsChanged:event];
+}
 
 // The key's release, by the same name: a held key's state for a game.
 - (void)keyUp:(NSEvent*)event {
@@ -8722,6 +8796,38 @@ static int aeui_gpu_render_offscreen(GpuState* st, AetherGpuView* v, int* out_w,
     return 1;
 }
 
+/* The whole of a GPU view's frame, RGBA rows top-down, malloc'd (the
+ * caller frees), *w by *h pixels; NULL when there is none. Drawn as
+ * read_pixel draws one, into the view's offscreen target. */
+static unsigned char* aeui_gpu_frame_rgba(int gpu_id, int* w, int* h) {
+    GpuState* st = get_gpu_state(gpu_id);
+    if (!st) return NULL;
+    AetherGpuView* v = (AetherGpuView*)(__bridge NSView*)aether_ui_get_widget(st->widget_handle);
+    NSOpenGLContext* ctx = v ? [v openGLContext] : nil;
+    if (!ctx) return NULL;
+    [ctx makeCurrentContext];
+    int fw = 0, fh = 0;
+    if (aeui_is_headless() && st->probe_drawn) {
+        glBindFramebuffer(GL_FRAMEBUFFER, st->probe_fbo);
+        fw = st->probe_w; fh = st->probe_h;
+    } else if (!aeui_gpu_render_offscreen(st, v, &fw, &fh)) {
+        return NULL;
+    }
+    if (fw <= 0 || fh <= 0) { glBindFramebuffer(GL_FRAMEBUFFER, 0); return NULL; }
+    size_t row = (size_t)fw * 4;
+    unsigned char* up = malloc(row * (size_t)fh);
+    unsigned char* out = malloc(row * (size_t)fh);
+    if (!up || !out) { free(up); free(out); glBindFramebuffer(GL_FRAMEBUFFER, 0); return NULL; }
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, fw, fh, GL_RGBA, GL_UNSIGNED_BYTE, up);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    for (int y = 0; y < fh; y++) memcpy(out + row * (size_t)y, up + row * (size_t)(fh - 1 - y), row);
+    free(up);
+    for (size_t i = 3; i < row * (size_t)fh; i += 4) out[i] = 255;   // a frame is opaque
+    *w = fw; *h = fh;
+    return out;
+}
+
 int aether_ui_gpuview_read_pixel_impl(int gpu_id, int px, int py) {
     GpuState* st = get_gpu_state(gpu_id);
     if (!st) return -1;
@@ -8751,6 +8857,11 @@ int aether_ui_gpuview_read_pixel_impl(int gpu_id, int px, int py) {
         if (!aeui_gpu_render_offscreen(st, v, &w, &h)) return -1;
         if (px >= w || py >= h) { glBindFramebuffer(GL_FRAMEBUFFER, 0); return -1; }
     } else {
+        /* The frame as it was drawn: the view may have been laid out at
+         * another size since (a stack filling its window), and flipping by
+         * the new height reads a row the frame does not have. */
+        w = st->probe_w; h = st->probe_h;
+        if (px >= w || py >= h) return -1;
         glBindFramebuffer(GL_FRAMEBUFFER, st->probe_fbo);
     }
 
@@ -8855,6 +8966,71 @@ void aether_ui_canvas_on_release_impl(int canvas_id, void* boxed_closure) {
     CanvasState* cs = get_canvas_state(canvas_id);
     if (!cs || !boxed_closure) return;
     cs->on_release = (AeClosure*)boxed_closure;
+}
+
+void aether_ui_canvas_on_right_press_impl(int canvas_id, void* boxed_closure) {
+    CanvasState* cs = get_canvas_state(canvas_id);
+    if (cs && boxed_closure) cs->on_right_press = (AeClosure*)boxed_closure;
+}
+
+void aether_ui_canvas_on_right_release_impl(int canvas_id, void* boxed_closure) {
+    CanvasState* cs = get_canvas_state(canvas_id);
+    if (cs && boxed_closure) cs->on_right_release = (AeClosure*)boxed_closure;
+}
+
+void aether_ui_canvas_on_pointer_delta_impl(int canvas_id, void* boxed_closure) {
+    CanvasState* cs = get_canvas_state(canvas_id);
+    if (cs && boxed_closure) cs->on_pointer_delta = (AeClosure*)boxed_closure;
+}
+
+static id aeui_capture_observer = nil;
+
+static void aeui_release_capture(void) {
+    if (!aeui_captured_canvas) return;
+    aeui_captured_canvas = 0;
+    aeui_capture_mode = 0;
+    CGAssociateMouseAndMouseCursorPosition(true);
+    [NSCursor unhide];
+    if (aeui_capture_observer) {
+        [[NSNotificationCenter defaultCenter] removeObserver:aeui_capture_observer];
+        aeui_capture_observer = nil;
+    }
+}
+
+// Captured: the cursor hidden and parked at the canvas's centre, dissociated
+// from the mouse, so every movement arrives as mouseMoved: deltas and no
+// screen edge stops them. Only for a window on screen with the keyboard:
+// anything else (headless, behind another app) answers 0, the capture it got.
+int aether_ui_canvas_capture_pointer_impl(int canvas_id, int on) {
+    CanvasState* cs = get_canvas_state(canvas_id);
+    if (!cs) return 0;
+    if (!on) {
+        if (aeui_captured_canvas == canvas_id) aeui_release_capture();
+        return 0;
+    }
+    if (aeui_captured_canvas == canvas_id) return aeui_capture_mode;
+    NSView* v = (__bridge NSView*)aether_ui_get_widget(cs->widget_handle);
+    NSWindow* w = [v window];
+    if (!v || !w || aeui_is_headless() || ![w isVisible] || ![w isKeyWindow]) return 0;
+    aeui_release_capture();
+    NSRect r = [w convertRectToScreen:[v convertRect:[v bounds] toView:nil]];
+    CGFloat top = NSMaxY([[[NSScreen screens] firstObject] frame]);
+    CGWarpMouseCursorPosition(CGPointMake(NSMidX(r), top - NSMidY(r)));
+    if (CGAssociateMouseAndMouseCursorPosition(false) != kCGErrorSuccess) return 0;
+    [NSCursor hide];
+    [w makeFirstResponder:v];
+    aeui_captured_canvas = canvas_id;
+    aeui_capture_mode = 1;
+    // Let go when the window loses the keyboard (another app, a sheet), as
+    // a captured pointer must never be kept from the rest of the desktop.
+    aeui_capture_observer = [[NSNotificationCenter defaultCenter]
+        addObserverForName:NSWindowDidResignKeyNotification object:w queue:nil
+                usingBlock:^(NSNotification* n) { (void)n; aeui_release_capture(); }];
+    return 1;
+}
+
+int aether_ui_canvas_pointer_captured_impl(int canvas_id) {
+    return canvas_id > 0 && aeui_captured_canvas == canvas_id ? aeui_capture_mode : 0;
 }
 
 void aether_ui_canvas_begin_path_impl(int canvas_id) {
@@ -10084,11 +10260,40 @@ void aether_ui_clear_children_impl(int handle) {
 // Retroactive by necessity: the DSL adds a container to its parent before
 // populating it, so a row is already chained to its siblings by the time the
 // canvas inside it announces that it expands.
+// A zstack is a plain view its children are pinned to, edge to edge: it is
+// as big as they hold it. A child that hugs its content (a column of text)
+// therefore held a zstack told to expand at that content's size -- 36 pt of a
+// 400 pt window. Once the zstack expands along an axis its children let go
+// along it, those it has and those added later (aeui_zstack_adopt), as a
+// GtkOverlay's children are allocated the whole overlay.
+static void aeui_zstack_release(NSView* zs, int bits) {
+    for (NSView* c in [zs subviews]) {
+        if (bits & AEUI_EXPAND_H) {
+            [c setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
+            if ([c isKindOfClass:[NSStackView class]])
+                [(NSStackView*)c setHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
+        }
+        if (bits & AEUI_EXPAND_V) {
+            [c setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
+            if ([c isKindOfClass:[NSStackView class]])
+                [(NSStackView*)c setHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
+        }
+    }
+}
+
+static void aeui_zstack_expand(NSView* v, int bits) {
+    int h = handle_for_view(v);
+    if (h < 1 || h > widget_count || get_widget_type(h) != AUI_ZSTACK) return;
+    widget_expand[h - 1] |= bits;
+    aeui_zstack_release(v, bits);
+}
+
 static void aeui_mark_expand(NSView* v, int bits) {
     if (!v || !bits) return;
 
     int h = handle_for_view(v);
     if (h >= 1 && h <= widget_count) widget_expand[h - 1] |= bits;
+    aeui_zstack_expand(v, bits);
 
     if (bits & AEUI_EXPAND_H) {
         [v setContentHuggingPriority:1
@@ -10320,6 +10525,8 @@ void aether_ui_widget_add_child_ctx(void* parent_ctx, int child_handle) {
         // For zstack-style containers: pin child to parent bounds
         [child setTranslatesAutoresizingMaskIntoConstraints:NO];
         int t = get_widget_type(parent_handle);
+        if (t == AUI_ZSTACK && parent_handle >= 1 && parent_handle <= widget_count && widget_expand[parent_handle - 1])
+            aeui_zstack_release(parent, widget_expand[parent_handle - 1]);
         if (t == AUI_ZSTACK || t == AUI_NAVSTACK) {
             [child.leadingAnchor constraintEqualToAnchor:parent.leadingAnchor].active = YES;
             [child.trailingAnchor constraintEqualToAnchor:parent.trailingAnchor].active = YES;
@@ -11076,6 +11283,41 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
             ctx->result = 0;
             return;
         }
+        case AETHER_DRV_CANVAS_RIGHT_PRESS:
+        case AETHER_DRV_CANVAS_RIGHT_RELEASE:
+        case AETHER_DRV_CANVAS_DELTA: {
+            CanvasState* cs = get_canvas_state(ctx->handle);
+            AeClosure* c = !cs ? NULL
+                : ctx->action == AETHER_DRV_CANVAS_RIGHT_PRESS ? cs->on_right_press
+                : ctx->action == AETHER_DRV_CANVAS_RIGHT_RELEASE ? cs->on_right_release
+                : cs->on_pointer_delta;
+            if (!c || !c->fn) { ctx->result = 3; return; }
+            AetherCanvasView* cv = (AetherCanvasView*)(__bridge NSView*)aether_ui_get_widget(cs->widget_handle);
+            if (aeui_driver_real_events() && [cv window]) {
+                // ?real=1: the platform's event, into the view's own method.
+                NSWindow* w = [cv window];
+                NSPoint at = [cv convertPoint:NSMakePoint(ctx->dval, ctx->dval2) toView:nil];
+                if (ctx->action == AETHER_DRV_CANVAS_DELTA) {
+                    CGEventRef ce = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, CGPointZero, kCGMouseButtonLeft);
+                    CGEventSetIntegerValueField(ce, kCGMouseEventDeltaX, (int64_t)llround(ctx->dval));
+                    CGEventSetIntegerValueField(ce, kCGMouseEventDeltaY, (int64_t)llround(ctx->dval2));
+                    NSEvent* e = [NSEvent eventWithCGEvent:ce];
+                    CFRelease(ce);
+                    [cv mouseMoved:e];
+                } else {
+                    NSEventType t = ctx->action == AETHER_DRV_CANVAS_RIGHT_PRESS
+                        ? NSEventTypeRightMouseDown : NSEventTypeRightMouseUp;
+                    NSEvent* e = [NSEvent mouseEventWithType:t location:at modifierFlags:0
+                        timestamp:[[NSProcessInfo processInfo] systemUptime] windowNumber:[w windowNumber]
+                        context:nil eventNumber:0 clickCount:1 pressure:1.0];
+                    if (t == NSEventTypeRightMouseDown) [cv rightMouseDown:e]; else [cv rightMouseUp:e];
+                }
+            } else {
+                ((void(*)(void*, double, double))c->fn)(c->env, ctx->dval, ctx->dval2);
+            }
+            ctx->result = 0;
+            return;
+        }
         case AETHER_DRV_CANVAS_CLICK:
         case AETHER_DRV_CANVAS_RIGHT_CLICK:
         case AETHER_DRV_CANVAS_DOUBLE_CLICK:
@@ -11124,6 +11366,19 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
                 // nothing, so a spec sees the release a person's key makes.
                 NSWindow* w = [cv window];
                 [w makeFirstResponder:cv];
+                // A modifier key alone is a flagsChanged: event, never a key event.
+                for (size_t mi = 0; mi < AEUI_MODIFIER_KEYS; mi++) {
+                    if (strcmp(ctx->sval, aeui_modifier_keys[mi].name) != 0) continue;
+                    int down = ctx->action == AETHER_DRV_CANVAS_KEY;
+                    CGEventRef ce = CGEventCreateKeyboardEvent(NULL, aeui_modifier_keys[mi].code, down);
+                    CGEventSetType(ce, kCGEventFlagsChanged);
+                    CGEventSetFlags(ce, down ? (CGEventFlags)(aeui_modifier_keys[mi].flag | aeui_modifier_keys[mi].device) : 0);
+                    NSEvent* fe = [NSEvent eventWithCGEvent:ce];
+                    CFRelease(ce);
+                    [(AetherCanvasView*)cv flagsChanged:fe];
+                    ctx->result = 0;
+                    return;
+                }
                 aeui_driver_deliver_key(aeui_driver_key_event(
                     ctx->action == AETHER_DRV_CANVAS_KEYUP ? NSEventTypeKeyUp : NSEventTypeKeyDown,
                     ctx->sval, 0, w), w);
@@ -11440,6 +11695,68 @@ static int hook_widget_pressed(int handle) {
     return objc_getAssociatedObject(v, "aeui-pressed") ? 1 : 0;
 }
 
+/* A capture of the layer tree cannot see an NSOpenGLView: its pixels are in
+ * a GL surface the compositor shows, not in any layer. So each GPU view in
+ * the window is read back and painted where it lies, and then everything
+ * that lies OVER it (the later siblings of it and of each view holding it,
+ * in z order) is painted again on top, so a HUD or a label over a 3D view
+ * is in the picture as it is on the screen. `root` is the content view,
+ * `ch` its height in points (the bitmap is y-up). */
+static void aeui_rect_in_root(CGContextRef cg, NSView* root, CGFloat ch, NSView* sub, CGRect* out) {
+    (void)cg;
+    NSRect r = [sub convertRect:[sub bounds] toView:root];
+    if ([root isFlipped]) r.origin.y = ch - NSMaxY(r);
+    *out = NSRectToCGRect(r);
+}
+
+static void aeui_composite_gpu_views(CGContextRef cg, NSView* root, int ch) {
+    for (int gid = 1; gid <= gpu_state_count; gid++) {
+        GpuState* st = get_gpu_state(gid);
+        if (!st) continue;
+        NSView* gv = (__bridge NSView*)aether_ui_get_widget(st->widget_handle);
+        if (!gv || [gv isHiddenOrHasHiddenAncestor] || ![gv isDescendantOf:root]) continue;
+        int fw = 0, fh = 0;
+        unsigned char* px = aeui_gpu_frame_rgba(gid, &fw, &fh);
+        if (!px) continue;
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        CGDataProviderRef dp = CGDataProviderCreateWithData(NULL, px, (size_t)fw * (size_t)fh * 4, NULL);
+        CGImageRef img = CGImageCreate((size_t)fw, (size_t)fh, 8, 32, (size_t)fw * 4, cs,
+            kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Big, dp, NULL, false, kCGRenderingIntentDefault);
+        CGDataProviderRelease(dp);
+        CGColorSpaceRelease(cs);
+        CGRect at;
+        aeui_rect_in_root(cg, root, (CGFloat)ch, gv, &at);
+        if (img) {
+            CGContextDrawImage(cg, at, img);
+            CGImageRelease(img);
+        }
+        free(px);
+        // What lies over the GPU view, painted again over its frame.
+        for (NSView* node = gv; node && node != root; node = [node superview]) {
+            NSView* parent = [node superview];
+            if (!parent) break;
+            BOOL above = NO;
+            for (NSView* sib in [parent subviews]) {
+                if (sib == node) { above = YES; continue; }
+                if (!above || [sib isHidden] || ![sib layer]) continue;
+                CGRect sr;
+                aeui_rect_in_root(cg, root, (CGFloat)ch, sib, &sr);
+                if (!CGRectIntersectsRect(sr, at)) continue;
+                CALayer* l = [[sib layer] presentationLayer] ?: [sib layer];
+                CGContextSaveGState(cg);
+                CGContextClipToRect(cg, sr);
+                CGContextTranslateCTM(cg, sr.origin.x, sr.origin.y);
+                if ([l isGeometryFlipped] || [sib isFlipped]) {
+                    CGContextTranslateCTM(cg, 0, sr.size.height);
+                    CGContextScaleCTM(cg, 1, -1);
+                }
+                [l renderInContext:cg];
+                CGContextRestoreGState(cg);
+            }
+        }
+    }
+}
+
 static int hook_screenshot_png(unsigned char** out_data, size_t* out_len) {
     __block NSData* png = nil;
     // On main already when the request was hopped there (run_on_ui_thread),
@@ -11463,6 +11780,7 @@ static int hook_screenshot_png(unsigned char** out_data, size_t* out_len) {
             CGColorSpaceRelease(cs);
             if (cg) {
                 [pres renderInContext:cg];
+                aeui_composite_gpu_views(cg, v, h);
                 CGImageRef img = CGBitmapContextCreateImage(cg);
                 CGContextRelease(cg);
                 if (img) {

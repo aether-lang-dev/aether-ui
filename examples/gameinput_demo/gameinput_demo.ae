@@ -1,0 +1,97 @@
+// Aether UI game input: what a first-person game asks of the toolkit.
+//
+// A zstack takes the window under a status row: a GPU view (where there is
+// one) under a canvas that takes the input. On it:
+//   - the modifier keys on their own, pressed and released: Shift to
+//     sprint, Ctrl to crouch ("Shift_L", "Control_L", ... as GDK names them);
+//   - the secondary button's press and release, apart from its click, so a
+//     right button can be held to aim (canvas_on_right_press/release);
+//   - the pointer captured: hidden, held in the window, and every movement
+//     reported as a delta however far it goes (canvas_capture_pointer,
+//     canvas_on_pointer_delta). canvas_capture_pointer answers what the
+//     platform gave: 1 held (no edge stops it), 2 hidden only (deltas until
+//     the pointer meets the screen's edge), 0 none.
+// The GPU view clears green, so GET /screenshot shows whether a capture
+// sees what the GPU drew.
+//
+//   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server (9222).
+import ui
+import ui (window, vstack, hstack, zstack, text, btn, weight, canvas_create, canvas_widget,
+    canvas_on_key, canvas_on_key_release, canvas_on_right_press, canvas_on_right_release,
+    canvas_on_pointer_delta, canvas_capture_pointer, gpuview_available, gpuview_create,
+    gpuview_widget, gpuview_on_render, gpuview_on_resize, fill_width, fill_height,
+    ui_state_s, ui_set_s, bind_text, enable_test_server, a11y_label, backend_name)
+import std.os (os_getenv)
+
+extern glClearColor(r: f32, g: f32, b: f32, a: f32)
+extern glClear(mask: int)
+extern glViewport(x: int, y: int, w: int, h: int)
+
+const GL_COLOR_BUFFER_BIT = 16384
+
+main() {
+    keys = ui_state_s("keys:")
+    ups = ui_state_s("up:")
+    aim = ui_state_s("aim: off")
+    look = ui_state_s("look: 0 0")
+    held = ui_state_s("capture: 0")
+    dx_total = 0.0
+    dy_total = 0.0
+    canvas = 0
+    window("game input demo", 480, 360) {
+        // The rows and the stage straight in the window's own column: a
+        // weighted zstack there, holding a column of text that hugs its
+        // content, is the case that stayed at the text's height.
+        text("backend: ${backend_name()}")
+        text("gpu: ${gpuview_available()}")
+        hstack(8) {
+            bind_text(text(""), keys)
+            bind_text(text(""), ups)
+        }
+        stage = zstack() {
+            weight(1)
+            if gpuview_available() == 1 {
+                gpu = gpuview_create(200, 120)
+                fill_width(gpuview_widget(gpu))
+                fill_height(gpuview_widget(gpu))
+                gpuview_on_resize(gpu) callback |w: int, h: int| { glViewport(0, 0, w, h) }
+                gpuview_on_render(gpu) callback |_dt: float| {
+                    glClearColor(0.0, 1.0, 0.0, 1.0)
+                    glClear(GL_COLOR_BUFFER_BIT)
+                }
+            }
+            canvas = canvas_create(200, 120)
+            fill_width(canvas_widget(canvas))
+            fill_height(canvas_widget(canvas))
+            _l = a11y_label(canvas_widget(canvas), "play area")
+            vstack(2) {
+                text("SECTOR 1/6  SERVICE LOCK")
+                text("DRAIN THE INTAKE")
+            }
+        }
+        _s = a11y_label(stage, "stage")
+        // Below the stage: the buttons' closures read `canvas`, which a
+        // closure captures as it is when the closure is made.
+        hstack(8) {
+            bind_text(text(""), aim)
+            bind_text(text(""), look)
+            bind_text(text(""), held)
+            btn("Capture") callback {
+                ui_set_s(held, "capture: ${canvas_capture_pointer(canvas, 1)}")
+            }
+            btn("Release") callback {
+                ui_set_s(held, "capture: ${canvas_capture_pointer(canvas, 0)}")
+            }
+        }
+        canvas_on_key(canvas) callback |k: string| { ui_set_s(keys, "${ui.ui_get_s(keys)} ${k}") }
+        canvas_on_key_release(canvas) callback |k: string| { ui_set_s(ups, "${ui.ui_get_s(ups)} ${k}") }
+        canvas_on_right_press(canvas) callback |_x: float, _y: float| { ui_set_s(aim, "aim: on") }
+        canvas_on_right_release(canvas) callback |_x: float, _y: float| { ui_set_s(aim, "aim: off") }
+        canvas_on_pointer_delta(canvas) callback |dx: float, dy: float| {
+            dx_total = dx_total + dx
+            dy_total = dy_total + dy
+            ui_set_s(look, "look: ${dx_total as int} ${dy_total as int}")
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}

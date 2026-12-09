@@ -75,6 +75,7 @@
 // ===========================================================================
 
 #import <UIKit/UIKit.h>
+#include <dlfcn.h>
 #import <QuartzCore/QuartzCore.h>
 #import <CoreText/CoreText.h>
 #import <ImageIO/ImageIO.h>
@@ -348,8 +349,18 @@ static int aeui_program_started;
 
 // The root view controller hosting the app body — shared by the scene path
 // (modern, iOS 13+/iPad/Catalyst) and the legacy app-delegate path.
+// The root view controller: a plain one that can ask for the pointer to be
+// locked (iPadOS 14: prefersPointerLocked; the scene grants it when it is
+// full-screen and in front, and says so through its pointerLockState).
+@interface AeuiRootVC : UIViewController
+@property (assign) BOOL aeuiLockPointer;
+@end
+@implementation AeuiRootVC
+- (BOOL)prefersPointerLocked { return self.aeuiLockPointer; }
+@end
+
 static UIViewController* aeui_build_root_vc(void) {
-    UIViewController* vc = [[UIViewController alloc] init];
+    UIViewController* vc = [[AeuiRootVC alloc] init];
     vc.view.backgroundColor = [UIColor systemBackgroundColor];
     UIView* root = (__bridge UIView*)aether_ui_get_widget(g_root_handle);
     if (root) {
@@ -705,6 +716,15 @@ static int aeui_press_key_name(UIPress* press, char* out, int outsz) API_AVAILAB
         case UIKeyboardHIDUsageKeyboardDeleteOrBackspace: name = "BackSpace"; break;
         case UIKeyboardHIDUsageKeyboardDeleteForward: name = "Delete"; break;
         case UIKeyboardHIDUsageKeyboardSpacebar:   name = "space"; break;
+        // The modifier keys alone, by the GDK names every backend gives them.
+        case UIKeyboardHIDUsageKeyboardLeftShift:  name = "Shift_L"; break;
+        case UIKeyboardHIDUsageKeyboardRightShift: name = "Shift_R"; break;
+        case UIKeyboardHIDUsageKeyboardLeftControl:  name = "Control_L"; break;
+        case UIKeyboardHIDUsageKeyboardRightControl: name = "Control_R"; break;
+        case UIKeyboardHIDUsageKeyboardLeftAlt:  name = "Alt_L"; break;
+        case UIKeyboardHIDUsageKeyboardRightAlt: name = "Alt_R"; break;
+        case UIKeyboardHIDUsageKeyboardLeftGUI:  name = "Super_L"; break;
+        case UIKeyboardHIDUsageKeyboardRightGUI: name = "Super_R"; break;
         default: break;
     }
     if (name) snprintf(out, (size_t)outsz, "%s", name);
@@ -3145,6 +3165,12 @@ typedef struct {
     AeClosure* on_resize;  // allocation change (w,h) — vg re-maps its viewBox
     AeClosure* on_scroll;  // wheel / two-finger scroll (dx,dy); see scrollWheel:
     AeClosure* on_text;    // committed text (UIKeyInput insertText:), canvas_on_text
+    AeClosure* on_right_press;   // a pointer's secondary button down (x,y)
+    AeClosure* on_right_release; // and up
+    AeClosure* on_pointer_delta; // relative motion (dx,dy): a hover, a drag, or GCMouse while locked
+    int captured;          // 1 while the scene holds the pointer locked
+    double hover_x, hover_y;
+    int hover_known;
     int last_w, last_h;    // on_resize fires on CHANGE only, never per-frame
     double* paint_clip_rects;
     int paint_clip_count;
@@ -3287,6 +3313,7 @@ static UIFont* aeui_metrics_font(double size) {
 @property (assign) CGSize aeuiLastSize;
 @property (assign) int aeuiPressesDown;   // hardware keys held: text then came from a press
 @property (assign) BOOL aeuiFocusable;   // set_focusable: a canvas drawn as a control takes the keyboard focus
+@property (assign) BOOL aeuiSecondaryDown; // the touch in progress is a pointer's secondary button
 @end
 
 static void canvas_replay_range(CGContextRef cg, CanvasState* cs,
@@ -3778,9 +3805,17 @@ int aether_ui_canvas_render_range_rgba_impl(int canvas_id, int start, int end,
     ((void(*)(void*, double, double))c->fn)(c->env, p.x, p.y);
 }
 - (void)touchesBegan:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
-    (void)event;
     CanvasState* cs = get_canvas_state(self.canvasId);
     if (!cs) return;
+    // A pointer's secondary button (iPadOS trackpad or mouse): held, as a
+    // desktop's right button is (a game's aim). Not a primary press.
+    if (@available(iOS 13.4, *)) {
+        if (event.buttonMask & UIEventButtonMaskSecondary) {
+            self.aeuiSecondaryDown = YES;
+            [self fireTouch:touches closure:cs->on_right_press];
+            return;
+        }
+    }
     // A canvas that hears keys takes the keyboard when touched, as a click
     // focuses one on the desktop backends.
     if ((cs->on_key || cs->on_key_release) && !self.isFirstResponder) [self becomeFirstResponder];
@@ -3810,17 +3845,46 @@ int aether_ui_canvas_render_range_rgba_impl(int canvas_id, int start, int end,
 - (void)touchesMoved:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
     (void)event;
     CanvasState* cs = get_canvas_state(self.canvasId);
+    if (!cs) return;
+    UITouch* t = touches.anyObject;
+    if (t && cs->on_pointer_delta && cs->on_pointer_delta->fn) {
+        CGPoint a = [t previousLocationInView:self], b = [t locationInView:self];
+        if (a.x != b.x || a.y != b.y)
+            ((void(*)(void*, double, double))cs->on_pointer_delta->fn)(cs->on_pointer_delta->env, b.x - a.x, b.y - a.y);
+        cs = get_canvas_state(self.canvasId);
+    }
     if (cs) [self fireTouch:touches closure:cs->on_move];
 }
 - (void)touchesEnded:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
     (void)event;
     CanvasState* cs = get_canvas_state(self.canvasId);
-    if (cs) [self fireTouch:touches closure:cs->on_release];
+    if (!cs) return;
+    if (self.aeuiSecondaryDown) {
+        self.aeuiSecondaryDown = NO;
+        [self fireTouch:touches closure:cs->on_right_release];
+        return;
+    }
+    [self fireTouch:touches closure:cs->on_release];
 }
 - (void)touchesCancelled:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
-    (void)event;
+    [self touchesEnded:touches withEvent:event];
+}
+
+// A pointer moving over the canvas with no button down (iPadOS): its
+// movement as deltas, as a desktop's mouse-moved is.
+- (void)aeuiHover:(UIGestureRecognizer*)g {
     CanvasState* cs = get_canvas_state(self.canvasId);
-    if (cs) [self fireTouch:touches closure:cs->on_release];
+    if (!cs) return;
+    CGPoint p = [g locationInView:self];
+    if (g.state == UIGestureRecognizerStateChanged && cs->hover_known
+        && cs->on_pointer_delta && cs->on_pointer_delta->fn
+        && (p.x != cs->hover_x || p.y != cs->hover_y))
+        ((void(*)(void*, double, double))cs->on_pointer_delta->fn)(cs->on_pointer_delta->env,
+                                                                    p.x - cs->hover_x, p.y - cs->hover_y);
+    cs = get_canvas_state(self.canvasId);
+    if (!cs) return;
+    cs->hover_x = p.x; cs->hover_y = p.y;
+    cs->hover_known = g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged;
 }
 
 // on_resize on a real allocation change — the vg scene re-maps its viewBox.
@@ -4062,6 +4126,106 @@ void aether_ui_canvas_on_click_impl(int canvas_id, void* boxed_closure) {
     CanvasState* cs = get_canvas_state(canvas_id);
     if (!cs || !boxed_closure) return;
     cs->on_click = (AeClosure*)boxed_closure;
+}
+
+void aether_ui_canvas_on_right_press_impl(int canvas_id, void* boxed_closure) {
+    CanvasState* cs = get_canvas_state(canvas_id);
+    if (cs && boxed_closure) cs->on_right_press = (AeClosure*)boxed_closure;
+}
+
+void aether_ui_canvas_on_right_release_impl(int canvas_id, void* boxed_closure) {
+    CanvasState* cs = get_canvas_state(canvas_id);
+    if (cs && boxed_closure) cs->on_right_release = (AeClosure*)boxed_closure;
+}
+
+void aether_ui_canvas_on_pointer_delta_impl(int canvas_id, void* boxed_closure) {
+    CanvasState* cs = get_canvas_state(canvas_id);
+    if (!cs || !boxed_closure) return;
+    int fresh = cs->on_pointer_delta == NULL;
+    cs->on_pointer_delta = (AeClosure*)boxed_closure;
+    AetherCanvasView* v = (__bridge AetherCanvasView*)aether_ui_get_widget(cs->widget_handle);
+    if (!fresh || !v) return;
+    if (@available(iOS 13.0, *)) {
+        UIHoverGestureRecognizer* h = [[UIHoverGestureRecognizer alloc] initWithTarget:v action:@selector(aeuiHover:)];
+        [v addGestureRecognizer:h];
+    }
+}
+
+/* GameController's mouse, looked up at run time so the backend links no new
+   framework: while the pointer is locked it is the only source of movement
+   (the locked pointer sends the views nothing). Its deltaY grows UP. */
+@protocol AeuiGCMouseInput <NSObject>
+- (void)setMouseMovedHandler:(void (^)(id input, float dx, float dy))handler;
+@end
+@protocol AeuiGCMouse <NSObject>
++ (id<AeuiGCMouse>)current;
+- (id<AeuiGCMouseInput>)mouseInput;
+@end
+
+static int aeui_locked_canvas = 0;
+
+static void aeui_watch_gc_mouse(void) {
+    static int loaded = 0;
+    if (!loaded) {
+        loaded = 1;
+        dlopen("/System/Library/Frameworks/GameController.framework/GameController", RTLD_LAZY);
+    }
+    Class gc = NSClassFromString(@"GCMouse");
+    id<AeuiGCMouse> mouse = gc ? [(id<AeuiGCMouse>)(id)gc current] : nil;
+    id<AeuiGCMouseInput> input = mouse ? [mouse mouseInput] : nil;
+    if (!input) return;
+    [input setMouseMovedHandler:^(id in, float dx, float dy) {
+        (void)in;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            CanvasState* cs = get_canvas_state(aeui_locked_canvas);
+            if (!cs || !cs->captured || !cs->on_pointer_delta || !cs->on_pointer_delta->fn) return;
+            ((void(*)(void*, double, double))cs->on_pointer_delta->fn)(cs->on_pointer_delta->env, dx, -dy);
+        });
+    }];
+}
+
+// Captured: the scene asked to lock the pointer (prefersPointerLocked). The
+// lock is the system's to grant -- an iPad scene full-screen and in front,
+// with a pointer -- and arrives a moment later, so the answer now is what
+// the scene's pointerLockState says, and `captured` follows its changes.
+// An iPhone, or an iPad in Split View, answers 0.
+int aether_ui_canvas_capture_pointer_impl(int canvas_id, int on) {
+    CanvasState* cs = get_canvas_state(canvas_id);
+    if (!cs) return 0;
+    UIView* v = (__bridge UIView*)aether_ui_get_widget(cs->widget_handle);
+    UIWindow* w = v.window;
+    if (![w.rootViewController isKindOfClass:[AeuiRootVC class]]) return 0;
+    AeuiRootVC* vc = (AeuiRootVC*)w.rootViewController;
+    if (@available(iOS 14.0, *)) {
+        vc.aeuiLockPointer = on ? YES : NO;
+        [vc setNeedsUpdateOfPrefersPointerLocked];
+        if (!on) {
+            cs->captured = 0;
+            if (aeui_locked_canvas == canvas_id) aeui_locked_canvas = 0;
+            return 0;
+        }
+        aeui_locked_canvas = canvas_id;
+        aeui_watch_gc_mouse();
+        UIWindowScene* scene = w.windowScene;
+        static int watching = 0;
+        if (!watching && scene) {
+            watching = 1;
+            [[NSNotificationCenter defaultCenter] addObserverForName:UIPointerLockStateDidChangeNotification
+                object:nil queue:nil usingBlock:^(NSNotification* n) {
+                    UIPointerLockState* st = n.object;
+                    CanvasState* lc = get_canvas_state(aeui_locked_canvas);
+                    if (lc) lc->captured = st.locked ? 1 : 0;
+                }];
+        }
+        cs->captured = scene.pointerLockState.locked ? 1 : 0;
+        return cs->captured;
+    }
+    return 0;
+}
+
+int aether_ui_canvas_pointer_captured_impl(int canvas_id) {
+    CanvasState* cs = get_canvas_state(canvas_id);
+    return cs ? cs->captured : 0;
 }
 
 void aether_ui_canvas_on_right_click_impl(int canvas_id, void* boxed_closure) {
@@ -8067,6 +8231,21 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
             // desktop's, so there is no such item here (404).
             ctx->result = 3;
             return;
+        case AETHER_DRV_CANVAS_RIGHT_PRESS:
+        case AETHER_DRV_CANVAS_RIGHT_RELEASE:
+        case AETHER_DRV_CANVAS_DELTA: {
+            // No UITouch or UIEvent can be made: the closures the view's
+            // touches, hover and GCMouse fire, called with the point or delta.
+            CanvasState* cs = get_canvas_state(ctx->handle);
+            AeClosure* c = !cs ? NULL
+                : ctx->action == AETHER_DRV_CANVAS_RIGHT_PRESS ? cs->on_right_press
+                : ctx->action == AETHER_DRV_CANVAS_RIGHT_RELEASE ? cs->on_right_release
+                : cs->on_pointer_delta;
+            if (!c || !c->fn) { ctx->result = 3; return; }
+            ((void(*)(void*, double, double))c->fn)(c->env, ctx->dval, ctx->dval2);
+            ctx->result = 0;
+            return;
+        }
         case AETHER_DRV_CANVAS_CLICK:
         case AETHER_DRV_CANVAS_RIGHT_CLICK:
         case AETHER_DRV_CANVAS_DOUBLE_CLICK:

@@ -7106,6 +7106,15 @@ typedef struct {
     // on_double_click on shapes.
     AeClosure* on_right_click;
     AeClosure* on_double_click;
+    // The secondary button's press and release (a held button: a game's
+    // aim), and relative pointer motion (dx, dy) with what it is measured
+    // from. `captured` is the capture the pointer has (0, 1 held, 2 hidden).
+    AeClosure* on_right_press;
+    AeClosure* on_right_release;
+    AeClosure* on_pointer_delta;
+    double delta_x, delta_y;
+    int delta_known;
+    int captured;
     // Text input (canvas_on_text, #214): what the input method commits, a
     // dead key's composition or an IME's word included. `im` is created on
     // registration and fed every key of the canvas.
@@ -8580,6 +8589,24 @@ void aether_ui_canvas_on_right_click_impl(int canvas_id, void* boxed_closure) {
     canvas_add_button_hook_ex(w, cs->on_right_click, GDK_BUTTON_RELEASE, 3, 0);
 }
 
+// The secondary button's press and its release: button 3 down and up, a
+// button held (a game's aim) apart from the click a menu answers.
+void aether_ui_canvas_on_right_press_impl(int canvas_id, void* boxed_closure) {
+    CanvasState* cs = get_canvas_state(canvas_id);
+    if (!cs || !boxed_closure) return;
+    cs->on_right_press = (AeClosure*)boxed_closure;
+    GtkWidget* w = aether_ui_get_widget(cs->widget_handle);
+    if (w) canvas_add_button_hook_ex(w, cs->on_right_press, GDK_BUTTON_PRESS, 3, 0);
+}
+
+void aether_ui_canvas_on_right_release_impl(int canvas_id, void* boxed_closure) {
+    CanvasState* cs = get_canvas_state(canvas_id);
+    if (!cs || !boxed_closure) return;
+    cs->on_right_release = (AeClosure*)boxed_closure;
+    GtkWidget* w = aether_ui_get_widget(cs->widget_handle);
+    if (w) canvas_add_button_hook_ex(w, cs->on_right_release, GDK_BUTTON_RELEASE, 3, 0);
+}
+
 // Double click: the second primary press inside the toolkit's double-click
 // time and distance. (The single-click hook still sees both presses, as a
 // DOM click listener does.)
@@ -8625,6 +8652,132 @@ void aether_ui_canvas_on_move_impl(int canvas_id, void* boxed_closure) {
     GtkEventController* motion = gtk_event_controller_motion_new();
     g_signal_connect(motion, "motion", G_CALLBACK(on_canvas_move), boxed_closure);
     gtk_widget_add_controller(w, motion);
+}
+
+// Relative motion: each motion's distance from the last one. While the
+// pointer is captured on X11 it is warped back to the canvas's centre after
+// every motion, so it never meets an edge; the motion the warp itself makes
+// lands on the centre and is only taken as the new origin. GTK4 has no
+// relative-pointer API of its own (Wayland's pointer-constraints protocol is
+// not exposed), which is why capture on Wayland is hidden-only (2).
+static int aeui_x11_warp(GtkWidget* w, double x, double y);
+static void on_canvas_delta(GtkEventControllerMotion* ctrl, double x, double y, gpointer data) {
+    (void)ctrl;
+    CanvasState* cs = get_canvas_state(GPOINTER_TO_INT(data));
+    if (!cs || aeui_remote_controlled()) return;
+    GtkWidget* w = aether_ui_get_widget(cs->widget_handle);
+    double cx = w ? gtk_widget_get_width(w) / 2.0 : 0.0;
+    double cy = w ? gtk_widget_get_height(w) / 2.0 : 0.0;
+    if (cs->captured == 1 && fabs(x - cx) < 0.5 && fabs(y - cy) < 0.5) {
+        cs->delta_x = x; cs->delta_y = y; cs->delta_known = 1;
+        return;   // the warp's own motion
+    }
+    if (cs->delta_known && cs->on_pointer_delta && cs->on_pointer_delta->fn
+        && (x != cs->delta_x || y != cs->delta_y))
+        ((void(*)(void*, double, double))cs->on_pointer_delta->fn)(cs->on_pointer_delta->env,
+                                                                    x - cs->delta_x, y - cs->delta_y);
+    cs = get_canvas_state(GPOINTER_TO_INT(data));
+    if (!cs) return;
+    cs->delta_x = x; cs->delta_y = y; cs->delta_known = 1;
+    if (cs->captured == 1 && w && aeui_x11_warp(w, cx, cy)) {
+        cs->delta_x = cx; cs->delta_y = cy;
+    }
+}
+
+static void on_canvas_delta_leave(GtkEventControllerMotion* ctrl, gpointer data) {
+    (void)ctrl;
+    CanvasState* cs = get_canvas_state(GPOINTER_TO_INT(data));
+    if (cs) cs->delta_known = 0;
+}
+
+void aether_ui_canvas_on_pointer_delta_impl(int canvas_id, void* boxed_closure) {
+    CanvasState* cs = get_canvas_state(canvas_id);
+    if (!cs || !boxed_closure) return;
+    cs->on_pointer_delta = (AeClosure*)boxed_closure;
+    GtkWidget* w = aether_ui_get_widget(cs->widget_handle);
+    if (!w) return;
+    GtkEventController* motion = gtk_event_controller_motion_new();
+    g_signal_connect(motion, "motion", G_CALLBACK(on_canvas_delta), GINT_TO_POINTER(canvas_id));
+    g_signal_connect(motion, "leave", G_CALLBACK(on_canvas_delta_leave), GINT_TO_POINTER(canvas_id));
+    gtk_widget_add_controller(w, motion);
+}
+
+typedef void* (*AeuiWarpDisplayFn)(GdkDisplay*);
+typedef unsigned long (*AeuiWarpXidFn)(GdkSurface*);
+typedef int (*AeuiXWarpFn)(void*, unsigned long, unsigned long, int, int, unsigned int, unsigned int, int, int);
+typedef int (*AeuiXFlushFn)(void*);
+
+// The pointer moved to (x, y) of the widget through the X server; 0 where
+// that cannot be done (not X11). GDK's X11 calls and Xlib are looked up in
+// what GTK already loaded, as the real-key path does: nothing more is linked.
+static int aeui_x11_warp(GtkWidget* w, double x, double y) {
+    GdkDisplay* d = gtk_widget_get_display(w);
+    if (!d || strcmp(G_OBJECT_TYPE_NAME(d), "GdkX11Display") != 0) return 0;
+    static void* self = NULL;
+    if (!self) self = dlopen(NULL, RTLD_LAZY);
+    if (!self) return 0;
+    AeuiWarpDisplayFn xdisplay = (AeuiWarpDisplayFn)dlsym(self, "gdk_x11_display_get_xdisplay");
+    AeuiWarpXidFn xid_of = (AeuiWarpXidFn)dlsym(self, "gdk_x11_surface_get_xid");
+    AeuiXWarpFn warp = (AeuiXWarpFn)dlsym(self, "XWarpPointer");
+    AeuiXFlushFn flush = (AeuiXFlushFn)dlsym(self, "XFlush");
+    GtkNative* native = gtk_widget_get_native(w);
+    GdkSurface* surface = native ? gtk_native_get_surface(native) : NULL;
+    if (!xdisplay || !xid_of || !warp || !flush || !surface) return 0;
+    void* dpy = xdisplay(d);
+    if (!dpy) return 0;
+    graphene_point_t in = GRAPHENE_POINT_INIT((float)x, (float)y), out;
+    if (!gtk_widget_compute_point(w, GTK_WIDGET(native), &in, &out)) return 0;
+    double sx = 0, sy = 0;
+    gtk_native_get_surface_transform(native, &sx, &sy);
+    warp(dpy, 0, xid_of(surface), 0, 0, 0, 0, (int)lround(out.x + sx), (int)lround(out.y + sy));
+    flush(dpy);
+    return 1;
+}
+
+static void aeui_canvas_release_capture(CanvasState* cs) {
+    if (!cs || !cs->captured) return;
+    cs->captured = 0;
+    GtkWidget* w = aether_ui_get_widget(cs->widget_handle);
+    if (w) gtk_widget_set_cursor(w, NULL);
+}
+
+static void on_capture_window_active(GObject* win, GParamSpec* pspec, gpointer data) {
+    (void)pspec;
+    if (gtk_window_is_active(GTK_WINDOW(win))) return;
+    aeui_canvas_release_capture(get_canvas_state(GPOINTER_TO_INT(data)));
+}
+
+// Captured: the cursor hidden over the canvas and, on X11, warped back to
+// its centre after every motion so no edge stops it (1). On Wayland GTK4
+// cannot hold the pointer, so it is hidden only and the deltas stop at the
+// screen's edge (2). A canvas not on screen answers 0. Let go when the
+// window loses the keyboard.
+int aether_ui_canvas_capture_pointer_impl(int canvas_id, int on) {
+    CanvasState* cs = get_canvas_state(canvas_id);
+    if (!cs) return 0;
+    if (!on) {
+        aeui_canvas_release_capture(cs);
+        return 0;
+    }
+    if (cs->captured) return cs->captured;
+    GtkWidget* w = aether_ui_get_widget(cs->widget_handle);
+    if (!w || !gtk_widget_get_mapped(w)) return 0;
+    gtk_widget_set_cursor_from_name(w, "none");
+    int held = aeui_x11_warp(w, gtk_widget_get_width(w) / 2.0, gtk_widget_get_height(w) / 2.0);
+    cs->captured = held ? 1 : 2;
+    cs->delta_known = 0;
+    GtkRoot* root = gtk_widget_get_root(w);
+    if (root && GTK_IS_WINDOW(root) && !g_object_get_data(G_OBJECT(root), "aeui-capture-watch")) {
+        g_object_set_data(G_OBJECT(root), "aeui-capture-watch", GINT_TO_POINTER(1));
+        g_signal_connect(root, "notify::is-active", G_CALLBACK(on_capture_window_active), GINT_TO_POINTER(canvas_id));
+    }
+    gtk_widget_grab_focus(w);
+    return cs->captured;
+}
+
+int aether_ui_canvas_pointer_captured_impl(int canvas_id) {
+    CanvasState* cs = get_canvas_state(canvas_id);
+    return cs ? cs->captured : 0;
 }
 
 // Key-press on the canvas: forward the key NAME (gdk_keyval_name, e.g. "Left",
@@ -10000,6 +10153,9 @@ void aether_ui_clear_children_impl(int handle) {
 //   POST /canvas/{id}/click?x=&y=   — click a canvas at (x,y); hit-tests AeVG shapes
 //   POST /canvas/{id}/move?x=&y=    — pointer-move (hover) at (x,y)
 //   POST /canvas/{id}/release?x=&y= — pointer-release (completes a drag)
+//   POST /canvas/{id}/rightpress?x=&y=, /rightrelease?x=&y= — the secondary
+//                                     button's press and release, apart
+//   POST /canvas/{id}/delta?dx=&dy=  — pointer movement (mouse-look)
 //   POST /canvas/{id}/key?name=X    — key press by GDK name ("Down", "Return", …)
 //   POST /window/resize?w=&h=       — resize the app's top-level window
 //   POST /shutdown                  — close the app window; the process exits
@@ -11015,6 +11171,57 @@ static gboolean canvas_keyup_idle(gpointer data) {
     return G_SOURCE_REMOVE;
 }
 
+// ?real=1 on a canvas key: the key pressed (DOWN 1) or released (0) through
+// the X server with XTEST, so it reaches the canvas's key controller as a
+// person's would, a modifier key alone included. 0 where that cannot be done
+// (not X11, no libXtst, no handler); the caller then calls the closure.
+typedef int (*AeuiEdgeFakeFn)(void*, unsigned int, int, unsigned long);
+static int canvas_real_key_edge(CanvasKeyAction* a, int down) {
+    // Modifier keys only: every other key already has its real path (a
+    // press and release in one, Shift folded in) in canvas_key_idle.
+    static const char* const mods[] = { "Shift_L", "Shift_R", "Control_L", "Control_R",
+                                        "Alt_L", "Alt_R", "Super_L", "Super_R" };
+    int is_mod = 0;
+    for (size_t i = 0; i < sizeof mods / sizeof mods[0]; i++)
+        if (strcmp(a->name, mods[i]) == 0) is_mod = 1;
+    if (!is_mod) return 0;
+    CanvasState* cs = get_canvas_state(a->canvas_id);
+    AeClosure* c = cs ? (down ? cs->on_key : cs->on_key_release) : NULL;
+    if (!c || !c->fn) return 0;
+    GtkWidget* w = aether_ui_get_widget(cs->widget_handle);
+    GdkDisplay* d = w ? gtk_widget_get_display(w) : NULL;
+    if (!d || strcmp(G_OBJECT_TYPE_NAME(d), "GdkX11Display") != 0) return 0;
+    static void* self = NULL;
+    static void* xtst = NULL;
+    static int tried = 0;
+    if (!tried) {
+        tried = 1;
+        self = dlopen(NULL, RTLD_LAZY);
+        xtst = dlopen("libXtst.so.6", RTLD_LAZY | RTLD_LOCAL);
+    }
+    if (!self || !xtst) return 0;
+    AeuiXDisplayFn xdisplay = (AeuiXDisplayFn)dlsym(self, "gdk_x11_display_get_xdisplay");
+    AeuiXidFn xid_of = (AeuiXidFn)dlsym(self, "gdk_x11_surface_get_xid");
+    AeuiXKeycodeFn keycode_of = (AeuiXKeycodeFn)dlsym(self, "XKeysymToKeycode");
+    AeuiXFocusFn set_focus = (AeuiXFocusFn)dlsym(self, "XSetInputFocus");
+    AeuiXSyncFn xsync = (AeuiXSyncFn)dlsym(self, "XSync");
+    AeuiEdgeFakeFn fake = (AeuiEdgeFakeFn)dlsym(xtst, "XTestFakeKeyEvent");
+    GtkNative* native = gtk_widget_get_native(w);
+    GdkSurface* surface = native ? gtk_native_get_surface(native) : NULL;
+    if (!xdisplay || !xid_of || !keycode_of || !set_focus || !xsync || !fake || !surface) return 0;
+    void* dpy = xdisplay(d);
+    guint keysym = gdk_keyval_from_name(a->name);
+    if (!dpy || keysym == GDK_KEY_VoidSymbol || keysym == 0) return 0;
+    unsigned int kc = keycode_of(dpy, keysym);
+    if (!kc) return 0;
+    set_focus(dpy, xid_of(surface), 2 /* RevertToParent */, 0 /* CurrentTime */);
+    gtk_widget_grab_focus(w);
+    fake(dpy, kc, down, 0);
+    xsync(dpy, 0);
+    a->result = 0;
+    return 1;
+}
+
 // The driver's POST /canvas/{id}/text: the same closure a commit reaches.
 static gboolean canvas_text_idle(gpointer data) {
     CanvasKeyAction* a = (CanvasKeyAction*)data;
@@ -11856,10 +12063,27 @@ static void hook_dispatch_action(AetherDriverActionCtx* ctx) {
             ctx->result = ca.result; ctx->done = 1;
             return;
         }
+        case AETHER_DRV_CANVAS_RIGHT_PRESS:
+        case AETHER_DRV_CANVAS_RIGHT_RELEASE:
+        case AETHER_DRV_CANVAS_DELTA: {
+            CanvasClickAction ca = {0};
+            ca.canvas_id = ctx->handle; ca.x = ctx->dval; ca.y = ctx->dval2;
+            CanvasState* pcs = get_canvas_state(ctx->handle);
+            canvas_fire_xy(&ca, !pcs ? NULL
+                : ctx->action == AETHER_DRV_CANVAS_RIGHT_PRESS ? pcs->on_right_press
+                : ctx->action == AETHER_DRV_CANVAS_RIGHT_RELEASE ? pcs->on_right_release
+                : pcs->on_pointer_delta);
+            ctx->result = ca.result; ctx->done = 1;
+            return;
+        }
         case AETHER_DRV_CANVAS_KEY: {
             CanvasKeyAction ka = {0};
             ka.canvas_id = ctx->handle;
             g_strlcpy(ka.name, ctx->sval, sizeof(ka.name));
+            if (aether_ui_driver_real_events_now && canvas_real_key_edge(&ka, 1)) {
+                ctx->result = ka.result; ctx->done = 1;
+                return;
+            }
             canvas_key_idle(&ka);
             ctx->result = ka.result; ctx->done = 1;
             return;
@@ -11875,6 +12099,10 @@ static void hook_dispatch_action(AetherDriverActionCtx* ctx) {
             CanvasKeyAction ka = {0};
             ka.canvas_id = ctx->handle;
             g_strlcpy(ka.name, ctx->sval, sizeof(ka.name));
+            if (aether_ui_driver_real_events_now && canvas_real_key_edge(&ka, 0)) {
+                ctx->result = ka.result; ctx->done = 1;
+                return;
+            }
             canvas_keyup_idle(&ka);
             ctx->result = ka.result; ctx->done = 1;
             return;

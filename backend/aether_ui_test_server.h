@@ -112,6 +112,13 @@ typedef enum {
        first, and a press it does not take is the textarea's (button 1: the
        caret to the offset). retval: 1 the program heard it, 3 it took it. */
     AETHER_DRV_TEXT_CLICK = 35,
+    /* The secondary button's press and release on a canvas (dval, dval2 the
+       point), into canvas_on_right_press / canvas_on_right_release; ?real=1
+       through the platform's own events where the backend can make them. */
+    AETHER_DRV_CANVAS_RIGHT_PRESS = 36,
+    AETHER_DRV_CANVAS_RIGHT_RELEASE = 37,
+    /* Relative pointer motion (dval dx, dval2 dy) into canvas_on_pointer_delta. */
+    AETHER_DRV_CANVAS_DELTA = 38,
     AETHER_DRV_WIN_FRONT = 32,   /* the window brought to the front and made key: retval 1 key, 2 key and the app active */   /* a widget's secondary click at (dval, dval2): retval 1 if it had one */
 } AetherDriverActionKind;
 

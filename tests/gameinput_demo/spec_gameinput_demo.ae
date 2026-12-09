@@ -1,0 +1,209 @@
+// spec_gameinput_demo.ae — drives the gameinput_demo example: what a
+// first-person game asks of the toolkit.
+//
+//   1. A zstack weighted in its column fills what the column leaves, at
+//      the window's first size and after a resize.
+//   2. The modifier keys alone reach a canvas, down and up, by GDK name.
+//   3. The secondary button's press and release reach a canvas on their own.
+//   4. Pointer deltas reach a canvas; capture answers what the platform gave,
+//      the same thing /widgets reports, and releasing it answers 0.
+//   5. GET /screenshot shows what a GPU view drew (where there is one).
+//
+// ?real=1 asks for the platform's own events where the backend can make
+// them (AppKit an NSEvent through the window, Win32 the window message);
+// elsewhere the driver calls the closure.
+//
+//   AETHER_UI_TEST_PORT=9222 ./build/gameinput_demo &
+//   UI_SPEC=gameinput_demo/spec_gameinput_demo tests/run_spec.sh
+import std.spec
+import uidriver
+import std.string
+import std.os
+import std.fs
+import std.json
+
+// The text of the label that starts with `prefix` ("" when there is none).
+label(prefix: string) -> string {
+    b = uidriver.get_body("/widgets")
+    key = string.concat("\"text\":\"", prefix)
+    i = string.string_index_of(b, key)
+    if i < 0 { return "" }
+    rest = string.string_substring(b, i + 8, string.length(b))
+    j = string.string_index_of(rest, "\"")
+    if j < 0 { return "" }
+    return string.string_substring(rest, 0, j)
+}
+
+// Wait (up to ~4 s) for the label starting `prefix` to contain `want`.
+wait_has(prefix: string, want: string) -> string {
+    got = label(prefix)
+    i = 0
+    while i < 25 {
+        if string.contains(got, want) == 1 { return got }
+        sleep(150)
+        got = label(prefix)
+        i = i + 1
+    }
+    return got
+}
+
+// The first widget of a type: (id, h, canvas).
+first_of(wtype: string) -> (int, int, int) {
+    v, _jerr = json.parse(uidriver.get_body("/widgets"))
+    if v == null { return 0, 0, 0 }
+    i = 0
+    while i < json.json_array_size(v) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "type"), wtype) == 1 {
+            id = uidriver.field_int(w, "id")
+            h = uidriver.field_int(w, "h")
+            c = uidriver.field_int(w, "canvas")
+            json.json_free(v)
+            return id, h, c
+        }
+        i = i + 1
+    }
+    json.json_free(v)
+    return 0, 0, 0
+}
+
+// The input canvas's driver id: the canvas /widgets gives a "canvas" field
+// (a GPU view is listed as a canvas too, without one).
+input_canvas() -> int {
+    v, _jerr = json.parse(uidriver.get_body("/widgets"))
+    if v == null { return 0 }
+    cid = 0
+    i = 0
+    while i < json.json_array_size(v) {
+        w = json.json_array_get_raw(v, i)
+        c = uidriver.field_int(w, "canvas")
+        if c > 0 { cid = c }
+        i = i + 1
+    }
+    json.json_free(v)
+    return cid
+}
+
+// Wait for the zstack's height to pass `least`.
+stage_height_over(least: int) -> int {
+    _id, h, _c = first_of("zstack")
+    i = 0
+    while i < 40 && h <= least {
+        sleep(100)
+        _id2, h2, _c2 = first_of("zstack")
+        h = h2
+        i = i + 1
+    }
+    return h
+}
+
+// Green pixels the screenshot has in the zstack's box, "" without one.
+green_in_stage() -> string {
+    dir = "target/gameinput-snapshots"
+    _mk = fs.mkdir_p(dir)
+    out, _ce = os.exec("curl -s -o ${dir}/stage.png -w '%{http_code}' ${uidriver.url_of("/screenshot")}")
+    if string.contains(out, "200") == 0 { return "" }
+    id, h, _c = first_of("zstack")
+    x = uidriver.widget_int_field_by_id(id, "x")
+    y = uidriver.widget_int_field_by_id(id, "y")
+    w = uidriver.widget_int_field_by_id(id, "w")
+    bn = uidriver.widget_id_by_text("Under Remote Control")
+    banner = "${uidriver.widget_int_field_by_id(bn, "x")}:${uidriver.widget_int_field_by_id(bn, "y")}:${uidriver.widget_int_field_by_id(bn, "w")}:${uidriver.widget_int_field_by_id(1, "w")}"
+    got, _e = os.exec("BOX_COLOR=00ff00 python3 ../datagrid_demo/redbox.py ${dir}/stage.png ${banner} ${x + 10}:${y + 10}:${w - 20}:${h - 20}")
+    return string.trim(got)
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    cid = input_canvas()
+
+    spec.describe(fw, "gameinput_demo over AetherUIDriver") {
+        spec.it("a weighted zstack fills what its column leaves") callback {
+            root_h = uidriver.widget_int_field_by_id(1, "h")
+            h = stage_height_over(root_h - 160)
+            spec.assert_true(h > root_h - 160, "stage ${h} of a ${root_h} column")
+            // A desktop window grows to 560x520; a phone's activity fills the
+            // screen, so there the same call shrinks it. Either way the
+            // stage follows the column: what is left over stays the same.
+            uidriver.resize_window(560, 520)
+            root2 = root_h
+            i = 0
+            while i < 40 && root2 == root_h {
+                sleep(100)
+                root2 = uidriver.widget_int_field_by_id(1, "h")
+                i = i + 1
+            }
+            sleep(300)
+            _id2, h2, _c2 = first_of("zstack")
+            spec.assert_true(root2 != root_h, "the window resized: ${root_h} -> ${root2}")
+            rest = root_h - h
+            rest2 = root2 - h2
+            spec.assert_true(rest2 - rest < 40 && rest - rest2 < 40,
+                "the stage follows: ${h} of ${root_h}, then ${h2} of ${root2}")
+        }
+
+        spec.it("the modifier keys alone reach the canvas, down and up") callback {
+            for k in ["Shift_L", "Control_L", "Shift_R"] {
+                uidriver.canvas_key_down(cid, k, 1)
+                uidriver.canvas_key_up(cid, k, 1)
+            }
+            spec.assert_contains(wait_has("keys:", "Shift_R"), "Shift_L Control_L Shift_R", "pressed")
+            spec.assert_contains(wait_has("up:", "Shift_R"), "Shift_L Control_L Shift_R", "released")
+        }
+
+        spec.it("the secondary button's press and release are heard apart") callback {
+            uidriver.right_press(cid, 40, 40, 1)
+            spec.assert_contains(wait_has("aim:", "on"), "aim: on", "held")
+            uidriver.right_release(cid, 40, 40, 1)
+            spec.assert_contains(wait_has("aim:", "off"), "aim: off", "let go")
+        }
+
+        spec.it("reports pointer deltas and captures as the platform allows") callback {
+            uidriver.pointer_delta(cid, 12, -5, 1)
+            spec.assert_contains(wait_has("look:", "12"), "look: 12 -5", "a delta")
+            uidriver.click_widget(uidriver.widget_id_of("button", "Capture"))
+            got = wait_has("capture:", "capture: ")
+            // Android grants capture after the call returns (the View hears
+            // onPointerCaptureChange later): the call answers 0, the truth
+            // then, and /widgets turns 1 when the grant lands.
+            mode = uidriver.pointer_captured(cid)
+            j = 0
+            while j < 20 && mode == 0 && string.contains(label("backend:"), "android") == 1 {
+                sleep(100)
+                mode = uidriver.pointer_captured(cid)
+                j = j + 1
+            }
+            println("      (capture on ${label("backend:")}: ${mode})")
+            spec.assert_true(mode >= 0 && mode <= 2, "an effective mode: ${mode}")
+            // GTK4 under X11 (Xvfb, as every Linux and FreeBSD lane runs it)
+            // warps the pointer, so the window on screen gets the pointer held.
+            if string.contains(label("backend:"), "gtk") == 1 && os.getenv("WAYLAND_DISPLAY") == null {
+                spec.assert_eq(mode, 1, "held on X11")
+            }
+            if string.contains(label("backend:"), "android") == 1 {
+                spec.assert_eq(mode, 1, "granted on Android")
+            } else {
+                spec.assert_contains(got, "capture: ${mode}", "the call answers what /widgets reports")
+            }
+            uidriver.click_widget(uidriver.widget_id_of("button", "Release"))
+            spec.assert_contains(wait_has("capture:", "0"), "capture: 0", "released")
+            spec.assert_eq(uidriver.pointer_captured(cid), 0, "and reported so")
+        }
+
+        spec.it("a screenshot shows what the GPU view drew") callback {
+            if string.contains(label("gpu:"), "gpu: 1") == 0 {
+                spec.assert_true(true, "no GPU view here")
+            } else {
+                g = green_in_stage()
+                if string.length(g) == 0 {
+                    println("      (no screenshot or no python3: not checked)")
+                } else {
+                    n, _e = string.to_int(g)
+                    spec.assert_true(n > 1000, "green pixels in the stage: ${g}")
+                }
+            }
+        }
+    }
+    return spec.run_summary(fw)
+}

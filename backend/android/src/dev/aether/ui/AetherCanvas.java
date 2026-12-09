@@ -33,8 +33,11 @@ final class AetherCanvas extends View {
                      SIZE = 9,         // x0, y0 = the new size in pixels
                      KEY_DOWN = 10, KEY_UP = 11,   // count = key code, x0 = unicode char
                      DOUBLE_TAP = 12,  // the second tap of a double tap (x0, y0)
-                     SECONDARY = 13;   // a right click: a mouse's secondary button
+                     SECONDARY = 13,   // a right click: a mouse's secondary button
                                        // released, or a long press (x0, y0)
+                     RIGHT_DOWN = 14, RIGHT_UP = 15,   // the secondary button held (x0, y0)
+                     DELTA = 16,       // a captured pointer's relative motion (x0, y0)
+                     CAPTURE = 17;     // count: 1 pointer capture taken, 0 lost
 
     private final int handle;
     // The platform's own double-tap and long-press timing (ViewConfiguration),
@@ -63,9 +66,29 @@ final class AetherCanvas extends View {
     // onTouchEvent while the button is down and onGenericMotionEvent
     // otherwise, so both look for it.
     private boolean secondaryRelease(MotionEvent e) {
-        if (e.getActionMasked() != MotionEvent.ACTION_BUTTON_RELEASE) return false;
+        int action = e.getActionMasked();
+        if (action != MotionEvent.ACTION_BUTTON_RELEASE && action != MotionEvent.ACTION_BUTTON_PRESS) return false;
         if (e.getActionButton() != MotionEvent.BUTTON_SECONDARY) return false;
-        return nativeCanvasEvent(handle, SECONDARY, 1, e.getX(), e.getY(), 0, 0, e.getMetaState());
+        // The button held (a game's aim): its press and release first.
+        if (action == MotionEvent.ACTION_BUTTON_PRESS)
+            return nativeCanvasEvent(handle, RIGHT_DOWN, 1, e.getX(), e.getY(), 0, 0, e.getMetaState());
+        boolean held = nativeCanvasEvent(handle, RIGHT_UP, 1, e.getX(), e.getY(), 0, 0, e.getMetaState());
+        boolean click = nativeCanvasEvent(handle, SECONDARY, 1, e.getX(), e.getY(), 0, 0, e.getMetaState());
+        return held || click;
+    }
+
+    // While the view holds pointer capture (canvas_capture_pointer) a mouse's
+    // events come here, its movement as relative X and Y.
+    @Override public boolean onCapturedPointerEvent(MotionEvent e) {
+        if (secondaryRelease(e)) return true;
+        if (e.getActionMasked() == MotionEvent.ACTION_MOVE)
+            return nativeCanvasEvent(handle, DELTA, 1, e.getX(), e.getY(), 0, 0, e.getMetaState());
+        return super.onCapturedPointerEvent(e);
+    }
+
+    @Override public void onPointerCaptureChange(boolean has) {
+        nativeCanvasEvent(handle, CAPTURE, has ? 1 : 0, 0, 0, 0, 0, 0);
+        super.onPointerCaptureChange(has);
     }
 
     // Natives, bound in JNI_OnLoad.

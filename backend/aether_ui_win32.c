@@ -11469,6 +11469,11 @@ typedef struct {
     AeClosure* on_canvas_scroll; // wheel / precision scroll (dx,dy)
     AeClosure* on_text;    // committed text (WM_CHAR, UTF-8), canvas_on_text
     WCHAR text_high;       // a WM_CHAR high surrogate waiting for its low half
+    AeClosure* on_right_press;   // WM_RBUTTONDOWN (canvas-local x,y): a held button
+    AeClosure* on_right_release; // WM_RBUTTONUP, before the right click
+    AeClosure* on_pointer_delta; // relative motion (dx,dy) from WM_MOUSEMOVE
+    int delta_x, delta_y, delta_known, tracking_leave;
+    int captured;          // the pointer's capture: 0 none, 1 held
     // Last-paint metrics for the compositor instrumentation
     // (GET /canvas/{id}/debug). `last_paint_area` is the pixel area the
     // last paint covered: the summed clip-rect area when the paint was
@@ -11840,6 +11845,59 @@ void aether_ui_canvas_on_move_impl(int canvas_id, void* boxed_closure) {
 void aether_ui_canvas_on_right_click_impl(int canvas_id, void* boxed_closure) {
     if (canvas_id < 1 || canvas_id > canvas_count || !boxed_closure) return;
     canvases[canvas_id - 1].on_right_click = (AeClosure*)boxed_closure;
+}
+
+void aether_ui_canvas_on_right_press_impl(int canvas_id, void* boxed_closure) {
+    if (canvas_id < 1 || canvas_id > canvas_count || !boxed_closure) return;
+    canvases[canvas_id - 1].on_right_press = (AeClosure*)boxed_closure;
+}
+
+void aether_ui_canvas_on_right_release_impl(int canvas_id, void* boxed_closure) {
+    if (canvas_id < 1 || canvas_id > canvas_count || !boxed_closure) return;
+    canvases[canvas_id - 1].on_right_release = (AeClosure*)boxed_closure;
+}
+
+void aether_ui_canvas_on_pointer_delta_impl(int canvas_id, void* boxed_closure) {
+    if (canvas_id < 1 || canvas_id > canvas_count || !boxed_closure) return;
+    canvases[canvas_id - 1].on_pointer_delta = (AeClosure*)boxed_closure;
+}
+
+// Captured: the cursor hidden, clipped to the canvas, and set back to its
+// centre after every move (w32_canvas_delta), so no edge stops the deltas.
+// A canvas whose window is not on screen (headless, minimised) answers 0.
+// Let go on WM_KILLFOCUS, when the keyboard goes elsewhere.
+int aether_ui_canvas_capture_pointer_impl(int canvas_id, int on) {
+    if (canvas_id < 1 || canvas_id > canvas_count) return 0;
+    Canvas* cv = &canvases[canvas_id - 1];
+    if (!on) {
+        if (cv->captured) {
+            cv->captured = 0;
+            ClipCursor(NULL);
+            ShowCursor(TRUE);
+        }
+        return 0;
+    }
+    if (cv->captured) return cv->captured;
+    HWND top = cv->hwnd ? GetAncestor(cv->hwnd, GA_ROOT) : NULL;
+    if (!top || aeui_is_headless() || !IsWindowVisible(top) || IsIconic(top)) return 0;
+    RECT rc;
+    GetClientRect(cv->hwnd, &rc);
+    POINT tl = { rc.left, rc.top }, br = { rc.right, rc.bottom };
+    ClientToScreen(cv->hwnd, &tl);
+    ClientToScreen(cv->hwnd, &br);
+    RECT clip = { tl.x, tl.y, br.x, br.y };
+    if (!ClipCursor(&clip)) return 0;
+    ShowCursor(FALSE);
+    SetFocus(cv->hwnd);
+    cv->captured = 1;
+    cv->delta_known = 0;
+    SetCursorPos((tl.x + br.x) / 2, (tl.y + br.y) / 2);
+    return 1;
+}
+
+int aether_ui_canvas_pointer_captured_impl(int canvas_id) {
+    if (canvas_id < 1 || canvas_id > canvas_count) return 0;
+    return canvases[canvas_id - 1].captured;
 }
 
 void aether_ui_canvas_on_double_click_impl(int canvas_id, void* boxed_closure) {
@@ -14833,6 +14891,61 @@ static int w32_canvas_key_name(WPARAM vk, char* name, int namesize) {
     return w32_key_from_msg(vk, combo, sizeof(combo), name, namesize) >= 0;
 }
 
+// A modifier key alone on a canvas, by GDK name (Shift_L, Control_R, Alt_L,
+// Super_R), down or up, as GTK4 and AppKit report it: left from right by the
+// scan code (Shift) or the extended-key bit (Ctrl, Alt). A key held down
+// repeats WM_KEYDOWN; only its first press is a press. 1 when it was one
+// (heard or not), 0 for any other key. The window's shortcut path still
+// leaves modifiers alone (w32_key_from_msg).
+static int w32_canvas_modifier(Canvas* cv, WPARAM vk, LPARAM lp, int down) {
+    const char* name = NULL;
+    int ext = (int)((lp >> 24) & 1);
+    UINT sc = (UINT)((lp >> 16) & 0xFF);
+    if (vk == VK_SHIFT || vk == VK_LSHIFT || vk == VK_RSHIFT)
+        name = (vk == VK_RSHIFT || sc == MapVirtualKeyW(VK_RSHIFT, MAPVK_VK_TO_VSC)) ? "Shift_R" : "Shift_L";
+    else if (vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL)
+        name = (vk == VK_RCONTROL || ext) ? "Control_R" : "Control_L";
+    else if (vk == VK_MENU || vk == VK_LMENU || vk == VK_RMENU)
+        name = (vk == VK_RMENU || ext) ? "Alt_R" : "Alt_L";
+    else if (vk == VK_LWIN) name = "Super_L";
+    else if (vk == VK_RWIN) name = "Super_R";
+    if (!name) return 0;
+    if (down && (lp & 0x40000000)) return 1;   // a held key's repeat
+    AeClosure* c = down ? cv->on_key : cv->on_key_release;
+    if (c && c->fn) ((void(*)(void*, const char*))c->fn)(c->env, name);
+    return 1;
+}
+
+// Relative motion: each move's distance from the last. While captured the
+// pointer goes back to the canvas's centre after every move (and is clipped
+// to the canvas), so no edge stops it; the move that warp makes lands on the
+// centre and only resets the origin. 1 when the move was that warp.
+static int w32_canvas_delta(Canvas* cv, HWND hwnd, int x, int y) {
+    RECT rc;
+    GetClientRect(hwnd, &rc);
+    int cx = (rc.right - rc.left) / 2, cy = (rc.bottom - rc.top) / 2;
+    if (cv->captured && x == cx && y == cy) {
+        cv->delta_x = x; cv->delta_y = y; cv->delta_known = 1;
+        return 1;
+    }
+    if (!cv->tracking_leave) {
+        TRACKMOUSEEVENT t = { sizeof(t), TME_LEAVE, hwnd, 0 };
+        cv->tracking_leave = TrackMouseEvent(&t) ? 1 : 0;
+    }
+    if (cv->delta_known && cv->on_pointer_delta && cv->on_pointer_delta->fn
+        && (x != cv->delta_x || y != cv->delta_y))
+        ((void(*)(void*, double, double))cv->on_pointer_delta->fn)(cv->on_pointer_delta->env,
+            (double)(x - cv->delta_x), (double)(y - cv->delta_y));
+    cv->delta_x = x; cv->delta_y = y; cv->delta_known = 1;
+    if (cv->captured) {
+        POINT c = { cx, cy };
+        ClientToScreen(hwnd, &c);
+        SetCursorPos(c.x, c.y);
+        cv->delta_x = cx; cv->delta_y = cy;
+    }
+    return 0;
+}
+
 static LRESULT CALLBACK canvas_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_NCHITTEST:
@@ -14900,11 +15013,27 @@ static LRESULT CALLBACK canvas_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             }
             return DefWindowProcW(hwnd, msg, wp, lp);
         }
+        case WM_MOUSELEAVE: {
+            int cid = canvas_id_for_hwnd(hwnd);
+            if (cid >= 1) {
+                canvases[cid - 1].delta_known = 0;
+                canvases[cid - 1].tracking_leave = 0;
+            }
+            return 0;
+        }
+        case WM_KILLFOCUS: {
+            // The keyboard gone elsewhere: a captured pointer is let go.
+            int cid = canvas_id_for_hwnd(hwnd);
+            if (cid >= 1 && canvases[cid - 1].captured) aether_ui_canvas_capture_pointer_impl(cid, 0);
+            break;
+        }
         case WM_MOUSEMOVE: {
             // Forward canvas-local (x, y) to the on_move hook. WM_MOUSEMOVE
             // lParam carries client-area coords (top-left origin) — the same
             // space the canvas draws in.
             int cid = canvas_id_for_hwnd(hwnd);
+            if (cid >= 1 && w32_canvas_delta(&canvases[cid - 1], hwnd,
+                                             (int)(short)LOWORD(lp), (int)(short)HIWORD(lp))) return 0;
             if (cid >= 1) {
                 Canvas* cv = &canvases[cid - 1];
                 if (cv->on_move && cv->on_move->fn) {
@@ -14969,11 +15098,32 @@ static LRESULT CALLBACK canvas_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             }
             return 0;
         }
+        case WM_RBUTTONDOWN: {
+            // The secondary button held (a game's aim): its own press hook.
+            int cid = canvas_id_for_hwnd(hwnd);
+            if (cid >= 1) {
+                Canvas* cv = &canvases[cid - 1];
+                SetFocus(hwnd);
+                if (cv->on_right_press && cv->on_right_press->fn) {
+                    ((void(*)(void*, double, double))cv->on_right_press->fn)(cv->on_right_press->env,
+                        (double)(short)LOWORD(lp), (double)(short)HIWORD(lp));
+                    return 0;
+                }
+            }
+            break;
+        }
         case WM_RBUTTONUP: {
             // The right click, on the button's release (the context-menu
             // convention: DefWindowProc turns this same message into
             // WM_CONTEXTMENU, which still follows when no handler is wired).
+            // The release hook first, for a button that was held.
             int cid = canvas_id_for_hwnd(hwnd);
+            if (cid >= 1 && canvases[cid - 1].on_right_release && canvases[cid - 1].on_right_release->fn) {
+                Canvas* rv = &canvases[cid - 1];
+                ((void(*)(void*, double, double))rv->on_right_release->fn)(rv->on_right_release->env,
+                    (double)(short)LOWORD(lp), (double)(short)HIWORD(lp));
+                if (!rv->on_right_click || !rv->on_right_click->fn) return 0;
+            }
             if (cid >= 1) {
                 Canvas* cv = &canvases[cid - 1];
                 if (cv->on_right_click && cv->on_right_click->fn) {
@@ -15001,8 +15151,19 @@ static LRESULT CALLBACK canvas_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             if (cid >= 1 && canvases[cid - 1].on_text) return 0;  // a control char: no beep
             break;
         }
+        case WM_SYSKEYDOWN:
+        case WM_SYSKEYUP:
+            // Alt alone is a "system" key; it reaches the canvas's key hooks
+            // as Alt_L / Alt_R. Every other system key (Alt+F4, the menu's
+            // Alt+letter) goes on to DefWindowProc as before.
+            if (wp == VK_MENU) {
+                int cid = canvas_id_for_hwnd(hwnd);
+                if (cid >= 1) w32_canvas_modifier(&canvases[cid - 1], wp, lp, msg == WM_SYSKEYDOWN);
+            }
+            break;
         case WM_KEYDOWN: {
             int cid = canvas_id_for_hwnd(hwnd);
+            if (cid >= 1 && w32_canvas_modifier(&canvases[cid - 1], wp, lp, 1)) return 0;
             if (cid >= 1) {
                 Canvas* cv = &canvases[cid - 1];
                 if (cv->on_key && cv->on_key->fn) {
@@ -15019,6 +15180,7 @@ static LRESULT CALLBACK canvas_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             // Mirror of WM_KEYDOWN for the key-release hook, so held-key
             // state (down sets, up clears) works with real keyboards.
             int cid = canvas_id_for_hwnd(hwnd);
+            if (cid >= 1 && w32_canvas_modifier(&canvases[cid - 1], wp, lp, 0)) return 0;
             if (cid >= 1) {
                 Canvas* cv = &canvases[cid - 1];
                 if (cv->on_key_release && cv->on_key_release->fn) {
@@ -15265,6 +15427,24 @@ static int w32_drv_vk_for_name(const char* name, int* shift) {
     return LOBYTE(r);
 }
 static int w32_drv_post_key(HWND hwnd, const char* name, int down, int up) {
+    // A modifier key alone, as the keyboard sends it: the scan code that
+    // tells a right Shift from a left, the extended bit for a right Ctrl or
+    // Alt, and Alt as a system key.
+    static const struct { const char* n; int vk; int sc; int ext; } mods[] = {
+        {"Shift_L", VK_SHIFT, 0x2A, 0}, {"Shift_R", VK_SHIFT, 0x36, 0},
+        {"Control_L", VK_CONTROL, 0x1D, 0}, {"Control_R", VK_CONTROL, 0x1D, 1},
+        {"Alt_L", VK_MENU, 0x38, 0}, {"Alt_R", VK_MENU, 0x38, 1},
+        {"Super_L", VK_LWIN, 0x5B, 1}, {"Super_R", VK_RWIN, 0x5C, 1},
+    };
+    for (size_t i = 0; i < sizeof(mods) / sizeof(mods[0]); i++) {
+        if (strcmp(name, mods[i].n) != 0) continue;
+        LPARAM base = 1 | ((LPARAM)mods[i].sc << 16) | ((LPARAM)mods[i].ext << 24);
+        UINT dn = mods[i].vk == VK_MENU ? WM_SYSKEYDOWN : WM_KEYDOWN;
+        UINT upm = mods[i].vk == VK_MENU ? WM_SYSKEYUP : WM_KEYUP;
+        if (down) PostMessageW(hwnd, dn, (WPARAM)mods[i].vk, base);
+        if (up) PostMessageW(hwnd, upm, (WPARAM)mods[i].vk, base | 0xC0000000u);
+        return 1;
+    }
     int shift = 0;
     int vk = w32_drv_vk_for_name(name, &shift);
     if (!vk) return 0;
@@ -15855,6 +16035,38 @@ static LRESULT CALLBACK driver_host_proc(HWND hwnd, UINT msg,
                 }
             }
             ctx->result = 0;
+            ctx->done = 1;
+            return 0;
+        }
+        if (ctx->action == AETHER_DRV_CANVAS_RIGHT_PRESS
+            || ctx->action == AETHER_DRV_CANVAS_RIGHT_RELEASE
+            || ctx->action == AETHER_DRV_CANVAS_DELTA) {
+            ctx->result = 3;
+            if (ctx->handle >= 1 && ctx->handle <= canvas_count) {
+                Canvas* cv = &canvases[ctx->handle - 1];
+                AeClosure* c = ctx->action == AETHER_DRV_CANVAS_RIGHT_PRESS ? cv->on_right_press
+                             : ctx->action == AETHER_DRV_CANVAS_RIGHT_RELEASE ? cv->on_right_release
+                             : cv->on_pointer_delta;
+                if (c && c->fn) {
+                    if (aether_ui_driver_real_events_now && cv->hwnd) {
+                        /* ?real=1: the messages Windows would send the canvas. */
+                        int x = (int)ctx->dval, y = (int)ctx->dval2;
+                        if (ctx->action == AETHER_DRV_CANVAS_DELTA) {
+                            cv->delta_known = 0;
+                            SendMessageW(cv->hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(100, 100));
+                            SendMessageW(cv->hwnd, WM_MOUSEMOVE, 0, MAKELPARAM((WORD)(100 + x), (WORD)(100 + y)));
+                        } else {
+                            SendMessageW(cv->hwnd, ctx->action == AETHER_DRV_CANVAS_RIGHT_PRESS
+                                         ? WM_RBUTTONDOWN : WM_RBUTTONUP,
+                                         ctx->action == AETHER_DRV_CANVAS_RIGHT_PRESS ? MK_RBUTTON : 0,
+                                         MAKELPARAM((WORD)x, (WORD)y));
+                        }
+                    } else {
+                        ((void(*)(void*, double, double))c->fn)(c->env, ctx->dval, ctx->dval2);
+                    }
+                    ctx->result = 0;
+                }
+            }
             ctx->done = 1;
             return 0;
         }

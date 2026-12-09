@@ -934,6 +934,18 @@ void aether_ui_canvas_on_release_impl(int canvas_id, void* boxed_closure);
 // shape's on_right_click / on_double_click. The driver reaches the same
 // closures through POST /canvas/{id}/rightclick and /dblclick.
 void aether_ui_canvas_on_right_click_impl(int canvas_id, void* boxed_closure);
+/* The secondary button's press and release, (x, y) canvas-local: a button
+   held, apart from the click a context menu answers. */
+void aether_ui_canvas_on_right_press_impl(int canvas_id, void* boxed_closure);
+void aether_ui_canvas_on_right_release_impl(int canvas_id, void* boxed_closure);
+/* Relative pointer motion (dx, dy) in points: every movement over the canvas,
+   and while captured every movement wherever it went. */
+void aether_ui_canvas_on_pointer_delta_impl(int canvas_id, void* boxed_closure);
+/* Capture the pointer for a canvas (on 1) or let it go (on 0). Answers the
+   EFFECTIVE capture: 1 held, 2 hidden only (deltas stop at the screen's
+   edge), 0 none. */
+int  aether_ui_canvas_capture_pointer_impl(int canvas_id, int on);
+int  aether_ui_canvas_pointer_captured_impl(int canvas_id);
 void aether_ui_canvas_on_double_click_impl(int canvas_id, void* boxed_closure);
 void aether_ui_canvas_begin_path_impl(int canvas_id);
 void aether_ui_canvas_move_to_impl(int canvas_id, double x, double y);

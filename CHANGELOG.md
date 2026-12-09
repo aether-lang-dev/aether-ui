@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **What a first-person game asks of a canvas: the secondary button held,
+  pointer deltas, and pointer capture.** `canvas_on_right_press` and
+  `canvas_on_right_release` hear the secondary button go down and come up
+  (`canvas_on_right_click` fired on the press only, so "aim while held" could
+  not be written). `canvas_on_pointer_delta |dx, dy|` gives the pointer's
+  movement in points, which keeps coming at the screen's edge and while the
+  pointer is captured. `canvas_capture_pointer(c, on)` holds the pointer
+  for mouse-look and answers what the platform gave: 1 held (AppKit warps
+  and disassociates the cursor; Win32 clips it; GTK4 on X11 warps it back to
+  the centre; UIKit and Android use their pointer lock), 2 hidden only (GTK4
+  on Wayland), 0 none (headless, no window on screen, or the window not
+  key). Android grants it after the call returns, so there the call answers
+  0 and `canvas_pointer_captured(c)` and `/widgets` (`pointer_captured`)
+  turn 1 when the grant lands. Losing focus releases it everywhere. The
+  driver gains `POST /canvas/<id>/rightpress`, `/rightrelease` and
+  `/delta?dx=&dy=`, each through the platform's own events with `?real=1`
+  on AppKit, Win32 and GTK4. The spec client `tests/lib/uidriver.ae` gains
+  `right_press`, `right_release`, `pointer_delta`, `canvas_key_down`,
+  `canvas_key_up` and `pointer_captured`. `examples/gameinput_demo` and its
+  spec cover them (Phase 5e21a).
+
 - **`datagrid_fit_height(g, px)`: the whole grid, header and horizontal
   scrollbar included, `px` tall.** `datagrid_set_height` sizes the rows
   alone, so a grid given its region's height came out a header and a
@@ -364,6 +385,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gone and `asks/aether-closure-drain-through-fn-store.md` is RESOLVED.
 
 ### Fixed
+
+- **The modifier keys alone reach a canvas.** Shift, Ctrl, Alt and Super
+  pressed and released on their own now fire `canvas_on_key` and
+  `canvas_on_key_release` with GDK's names (`Shift_L`, `Control_R`, ...),
+  left and right told apart, on AppKit (`flagsChanged:`), Win32 (scancode and
+  extended bit, `WM_SYSKEY*` for Alt), UIKit and Android; GTK4 already did.
+  The driver's `/key?real=1` sends them as platform events (AppKit, Win32,
+  GTK4 by XTEST).
+
+- **A `zstack` fills its window on AppKit.** Weighted or filled, it stayed as
+  tall as its tallest hugging child (36 pt under a vstack of labels in an
+  800 x 500 window): its children now give up their hugging to it, as on
+  every other backend.
+
+- **`/screenshot` shows what a GPU view drew** on AppKit and Android. AppKit
+  composites each GPU view's frame, then the views above it again; Android
+  draws it behind the hole the SurfaceView leaves. Headless, AppKit's
+  `/gpuview/<id>/pixel` reads with the size the frame was drawn at, not the
+  view's current one.
 
 - **AppKit: a weighted stack in a split view's pane takes the pane's
   leftover.** Next to a fixed-height box, as a grid's host above a query

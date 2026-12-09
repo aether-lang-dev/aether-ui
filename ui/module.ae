@@ -16,6 +16,8 @@ exports (
     window, window_run, render_to, record, surface_diagnostics, flush_deferred,
     register_deferred_flush, canvas_on_resize, canvas_on_click, canvas_on_right_click, canvas_on_double_click, canvas_on_move, canvas_on_key,
     canvas_on_key_release, canvas_on_text, canvas_on_release,
+    canvas_on_right_press, canvas_on_right_release, canvas_on_pointer_delta,
+    canvas_capture_pointer, canvas_pointer_captured,
     _surface_window_factory, _surface_render_factory, _surface_record_factory,
     app_run, app_create, app_start,
     vstack, hstack, scrollview, zstack, zstack_place, click_through, form, section, navstack,
@@ -249,6 +251,11 @@ extern aether_ui_canvas_on_key_impl(canvas_id: int, boxed_closure: ptr)
 extern aether_ui_canvas_on_key_release_impl(canvas_id: int, boxed_closure: ptr)
 extern aether_ui_canvas_on_text_impl(canvas_id: int, boxed_closure: ptr)
 extern aether_ui_canvas_on_release_impl(canvas_id: int, boxed_closure: ptr)
+extern aether_ui_canvas_on_right_press_impl(canvas_id: int, boxed_closure: ptr)
+extern aether_ui_canvas_on_right_release_impl(canvas_id: int, boxed_closure: ptr)
+extern aether_ui_canvas_on_pointer_delta_impl(canvas_id: int, boxed_closure: ptr)
+extern aether_ui_canvas_capture_pointer_impl(canvas_id: int, on: int) -> int
+extern aether_ui_canvas_pointer_captured_impl(canvas_id: int) -> int
 extern aether_ui_canvas_on_scroll_impl(canvas_id: int, boxed_closure: ptr)
 extern aether_ui_canvas_gesture_probe_impl(canvas_id: int, boxed_closure: ptr)
 
@@ -1199,6 +1206,48 @@ canvas_on_text(cid: int, cb: fn) {
 canvas_on_release(cid: int, cb: fn) {
     boxed = box_closure(cb)
     aether_ui_canvas_on_release_impl(cid, boxed)
+}
+
+// canvas_on_right_press(cid, cb) / canvas_on_right_release(cid, cb) — fire
+// cb(x, y) (canvas-local px) when the secondary button goes down, and when it
+// comes up: a button held (a game's aim), as canvas_on_click and
+// canvas_on_release are for the primary one. canvas_on_right_click is the
+// other thing, the click a context menu answers, and still fires as it did.
+// Real on GTK4 (button 3's gesture), AppKit (rightMouseDown:/Up:) and Win32
+// (WM_RBUTTONDOWN/UP); UIKit and Android fire them for a pointer's secondary
+// button. The driver's POST /canvas/{id}/rightpress and /rightrelease drive
+// them (?real=1 through the platform's own events where it can make one).
+canvas_on_right_press(cid: int, cb: fn) {
+    aether_ui_canvas_on_right_press_impl(cid, box_closure(cb))
+}
+
+canvas_on_right_release(cid: int, cb: fn) {
+    aether_ui_canvas_on_right_release_impl(cid, box_closure(cb))
+}
+
+// canvas_on_pointer_delta(cid, cb) — fire cb(dx, dy) in points for every
+// movement of the pointer over the canvas, and while the pointer is captured
+// (canvas_capture_pointer) for every movement wherever it would have gone: the
+// mouse-look a first-person game reads. The driver's POST
+// /canvas/{id}/delta?dx=&dy= drives it.
+canvas_on_pointer_delta(cid: int, cb: fn) {
+    aether_ui_canvas_on_pointer_delta_impl(cid, box_closure(cb))
+}
+
+// canvas_capture_pointer(cid, on) — capture the pointer for the canvas
+// (on = 1): hidden, held to the window, its movement reported only as
+// deltas; on = 0 lets it go. Answers what the platform gave, never what was
+// asked: 1 held (no edge stops the deltas), 2 hidden only (deltas stop where
+// the pointer meets the screen's edge: GTK4 on Wayland), 0 none (released,
+// a window not on screen, or a platform with no pointer). The capture is let
+// go when the window loses the keyboard, as every platform expects.
+canvas_capture_pointer(cid: int, on: int) -> int {
+    return aether_ui_canvas_capture_pointer_impl(cid, on)
+}
+
+// What capture the canvas has now (0, 1 or 2, as canvas_capture_pointer).
+canvas_pointer_captured(cid: int) -> int {
+    return aether_ui_canvas_pointer_captured_impl(cid)
 }
 
 // window_run — the explicit-root window form, sibling to `window {…}`.

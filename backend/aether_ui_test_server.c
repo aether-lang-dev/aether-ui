@@ -401,7 +401,8 @@ static int widget_to_json(const AetherDriverHooks* h, int handle,
     if (strcmp(type, "canvas") == 0) {
         for (int cid = 1; cid <= 4096; cid++) {
             if (aether_ui_canvas_get_widget(cid) == handle) {
-                n += snprintf(buf + n, bufsize - n, ",\"canvas\":%d", cid);
+                n += snprintf(buf + n, bufsize - n, ",\"canvas\":%d,\"pointer_captured\":%d",
+                              cid, aether_ui_canvas_pointer_captured_impl(cid));
                 break;
             }
         }
@@ -1644,8 +1645,12 @@ static void handle_request_inner(AeuiReply* out,
         aether_ui_overlay_close_impl(id);
         send_http(out, 200, "OK", "application/json", "{\"ok\":true}");
     } else if (method == 1 && strncmp(path, "/canvas/", 8) == 0) {
-        // POST /canvas/{id}/click|rightclick|dblclick|move|release|key — drive the canvas's
-        // registered hit-test closures. A backend with no handler answers 404,
+        // POST /canvas/{id}/click|rightclick|rightpress|rightrelease|dblclick|
+        // move|delta|release|key — drive the canvas's registered closures.
+        // rightpress/rightrelease are the secondary button's two edges (held
+        // to aim); delta?dx=&dy= is pointer movement, as mouse-look hears it
+        // with the pointer captured. GET /widgets gives each canvas a
+        // "pointer_captured" field (0 none, 1 held, 2 hidden only). A backend with no handler answers 404,
         // which is how a spec learns the difference between "missed" and
         // "unwired". release completes a press→drag→release gesture; without it
         // no driver on any backend could exercise a drag-to-swipe app.
@@ -1654,7 +1659,17 @@ static void handle_request_inner(AeuiReply* out,
         const char* what = "canvas event";
         // BEFORE "/click": strstr("/rightclick", "/click") and
         // strstr("/dblclick", "/click") both match.
-        if (strstr(path, "/rightclick")) {
+        if (strstr(path, "/rightpress")) {
+            ctx.action = AETHER_DRV_CANVAS_RIGHT_PRESS;
+            what = "no canvas right-press handler";
+        } else if (strstr(path, "/rightrelease")) {
+            // BEFORE "/release": the release of the secondary button.
+            ctx.action = AETHER_DRV_CANVAS_RIGHT_RELEASE;
+            what = "no canvas right-release handler";
+        } else if (strstr(path, "/delta")) {
+            ctx.action = AETHER_DRV_CANVAS_DELTA;
+            what = "no canvas pointer-delta handler";
+        } else if (strstr(path, "/rightclick")) {
             ctx.action = AETHER_DRV_CANVAS_RIGHT_CLICK;
             what = "no canvas right-click handler";
         } else if (strstr(path, "/dblclick")) {

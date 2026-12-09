@@ -16,7 +16,7 @@
 exports(
     url_of, get_body, get_status, post_ok, post_status, post_body,
     text_width, font_ascent,
-    click, click_widget, click_widget_mods, toggle_widget, key, move_to, resize_window, drag_window, wait_int_field_change,
+    click, click_widget, click_widget_mods, toggle_widget, key, move_to, right_press, right_release, pointer_delta, canvas_key_down, canvas_key_up, pointer_captured, resize_window, drag_window, wait_int_field_change,
     hover_widget, unhover, press_widget, release_widget,
     window_key, focus_widget, focused_widget, focus_move, focus_move_body, focus_next, focus_prev,
     set_state, state_value_int,
@@ -156,6 +156,45 @@ unhover() { post_ok("/widget/0/hover", "POST unhover") }
 press_widget(id: int) { post_ok("/widget/${id}/press", "POST widget press") }
 release_widget(id: int) { post_ok("/widget/${id}/unpress", "POST widget unpress") }
 key(name: string) { post_ok(string.concat("/canvas/1/key?name=", name), "POST canvas key") }
+
+// ─── Game input on a canvas: the secondary button held, pointer deltas,
+// capture. `real` 1 sends the platform's own events where the backend can
+// (AppKit, Win32, GTK4); 0 calls the canvas's closure.
+
+// Press / release the secondary button at (x, y), as aim-while-held hears it.
+right_press(cid: int, x: int, y: int, real: int) {
+    post_ok("/canvas/${cid}/rightpress?x=${x}&y=${y}&real=${real}", "POST canvas right press")
+}
+right_release(cid: int, x: int, y: int, real: int) {
+    post_ok("/canvas/${cid}/rightrelease?x=${x}&y=${y}&real=${real}", "POST canvas right release")
+}
+// Move the pointer by (dx, dy) points, as canvas_on_pointer_delta hears it.
+pointer_delta(cid: int, dx: int, dy: int, real: int) {
+    post_ok("/canvas/${cid}/delta?dx=${dx}&dy=${dy}&real=${real}", "POST canvas pointer delta")
+}
+// A key down / up on canvas `cid` by GDK name; the modifiers alone
+// ("Shift_L", "Control_R", "Alt_L", "Super_L") are keys too.
+canvas_key_down(cid: int, name: string, real: int) {
+    post_ok("/canvas/${cid}/key?name=${name}&real=${real}", "POST canvas key down")
+}
+canvas_key_up(cid: int, name: string, real: int) {
+    post_ok("/canvas/${cid}/keyup?name=${name}&real=${real}", "POST canvas key up")
+}
+// What the platform gave canvas `cid` for pointer capture, as /widgets
+// reports it: 0 none, 1 held, 2 hidden only; -1 when there is no such canvas.
+pointer_captured(cid: int) -> int {
+    v, _jerr = json.parse(get_body("/widgets"))
+    if v == null { return -1 }
+    out = -1
+    i = 0
+    while i < json.json_array_size(v) {
+        w = json.json_array_get_raw(v, i)
+        if field_int(w, "canvas") == cid { out = field_int(w, "pointer_captured") }
+        i = i + 1
+    }
+    json.json_free(v)
+    return out
+}
 
 move_to(x: float, y: float) {
     xi = f_to_i(x)

@@ -7874,6 +7874,12 @@ typedef struct {
     AeClosure* on_move;       // pointer move (x, y)
     AeClosure* on_release;    // release (x, y)
     AeClosure* on_right_click;  // secondary click / long press (x, y)
+    AeClosure* on_right_press;   // a mouse's secondary button down (x, y): held
+    AeClosure* on_right_release; // and up
+    AeClosure* on_pointer_delta; // relative motion (dx, dy), dp
+    double d_x, d_y;             // where the last motion was, for the delta
+    int d_known;
+    int captured;                // 1 while the view holds pointer capture
     AeClosure* on_double_click; // double tap (x, y)
     AeClosure* on_key;        // key down (name)
     AeClosure* on_key_release;
@@ -8811,6 +8817,17 @@ static void cv_xy(AeClosure* c, double x, double y) {
 // otherwise the character typed (shift folded in). Modifiers alone are not
 // keys the app hears.
 static int cv_key_name(int code, int unicode, char* out, int n) {
+    // The modifier keys alone, by the GDK names every backend gives them
+    // (KEYCODE_SHIFT_LEFT ... KEYCODE_META_RIGHT).
+    const char* mod = NULL;
+    switch (code) {
+        case 59: mod = "Shift_L"; break;    case 60: mod = "Shift_R"; break;
+        case 113: mod = "Control_L"; break; case 114: mod = "Control_R"; break;
+        case 57: mod = "Alt_L"; break;      case 58: mod = "Alt_R"; break;
+        case 117: mod = "Super_L"; break;   case 118: mod = "Super_R"; break;
+        default: break;
+    }
+    if (mod) { snprintf(out, (size_t)n, "%s", mod); return 1; }
     const char* named = aeui_key_name(code);
     if (named) { snprintf(out, (size_t)n, "%s", named); return 1; }
     if (code >= 131 && code <= 142) { snprintf(out, (size_t)n, "F%d", code - 130); return 1; }
@@ -8829,7 +8846,18 @@ static int cv_key_name(int code, int unicode, char* out, int n) {
 enum { AEUI_CV_DOWN = 1, AEUI_CV_MOVE = 2, AEUI_CV_UP = 3, AEUI_CV_CANCEL = 4,
        AEUI_CV_POINTER_DOWN = 5, AEUI_CV_POINTER_UP = 6, AEUI_CV_HOVER = 7,
        AEUI_CV_SCROLL = 8, AEUI_CV_SIZE = 9, AEUI_CV_KEY_DOWN = 10, AEUI_CV_KEY_UP = 11,
-       AEUI_CV_DOUBLE_TAP = 12, AEUI_CV_SECONDARY = 13 };
+       AEUI_CV_DOUBLE_TAP = 12, AEUI_CV_SECONDARY = 13,
+       AEUI_CV_RIGHT_DOWN = 14, AEUI_CV_RIGHT_UP = 15,   /* the secondary button held */
+       AEUI_CV_DELTA = 16,      /* x0, y0: a captured pointer's relative motion, pixels */
+       AEUI_CV_CAPTURE = 17 };  /* count: 1 the view has pointer capture, 0 not */
+
+// The motion since the last, to the pointer-delta hook (dp).
+static void cv_delta_to(CanvasState* cs, double x, double y) {
+    if (cs->d_known && cs->on_pointer_delta && cs->on_pointer_delta->fn && (x != cs->d_x || y != cs->d_y))
+        ((void(*)(void*, double, double))cs->on_pointer_delta->fn)(cs->on_pointer_delta->env,
+                                                                    x - cs->d_x, y - cs->d_y);
+    cs->d_x = x; cs->d_y = y; cs->d_known = 1;
+}
 
 static jboolean JNICALL native_canvas_event(JNIEnv* env, jclass cls, jint canvas_id, jint kind,
                                             jint count, jfloat x0, jfloat y0, jfloat x1, jfloat y1,
@@ -8845,7 +8873,22 @@ static jboolean JNICALL native_canvas_event(JNIEnv* env, jclass cls, jint canvas
         case AEUI_CV_SIZE:
             cv_note_size(canvas_id, (int)x0, (int)y0);
             return JNI_TRUE;
+        case AEUI_CV_RIGHT_DOWN:
+            cv_xy(cs->on_right_press, x, y);
+            return cs->on_right_press ? JNI_TRUE : JNI_FALSE;
+        case AEUI_CV_RIGHT_UP:
+            cv_xy(cs->on_right_release, x, y);
+            return cs->on_right_release ? JNI_TRUE : JNI_FALSE;
+        case AEUI_CV_DELTA:
+            if (cs->on_pointer_delta && cs->on_pointer_delta->fn)
+                ((void(*)(void*, double, double))cs->on_pointer_delta->fn)(cs->on_pointer_delta->env, x, y);
+            return cs->on_pointer_delta ? JNI_TRUE : JNI_FALSE;
+        case AEUI_CV_CAPTURE:
+            cs->captured = count ? 1 : 0;
+            cs->d_known = 0;
+            return JNI_TRUE;
         case AEUI_CV_DOWN:
+            cs->d_x = x; cs->d_y = y; cs->d_known = 1;
             cs->g_down = 1; cs->g_x0 = x; cs->g_y0 = y; cs->g_two = 0;
             cv_probe(cs, "drag-begin", x, y, meta);
             cv_xy(cs->on_click, x, y);
@@ -8864,6 +8907,9 @@ static jboolean JNICALL native_canvas_event(JNIEnv* env, jclass cls, jint canvas
                 return pointer ? JNI_TRUE : JNI_FALSE;
             }
             if (kind == AEUI_CV_MOVE) {
+                cv_delta_to(cs, x, y);
+                cs = get_canvas_state(canvas_id);
+                if (!cs) return JNI_FALSE;
                 if (cs->g_down) cv_probe(cs, "drag-update", x - cs->g_x0, y - cs->g_y0, meta);
                 cv_xy(cs->on_move, x, y);
             }
@@ -8878,8 +8924,11 @@ static jboolean JNICALL native_canvas_event(JNIEnv* env, jclass cls, jint canvas
             cv_xy(cs->on_release, x, y);
             return pointer ? JNI_TRUE : JNI_FALSE;
         case AEUI_CV_HOVER:
+            cv_delta_to(cs, x, y);
+            cs = get_canvas_state(canvas_id);
+            if (!cs) return JNI_FALSE;
             cv_xy(cs->on_move, x, y);
-            return cs->on_move ? JNI_TRUE : JNI_FALSE;
+            return (cs->on_move || cs->on_pointer_delta) ? JNI_TRUE : JNI_FALSE;
         case AEUI_CV_DOUBLE_TAP:
             // GestureDetector's double tap (the platform's timing): the
             // touch double click.
@@ -8969,6 +9018,50 @@ void aether_ui_canvas_on_click_impl(int canvas_id, void* boxed_closure) {
 void aether_ui_canvas_on_right_click_impl(int canvas_id, void* boxed_closure) {
     CanvasState* cs = get_canvas_state(canvas_id);
     if (cs && boxed_closure) cs->on_right_click = (AeClosure*)boxed_closure;
+}
+void aether_ui_canvas_on_right_press_impl(int canvas_id, void* boxed_closure) {
+    CanvasState* cs = get_canvas_state(canvas_id);
+    if (cs && boxed_closure) cs->on_right_press = (AeClosure*)boxed_closure;
+}
+void aether_ui_canvas_on_right_release_impl(int canvas_id, void* boxed_closure) {
+    CanvasState* cs = get_canvas_state(canvas_id);
+    if (cs && boxed_closure) cs->on_right_release = (AeClosure*)boxed_closure;
+}
+void aether_ui_canvas_on_pointer_delta_impl(int canvas_id, void* boxed_closure) {
+    CanvasState* cs = get_canvas_state(canvas_id);
+    if (cs && boxed_closure) cs->on_pointer_delta = (AeClosure*)boxed_closure;
+}
+
+// Pointer capture (API 26): View.requestPointerCapture, the platform's
+// pointer lock. The view must have the window's focus; the capture arrives
+// through onPointerCaptureChange (AEUI_CV_CAPTURE), so the answer now is
+// whether the view has it already. Released with releasePointerCapture, and
+// by the platform when the window loses focus.
+JMETHOD(M_View_requestPointerCapture, C_View, "requestPointerCapture", "()V");
+JMETHOD(M_View_releasePointerCapture, C_View, "releasePointerCapture", "()V");
+JMETHOD(M_View_hasPointerCapture, C_View, "hasPointerCapture", "()Z");
+JMETHOD(M_View_requestFocusPC, C_View, "requestFocus", "()Z");
+int aether_ui_canvas_capture_pointer_impl(int canvas_id, int on) {
+    CanvasState* cs = get_canvas_state(canvas_id);
+    AeuiWidget* w = cs ? live_widget(cs->widget_handle) : NULL;
+    if (!w || !aeui_on_ui_thread()) return 0;
+    JNIEnv* env = aeui_env();
+    if (!env || aeui_sdk_int(env) < 26) return 0;
+    if (!on) {
+        JV(w->view, M_View_releasePointerCapture);
+        cs->captured = 0;
+        return 0;
+    }
+    (void)JZ(w->view, M_View_requestFocusPC);
+    JV(w->view, M_View_requestPointerCapture);
+    cs = get_canvas_state(canvas_id);
+    if (!cs) return 0;
+    if (JZ(w->view, M_View_hasPointerCapture)) cs->captured = 1;
+    return cs->captured;
+}
+int aether_ui_canvas_pointer_captured_impl(int canvas_id) {
+    CanvasState* cs = get_canvas_state(canvas_id);
+    return cs ? cs->captured : 0;
 }
 void aether_ui_canvas_on_double_click_impl(int canvas_id, void* boxed_closure) {
     CanvasState* cs = get_canvas_state(canvas_id);
@@ -9867,6 +9960,67 @@ static int aeui_view_state(int handle, int pressed) {
 static int hook_widget_hovered(int handle) { return aeui_view_state(handle, 0); }
 static int hook_widget_pressed(int handle) { return aeui_view_state(handle, 1); }
 
+// The screenshot's GPU views. A SurfaceView's pixels live in their own
+// layer the compositor puts behind the window, which View.draw never sees: it
+// clears the view's rectangle instead (the hole the layer shows through). So
+// each GPU view renders one frame offscreen, read back, and goes into the
+// picture BEHIND what is already there (DST_OVER): through the hole, and
+// under anything stacked above it, as the compositor shows it.
+JCLASS(C_PDXfermode, "android/graphics/PorterDuffXfermode");
+JMETHOD(M_View_isShown, C_View, "isShown", "()Z");
+JMETHOD(M_PDX_init, C_PDXfermode, "<init>", "(Landroid/graphics/PorterDuff$Mode;)V");
+JMETHOD(M_GPt_setXfermode, C_GPaint, "setXfermode", "(Landroid/graphics/Xfermode;)Landroid/graphics/Xfermode;");
+JSFIELD(F_PDM_DST_OVER, C_PorterDuffMode, "DST_OVER", "Landroid/graphics/PorterDuff$Mode;");
+
+static void aeui_screenshot_gpu_views(JNIEnv* env, jobject canvas, jobject decor) {
+    jintArray dl = (*env)->NewIntArray(env, 2);
+    if (!dl) return;
+    jint d0[2] = { 0, 0 };
+    JV(decor, M_View_getLocationInWindow, dl);
+    (*env)->GetIntArrayRegion(env, dl, 0, 2, d0);
+    for (int i = 0; i < ngpus; i++) {
+        AeuiGpu* g = &gpus[i];
+        AeuiWidget* sw = live_widget(g->widget);
+        if (!sw || !JZ(sw->view, M_View_isShown)) continue;
+        int w = 0, h = 0;
+        if (!gpu_frame_offscreen(g, &w, &h)) continue;
+        unsigned char* rgba = (unsigned char*)malloc((size_t)w * (size_t)h * 4);
+        if (!rgba) { glBindFramebuffer(GL_FRAMEBUFFER, 0); continue; }
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        jobject bmp = cv_new_bitmap(env, w, h);
+        AndroidBitmapInfo info;
+        void* px = NULL;
+        if (bmp && AndroidBitmap_getInfo(env, bmp, &info) == ANDROID_BITMAP_RESULT_SUCCESS &&
+            AndroidBitmap_lockPixels(env, bmp, &px) == ANDROID_BITMAP_RESULT_SUCCESS && px) {
+            // GL's rows run bottom-up; the surface is opaque, as on screen.
+            for (int y = 0; y < h; y++) {
+                const unsigned char* s = rgba + (size_t)(h - 1 - y) * (size_t)w * 4;
+                unsigned char* d = (unsigned char*)px + (size_t)y * info.stride;
+                for (int x = 0; x < w; x++, s += 4, d += 4) {
+                    d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; d[3] = 255;
+                }
+            }
+            AndroidBitmap_unlockPixels(env, bmp);
+            jint loc[2] = { 0, 0 };
+            JV(sw->view, M_View_getLocationInWindow, dl);
+            (*env)->GetIntArrayRegion(env, dl, 0, 2, loc);
+            jobject paint = JNEW(M_GPt_init, (jint)0);
+            jobject mode = JSFO(F_PDM_DST_OVER);
+            jobject xfer = mode ? JNEW(M_PDX_init, mode) : NULL;
+            if (paint && xfer) {
+                (void)JO(paint, M_GPt_setXfermode, xfer);
+                JV(canvas, M_GC_drawBitmapAt, bmp, (jfloat)(loc[0] - d0[0]),
+                   (jfloat)(loc[1] - d0[1]), paint);
+            }
+            JV(bmp, M_GB_recycle);
+        }
+        free(rgba);
+        aeui_check(env, "screenshot gpu view");
+    }
+}
+
 // GET /screenshot. The activity's decor view (action bar, title and body)
 // drawn into a Bitmap through the same View.draw the compositor uses, then
 // Bitmap.compress to PNG. It needs no window on screen, so it answers with
@@ -9891,6 +10045,7 @@ static int hook_screenshot_png(unsigned char** out_data, size_t* out_len) {
     (*env)->CallVoidMethod(env, canvas, J.Canvas_drawColor, (jint)0xFFFFFFFF);
     (*env)->CallVoidMethod(env, decor, J.View_draw, canvas);
     if (aeui_check(env, "View.draw")) goto done;
+    aeui_screenshot_gpu_views(env, canvas, decor);
     jobject baos = (*env)->NewObject(env, J.ByteArrayOutputStream, J.BAOS_init);
     jboolean ok = (*env)->CallBooleanMethod(env, bmp, J.Bitmap_compress, J.PNG, (jint)100, baos);
     (*env)->CallVoidMethod(env, bmp, J.Bitmap_recycle);
@@ -10048,6 +10203,19 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
         case AETHER_DRV_CANVAS_SCROLL:
             ctx->result = cv_driver_event(ctx);
             return;
+        case AETHER_DRV_CANVAS_RIGHT_PRESS:
+        case AETHER_DRV_CANVAS_RIGHT_RELEASE:
+        case AETHER_DRV_CANVAS_DELTA: {
+            CanvasState* cs = get_canvas_state(ctx->handle);
+            AeClosure* c = !cs ? NULL
+                : ctx->action == AETHER_DRV_CANVAS_RIGHT_PRESS ? cs->on_right_press
+                : ctx->action == AETHER_DRV_CANVAS_RIGHT_RELEASE ? cs->on_right_release
+                : cs->on_pointer_delta;
+            if (!c || !c->fn) { ctx->result = 3; return; }
+            ((void(*)(void*, double, double))c->fn)(c->env, ctx->dval, ctx->dval2);
+            ctx->result = 0;
+            return;
+        }
         default:
             ctx->result = 3;
             return;

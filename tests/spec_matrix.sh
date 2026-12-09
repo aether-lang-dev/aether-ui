@@ -120,6 +120,7 @@ SUITES=(
   "background|examples/background_demo|background_demo/spec_background_demo|"
   "canvasscroll|examples/canvasscroll_demo|canvasscroll_demo/spec_canvasscroll_demo|"
   "canvasinput|examples/canvasinput_demo|canvasinput_demo/spec_canvasinput_demo|"
+  "gameinput|examples/gameinput_demo|gameinput_demo/spec_gameinput_demo|"
   "canvasclip|examples/canvasclip_demo|canvasclip_demo/spec_canvasclip_demo|"
   "groupalpha|examples/groupalpha_demo|groupalpha_demo/spec_groupalpha_demo|"
   "hoverpaint|examples/hoverpaint_demo|hoverpaint_demo/spec_hoverpaint_demo|"
