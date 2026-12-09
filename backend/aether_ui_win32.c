@@ -10822,8 +10822,8 @@ void aether_ui_image_set_size(int handle, int width, int height) {
     Widget* w = widget_at(handle);
     if (w) {
         w->pref_width = width; w->pref_height = height;
-        if (w->kind == WK_IMAGE && (w->image_fill == 1 || w->image_fill == 2))
-            w32_image_apply_fill(handle);   /* contain/cover derive at box size */
+        if (w->kind == WK_IMAGE && w->image_fill != 3)
+            w32_image_apply_fill(handle);   /* original/contain/cover derive at box size */
     }
 }
 
@@ -13002,8 +13002,9 @@ __declspec(dllimport) int __stdcall GdipSetImageAttributesWrapMode(void* imageat
 
 /* contain/cover for image widgets: keep the ORIGINAL bitmap per handle and
    show a derived DIB scaled into the widget's box — contain letterboxes
-   (transparent bars), cover centre-crops. original/stretch restore the
-   original (stretch via SS_REALSIZECONTROL, as before). */
+   (transparent bars), cover centre-crops, original centres it at its own
+   size. stretch, and original with no box, show the original itself
+   (stretch via SS_REALSIZECONTROL). */
 static HBITMAP* w32_imgfill_orig = NULL;
 static int      w32_imgfill_len  = 0;
 static void w32_imgfill_slots(int handle) {
@@ -13029,7 +13030,19 @@ static void w32_image_apply_fill(int handle) {
         w32_imgfill_orig[handle - 1] = orig;
     }
 
-    if (mode == 0 || mode == 3) {
+    /* The box: what image_size asked for, else the control's own size. */
+    int bw = w->pref_width, bh = w->pref_height;
+    if (bw <= 0 || bh <= 0) {
+        RECT r; GetClientRect(w->hwnd, &r);
+        bw = r.right; bh = r.bottom;
+    }
+
+    /* original with no box, and stretch: the STATIC does it (SS_REALSIZECONTROL
+       stretches). original IN a box is drawn below like contain/cover: a
+       STATIC without SS_REALSIZECONTROL still scales its bitmap to the control
+       on real Windows (comctl32 v6), so leaving it the bitmap painted the 4x2
+       swatch blown up across the whole 96x96 box. */
+    if (mode == 3 || (mode == 0 && (bw <= 0 || bh <= 0))) {
         if (mode == 3) st |= SS_REALSIZECONTROL; else st &= ~SS_REALSIZECONTROL;
         SetWindowLongPtrW(w->hwnd, GWL_STYLE, st);
         HBITMAP shown = (HBITMAP)SendMessageW(w->hwnd, STM_SETIMAGE,
@@ -13037,13 +13050,6 @@ static void w32_image_apply_fill(int handle) {
         if (shown && shown != orig) DeleteObject(shown);
         return;
     }
-
-    int bw = w->pref_width, bh = w->pref_height;
-    if (bw <= 0 || bh <= 0) {
-        RECT r; GetClientRect(w->hwnd, &r);
-        bw = r.right; bh = r.bottom;
-    }
-    if (bw <= 0 || bh <= 0) return;
 
     ensure_gdiplus();
     void* src = NULL;
@@ -13059,7 +13065,12 @@ static void w32_image_apply_fill(int handle) {
     GpGraphics* g = NULL;
     if (GdipGetImageGraphicsContext(dstbmp, &g) == 0 && g) {
         double sx = (double)bw / iw, sy = (double)bh / ih;
-        if (mode == 1) {                     /* contain: fit, letterbox */
+        if (mode == 0) {                     /* original: natural size, centred */
+            GdipDrawImageRectRectI(g, src, ((int)bw - (int)iw) / 2,
+                                   ((int)bh - (int)ih) / 2, (int)iw, (int)ih,
+                                   0, 0, (int)iw, (int)ih, 2 /*UnitPixel*/,
+                                   NULL, NULL, NULL);
+        } else if (mode == 1) {                     /* contain: fit, letterbox */
             double sc = sx < sy ? sx : sy;
             int dw = (int)(iw * sc + 0.5), dh = (int)(ih * sc + 0.5);
             GdipDrawImageRectRectI(g, src, (bw - dw) / 2, (bh - dh) / 2, dw, dh,

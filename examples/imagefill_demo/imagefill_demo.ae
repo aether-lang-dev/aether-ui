@@ -15,7 +15,7 @@ import ui (window, vstack, hstack, text, image, image_size, image_fill,
 import std.os (os_getenv)
 
 main() {
-    window("image fill", 460, 380) {
+    window("image fill", 460, 520) {
         vstack(8) {
             text("one 4x2 picture, four ways of filling a 96x96 box (default is contain)")
             divider()

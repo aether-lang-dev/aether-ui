@@ -16,18 +16,19 @@ import std.spec
 import uidriver
 import std.string
 import std.os
+import std.fs
 
 // The window as a PNG; "" when the backend has no /screenshot. A capture
 // can miss a frame in flight (GTK under Xvfb), so it is taken again.
 snapshot(name: string) -> string {
     dir = "${os.os_getenv("PWD")}/target/imagefill-snapshots"
-    _m, _me = os.exec("mkdir -p ${dir}")
+    _mk = fs.mkdir_p(dir)   // not `mkdir -p`: Windows runs os.exec through cmd.exe
     tries = 0
     while tries < 5 {
         out, _ce = os.exec("curl -s -o ${dir}/${name}.png -w '%{http_code}' ${uidriver.url_of("/screenshot")}")
         if string.contains(out, "200") == 1 { return "${dir}/${name}.png" }
         tries = tries + 1
-        _w, _we = os.exec("sleep 0.3")
+        sleep(300)
     }
     return ""
 }
