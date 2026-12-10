@@ -127,7 +127,7 @@ functions, the 8 GPU-view functions and `fire_double_click`. The mappings:
 - **Lists and views.** A native list is a `ListView` over
   `AetherListAdapter`: rows are built on demand and retired when scrapped.
   A native view is a `SurfaceView` whose handle is its `ANativeWindow*`
-  (native-view kind 5).
+  (native-view kind 6, contrib.vulkan's WINDOW_ANDROID).
 
 Stage 2 pass C brought the last 49: the 40 canvas functions, the 8
 GPU-view functions and `fire_double_click`. The backend now has **321 real

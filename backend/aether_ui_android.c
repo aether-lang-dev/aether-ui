@@ -7698,7 +7698,7 @@ static void JNICALL native_list_scrap(JNIEnv* env, jclass cls, jint handle, jobj
 
 // ===========================================================================
 // Native view -- a SurfaceView. Its handle is the ANativeWindow* of its
-// Surface (kind 5, ANativeWindow), what an engine makes a Vulkan surface
+// Surface (kind 6, ANativeWindow), what an engine makes a Vulkan surface
 // (VK_KHR_android_surface) or an EGL window surface from. Realize and resize
 // report the Surface's size in pixels, from SurfaceHolder.Callback.
 // ===========================================================================
@@ -7721,7 +7721,7 @@ static int nnviews = 0;
 static AeuiNativeView* nview_at(int id) { return (id >= 1 && id <= nnviews) ? &nviews[id - 1] : NULL; }
 
 int aether_ui_native_view_available_impl(void) { return 1; }
-int aether_ui_native_view_kind_impl(void) { return 5; }
+int aether_ui_native_view_kind_impl(void) { return 6; }   // contrib.vulkan's WINDOW_ANDROID
 
 int aether_ui_native_view_create_impl(int width, int height) {
     JNIEnv* env = aeui_frame(16);

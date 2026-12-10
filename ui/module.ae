@@ -783,7 +783,8 @@ native_view_available() -> int {
 }
 
 // What native_view_handle() points at here: 0 none, 1 Win32 HWND, 2 NSView,
-// 3 X11 Window, 4 wl_surface.
+// 3 X11 Window, 4 wl_surface, 6 ANativeWindow (Android) -- contrib.vulkan's
+// WINDOW_ numbering, so the handle passes straight to vk.surface_create.
 native_view_kind() -> int {
     return aether_ui_native_view_kind_impl()
 }
