@@ -7770,6 +7770,15 @@ void aether_ui_native_view_on_resize_impl(int view_id, void* boxed_closure) {
     if (v) v->on_resize = (AeClosure*)boxed_closure;
 }
 
+/* The driver's: a panel's size in pixels (GET /nativeview/{id}/pixel). */
+static int hook_native_view_size(int view_id, int* w, int* h) {
+    AeuiNativeView* v = nview_at(view_id);
+    if (!v || !v->realized) return 0;
+    *w = v->w;
+    *h = v->h;
+    return 1;
+}
+
 static void aeui_native_view_surface(JNIEnv* env, int widget, int w, int h) {
     AeuiNativeView* v = NULL;
     for (int i = 0; i < nnviews; i++) if (nviews[i].widget == widget) v = &nviews[i];
@@ -10375,6 +10384,7 @@ static const AetherDriverHooks android_driver_hooks = {
     .focused_widget       = hook_focused_widget,
     .widget_a11y          = hook_widget_a11y,
     .screenshot_png       = hook_screenshot_png,
+    .native_view_size     = hook_native_view_size,
     .canvas_debug         = hook_canvas_debug,
     .canvas_paint_counters = hook_canvas_paint_counters,
     .run_on_ui_thread     = hook_run_on_ui_thread,

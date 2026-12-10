@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from its engine. `/screenshot` on AppKit composites them where the panel
   lies, with what lies over it painted again, as it does for GPU views. A new
   `GET /nativeview/<id>/pixel?x=&y=` reads one pixel on any backend whose
-  driver hooks report a native view's size (AppKit and Win32), and the spec
+  driver hooks report a native view's size (AppKit, Win32 and Android), and the spec
   client gains `native_view_pixel` and `native_view_size`.
   `examples/native_view_demo` gives a stand-in frame of one colour, and its
   spec reads it back. Low Water presents Ae3D's Vulkan renderer into one on
