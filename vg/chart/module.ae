@@ -1316,7 +1316,7 @@ build_pie(c: *CtChart, b: *CtBuilt, data: *jv.JsValue, options: *jv.JsValue, lay
     tops = list.new()
     append_all(tops, groups)
     if show_label == 1 { _t = list.add(tops, group("", label_nodes)) }
-    _l = list.add(layers, tops)
+    _lt = list.add(layers, tops)
 }
 
 // A pie label: one line placed with dx/dy (1.x); a label with line breaks a

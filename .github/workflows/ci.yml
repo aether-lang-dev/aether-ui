@@ -301,7 +301,16 @@ jobs:
       # v0.974.0 (2026-12-07): needed. ui declares `const NO_WIDGET = 0 as
       # Widget`, a value cast of a constant, which 0.974.0 is the first release
       # to take as a constant (aether #4003); 0.973.0 refuses it with E0200.
-      AETHER_REF: ${{ vars.AETHER_REF || 'v0.974.0' }}
+      # v0.979.0 (2026-12-10): needed, one source change. 0.978.0 refuses a local
+      # first bound to a pointer and later re-bound to a string (E0200, aether
+      # #4022); vg/chart/module.ae's pie builder bound `_l` to sp.path_line's
+      # pointer, then to list.add's string, so the second discard is `_lt` now.
+      # 0.976.0 makes a struct or message literal naming a field its type lacks
+      # an E0200 (ui has none), 0.978.0 makes a read of a value handed to a
+      # @frees parameter E0903 (none here); 0.975.0, 0.977.0 and 0.979.0 touch
+      # the README, std.math, std.json and contrib.vulkan only. Verified: see
+      # the commit.
+      AETHER_REF: ${{ vars.AETHER_REF || 'v0.979.0' }}
       # v0.297 (2026-09-06), bumped alongside the aether v0.645.0 move and
       # verified building the whole fan-out under it (full matrix green).
       # Strict forward move from v0.296. aeb is not implicated in any of the
