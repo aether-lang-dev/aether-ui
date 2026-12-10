@@ -21,16 +21,46 @@
 // between, and a demo with no engine behind it therefore goes dark. That is
 // the contract, not a bug.
 //
-// native_view_available() is asked FIRST: win32 answers 1, the other backends
-// answer 0 today (#193 records what a real one takes on each), so an app
-// keeps its software path there rather than showing an empty rectangle.
+// native_view_available() is asked FIRST: win32 and AppKit answer 1, the
+// other backends 0 today (#193 records what a real one takes on each), so an
+// app keeps its software path there rather than showing an empty rectangle.
+//
+// The driver cannot see what an engine presents into the panel, so the app
+// gives it the frame (on_native_view_pixels). With no engine here, the frame
+// is a stand-in of one colour, (40, 120, 200): what the spec reads back.
 import ui
 import ui (window, vstack, hstack, text, btn, divider, native_view,
     native_view_widget, native_view_available, native_view_handle,
-    native_view_kind, on_native_view_realize, on_native_view_resize,
+    native_view_kind, on_native_view_realize, on_native_view_resize, on_native_view_pixels,
     set_text, fill_width, fill_height, content_inset, enable_test_server,
     a11y_label, ui_state, ui_set, ui_get)
 import std.os (os_getenv)
+
+extern malloc(n: long) -> ptr
+extern free(p: ptr)
+
+// The stand-in frame, kept between asks and remade at a new size.
+var g_frame: ptr = null
+var g_frame_bytes = 0
+
+stand_in_frame(w: int, h: int) -> ptr {
+    bytes = w * h * 4
+    if bytes > g_frame_bytes {
+        if g_frame != null { free(g_frame) }
+        g_frame = malloc(bytes as long)
+        g_frame_bytes = bytes
+    }
+    p = g_frame as byte[]
+    i = 0
+    while i < bytes {
+        p[i] = 40
+        p[i + 1] = 120
+        p[i + 2] = 200
+        p[i + 3] = 255
+        i = i + 4
+    }
+    return g_frame
+}
 
 main() {
     window("native view demo", 520, 400) {
@@ -60,6 +90,12 @@ main() {
                     ui_set(seen_h, h * 1.0)
                     _u = set_text(status,
                         "kind: ${native_view_kind()}  handle: —  size: ${w}x${h}")
+                }
+
+                // What the panel shows, for the driver: an engine reads its
+                // last presented frame back here.
+                on_native_view_pixels(view) callback |w: int, h: int| {
+                    return stand_in_frame(w, h)
                 }
 
                 // Every size change after that: recreate the swapchain.

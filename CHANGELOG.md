@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A native view on AppKit (#193), and the driver reads what its engine
+  shows.** `native_view` was Win32's alone. On AppKit it is now a
+  layer-hosting NSView with a CAMetalLayer of its own, kept at the window's
+  backing scale. `native_view_kind()` answers 2, and MoltenVK or Metal
+  presents straight into it, with the toolkit's chrome over it. It realizes
+  once the view is in a window with an area, headless included (the window
+  is laid out but never shown, and MoltenVK still presents into the layer),
+  and resizes on every change in pixels. `/widgets` types it `native_view`.
+  The toolkit never sees those pixels, so `on_native_view_pixels(vid) |w, h|`
+  lets the app hand them over: RGBA at the panel's size in pixels, read back
+  from its engine. `/screenshot` on AppKit composites them where the panel
+  lies, with what lies over it painted again, as it does for GPU views. A new
+  `GET /nativeview/<id>/pixel?x=&y=` reads one pixel on any backend whose
+  driver hooks report a native view's size (AppKit and Win32), and the spec
+  client gains `native_view_pixel` and `native_view_size`.
+  `examples/native_view_demo` gives a stand-in frame of one colour, and its
+  spec reads it back. Low Water presents Ae3D's Vulkan renderer into one on
+  the Mac (Ae3D #374, aether-lang-dev/ae3d#1364).
+
 - **What a first-person game asks of a canvas: the secondary button held,
   pointer deltas, and pointer capture.** `canvas_on_right_press` and
   `canvas_on_right_release` hear the secondary button go down and come up

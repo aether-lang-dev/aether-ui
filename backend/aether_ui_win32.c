@@ -11730,6 +11730,15 @@ static LRESULT CALLBACK native_view_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPA
 
 int aether_ui_native_view_available_impl(void) { return 1; }
 
+/* The driver's: a panel's size in pixels (GET /nativeview/{id}/pixel). */
+static int hook_native_view_size(int view_id, int* w, int* h) {
+    NativeViewPanel* sp = native_view_at(view_id);
+    if (!sp || !sp->realized) return 0;
+    *w = sp->width;
+    *h = sp->height;
+    return 1;
+}
+
 int aether_ui_native_view_kind_impl(void) { return 1; }   // a Win32 HWND
 
 int aether_ui_native_view_create_impl(int width, int height) {
@@ -16761,6 +16770,7 @@ static const AetherDriverHooks win32_driver_hooks = {
     .widget_hovered       = hook_widget_hovered,
     .widget_pressed       = hook_widget_pressed,
     .screenshot_png       = hook_screenshot_png,
+    .native_view_size     = hook_native_view_size,
     .canvas_debug         = hook_canvas_debug,
     .canvas_paint_counters = hook_canvas_paint_counters,
     .run_on_ui_thread     = hook_run_on_ui_thread,

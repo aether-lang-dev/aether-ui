@@ -243,6 +243,11 @@ typedef struct {
     // implements it with g_idle_add + a spin on a done flag, the same pattern
     // its dispatch_action already uses.
     void (*run_on_ui_thread)(void (*fn)(void*), void* arg);
+
+    // A native view's size in PIXELS (#193): what its engine's frame is read
+    // at for GET /nativeview/{id}/pixel and composited at for /screenshot.
+    // 0 when the id is not a native view. NULL where native views are not.
+    int (*native_view_size)(int view_id, int* w, int* h);
 } AetherDriverHooks;
 
 // Spawn the accept-loop thread. Returns immediately. The server stays up

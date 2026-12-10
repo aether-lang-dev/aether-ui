@@ -144,7 +144,7 @@ exports (
     file_icon, set_file_icon,
     canvas_widget, canvas_create, canvas_size,
     native_view, native_view_widget, native_view_available, native_view_handle, native_view_kind,
-    on_native_view_realize, on_native_view_resize,
+    on_native_view_realize, on_native_view_resize, on_native_view_pixels,
     background, background_detached, on_ui_thread,
     background_for, background_cancel, background_cancelled,
     gpuview_create, gpuview_widget, gpuview_size, gpuview_available,
@@ -611,6 +611,7 @@ extern aether_ui_native_view_handle_impl(view_id: int) -> ptr
 extern aether_ui_native_view_kind_impl() -> int
 extern aether_ui_native_view_on_realize_impl(view_id: int, closure: ptr)
 extern aether_ui_native_view_on_resize_impl(view_id: int, closure: ptr)
+extern aether_ui_native_view_on_pixels_impl(view_id: int, closure: ptr)
 
 // canvas_widget(canvas_id) -> widget handle. Canvas IDs and widget handles
 // are SEPARATE namespaces; anything that styles or sizes a canvas (width,
@@ -818,6 +819,16 @@ on_native_view_realize(view_id: int, cb: fn) {
 // Every size change after that, in PIXELS: recreate the swapchain.
 on_native_view_resize(view_id: int, cb: fn) {
     aether_ui_native_view_on_resize_impl(view_id, box_closure(cb))
+}
+
+// What the panel shows, for AetherUIDriver: the toolkit never sees a native
+// view's pixels -- the engine presents them straight to the window system --
+// so /screenshot and GET /nativeview/{id}/pixel ask the app. The closure
+// takes (w, h), the panel's size in PIXELS, and returns its frame at that
+// size as RGBA, top row first, w*h*4 bytes it keeps, or null when it has
+// none (an engine reads its last presented frame back).
+on_native_view_pixels(view_id: int, cb: fn) {
+    aether_ui_native_view_on_pixels_impl(view_id, box_closure(cb))
 }
 
 gpuview_create(_ctx: ptr, width: int, height: int) -> int {

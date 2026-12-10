@@ -16,7 +16,7 @@
 exports(
     url_of, get_body, get_status, post_ok, post_status, post_body,
     text_width, font_ascent,
-    click, click_widget, click_widget_mods, toggle_widget, key, move_to, right_press, right_release, pointer_delta, canvas_key_down, canvas_key_up, pointer_captured, resize_window, drag_window, wait_int_field_change,
+    click, click_widget, click_widget_mods, toggle_widget, key, move_to, right_press, right_release, pointer_delta, canvas_key_down, canvas_key_up, pointer_captured, native_view_pixel, native_view_size, resize_window, drag_window, wait_int_field_change,
     hover_widget, unhover, press_widget, release_widget,
     window_key, focus_widget, focused_widget, focus_move, focus_move_body, focus_next, focus_prev,
     set_state, state_value_int,
@@ -179,6 +179,21 @@ canvas_key_down(cid: int, name: string, real: int) {
 }
 canvas_key_up(cid: int, name: string, real: int) {
     post_ok("/canvas/${cid}/keyup?name=${name}&real=${real}", "POST canvas key up")
+}
+// One pixel of what the engine presenting into native view `vid` shows,
+// 0xRRGGBBAA, as the app's on_native_view_pixels closure gives it; -1 when
+// there is none. (x, y) in the panel's pixels.
+native_view_pixel(vid: int, x: int, y: int) -> int {
+    v, _jerr = json.parse(get_body("/nativeview/${vid}/pixel?x=${x}&y=${y}"))
+    if v == null { return -1 }
+    return field_int(v, "pixel")
+}
+// The panel's size in pixels as the driver sees it: w * 100000 + h, 0 when
+// the view is not realized or the backend has none.
+native_view_size(vid: int) -> int {
+    v, _jerr = json.parse(get_body("/nativeview/${vid}/pixel?x=0&y=0"))
+    if v == null { return 0 }
+    return field_int(v, "w") * 100000 + field_int(v, "h")
 }
 // What the platform gave canvas `cid` for pointer capture, as /widgets
 // reports it: 0 none, 1 held, 2 hidden only; -1 when there is no such canvas.

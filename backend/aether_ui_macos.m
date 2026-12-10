@@ -119,7 +119,8 @@ enum {
     AUI_VSTACK, AUI_HSTACK, AUI_ZSTACK, AUI_SPACER,
     AUI_CANVAS, AUI_IMAGE, AUI_FORM_SECTION, AUI_FORM_SECTION_INNER,
     AUI_NAVSTACK, AUI_BANNER,
-    AUI_SPLITVIEW, AUI_WRAP, AUI_SCRIM, AUI_TABS, AUI_SCROLLBAR
+    AUI_SPLITVIEW, AUI_WRAP, AUI_SCRIM, AUI_TABS, AUI_SCROLLBAR,
+    AUI_NATIVE_VIEW                // laid out as a canvas is; an engine's pixels (#193)
 };
 
 // ---------------------------------------------------------------------------
@@ -265,7 +266,7 @@ static int register_widget_typed(void* widget, int type) {
     // both axes — the AppKit equivalent of GTK setting hexpand/vexpand TRUE on
     // a drawing area (the vg scene rescales its viewBox to fill).
     widget_expand[widget_count] =
-        (type == AUI_CANVAS || type == AUI_SPLITVIEW || type == AUI_SCROLLVIEW
+        (type == AUI_CANVAS || type == AUI_NATIVE_VIEW || type == AUI_SPLITVIEW || type == AUI_SCROLLVIEW
          || type == AUI_TABS)
             ? (AEUI_EXPAND_H | AEUI_EXPAND_V) : 0;
     widget_group[widget_count] = 0;
@@ -2475,7 +2476,7 @@ static int aeui_reorder_gap_at(AetherStackView* s, NSPoint p) {
         if (!(ct == AUI_HSTACK || ct == AUI_VSTACK || ct == AUI_ZSTACK ||
               ct == AUI_SCROLLVIEW || ct == AUI_FORM_SECTION ||
               ct == AUI_TEXTAREA || ct == AUI_NAVSTACK ||
-              ct == AUI_SPLITVIEW || ct == AUI_WRAP || ct == AUI_CANVAS ||
+              ct == AUI_SPLITVIEW || ct == AUI_WRAP || ct == AUI_CANVAS || ct == AUI_NATIVE_VIEW ||
               ct == AUI_TABS)) continue;
         NSLayoutConstraint* tall =
             [child.heightAnchor constraintEqualToAnchor:self.heightAnchor
@@ -8589,26 +8590,194 @@ static void gpu_fire_wh(void* boxed, int w, int h) {
 @end
 
 /* --- Native view (#193) --------------------------------------------------
- * Not here yet: an NSView already IS the handle a Metal or MoltenVK layer attaches to,
- * so this is a small step: hand back the view and let the app set its
- * layer. Left for a Mac to write and check.
- * The contract is to say so (available = 0) rather than fail to link, so an
- * app asks first and keeps its software path. #193 has the shape a real one
- * takes on this backend.
+ * A panel the toolkit lays out and never paints into. On AppKit the handle
+ * is the panel's NSView, and the view is layer-HOSTING with a CAMetalLayer
+ * of its own from the start: MoltenVK presents into it (VK_EXT_metal_surface
+ * takes the view and uses the layer it finds), and so does Metal itself.
+ * The layer's scale follows the window's backing scale, so a Retina panel's
+ * swapchain is its size in pixels, which is the size the hooks report.
+ *
+ * Until an engine takes the handle the layer wears the window's ground, as
+ * the Win32 panel does; from then on its pixels are the engine's.
+ *
+ * Realize fires once the view is in a window with an area, from the layout
+ * pass that gives it one -- headless too, where the window is laid out but
+ * never shown, and MoltenVK still presents into the layer. Resize fires on
+ * every later change of its size in pixels, the backing scale's included.
  */
-int   aether_ui_native_view_available_impl(void) { return 0; }
-int   aether_ui_native_view_kind_impl(void) { return 0; }
-int   aether_ui_native_view_create_impl(int width, int height) {
-    (void)width; (void)height;
-    return 0;
+typedef struct {
+    int        widget_handle;
+    int        width, height;      // last size handed to the app, in pixels
+    int        realized;
+    int        handed_out;
+    AeClosure* on_realize;
+    AeClosure* on_resize;
+} NativeViewState;
+
+static NativeViewState* native_views = NULL;
+static int native_view_count = 0;
+static int native_view_cap = 0;
+
+static NativeViewState* native_view_at(int view_id) {
+    if (view_id < 1 || view_id > native_view_count) return NULL;
+    return &native_views[view_id - 1];
 }
-int   aether_ui_native_view_get_widget(int view_id) { (void)view_id; return 0; }
-void* aether_ui_native_view_handle_impl(int view_id) { (void)view_id; return NULL; }
-void  aether_ui_native_view_on_realize_impl(int view_id, void* boxed_closure) {
-    (void)view_id; (void)boxed_closure;
+
+@interface AetherNativeView : NSView
+@property (nonatomic) int viewId;
+@end
+
+@implementation AetherNativeView
+
+- (BOOL)wantsUpdateLayer { return YES; }
+- (BOOL)isOpaque { return YES; }
+
+- (CALayer*)makeBackingLayer {
+    CAMetalLayer* layer = [CAMetalLayer layer];
+    layer.opaque = YES;
+    layer.backgroundColor = [[NSColor windowBackgroundColor] CGColor];
+    return layer;
 }
-void  aether_ui_native_view_on_resize_impl(int view_id, void* boxed_closure) {
-    (void)view_id; (void)boxed_closure;
+
+/* Pixels, not points: what a swapchain is made at. */
+- (void)aeui_sizeInPixels:(int*)w height:(int*)h {
+    NSSize px = [self convertRectToBacking:[self bounds]].size;
+    *w = (int)lround(px.width);
+    *h = (int)lround(px.height);
+}
+
+- (void)aeui_syncScale {
+    CGFloat scale = [[self window] backingScaleFactor];
+    if (scale <= 0) scale = [[NSScreen mainScreen] backingScaleFactor];
+    if (scale <= 0) scale = 1.0;
+    if ([self layer].contentsScale != scale) [self layer].contentsScale = scale;
+}
+
+/* Realize the first time the panel is in a window with an area, resize on
+ * every later change in pixels. */
+- (void)aeui_notify {
+    NativeViewState* st = native_view_at(self.viewId);
+    if (!st || ![self window]) return;
+    [self aeui_syncScale];
+    int w = 0, h = 0;
+    [self aeui_sizeInPixels:&w height:&h];
+    if (w < 1 || h < 1) return;
+    if (!st->realized) {
+        st->realized = 1;
+        st->width = w;
+        st->height = h;
+        if (st->on_realize && st->on_realize->fn)
+            ((void (*)(void*, intptr_t, intptr_t))st->on_realize->fn)(st->on_realize->env, (intptr_t)w, (intptr_t)h);
+        return;
+    }
+    if (w == st->width && h == st->height) return;
+    st->width = w;
+    st->height = h;
+    if (st->on_resize && st->on_resize->fn)
+        ((void (*)(void*, intptr_t, intptr_t))st->on_resize->fn)(st->on_resize->env, (intptr_t)w, (intptr_t)h);
+}
+
+- (void)setFrameSize:(NSSize)size {
+    if (size.width  < 1) size.width  = 1;
+    if (size.height < 1) size.height = 1;
+    [super setFrameSize:size];
+    [self aeui_notify];
+}
+
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    [self aeui_notify];
+}
+
+- (void)viewDidChangeBackingProperties {
+    [super viewDidChangeBackingProperties];
+    [self aeui_notify];
+}
+
+- (void)layout {
+    [super layout];
+    [self aeui_notify];
+}
+@end
+
+int aether_ui_native_view_available_impl(void) { return 1; }
+
+int aether_ui_native_view_kind_impl(void) { return 2; }   // an NSView
+
+int aether_ui_native_view_create_impl(int width, int height) {
+    if (width  <= 0) width  = 1;
+    if (height <= 0) height = 1;
+    AetherNativeView* v = [[AetherNativeView alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
+    if (!v) return 0;
+    /* Layer-hosting, set before the layer is asked for: AppKit then uses ours
+     * and never draws into it. */
+    [v setLayer:[v makeBackingLayer]];
+    [v setWantsLayer:YES];
+    [v setLayerContentsRedrawPolicy:NSViewLayerContentsRedrawNever];
+    [v setTranslatesAutoresizingMaskIntoConstraints:NO];
+
+    /* The same loose natural size as canvas and gpuview: it grows with its
+     * pane unless something pins it. */
+    NSLayoutConstraint* wc = [v.widthAnchor  constraintEqualToConstant:width];
+    NSLayoutConstraint* hc = [v.heightAnchor constraintEqualToConstant:height];
+    wc.priority = 150; hc.priority = 150;
+    wc.active = YES;   hc.active = YES;
+    [v setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [v setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
+
+    if (native_view_count >= native_view_cap) {
+        native_view_cap = native_view_cap == 0 ? 4 : native_view_cap * 2;
+        native_views = realloc(native_views, sizeof(NativeViewState) * native_view_cap);
+    }
+    NativeViewState* st = &native_views[native_view_count];
+    memset(st, 0, sizeof(*st));
+    native_view_count++;
+    v.viewId = native_view_count;
+    st->widget_handle = register_widget_typed((__bridge void*)v, AUI_NATIVE_VIEW);
+    return native_view_count;
+}
+
+int aether_ui_native_view_get_widget(int view_id) {
+    NativeViewState* st = native_view_at(view_id);
+    return st ? st->widget_handle : 0;
+}
+
+void* aether_ui_native_view_handle_impl(int view_id) {
+    NativeViewState* st = native_view_at(view_id);
+    if (!st || !st->realized) return NULL;
+    NSView* v = (__bridge NSView*)aether_ui_get_widget(st->widget_handle);
+    if (!v) return NULL;
+    /* From here the pixels are the engine's: the ground the layer wore is
+     * not ours to show between its frames. */
+    if (!st->handed_out) {
+        st->handed_out = 1;
+        [v layer].backgroundColor = NULL;
+    }
+    return (__bridge void*)v;
+}
+
+void aether_ui_native_view_on_realize_impl(int view_id, void* boxed_closure) {
+    NativeViewState* st = native_view_at(view_id);
+    if (!st) return;
+    st->on_realize = (AeClosure*)boxed_closure;
+    /* Wired after the first layout: fire now rather than never. */
+    if (st->realized && st->on_realize && st->on_realize->fn)
+        ((void (*)(void*, intptr_t, intptr_t))st->on_realize->fn)(st->on_realize->env,
+                                                                  (intptr_t)st->width, (intptr_t)st->height);
+}
+
+void aether_ui_native_view_on_resize_impl(int view_id, void* boxed_closure) {
+    NativeViewState* st = native_view_at(view_id);
+    if (st) st->on_resize = (AeClosure*)boxed_closure;
+}
+
+/* The driver's: a panel's size in pixels (GET /nativeview, /screenshot). */
+static int hook_native_view_size(int view_id, int* w, int* h) {
+    NativeViewState* st = native_view_at(view_id);
+    if (!st || !st->realized) return 0;
+    *w = st->width;
+    *h = st->height;
+    return 1;
 }
 
 int aether_ui_gpuview_available_impl(void) {
@@ -10427,7 +10596,7 @@ void aether_ui_widget_add_child_ctx(void* parent_ctx, int child_handle) {
                 ct == AUI_SCROLLVIEW || ct == AUI_FORM_SECTION ||
                 ct == AUI_DIVIDER || ct == AUI_PROGRESSBAR ||
                 ct == AUI_TEXTAREA || ct == AUI_NAVSTACK ||
-                ct == AUI_SPLITVIEW || ct == AUI_WRAP || ct == AUI_CANVAS ||
+                ct == AUI_SPLITVIEW || ct == AUI_WRAP || ct == AUI_CANVAS || ct == AUI_NATIVE_VIEW ||
                 ct == AUI_TABS) {
                 // Stretch to the full width WHEN YOU CAN, but never force the
                 // parent to your width.
@@ -10619,6 +10788,7 @@ static const char* widget_type_name_for(int handle) {
         case AUI_ZSTACK: return "zstack";
         case AUI_SPACER: return "spacer";
         case AUI_CANVAS: return "canvas";
+        case AUI_NATIVE_VIEW: return "native_view";
         case AUI_IMAGE: return "image";
         case AUI_FORM_SECTION: return "form_section";
         case AUI_FORM_SECTION_INNER: return "form_section_inner";
@@ -11709,6 +11879,34 @@ static void aeui_rect_in_root(CGContextRef cg, NSView* root, CGFloat ch, NSView*
     *out = NSRectToCGRect(r);
 }
 
+/* What lies over `gv` (the later siblings of it and of each view holding
+ * it, in z order), painted again over the frame painted at `at`. */
+static void aeui_paint_over(CGContextRef cg, NSView* root, int ch, NSView* gv, CGRect at) {
+    // What lies over the GPU view, painted again over its frame.
+    for (NSView* node = gv; node && node != root; node = [node superview]) {
+        NSView* parent = [node superview];
+        if (!parent) break;
+        BOOL above = NO;
+        for (NSView* sib in [parent subviews]) {
+            if (sib == node) { above = YES; continue; }
+            if (!above || [sib isHidden] || ![sib layer]) continue;
+            CGRect sr;
+            aeui_rect_in_root(cg, root, (CGFloat)ch, sib, &sr);
+            if (!CGRectIntersectsRect(sr, at)) continue;
+            CALayer* l = [[sib layer] presentationLayer] ?: [sib layer];
+            CGContextSaveGState(cg);
+            CGContextClipToRect(cg, sr);
+            CGContextTranslateCTM(cg, sr.origin.x, sr.origin.y);
+            if ([l isGeometryFlipped] || [sib isFlipped]) {
+                CGContextTranslateCTM(cg, 0, sr.size.height);
+                CGContextScaleCTM(cg, 1, -1);
+            }
+            [l renderInContext:cg];
+            CGContextRestoreGState(cg);
+        }
+    }
+}
+
 static void aeui_composite_gpu_views(CGContextRef cg, NSView* root, int ch) {
     for (int gid = 1; gid <= gpu_state_count; gid++) {
         GpuState* st = get_gpu_state(gid);
@@ -11731,29 +11929,35 @@ static void aeui_composite_gpu_views(CGContextRef cg, NSView* root, int ch) {
             CGImageRelease(img);
         }
         free(px);
-        // What lies over the GPU view, painted again over its frame.
-        for (NSView* node = gv; node && node != root; node = [node superview]) {
-            NSView* parent = [node superview];
-            if (!parent) break;
-            BOOL above = NO;
-            for (NSView* sib in [parent subviews]) {
-                if (sib == node) { above = YES; continue; }
-                if (!above || [sib isHidden] || ![sib layer]) continue;
-                CGRect sr;
-                aeui_rect_in_root(cg, root, (CGFloat)ch, sib, &sr);
-                if (!CGRectIntersectsRect(sr, at)) continue;
-                CALayer* l = [[sib layer] presentationLayer] ?: [sib layer];
-                CGContextSaveGState(cg);
-                CGContextClipToRect(cg, sr);
-                CGContextTranslateCTM(cg, sr.origin.x, sr.origin.y);
-                if ([l isGeometryFlipped] || [sib isFlipped]) {
-                    CGContextTranslateCTM(cg, 0, sr.size.height);
-                    CGContextScaleCTM(cg, 1, -1);
-                }
-                [l renderInContext:cg];
-                CGContextRestoreGState(cg);
-            }
+        aeui_paint_over(cg, root, ch, gv, at);
+    }
+}
+
+/* A native view's frame is the engine's (#193): asked of the app's
+ * on_native_view_pixels closure, painted where the panel lies, and what lies
+ * over it painted again. */
+static void aeui_composite_native_views(CGContextRef cg, NSView* root, int ch) {
+    for (int vid = 1; vid <= native_view_count; vid++) {
+        NativeViewState* st = native_view_at(vid);
+        if (!st || !st->realized) continue;
+        NSView* nv = (__bridge NSView*)aether_ui_get_widget(st->widget_handle);
+        if (!nv || [nv isHiddenOrHasHiddenAncestor] || ![nv isDescendantOf:root]) continue;
+        int fw = st->width, fh = st->height;
+        const unsigned char* px = aether_ui_native_view_frame(vid, fw, fh);
+        if (!px) continue;
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        CGDataProviderRef dp = CGDataProviderCreateWithData(NULL, px, (size_t)fw * (size_t)fh * 4, NULL);
+        CGImageRef img = CGImageCreate((size_t)fw, (size_t)fh, 8, 32, (size_t)fw * 4, cs,
+            kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Big, dp, NULL, false, kCGRenderingIntentDefault);
+        CGDataProviderRelease(dp);
+        CGColorSpaceRelease(cs);
+        CGRect at;
+        aeui_rect_in_root(cg, root, (CGFloat)ch, nv, &at);
+        if (img) {
+            CGContextDrawImage(cg, at, img);
+            CGImageRelease(img);
         }
+        aeui_paint_over(cg, root, ch, nv, at);
     }
 }
 
@@ -11781,6 +11985,7 @@ static int hook_screenshot_png(unsigned char** out_data, size_t* out_len) {
             if (cg) {
                 [pres renderInContext:cg];
                 aeui_composite_gpu_views(cg, v, h);
+                aeui_composite_native_views(cg, v, h);
                 CGImageRef img = CGBitmapContextCreateImage(cg);
                 CGContextRelease(cg);
                 if (img) {
@@ -11859,6 +12064,7 @@ static const AetherDriverHooks macos_driver_hooks = {
     .widget_hovered       = hook_widget_hovered,
     .widget_pressed       = hook_widget_pressed,
     .screenshot_png       = hook_screenshot_png,
+    .native_view_size     = hook_native_view_size,
     .canvas_debug         = hook_canvas_debug,
     .canvas_paint_counters = hook_canvas_paint_counters,
     .run_on_ui_thread     = hook_run_on_ui_thread,

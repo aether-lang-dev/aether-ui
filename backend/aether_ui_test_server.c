@@ -701,6 +701,26 @@ static void handle_request_inner(AeuiReply* out,
                                  const AetherDriverHooks* h,
                                  int method, const char* path);
 
+/* --- What a native view shows (#193) --------------------------------------
+ * The engine presenting into a native view keeps its pixels from the
+ * toolkit, so the app hands the driver a closure that gives them: one per
+ * view, the same on every backend. Matches Aether codegen's closure layout. */
+typedef struct { void (*fn)(void); void* env; } AeuiPixelsClosure;
+#define AEUI_NATIVE_VIEW_SOURCES 64
+static AeuiPixelsClosure* g_native_view_sources[AEUI_NATIVE_VIEW_SOURCES + 1];
+
+void aether_ui_native_view_on_pixels_impl(int view_id, void* boxed_closure) {
+    if (view_id < 1 || view_id > AEUI_NATIVE_VIEW_SOURCES) return;
+    g_native_view_sources[view_id] = (AeuiPixelsClosure*)boxed_closure;
+}
+
+const unsigned char* aether_ui_native_view_frame(int view_id, int w, int h) {
+    if (view_id < 1 || view_id > AEUI_NATIVE_VIEW_SOURCES || w < 1 || h < 1) return NULL;
+    AeuiPixelsClosure* c = g_native_view_sources[view_id];
+    if (!c || !c->fn) return NULL;
+    return (const unsigned char*)((void* (*)(void*, intptr_t, intptr_t))c->fn)(c->env, (intptr_t)w, (intptr_t)h);
+}
+
 #ifdef __APPLE__
 extern void* objc_autoreleasePoolPush(void);
 extern void objc_autoreleasePoolPop(void*);
@@ -1011,6 +1031,32 @@ static void handle_request_inner(AeuiReply* out,
                 send_http(out, 200, "OK", "application/json", body);
             }
         }
+    } else if (method == 0 && strncmp(path, "/nativeview/", 12) == 0
+               && strstr(path, "/pixel")) {
+        /* GET /nativeview/{id}/pixel?x=&y= -- one pixel of what the engine
+         * presenting into a native view shows there, packed 0xRRGGBBAA, with
+         * the panel's size in pixels (#193). The toolkit never sees those
+         * pixels; the app's on_native_view_pixels closure gives them. -1 when
+         * the backend has no native views, the id is not one, or the app
+         * gives no frame. */
+        int id = extract_id_from_path(path, "/nativeview/");
+        const char* xs = extract_query_param(path, "x");
+        const char* ys = extract_query_param(path, "y");
+        int px = xs ? atoi(xs) : 0;
+        int py = ys ? atoi(ys) : 0;
+        int vw = 0, vh = 0, val = -1;
+        if (h->native_view_size && h->native_view_size(id, &vw, &vh)
+            && px >= 0 && py >= 0 && px < vw && py < vh) {
+            const unsigned char* f = aether_ui_native_view_frame(id, vw, vh);
+            if (f) {
+                const unsigned char* p = f + ((size_t)py * (size_t)vw + (size_t)px) * 4;
+                val = (int)(((unsigned)p[0] << 24) | ((unsigned)p[1] << 16) |
+                            ((unsigned)p[2] << 8) | (unsigned)p[3]);
+            }
+        }
+        char body[96];
+        snprintf(body, sizeof(body), "{\"pixel\":%d,\"w\":%d,\"h\":%d}", val, vw, vh);
+        send_http(out, 200, "OK", "application/json", body);
     } else if (method == 0 && strncmp(path, "/gpuview/", 9) == 0
                && strstr(path, "/pixel")) {
         /* GET /gpuview/{id}/pixel?x=&y= gives one pixel the GPU actually rendered,

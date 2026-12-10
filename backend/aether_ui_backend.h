@@ -783,6 +783,15 @@ void  aether_ui_native_view_on_realize_impl(int surface_id, void* boxed_closure)
 /* Every size change after that, in PIXELS: recreate the swapchain. Closure
  * takes (w: int, h: int). */
 void  aether_ui_native_view_on_resize_impl(int surface_id, void* boxed_closure);
+/* What the panel shows, for the driver (#193). The toolkit never sees a
+ * native view's pixels -- the engine presents them straight to the window
+ * system -- so a screenshot or a pixel read asks the engine: the closure
+ * takes (w: int, h: int), the panel's size in PIXELS, and returns its frame
+ * at that size as RGBA, top row first, w*h*4 bytes it keeps (the next call
+ * may overwrite them), or null when it has none. Shared across backends
+ * (aether_ui_test_server.c); _frame calls it. */
+void  aether_ui_native_view_on_pixels_impl(int view_id, void* boxed_closure);
+const unsigned char* aether_ui_native_view_frame(int view_id, int w, int h);
 int aether_ui_vg_tooltip_show_impl(int canvas_id, const char* text,
                                    double cx, double cy);
 void aether_ui_vg_tooltip_hide_impl(void);

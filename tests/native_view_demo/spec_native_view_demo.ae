@@ -69,6 +69,26 @@ main() {
             }
         }
 
+        spec.it("the driver reads what the engine shows, at the panel's size in pixels") callback {
+            body = uidriver.get_body("/widgets")
+            if string.contains(body, "software path") == 1 {
+                spec.assert_true(1 == 1, "no native view on this backend")
+            } else {
+                vid = 1
+                size = uidriver.native_view_size(vid)
+                w = size / 100000
+                h = size % 100000
+                spec.assert_eq(w, reported_px_width(),
+                    "the driver's size is the one the hooks reported (${w}x${h})")
+                // The demo's stand-in frame: (40, 120, 200), opaque.
+                want = (40 << 24) | (120 << 16) | (200 << 8) | 255
+                spec.assert_eq(uidriver.native_view_pixel(vid, 0, 0), want, "its first pixel")
+                spec.assert_eq(uidriver.native_view_pixel(vid, w - 1, h - 1), want, "and its last")
+                spec.assert_eq(uidriver.native_view_pixel(vid, w, 0), 0 - 1,
+                    "a pixel past the panel is none")
+            }
+        }
+
         spec.it("the view fills its pane and tracks a resize") callback {
             body = uidriver.get_body("/widgets")
             if string.contains(body, "software path") == 1 {

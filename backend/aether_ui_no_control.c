@@ -33,3 +33,14 @@ int  aether_ui_test_server_is_sealed(int handle) { (void)handle; return 0; }
 /* GET /canvas/{id}/nodes has no server here: vg never builds the JSON. */
 int  aether_ui_canvas_nodes_wanted(void) { return 0; }
 void aether_ui_canvas_nodes_publish(int canvas_id, const char* json) { (void)canvas_id; (void)json; }
+
+/* What a native view shows, for the driver (#193): there is no driver here,
+ * so an app's frame closure is never asked and a screenshot path finds none. */
+void aether_ui_native_view_on_pixels_impl(int view_id, void* boxed_closure) {
+    (void)view_id; (void)boxed_closure;
+}
+
+const unsigned char* aether_ui_native_view_frame(int view_id, int w, int h) {
+    (void)view_id; (void)w; (void)h;
+    return 0;
+}
