@@ -8340,6 +8340,14 @@ int aether_ui_gpuview_create_impl(int width, int height) {
     if (width  <= 0) width  = 1;
     if (height <= 0) height = 1;
     gtk_gl_area_set_required_version(GTK_GL_AREA(area), 3, 2);
+#if GTK_CHECK_VERSION(4, 12, 0)
+    /* Desktop GL, not GLES. GTK 4.14 and later prefer GLES where both are
+     * offered (Mesa under Wayland gives OpenGL ES 3.2), and a renderer
+     * written for core GL -- ae3d's GLSL 4.10 -- could not compile a shader
+     * there (found with Low Water on GTK 4.24, Intel ADL-N). GTK 4.6, the
+     * oldest supported, gives desktop GL already. */
+    gtk_gl_area_set_allowed_apis(GTK_GL_AREA(area), GDK_GL_API_GL);
+#endif
     gtk_gl_area_set_has_depth_buffer(GTK_GL_AREA(area), TRUE);
     gtk_gl_area_set_auto_render(GTK_GL_AREA(area), FALSE);   /* app drives frames */
     /* The natural size, not a size request, which is a floor (#210). */
