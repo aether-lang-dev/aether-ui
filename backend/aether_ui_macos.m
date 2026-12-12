@@ -3912,10 +3912,19 @@ void aether_ui_picker_add_item(int handle, const char* item) {
     }
 }
 
+// A programmatic selection runs the change callback once, with the new
+// index, when the selection CHANGES -- as a person's pick does, and on every
+// backend. selectItemAtIndex: sends no action on AppKit, so it is run here;
+// the index already selected runs nothing, and one outside the items is
+// ignored.
 void aether_ui_picker_set_selected(int handle, int index) {
     NSView* v = (__bridge NSView*)aether_ui_get_widget(handle);
     if (v && [v isKindOfClass:[NSPopUpButton class]]) {
-        [(NSPopUpButton*)v selectItemAtIndex:index];
+        NSPopUpButton* p = (NSPopUpButton*)v;
+        if (index < 0 || index >= [p numberOfItems] || index == [p indexOfSelectedItem]) return;
+        [p selectItemAtIndex:index];
+        id target = [p target];
+        if ([target isKindOfClass:[AetherPickerTarget class]]) [target pickerChanged:p];
     }
 }
 
@@ -11836,15 +11845,9 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
             } else if ([v isKindOfClass:[NSProgressIndicator class]]) {
                 aether_ui_progressbar_set_fraction(ctx->handle, ctx->dval);
             } else if (get_widget_type(ctx->handle) == AUI_PICKER) {
-                // Choose the item, then fire the change callback, as a person
-                // choosing it would. selectItemAtIndex: sends no action on
-                // AppKit (GTK's set_selected does notify), so without the
-                // send a driven picker changed and no handler ever ran.
+                // set_selected runs the change callback on a real change, as
+                // a person choosing the item would.
                 aether_ui_picker_set_selected(ctx->handle, (int)ctx->dval);
-                if ([v isKindOfClass:[NSPopUpButton class]]) {
-                    [(NSPopUpButton*)v sendAction:[(NSPopUpButton*)v action]
-                                               to:[(NSPopUpButton*)v target]];
-                }
             }
             break;
         default:

@@ -802,7 +802,7 @@ To find the example that already does what you are writing, start from
 |---------|---------------------|
 | [`examples/counter`](examples/counter) | text, button, hstack, vstack, spacer, divider, reactive state |
 | [`examples/form`](examples/form) | textfield, securefield, toggle, slider, textarea, progressbar |
-| [`examples/picker`](examples/picker) | picker (dropdown), picker_add |
+| [`examples/picker`](examples/picker) | picker (dropdown), picker_add, picker_set_selected, picker_get_selected |
 | [`examples/styled`](examples/styled) | form, section, zstack, bg_color, bg_gradient, font_size, corner_radius |
 | [`examples/system`](examples/system) | alert, clipboard, dark mode detection, sheet |
 | [`examples/canvas`](examples/canvas) | canvas drawing, fill_rect, stroke, on_hover, on_double_click |

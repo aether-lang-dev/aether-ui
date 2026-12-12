@@ -14,6 +14,8 @@ main() {
     // How many times the on-change ran: the spec wants 0 at startup, when
     // the items were only being added (GTK4 used to run it for the first).
     changes = ui.ui_state(0)
+    // What picker_get_selected last answered (the "Read back" button), -9 before.
+    readback = ui.ui_state(-9)
 
     ui.window("Color Picker", 300, 200) {
     root = ui.vstack(10) {
@@ -29,9 +31,21 @@ main() {
         ui.picker_add(colors, "Blue")
         ui.picker_add(colors, "Yellow")
 
+        // Choosing from code: picker_set_selected shows the item, and runs
+        // the on-change above once if it is a change of selection (not for the
+        // item already selected, not for an index outside the items).
+        // picker_get_selected reads it back.
+        ui.hstack(6) {
+            ui.btn("Choose Blue") callback { _p = ui.picker_set_selected(colors, 2) }
+            ui.btn("Choose Red") callback { _p = ui.picker_set_selected(colors, 0) }
+            ui.btn("Choose 9") callback { _p = ui.picker_set_selected(colors, 9) }
+            ui.btn("Read back") callback { ui.ui_set(readback, ui.picker_get_selected(colors)) }
+        }
+
         ui.divider()
         ui.text_bound(selected, "Selected index: ", "")
         ui.text_bound(changes, "Changes: ", "")
+        ui.text_bound(readback, "Read back: ", "")
     }
     // The standard window gutter: content not flush against the frame.
     _ci = ui.content_inset(root)

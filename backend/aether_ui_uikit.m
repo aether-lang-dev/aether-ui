@@ -3069,20 +3069,25 @@ void aether_ui_picker_set_selected(int handle, int index) {
     UIView* v = (__bridge UIView*)aether_ui_get_widget(handle);
     if (!v || ![v isKindOfClass:[AeuiPicker class]]) return;
     AeuiPicker* p = (AeuiPicker*)v;
-    if (index < 0 || index >= (int)p.items.count) return;
+    // A programmatic selection runs the change callback once, with the new
+    // index, when the selection CHANGES, as on every backend (the menu action
+    // above runs it for a tap). The index already selected runs nothing, and
+    // one outside the items is ignored.
+    if (index < 0 || index >= (int)p.items.count || index == p.selectedIndex) return;
     p.selectedIndex = index;
     [p setTitle:p.items[index] forState:UIControlStateNormal];
     [p rebuildMenu];
-    // A programmatic selection fires the change callback, as it does on
-    // GTK4 and AppKit; the menu action above fires it for a tap.
     if (p.closure && p.closure->fn)
         ((void(*)(void*, intptr_t))p.closure->fn)(p.closure->env, (intptr_t)index);
 }
 
 int aether_ui_picker_get_selected(int handle) {
     UIView* v = (__bridge UIView*)aether_ui_get_widget(handle);
-    if (v && [v isKindOfClass:[AeuiPicker class]]) return ((AeuiPicker*)v).selectedIndex;
-    return 0;
+    if (v && [v isKindOfClass:[AeuiPicker class]]) {
+        AeuiPicker* p = (AeuiPicker*)v;
+        return p.items.count ? p.selectedIndex : -1;   // -1: no items
+    }
+    return -1;
 }
 
 // ===========================================================================

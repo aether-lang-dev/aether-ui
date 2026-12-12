@@ -41,7 +41,7 @@ exports (
     datagrid_freeze_rows, datagrid_frozen_rows, datagrid_cell_tooltip, cell_tooltip,
     datagrid_merge, datagrid_unmerge, datagrid_merge_of, datagrid_set_row_height,
     datagrid_row_height, datagrid_fit_row, datagrid_on_edit_change, datagrid_edit_insert,
-    on_cell_edit_change, toggle, toggle_group, slider, picker, picker_add,
+    on_cell_edit_change, toggle, toggle_group, slider, picker, picker_add, picker_set_selected, picker_get_selected,
     scrollbar, scrollbar_set, scrollbar_steps, scrollbar_value, scrollbar_page, scrollbar_min, scrollbar_max,
     textarea, textarea_bound, textarea_set_text, textarea_get_text, progressbar,
     textarea_selection, textarea_caret, textarea_select, textarea_set_caret,
@@ -1904,6 +1904,27 @@ picker(_ctx: ptr, on_change: fn) {
 
 picker_add(_ctx: ptr, picker_handle: Widget, item: string) {
     aether_ui_picker_add_item(picker_handle, item)
+}
+
+// picker_set_selected(picker, index) -> picker: choose the item at `index`
+// (0-based) from code, as a person choosing it would. The picker shows it,
+// picker_get_selected answers it, and, when it is a CHANGE of selection, the
+// picker's on-change callback runs once with the new index, on every backend:
+// the app's handler is the one place that reacts to a selection, whoever made
+// it. Choosing the item already selected runs nothing. An index outside the
+// items is ignored (the selection stays, nothing runs). Adding items with
+// picker_add runs nothing either. A handler that must not run for a
+// programmatic choice tests its own flag, as for any state it set itself.
+picker_set_selected(picker_handle: Widget, index: int) -> Widget {
+    aether_ui_picker_set_selected(picker_handle, index)
+    return picker_handle
+}
+
+// picker_get_selected(picker) -> the selected index, 0-based; the first item
+// is selected when items are added, so it is 0 for any picker with items.
+// -1 when the picker has no items (or is not a picker).
+picker_get_selected(picker_handle: Widget) -> int {
+    return aether_ui_picker_get_selected(picker_handle)
 }
 
 textarea(_ctx: ptr, placeholder: string, on_change: fn) {

@@ -2786,12 +2786,14 @@ static void aeui_fire_picker(AeuiWidget* w, int index) {
     if (c && c->fn) ((void (*)(void*, intptr_t))c->fn)(c->env, (intptr_t)index);
 }
 
-// A programmatic selection fires the change callback, as it does on GTK4,
-// AppKit and UIKit. The Spinner reports the selection later, from its next
-// layout; that report matches `selected` and is not fired twice.
+// A programmatic selection runs the change callback once, with the new index,
+// when the selection CHANGES, as on every backend. The index already selected
+// runs nothing, and one outside the items is ignored. The Spinner reports the
+// selection later, from its next layout; that report matches `selected` and is
+// not fired twice.
 void aether_ui_picker_set_selected(int handle, int index) {
     AeuiWidget* w = live_widget(handle);
-    if (!w || w->type != AUI_PICKER || index < 0 || index >= w->nitems) return;
+    if (!w || w->type != AUI_PICKER || index < 0 || index >= w->nitems || index == w->selected) return;
     JNIEnv* env = aeui_frame(4);
     if (!env) return;
     w->selected = index;
@@ -2802,7 +2804,7 @@ void aether_ui_picker_set_selected(int handle, int index) {
 
 int aether_ui_picker_get_selected(int handle) {
     AeuiWidget* w = live_widget(handle);
-    return (w && w->type == AUI_PICKER) ? w->selected : 0;
+    return (w && w->type == AUI_PICKER && w->nitems) ? w->selected : -1;   // -1: no items
 }
 
 // ===========================================================================

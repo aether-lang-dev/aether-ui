@@ -5296,12 +5296,15 @@ void aether_ui_picker_add_item(int handle, const char* item) {
     w32_picker_cache_selection(w);
 }
 
-// A programmatic selection fires on_change, as it does on GTK4 (the drop
-// down's notify::selected), AppKit and UIKit: CB_SETCURSEL sends no
-// CBN_SELCHANGE, so the closure is invoked here when the index changed.
+// A programmatic selection runs the change callback once, with the new index,
+// when the selection CHANGES -- as a person's pick does, and on every backend.
+// CB_SETCURSEL sends no CBN_SELCHANGE, so the closure is invoked here. The
+// index already selected runs nothing, and one outside the items is ignored.
 void aether_ui_picker_set_selected(int handle, int index) {
     Widget* w = widget_at(handle);
     if (!w) return;
+    LRESULT n = SendMessageW(w->hwnd, CB_GETCOUNT, 0, 0);
+    if (index < 0 || n == CB_ERR || index >= (int)n) return;
     LRESULT was = SendMessageW(w->hwnd, CB_GETCURSEL, 0, 0);
     SendMessageW(w->hwnd, CB_SETCURSEL, (WPARAM)index, 0);
     w32_picker_cache_selection(w);

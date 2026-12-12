@@ -2776,27 +2776,40 @@ void aether_ui_picker_add_item(int handle, const char* item) {
     }
 }
 
+// A programmatic selection runs the change callback once, with the new
+// index, when the selection CHANGES -- as a person's pick does, and on every
+// backend. The native drop down's notify::selected does it by itself; the
+// drawn picker does it here. The index already selected runs nothing, and an
+// index outside the items is ignored.
 void aether_ui_picker_set_selected(int handle, int index) {
     GtkWidget* w = aether_ui_get_widget(handle);
     DrawnPicker* dp = drawn_picker_of(w);
     if (dp) {
+        if (index < 0 || index >= (int)dp->items->len || index == dp->selected) return;
         dp->selected = index;
         drawn_picker_update_label(dp);
+        if (dp->on_change && dp->on_change->fn)
+            ((void(*)(void*, intptr_t))dp->on_change->fn)(dp->on_change->env,
+                                                          (intptr_t)index);
         return;
     }
     if (w && GTK_IS_DROP_DOWN(w)) {
+        GListModel* model = gtk_drop_down_get_model(GTK_DROP_DOWN(w));
+        if (!model || index < 0 || index >= (int)g_list_model_get_n_items(model)) return;
         gtk_drop_down_set_selected(GTK_DROP_DOWN(w), (guint)index);
     }
 }
 
+// The selected index; -1 when there are no items.
 int aether_ui_picker_get_selected(int handle) {
     GtkWidget* w = aether_ui_get_widget(handle);
     DrawnPicker* dp = drawn_picker_of(w);
-    if (dp) return dp->selected;
+    if (dp) return dp->items->len ? dp->selected : -1;
     if (w && GTK_IS_DROP_DOWN(w)) {
-        return (int)gtk_drop_down_get_selected(GTK_DROP_DOWN(w));
+        guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(w));
+        return sel == GTK_INVALID_LIST_POSITION ? -1 : (int)sel;
     }
-    return 0;
+    return -1;
 }
 
 // Textarea — multi-line text input in a scrolled window.
@@ -10969,16 +10982,9 @@ static gboolean test_action_idle_body(gpointer data) {
             } else if (GTK_IS_PROGRESS_BAR(w)) {
                 gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(w), ta->dval);
             } else if (drawn_picker_of(w)) {
-                // Drawn picker: the ABI's set_selected only moves the
-                // selection and label, so fire the change callback here, on
-                // a real change, as a row click (on_drawn_picker_row) does.
-                DrawnPicker* dp = drawn_picker_of(w);
-                int idx = (int)ta->dval;
-                int changed = (idx != dp->selected);
-                aether_ui_picker_set_selected(ta->handle, idx);
-                if (changed && dp->on_change && dp->on_change->fn)
-                    ((void(*)(void*, intptr_t))dp->on_change->fn)(dp->on_change->env,
-                                                                  (intptr_t)idx);
+                // Drawn picker: set_selected moves the selection and runs the
+                // change callback on a real change, as a row click does.
+                aether_ui_picker_set_selected(ta->handle, (int)ta->dval);
             } else if (GTK_IS_DROP_DOWN(w)) {
                 // Native dropdown: set_selected notifies "selected", which
                 // fires the change callback exactly as a user pick does.

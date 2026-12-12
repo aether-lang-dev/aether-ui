@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`picker_set_selected` and `picker_get_selected`: choose a picker's item
+  from code, and read the choice back.** `picker_set_selected(picker, index) ->
+  picker` shows the item and runs the picker's on-change callback once, with
+  the new index, when it is a CHANGE of selection, on every backend: the
+  handler is the one place that reacts to a selection, whoever made it. The
+  item already selected runs nothing, an index outside the items is ignored,
+  and `picker_add` runs nothing. `picker_get_selected(picker)` answers the
+  0-based index, or -1 when the picker has no items. The backends already
+  carried both functions; only `picker` and `picker_add` were exported, and
+  they disagreed on the callback: the drawn picker on GTK4 and AppKit did not
+  run it (the driver's `set_value` ran it for them), UIKit and Android ran it
+  even for the item already selected, and an out-of-range index emptied the
+  Win32 combo box. All five now agree, and the driver no longer compensates.
+  `examples/picker` and its spec drive it on the native and the drawn surface.
+
 - **A button's face can be any widget: `button_set_content`, and a button's
   block.** Whatever is declared in a button's block (`button("Raise") {
   canvas_create(24, 24) … }`) is its face in place of the caption, and the
