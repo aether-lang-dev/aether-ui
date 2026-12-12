@@ -624,6 +624,97 @@ static void weighted_body_expands_up_and_fills_across(void) {
     expect_eq((unsigned)(pw >= 400), 1u, "fill: the weighted pane takes the row's width");
 }
 
+// A boxed closure as the compiler makes one ({fn, env}); the backend owns the
+// box once it is handed over.
+typedef struct { void (*fn)(void*, intptr_t); void* env; } IdxClosure;
+static int picker_calls = 0, picker_last = -99;
+static void on_picker_idx(void* env, intptr_t idx) { (void)env; picker_calls++; picker_last = (int)idx; }
+
+// picker_set_selected (ui.picker_set_selected): a programmatic choice runs the
+// change callback once, with the new index, when it is a change of selection.
+// The item already selected, an index outside the items and adding items run
+// nothing, and an index outside the items leaves the selection alone (a combo
+// box's CB_SETCURSEL would clear it). Same assertions as test_widgets.c's, on
+// the one backend that suite cannot run.
+static void picker_set_selected_runs_the_callback_once(void) {
+    picker_calls = 0;
+    IdxClosure* box = (IdxClosure*)malloc(sizeof(IdxClosure));
+    box->fn = on_picker_idx;
+    box->env = NULL;
+    int pk = aether_ui_picker_create(box);
+    expect_eq((unsigned)aether_ui_picker_get_selected(pk), 0xFFFFFFFFu, "picker: no items reads -1");
+    aether_ui_picker_add_item(pk, "Red");
+    aether_ui_picker_add_item(pk, "Green");
+    aether_ui_picker_add_item(pk, "Blue");
+    expect_eq((unsigned)picker_calls, 0u, "picker: adding items runs nothing");
+    expect_eq((unsigned)aether_ui_picker_get_selected(pk), 0u, "picker: the first item is selected");
+    aether_ui_picker_set_selected(pk, 2);
+    expect_eq((unsigned)aether_ui_picker_get_selected(pk), 2u, "picker: set 2 reads back 2");
+    expect_eq((unsigned)(picker_calls == 1 && picker_last == 2), 1u, "picker: and ran the callback once with 2");
+    aether_ui_picker_set_selected(pk, 2);
+    expect_eq((unsigned)picker_calls, 1u, "picker: the item already selected runs nothing");
+    aether_ui_picker_set_selected(pk, 9);
+    aether_ui_picker_set_selected(pk, -1);
+    expect_eq((unsigned)aether_ui_picker_get_selected(pk), 2u, "picker: an index outside the items leaves the selection");
+    expect_eq((unsigned)picker_calls, 1u, "picker: and runs nothing");
+}
+
+// A button with a face (ui.button_set_content): the button is as big as the
+// face and its padding, the face is centred in it (it follows the button's
+// WM_SIZE), the caption is no longer drawn, and the label stays the
+// accessible name. Declared in the button's block (add_child_ctx) as by handle.
+static void button_face_is_the_buttons_size_and_centred(void) {
+    int root = aether_ui_hstack_create(8);
+    int plain = aether_ui_button_create("Raise", (void*)0);
+    int face = aether_ui_button_create("Raise", (void*)0);
+    int cv = aether_ui_canvas_create_impl(24, 24);
+    int cw = aether_ui_canvas_get_widget(cv);
+    aether_ui_widget_add_child_ctx((void*)(intptr_t)root, plain);
+    aether_ui_widget_add_child_ctx((void*)(intptr_t)root, face);
+    aether_ui_widget_add_child_ctx((void*)(intptr_t)face, cw);   // a button's block
+    SetWindowPos((HWND)aether_ui_get_widget(root), NULL, 0, 0, 400, 100,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+    int fw = aether_ui_get_width_impl(face);
+    int fh = aether_ui_get_height_impl(face);
+    int pw = aether_ui_get_width_impl(plain);
+    printf("  face: button %dx%d (plain %d), canvas %dx%d\n", fw, fh, pw,
+           aether_ui_get_width_impl(cw), aether_ui_get_height_impl(cw));
+    expect_eq((unsigned)(fw >= 24 && fw < 24 + 40), 1u, "face: the button is its face and padding wide, not its row");
+    expect_eq((unsigned)(aether_ui_get_width_impl(cw) == 24 && aether_ui_get_height_impl(cw) == 24), 1u,
+              "face: the canvas keeps its own size");
+    HWND bh = (HWND)aether_ui_get_widget(face), ch = (HWND)aether_ui_get_widget(cw);
+    expect_eq((unsigned)(GetParent(ch) == bh), 1u, "face: the canvas is the button's child window");
+    RECT br, cr;
+    GetClientRect(bh, &br);
+    GetWindowRect(ch, &cr);
+    POINT tl = { cr.left, cr.top };
+    ScreenToClient(bh, &tl);
+    int cx = tl.x + 12, cy = tl.y + 12;
+    int dx = cx - br.right / 2, dy = cy - br.bottom / 2;
+    expect_eq((unsigned)(dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1), 1u, "face: centred in the button");
+    char role[64] = "", name[128] = "", desc[128] = "";
+    aether_ui_a11y_get_impl(face, role, sizeof role, name, sizeof name, desc, sizeof desc);
+    expect_eq((unsigned)(strcmp(name, "Raise") == 0), 1u, "face: the label is the accessible name");
+}
+
+// window_mapped (GET /windows "mapped"): a window is mapped when the OS shows
+// it. Created and shown it is; before it is shown, or hidden again, it is not.
+static void window_mapped_follows_the_os(void) {
+    int win = aether_ui_window_create_impl("mapped", 300, 200);   // the widget handle
+    int dw = aether_ui_window_count_impl();                       // its driver window handle
+    int body = aether_ui_vstack_create(0);
+    aether_ui_widget_add_child_ctx((void*)(intptr_t)body, aether_ui_text_create("x"));
+    aether_ui_window_set_body_impl(win, body);
+    expect_eq((unsigned)aether_ui_window_is_open_impl(dw), 1u, "mapped: a created window is live");
+    expect_eq((unsigned)aether_ui_window_mapped_impl(dw), 0u, "mapped: and not mapped until it is shown");
+    aether_ui_window_show_impl(win);
+    expect_eq((unsigned)aether_ui_window_mapped_impl(dw), 1u, "mapped: shown, it is mapped");
+    ShowWindow((HWND)aether_ui_get_widget(win), SW_HIDE);
+    expect_eq((unsigned)aether_ui_window_mapped_impl(dw), 0u, "mapped: hidden again, it is not");
+    expect_eq((unsigned)aether_ui_window_is_open_impl(dw), 1u, "mapped: but still live");
+    expect_eq((unsigned)aether_ui_window_mapped_impl(0), 0u, "mapped: no such window is not mapped");
+}
+
 int main(void) {
     // Unbuffered: under Wine a fault would otherwise discard everything this
     // has printed, which is exactly the run you most need the output from.
@@ -645,6 +736,9 @@ int main(void) {
     native_controls_remember_their_theme_family();
     driver_requests_are_answered_on_the_ui_thread();
     weighted_body_expands_up_and_fills_across();
+    picker_set_selected_runs_the_callback_once();
+    button_face_is_the_buttons_size_and_centred();
+    window_mapped_follows_the_os();
 
     if (failures) {
         printf("%d assertion(s) failed\n", failures);
