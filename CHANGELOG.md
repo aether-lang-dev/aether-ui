@@ -452,6 +452,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **AppKit and UIKit pixel readback renders the canvas once, not once per
+  read.** `canvas_read_pixel` and `canvas_write_png` replayed the whole command
+  buffer into a fresh bitmap on every call, so reading a grid of pixels cost
+  pixels x commands (GTK4 and Win32 kept the rendered bitmap). The bitmap is
+  now kept per canvas and shared by both calls, and dropped by anything that
+  changes the canvas: a command appended (the count moves), `canvas_clear` and
+  `canvas_redraw` (a generation moves, so clearing and drawing the same number
+  of commands with other content is seen), another size. Measured headless, on
+  a 384 x 384 canvas of 322 commands, a grid of 576 reads went from 160 ms to
+  0.05 ms on AppKit and from 173 ms to 0.05 ms on UIKit (Mac Catalyst); every
+  pixel read is identical before and after (same checksum).
+  `tests/test_canvas_readback_cache.c` (ci.sh Phase 1c2b) asserts the shape
+  and that changes show on the next read; it fails on the old code.
+
 - **The modifier keys alone reach a canvas.** Shift, Ctrl, Alt and Super
   pressed and released on their own now fire `canvas_on_key` and
   `canvas_on_key_release` with GDK's names (`Shift_L`, `Control_R`, ...),

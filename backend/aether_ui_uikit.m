@@ -3196,7 +3196,16 @@ typedef struct {
     // reads the same numbers on all three backends.
     int paint_full_count, paint_clip_count_total, last_clip_area;
     int created_w, created_h;  // natural size at creation (for headless snapshot)
+    // The canvas rendered offscreen, kept between reads: read_pixel and
+    // write_png share it, so a grid of reads renders the canvas once. Valid
+    // while the canvas is as it was when rendered: same command count, same
+    // `gen` (bumped by clear and redraw, the changes other than appending a
+    // command, which moves the count) and size.
+    CGContextRef rb_ctx;
+    int rb_w, rb_h, rb_count;
+    unsigned long rb_gen, gen;
 } CanvasState;
+static NSRecursiveLock* canvas_rb_lock(void);   // guards the readback bitmaps (below)
 
 static CanvasState* canvas_states = NULL;
 static int canvas_state_count = 0;
@@ -4787,6 +4796,12 @@ void aether_ui_canvas_clear_impl(int canvas_id) {
         }
     }
     cs->count = 0;
+    // The readback bitmap is of the canvas as it was (a reader on another
+    // thread may be inside canvas_rb_get: hence the lock).
+    [canvas_rb_lock() lock];
+    cs->gen++;
+    if (cs->rb_ctx) { CGContextRelease(cs->rb_ctx); cs->rb_ctx = NULL; }
+    [canvas_rb_lock() unlock];
     UIView* v = (__bridge UIView*)aether_ui_get_widget(cs->widget_handle);
     if (v) [v setNeedsDisplay];
 }
@@ -4794,6 +4809,9 @@ void aether_ui_canvas_clear_impl(int canvas_id) {
 void aether_ui_canvas_redraw_impl(int canvas_id) {
     CanvasState* cs = get_canvas_state(canvas_id);
     if (!cs) return;
+    // An app that says "redraw" says the canvas changed (a borrowed image
+    // buffer it rewrote in place, say): the next read renders it again.
+    cs->gen++;
     UIView* v = (__bridge UIView*)aether_ui_get_widget(cs->widget_handle);
     if (!v) return;
     // A one-shot paint clip (canvas_set_clip_rects) repaints only its rects:
@@ -4810,34 +4828,63 @@ void aether_ui_canvas_redraw_impl(int canvas_id) {
     [v setNeedsDisplay];
 }
 
+// The canvas rendered offscreen at width x height, kept per canvas and reused
+// while the canvas is unchanged (CanvasState.rb_*), so reading a grid of pixels
+// replays the command buffer once instead of once per pixel. Every way of
+// changing a canvas passes through canvas_add_cmd (the count moves),
+// canvas_clear or canvas_redraw (gen moves); the size is part of the key.
+// Returns the bitmap context with the lock held; the caller calls
+// canvas_rb_unlock() when done with it.
+static NSRecursiveLock* canvas_rb_lock(void) {
+    static NSRecursiveLock* l;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ l = [[NSRecursiveLock alloc] init]; });
+    return l;
+}
+
+static void canvas_rb_unlock(void) { [canvas_rb_lock() unlock]; }
+
+static CGContextRef canvas_rb_get(CanvasState* cs, int width, int height) {
+    [canvas_rb_lock() lock];
+    if (cs->rb_ctx && cs->rb_gen == cs->gen && cs->rb_count == cs->count
+        && cs->rb_w == width && cs->rb_h == height)
+        return cs->rb_ctx;
+    if (cs->rb_ctx) { CGContextRelease(cs->rb_ctx); cs->rb_ctx = NULL; }
+    // Let CoreGraphics own the backing store (NULL data, auto stride): iOS
+    // rejects CGBitmapContextCreate with a caller-supplied buffer for this
+    // pixel format and returns NULL, unlike macOS; read back via GetData.
+    CGColorSpaceRef cspace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef cg = CGBitmapContextCreate(
+        NULL, (size_t)width, (size_t)height, 8, 0, cspace,
+        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(cspace);
+    if (!cg) { canvas_rb_unlock(); return NULL; }
+    // Canvas coords are y-down; the bitmap is y-up (see canvas_write_png).
+    CGContextTranslateCTM(cg, 0, height);
+    CGContextScaleCTM(cg, 1.0, -1.0);
+    // Text draws into the CURRENT UIKit context, so back it with this bitmap
+    // for the replay (the AppKit backend does the same via NSGraphicsContext).
+    UIGraphicsPushContext(cg);
+    canvas_replay(cg, cs);
+    UIGraphicsPopContext();
+    cs->rb_ctx = cg;
+    cs->rb_w = width; cs->rb_h = height;
+    cs->rb_count = cs->count; cs->rb_gen = cs->gen;
+    return cg;
+}
+
 int aether_ui_canvas_read_pixel_impl(int canvas_id, int px, int py,
                                      int width, int height) {
-    // Replay the command buffer into a CGBitmapContext and read one pixel
-    // — the same headless route canvas_write_png takes (and the same
-    // contract as GTK4's cairo replay). Was a -1 stub, which made every
-    // pixel probe read as ink and let colour-comparison specs pass
-    // vacuously on this backend.
+    // One pixel of the canvas rendered into a CGBitmapContext, the same
+    // headless route canvas_write_png takes (and the same contract as GTK4's
+    // cairo replay). The bitmap is kept between reads (canvas_rb_get).
     if (px < 0 || py < 0 || px >= width || py >= height) return -1;
     CanvasState* cs = get_canvas_state(canvas_id);
     if (!cs) return -1;
     __block int result = -1;
     void (^work)(void) = ^{
-        // Let CoreGraphics own the backing store (NULL data, auto stride): iOS
-        // rejects CGBitmapContextCreate with a caller-supplied buffer for this
-        // pixel format and returns NULL, unlike macOS. The write_png and
-        // render_range paths already use this form; read back via GetData.
-        CGColorSpaceRef cspace = CGColorSpaceCreateDeviceRGB();
-        CGContextRef cg = CGBitmapContextCreate(
-            NULL, (size_t)width, (size_t)height, 8, 0, cspace,
-            kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
-        CGColorSpaceRelease(cspace);
+        CGContextRef cg = canvas_rb_get(cs, width, height);
         if (!cg) return;
-        // Canvas coords are y-down; the bitmap is y-up (see canvas_write_png).
-        CGContextTranslateCTM(cg, 0, height);
-        CGContextScaleCTM(cg, 1.0, -1.0);
-        UIGraphicsPushContext(cg);
-        canvas_replay(cg, cs);
-        UIGraphicsPopContext();
         unsigned char* data = (unsigned char*)CGBitmapContextGetData(cg);
         size_t stride = CGBitmapContextGetBytesPerRow(cg);
         if (data) {
@@ -4846,7 +4893,7 @@ int aether_ui_canvas_read_pixel_impl(int canvas_id, int px, int py,
             result = ((int)p8[3] << 24) | ((int)p8[0] << 16)
                    | ((int)p8[1] << 8) | (int)p8[2];
         }
-        CGContextRelease(cg);
+        canvas_rb_unlock();
     };
     if ([NSThread isMainThread]) work();
     else dispatch_sync(dispatch_get_main_queue(), work);
@@ -4857,22 +4904,11 @@ int aether_ui_canvas_write_png_impl(int canvas_id, const char* path,
                                      int width, int height) {
     CanvasState* cs = get_canvas_state(canvas_id);
     if (!cs || !path || width <= 0 || height <= 0) return 0;
-    CGColorSpaceRef cspace = CGColorSpaceCreateDeviceRGB();
-    CGContextRef cg = CGBitmapContextCreate(
-        NULL, (size_t)width, (size_t)height, 8, 0, cspace,
-        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
-    CGColorSpaceRelease(cspace);
+    // The same rendered bitmap read_pixel reads; the image is a snapshot of it.
+    CGContextRef cg = canvas_rb_get(cs, width, height);
     if (!cg) return 0;
-    // Command buffer is y-down (top-left); a bitmap context is y-up — flip.
-    CGContextTranslateCTM(cg, 0, height);
-    CGContextScaleCTM(cg, 1.0, -1.0);
-    // Text draws into the CURRENT UIKit context, so back it with this bitmap for
-    // the replay (the AppKit backend does the same via NSGraphicsContext).
-    UIGraphicsPushContext(cg);
-    canvas_replay(cg, cs);
-    UIGraphicsPopContext();
     CGImageRef img = CGBitmapContextCreateImage(cg);
-    CGContextRelease(cg);
+    canvas_rb_unlock();
     if (!img) return 0;
     NSString* p = [NSString stringWithUTF8String:path];
     NSURL* url = [NSURL fileURLWithPath:p];

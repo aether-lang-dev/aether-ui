@@ -672,6 +672,27 @@ else
 fi
 
 echo
+echo "=== Phase 1c2b: canvas pixel readback renders once, not per read (tests/test_canvas_readback_cache.c) ==="
+# AppKit replayed the whole canvas into a fresh bitmap for EVERY read_pixel, so
+# reading a grid of pixels cost pixels x commands (GTK4 and Win32 kept the
+# bitmap). The test asserts the shape: after a change, one read builds the
+# bitmap and the rest cost a fraction of it; and that a change (append, clear,
+# the same command count with other content, another size) shows in the next read.
+if ./build.sh tests/test_canvas_readback_cache.c test_canvas_readback_cache > /tmp/ci_test_readback_build.log 2>&1; then
+    if $LAUNCH_PREFIX ./build/test_canvas_readback_cache > /tmp/ci_test_readback.log 2>&1; then
+        echo "  OK   $(tail -3 /tmp/ci_test_readback.log | head -1 | cut -c1-110)"
+    else
+        echo "  FAIL test_canvas_readback_cache"
+        tail -20 /tmp/ci_test_readback.log | sed 's/^/       /'
+        FAIL=$((FAIL + 1))
+    fi
+else
+    echo "  FAIL test_canvas_readback_cache (build)"
+    tail -20 /tmp/ci_test_readback_build.log | sed 's/^/       /'
+    FAIL=$((FAIL + 1))
+fi
+
+echo
 echo "=== Phase 1c3: headless UI-logic tests (tests/<name>/) ==="
 # An .ae program that asserts against ui/module.ae and exits non-zero, with no
 # window and no driver. Every other runtime phase needs a window: the driver

@@ -7477,7 +7477,18 @@ typedef struct {
     // summed area, matching gtk4 and win32 so the Stage-2.5 clip regression
     // reads the same numbers on all three backends.
     int paint_full_count, paint_clip_count_total, last_clip_area;
+    // The rendered bitmap pixel readback and write_png share (RGBA8,
+    // premultiplied, top row first, rb_w x rb_h x 4 bytes), kept between reads
+    // so a grid of read_pixel calls renders the canvas once. Valid while the
+    // canvas is as it was when it was rendered: same command count, same `gen`
+    // (bumped by clear and redraw, the two ways a canvas is changed other than
+    // by appending a command, which moves the count) and the same size.
+    unsigned char* rb_buf;
+    int rb_w, rb_h, rb_count;
+    unsigned long rb_gen, gen;
 } CanvasState;
+
+static NSRecursiveLock* canvas_rb_lock(void);   // guards the readback bitmaps (below)
 
 static CanvasState* canvas_states = NULL;
 static int canvas_state_count = 0;
@@ -9588,12 +9599,21 @@ void aether_ui_canvas_clear_impl(int canvas_id) {
         }
     }
     cs->count = 0;
+    // The readback bitmap is of the canvas as it was (a reader on another
+    // thread may be inside canvas_rb_get: hence the lock).
+    [canvas_rb_lock() lock];
+    cs->gen++;
+    free(cs->rb_buf); cs->rb_buf = NULL;
+    [canvas_rb_lock() unlock];
     aeui_mark_needs_display(cs->widget_handle);
 }
 
 void aether_ui_canvas_redraw_impl(int canvas_id) {
     CanvasState* cs = get_canvas_state(canvas_id);
     if (!cs) return;
+    // An app that says "redraw" says the canvas changed, e.g. a borrowed
+    // image buffer it rewrote in place: the next read renders it again.
+    cs->gen++;
     aeui_mark_needs_display(cs->widget_handle);
 }
 
@@ -9631,36 +9651,66 @@ static void canvas_replay_offscreen(CGContextRef cg, CanvasState* cs) {
     [NSGraphicsContext setCurrentContext:prev];
 }
 
+// The canvas rendered offscreen at width x height: RGBA8 premultiplied, top row
+// first. Kept per canvas and reused while the canvas is unchanged (see
+// CanvasState.rb_*), so reading a grid of pixels replays the command buffer
+// once instead of once per pixel. Every way of changing a canvas passes
+// through canvas_add_cmd (the count moves), canvas_clear or canvas_redraw (gen
+// moves); the size is part of the key. Returns the buffer, valid until the
+// next change or read of this canvas, with the lock held: the caller reads
+// from it, then calls canvas_rb_unlock().
+static NSRecursiveLock* canvas_rb_lock(void) {
+    static NSRecursiveLock* l;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ l = [[NSRecursiveLock alloc] init]; });
+    return l;
+}
+
+static const unsigned char* canvas_rb_get(CanvasState* cs, int width, int height) {
+    [canvas_rb_lock() lock];
+    if (cs->rb_buf && cs->rb_gen == cs->gen && cs->rb_count == cs->count
+        && cs->rb_w == width && cs->rb_h == height)
+        return cs->rb_buf;
+    free(cs->rb_buf);
+    cs->rb_buf = NULL;
+    CGColorSpaceRef cspace = CGColorSpaceCreateDeviceRGB();
+    unsigned char* buf = calloc((size_t)width * (size_t)height, 4);
+    if (!buf) { CGColorSpaceRelease(cspace); [canvas_rb_lock() unlock]; return NULL; }
+    CGContextRef cg = CGBitmapContextCreate(
+        buf, (size_t)width, (size_t)height, 8, (size_t)width * 4, cspace,
+        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(cspace);
+    if (!cg) { free(buf); [canvas_rb_lock() unlock]; return NULL; }
+    // Canvas coords are y-down; the bitmap is y-up (see canvas_write_png).
+    CGContextTranslateCTM(cg, 0, height);
+    CGContextScaleCTM(cg, 1.0, -1.0);
+    canvas_replay_offscreen(cg, cs);
+    CGContextRelease(cg);
+    cs->rb_buf = buf;
+    cs->rb_w = width; cs->rb_h = height;
+    cs->rb_count = cs->count; cs->rb_gen = cs->gen;
+    return buf;
+}
+
+static void canvas_rb_unlock(void) { [canvas_rb_lock() unlock]; }
+
 int aether_ui_canvas_read_pixel_impl(int canvas_id, int px, int py,
                                      int width, int height) {
-    // Replay the command buffer into a CGBitmapContext and read one pixel
-    // — the same headless route canvas_write_png takes (and the same
-    // contract as GTK4's cairo replay). Was a -1 stub, which made every
-    // pixel probe read as ink and let colour-comparison specs pass
-    // vacuously on this backend.
+    // One pixel of the canvas rendered into a CGBitmapContext, the same
+    // headless route canvas_write_png takes (and the same contract as GTK4's
+    // cairo replay). The bitmap is kept between reads (canvas_rb_get).
     if (px < 0 || py < 0 || px >= width || py >= height) return -1;
     CanvasState* cs = get_canvas_state(canvas_id);
     if (!cs) return -1;
     __block int result = -1;
     void (^work)(void) = ^{
-        CGColorSpaceRef cspace = CGColorSpaceCreateDeviceRGB();
-        unsigned char* buf = calloc((size_t)width * (size_t)height, 4);
-        if (!buf) { CGColorSpaceRelease(cspace); return; }
-        CGContextRef cg = CGBitmapContextCreate(
-            buf, (size_t)width, (size_t)height, 8, (size_t)width * 4, cspace,
-            kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
-        CGColorSpaceRelease(cspace);
-        if (!cg) { free(buf); return; }
-        // Canvas coords are y-down; the bitmap is y-up (see canvas_write_png).
-        CGContextTranslateCTM(cg, 0, height);
-        CGContextScaleCTM(cg, 1.0, -1.0);
-        canvas_replay_offscreen(cg, cs);
-        CGContextRelease(cg);
+        const unsigned char* buf = canvas_rb_get(cs, width, height);
+        if (!buf) return;
         // RGBA8 big-endian: byte order in memory is R,G,B,A.
-        unsigned char* p8 = buf + ((size_t)py * (size_t)width + (size_t)px) * 4;
+        const unsigned char* p8 = buf + ((size_t)py * (size_t)width + (size_t)px) * 4;
         result = ((int)p8[3] << 24) | ((int)p8[0] << 16)
                | ((int)p8[1] << 8) | (int)p8[2];
-        free(buf);
+        canvas_rb_unlock();
     };
     if ([NSThread isMainThread]) work();
     else dispatch_sync(dispatch_get_main_queue(), work);
@@ -9678,35 +9728,39 @@ int aether_ui_canvas_write_png_impl(int canvas_id, const char* path,
     CanvasState* cs = get_canvas_state(canvas_id);
     if (!cs || !path || width <= 0 || height <= 0) return 0;
 
+    // The rendered bitmap read_pixel reads, copied so the PNG is made without
+    // the lock held (and from what the canvas was when it was asked for).
+    size_t nbytes = (size_t)width * (size_t)height * 4;
+    unsigned char* copy = malloc(nbytes);
+    if (!copy) return 0;
+    const unsigned char* src = canvas_rb_get(cs, width, height);
+    if (!src) { free(copy); return 0; }
+    memcpy(copy, src, nbytes);
+    canvas_rb_unlock();
+
     CGColorSpaceRef cspace = CGColorSpaceCreateDeviceRGB();
     CGContextRef cg = CGBitmapContextCreate(
-        NULL, (size_t)width, (size_t)height, 8, 0, cspace,
+        copy, (size_t)width, (size_t)height, 8, (size_t)width * 4, cspace,
         kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
     CGColorSpaceRelease(cspace);
-    if (!cg) return 0;
-
-    // The command buffer is authored in canvas coordinates (y down from the
-    // top-left); a bitmap context is y-up. The view gets the flip for free
-    // from isFlipped — here it has to be applied by hand, or every scene
-    // comes out mirrored.
-    CGContextTranslateCTM(cg, 0, height);
-    CGContextScaleCTM(cg, 1.0, -1.0);
-
-    canvas_replay_offscreen(cg, cs);
+    if (!cg) { free(copy); return 0; }
 
     CGImageRef img = CGBitmapContextCreateImage(cg);
     CGContextRelease(cg);
-    if (!img) return 0;
+    if (!img) { free(copy); return 0; }
 
+    // The image may still read `copy` (copy-on-write): it is freed after the
+    // PNG is written.
     NSString* p = [NSString stringWithUTF8String:path];
     NSURL* url = [NSURL fileURLWithPath:p];
     CGImageDestinationRef dest = CGImageDestinationCreateWithURL(
         (__bridge CFURLRef)url, (__bridge CFStringRef)@"public.png", 1, NULL);
-    if (!dest) { CGImageRelease(img); return 0; }
+    if (!dest) { CGImageRelease(img); free(copy); return 0; }
     CGImageDestinationAddImage(dest, img, NULL);
     BOOL ok = CGImageDestinationFinalize(dest);
     CFRelease(dest);
     CGImageRelease(img);
+    free(copy);
     return ok ? 1 : 0;
 }
 
