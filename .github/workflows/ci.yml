@@ -310,7 +310,17 @@ jobs:
       # @frees parameter E0903 (none here); 0.975.0, 0.977.0 and 0.979.0 touch
       # the README, std.math, std.json and contrib.vulkan only. Verified: see
       # the commit.
-      AETHER_REF: ${{ vars.AETHER_REF || 'v0.979.0' }}
+      # v0.984.0 (2026-12-12): tracking, no source change. 0.980.0 makes a
+      # message a value and refuses `!` to a target that cannot hold an actor
+      # reference (none here); 0.981.0 names a package library's structs by
+      # module path (aether #4038); 0.982.0 to 0.984.0 judge @pure by the named
+      # module, record library parameter defaults, and fix a module extern
+      # beside a builder and if-expressions over float[] consts. None touches
+      # what aether-ui builds. Verified on cachyos at 3aa8ff60 (ae 0.974.0 and
+      # a private 0.984.0 built from its tag, AEB_NO_UPTODATE=1, ./ci.sh 19440
+      # and ./ci.sh 19420, no outer xvfb-run): every phase passes on both, 220
+      # OK lines and 9 skips each, the same lines but for two timing counts.
+      AETHER_REF: ${{ vars.AETHER_REF || 'v0.984.0' }}
       # v0.297 (2026-09-06), bumped alongside the aether v0.645.0 move and
       # verified building the whole fan-out under it (full matrix green).
       # Strict forward move from v0.296. aeb is not implicated in any of the
