@@ -6602,6 +6602,20 @@ int aether_ui_window_is_open_impl(int win_handle) {
     return extra_windows[idx].live;
 }
 
+// Mapped: the window system shows the window. A plain read of the window's
+// mapped flag, which is safe from the driver's thread; a window that is gone
+// is not mapped. A headless window is realized and never mapped.
+int aether_ui_window_mapped_impl(int win_handle) {
+    GtkWidget* w = NULL;
+    if (win_handle == 1) { if (primary_live) w = GTK_WIDGET(primary_window); }
+    else {
+        int idx = win_handle - 2;
+        if (idx >= 0 && idx < extra_window_count && extra_windows[idx].live)
+            w = GTK_WIDGET(extra_windows[idx].window);
+    }
+    return w && gtk_widget_get_mapped(w) ? 1 : 0;
+}
+
 // The DRIVER window handle a widget currently lives in (top-level ancestor), or
 // 0 if unmounted. 1 = primary, 2.. = extras.
 int aether_ui_widget_window_impl(int widget_handle) {

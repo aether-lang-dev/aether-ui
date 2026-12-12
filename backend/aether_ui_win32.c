@@ -9751,6 +9751,13 @@ int aether_ui_window_is_open_impl(int win_handle) {
     if (win_handle < 1 || win_handle > w32_window_count) return 0;
     return w32_windows[win_handle - 1].live;
 }
+// Mapped: WS_VISIBLE, which AETHER_UI_HEADLESS's SW_HIDE never sets. Safe from
+// the driver's thread (IsWindowVisible reads, it does not pump).
+int aether_ui_window_mapped_impl(int win_handle) {
+    if (win_handle < 1 || win_handle > w32_window_count) return 0;
+    W32Window* e = &w32_windows[win_handle - 1];
+    return (e->live && e->hwnd && IsWindowVisible(e->hwnd)) ? 1 : 0;
+}
 int aether_ui_widget_window_impl(int widget_handle) {
     Widget* w = widget_at(widget_handle);
     if (!w || !w->hwnd) return 0;

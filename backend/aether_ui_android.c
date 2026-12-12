@@ -5486,6 +5486,13 @@ int aether_ui_window_is_open_impl(int win_handle) {
     AeuiWinRec* r = win_rec(win_handle);
     return r ? r->live : 0;
 }
+// Mapped: the window is on the OS's screen -- the activity's body is mounted in
+// its host, a dialog is shown. That is what a window record's "live" already
+// says (a record is live from show to dismiss), so this answers the same; an
+// activity the OS has stopped without destroying still reports mapped.
+int aether_ui_window_mapped_impl(int win_handle) {
+    return aether_ui_window_is_open_impl(win_handle) ? 1 : 0;
+}
 const char* aether_ui_window_title_impl(int win_handle) {
     if (win_handle == 1) return g_title ? g_title : "";
     AeuiWinRec* r = win_rec(win_handle);

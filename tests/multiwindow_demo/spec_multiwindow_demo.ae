@@ -19,6 +19,15 @@ main() {
             spec.assert_eq(two, 0, "no second window yet")
         }
 
+        // "mapped" is the OS's word, not the toolkit's: live says the window
+        // exists, mapped that the window system has it on screen. Here the app
+        // is launched with a display, so every live window is mapped; the
+        // headless twin (spec_headless_mapped) has live windows that are not.
+        spec.it("the primary window is mapped") callback {
+            ok = uidriver.wait_body_contains("/windows", "\"id\":1,\"title\":\"Multi-window demo\",\"live\":true,\"mapped\":true", 30)
+            spec.assert_true(ok, "window 1 is live and mapped")
+        }
+
         spec.it("opening a window adds a co-equal top-level") callback {
             o = uidriver.widget_id_by_text("open window 2")
             uidriver.post_ok("/widget/${o}/click", "open window 2")
@@ -26,6 +35,8 @@ main() {
             spec.assert_true(ok, "second window opened")
             b = uidriver.get_body("/windows")
             spec.assert_contains(b, "\"title\":\"Window 2\"", "its title")
+            spec.assert_true(uidriver.wait_body_contains("/windows", "\"title\":\"Window 2\",\"live\":true,\"mapped\":true", 30),
+                "the second window is mapped once the OS shows it")
         }
 
         spec.it("widgets are tagged with their window") callback {
@@ -71,7 +82,7 @@ main() {
 
         spec.it("closing the second window leaves the first live") callback {
             uidriver.post_ok("/window/2/close", "close window 2")
-            ok = uidriver.wait_body_contains("/windows", "\"id\":2,\"title\":\"Window 2\",\"live\":false", 20)
+            ok = uidriver.wait_body_contains("/windows", "\"id\":2,\"title\":\"Window 2\",\"live\":false,\"mapped\":false", 20)
             spec.assert_true(ok, "window 2 is closed")
             b = uidriver.get_body("/windows")
             spec.assert_contains(b, "\"id\":1,\"title\":\"Multi-window demo\",\"live\":true", "window 1 still live")

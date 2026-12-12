@@ -6370,6 +6370,19 @@ int aether_ui_window_is_open_impl(int win_handle) {
     if (!extra_window_live || idx < 0 || idx >= (int)[extra_window_live count]) return 0;
     return [extra_window_live[idx] intValue];
 }
+// Mapped: ordered onto the screen (-isVisible), which is what AETHER_UI_HEADLESS
+// never does; not "no other window covers it" (occlusion), which no other
+// backend can say. AppKit's windows belong to the main thread, and the driver
+// asks from its own.
+int aether_ui_window_mapped_impl(int win_handle) {
+    __block int r = 0;
+    void (^ask)(void) = ^{
+        NSWindow* w = mac_window_for_handle(win_handle);
+        r = (w && [w isVisible]) ? 1 : 0;
+    };
+    if ([NSThread isMainThread]) ask(); else dispatch_sync(dispatch_get_main_queue(), ask);
+    return r;
+}
 int aether_ui_widget_window_impl(int widget_handle) {
     NSView* v = (__bridge NSView*)aether_ui_get_widget(widget_handle);
     if (!v) return 0;

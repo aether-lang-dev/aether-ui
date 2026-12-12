@@ -1866,16 +1866,21 @@ static void handle_request_inner(AeuiReply* out,
     // proves item activation everywhere; the app-visible effect (a counter
     // bump) is what the spec asserts, confirming the closure genuinely fired.
     } else if (method == 0 && strcmp(path, "/windows") == 0) {
-        // Every top-level window: 1=primary, 2..=extras.
+        // Every top-level window: 1=primary, 2..=extras. "live": it exists and is not
+        // closed; "mapped": the OS has it on screen (backend hook window_mapped_impl).
         int nw = aether_ui_window_count_impl();
         char* body = (char*)malloc(64 + nw * 256);
         int pos = sprintf(body, "[");
         for (int i = 1; i <= nw; i++) {
             if (i > 1) pos += sprintf(body + pos, ",");
+            // "mapped": the window system shows it (a window can be live and
+            // never mapped: AETHER_UI_HEADLESS); null where a backend cannot tell.
+            int mapped = aether_ui_window_mapped_impl(i);
             pos += snprintf(body + pos, 256,
-                "{\"id\":%d,\"title\":\"%s\",\"live\":%s}",
+                "{\"id\":%d,\"title\":\"%s\",\"live\":%s,\"mapped\":%s}",
                 i, aether_ui_window_title_impl(i),
-                aether_ui_window_is_open_impl(i) ? "true" : "false");
+                aether_ui_window_is_open_impl(i) ? "true" : "false",
+                mapped < 0 ? "null" : mapped ? "true" : "false");
         }
         sprintf(body + pos, "]");
         send_http(out, 200, "OK", "application/json", body);

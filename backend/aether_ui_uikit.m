@@ -6210,6 +6210,22 @@ int aether_ui_window_create_impl(const char* title, int width, int height) {
 }
 int aether_ui_window_count_impl(void) { return 1; }
 int aether_ui_window_is_open_impl(int win_handle) { return win_handle >= 1 ? 1 : 0; }
+// Mapped: the single window is not hidden and its scene is in the foreground
+// (UIKit's windows belong to the main thread; the driver asks from its own).
+int aether_ui_window_mapped_impl(int win_handle) {
+    if (win_handle != 1) return 0;
+    __block int r = 0;
+    void (^ask)(void) = ^{
+        UIWindow* w = aeui_key_window();
+        if (w && !w.hidden && w.windowScene) {
+            UISceneActivationState st = w.windowScene.activationState;
+            r = (st == UISceneActivationStateForegroundActive
+                 || st == UISceneActivationStateForegroundInactive) ? 1 : 0;
+        }
+    };
+    if ([NSThread isMainThread]) ask(); else dispatch_sync(dispatch_get_main_queue(), ask);
+    return r;
+}
 void aether_ui_window_show_impl(int win_handle) { (void)win_handle; }
 void aether_ui_window_close_impl(int win_handle) { (void)win_handle; }
 void aether_ui_close_window_by_handle_impl(int win_handle) { (void)win_handle; }

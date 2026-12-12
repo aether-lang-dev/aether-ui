@@ -84,7 +84,12 @@ macOS: `[view window]`).
 The driver assumes one app on one port; that stays (one process, one port).
 What changes is window-scoping:
 
-- `GET /windows` → `[{"id":1,"title":"Main","live":true}, …]`.
+- `GET /windows` → `[{"id":1,"title":"Main","live":true,"mapped":true}, …]`.
+  `live`: the window exists and is not closed. `mapped`: the OS has it on
+  screen (GTK4 the window's mapped state, AppKit `isVisible`, Win32
+  `IsWindowVisible`, UIKit not hidden in a foreground scene, Android the
+  window mounted; `null` where a backend cannot tell). A headless window is
+  live and not mapped.
 - Widget JSON carries `"window":N`.
 - Existing `/window/resize`, `/window/key`, `/window/pick` gain an optional
   `?win=N` (default 1 = primary), so a spec can drive a specific window.

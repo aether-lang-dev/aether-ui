@@ -2319,6 +2319,12 @@ if [ "$SPEC_OK" -eq 1 ]; then
     UI_SPEC=multiwindow_demo/spec_multiwindow_demo \
     run_server_test "$(EX_BIN multiwindow_demo)" \
                     "$SCRIPT_DIR/tests/run_spec.sh" multiwindow_demo || FAIL=$((FAIL + 1))
+    # GET /windows "mapped": the OS shows the window, which is not "live" for a
+    # window AETHER_UI_HEADLESS realizes and never presents. The windowed twin
+    # above asserts mapped:true; this one asserts live and not mapped.
+    AETHER_UI_HEADLESS=1 UI_SPEC=multiwindow_demo/spec_headless_mapped \
+    run_server_test "$(EX_BIN multiwindow_demo)" \
+                    "$SCRIPT_DIR/tests/run_spec.sh" multiwindow_demo_headless || FAIL=$((FAIL + 1))
     UI_SPEC=winmenu_demo/spec_winmenu_demo \
     run_server_test "$(EX_BIN winmenu_demo)" \
                     "$SCRIPT_DIR/tests/run_spec.sh" winmenu_demo || FAIL=$((FAIL + 1))

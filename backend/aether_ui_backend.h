@@ -658,6 +658,17 @@ const char* aether_ui_window_title_impl(int win_handle);
  * window in step, so /windows reports what the title bar shows. */
 void aether_ui_window_set_title_impl(int win_handle, const char* title);
 int  aether_ui_window_is_open_impl(int win_handle);
+/* Has the OS actually put the window on screen? GET /windows reports it as
+ * "mapped". is_open says the window exists (registered, not closed); mapped
+ * says the window system shows it, so it is 0 for a window that exists but was
+ * never presented (AETHER_UI_HEADLESS realizes without mapping) or was hidden.
+ * 1 mapped, 0 not mapped, -1 this backend cannot tell (the driver then
+ * reports "mapped":null). GTK4: the GtkWindow's mapped state. AppKit:
+ * -[NSWindow isVisible] (ordered onto the screen; not occlusion, which is
+ * whether another window covers it). Win32: IsWindowVisible. UIKit: the
+ * window is not hidden and its scene is in the foreground. Android: the
+ * window is mounted (the activity's body is in its host, a dialog is shown). */
+int  aether_ui_window_mapped_impl(int win_handle);
 int  aether_ui_widget_window_impl(int widget_handle);   /* widget's window, 0=none */
 void aether_ui_close_window_by_handle_impl(int win_handle);
 

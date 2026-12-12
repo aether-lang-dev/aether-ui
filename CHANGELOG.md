@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The driver reports whether the OS has a window on screen: `GET /windows`
+  gains `"mapped"`.** `live` said a window exists and is not closed; an app
+  test that wanted to know the window system had actually shown it had to
+  enumerate windows through X11, Win32 and AppKit itself. `mapped` is that:
+  true when the OS shows the window, false for a window that exists and was
+  never presented (`AETHER_UI_HEADLESS` realizes without mapping) or was
+  hidden, `null` where a backend cannot tell. Behind it, a backend hook
+  `aether_ui_window_mapped_impl(win)` (1, 0, or -1 unsupported): GTK4 reads the
+  window's mapped state, AppKit `isVisible` (ordered onto the screen, not
+  occlusion), Win32 `IsWindowVisible`, UIKit "not hidden, scene in the
+  foreground", Android "mounted" (the same as `live` there). `multiwindow_demo`
+  specs it windowed (mapped) and headless (live, not mapped).
+
 - **`picker_set_selected` and `picker_get_selected`: choose a picker's item
   from code, and read the choice back.** `picker_set_selected(picker, index) ->
   picker` shows the item and runs the picker's on-change callback once, with

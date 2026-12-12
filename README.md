@@ -836,7 +836,11 @@ so a user can't mistake a test-driven session for a real one.
 
 The HTTP API exposes `/widgets` (list + filter), `/widget/{id}` (state),
 `/widget/{id}/click | set_text | toggle | set_value` (mutations),
-`/state/{id}` + `/state/{id}/set` (reactive-state cells), and what a
+`/state/{id}` + `/state/{id}/set` (reactive-state cells), `/windows`
+(`[{"id","title","live","mapped"}]`: `live` is that the window exists and is
+not closed, `mapped` that the OS has it on screen, so a window that came up
+differs from one `AETHER_UI_HEADLESS` only realized; `null` where a backend
+cannot tell), and what a
 headless app asked of the OS: `/opened_urls`, `/printed`, `/prompts`, and
 `/prompts/answer?kind=&value=` to script a file dialog's answer. See the full
 reference and end-to-end examples in

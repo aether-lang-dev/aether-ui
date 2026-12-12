@@ -1,0 +1,41 @@
+// spec_headless_mapped.ae — GET /windows tells "live" from "mapped".
+//
+// live: the window exists and is not closed. mapped: the window system shows
+// it. They differ for a window AETHER_UI_HEADLESS realizes and never presents,
+// which is what an app test wants to tell from a window that really came up
+// (without enumerating windows through X11, Win32 or AppKit itself). Run on
+// multiwindow_demo, launched headless:
+//
+//   AETHER_UI_HEADLESS=1 AETHER_UI_TEST_PORT=9222 ./multiwindow_demo &
+//   UI_SPEC=multiwindow_demo/spec_headless_mapped tests/run_spec.sh
+//
+// (spec_multiwindow_demo is the same app with a display, where they agree.)
+import std.spec
+import uidriver
+import std.string
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "GET /windows: live is not mapped (AETHER_UI_HEADLESS)") {
+        spec.it("the primary window is live and not mapped") callback {
+            ok = uidriver.wait_body_contains("/windows", "\"id\":1,\"title\":\"Multi-window demo\",\"live\":true,\"mapped\":false", 30)
+            spec.assert_true(ok, "window 1: live:true, mapped:false")
+        }
+
+        spec.it("an opened second window is live and not mapped either") callback {
+            o = uidriver.widget_id_by_text("open window 2")
+            uidriver.post_ok("/widget/${o}/click", "open window 2")
+            ok = uidriver.wait_body_contains("/windows", "\"title\":\"Window 2\",\"live\":true,\"mapped\":false", 30)
+            spec.assert_true(ok, "window 2: live:true, mapped:false")
+        }
+
+        spec.it("a closed window is neither") callback {
+            uidriver.post_ok("/window/2/close", "close window 2")
+            ok = uidriver.wait_body_contains("/windows", "\"title\":\"Window 2\",\"live\":false,\"mapped\":false", 20)
+            spec.assert_true(ok, "window 2: live:false, mapped:false")
+        }
+    }
+    return spec.run_summary(fw)
+}
