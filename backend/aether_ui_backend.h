@@ -1125,6 +1125,14 @@ int  aether_ui_notify_request_permission_impl(void);
 
 // Widget tree
 void aether_ui_widget_add_child_ctx(void* parent_ctx, int child_handle);
+// set_child(parent, child): make `child` the single face of a container that
+// has one. On a BUTTON it is ui.button_set_content: the child replaces the
+// caption on the button's face and the button becomes as big as the face and
+// its padding. The button stays a button (click, keyboard focus), its label
+// stays its text and its accessible name (a11y_label overrides), and the face
+// is click-through and out of the focus order. add_child_ctx on a button (what
+// a button's block declares) is the same call. One face at a time.
+void aether_ui_widget_set_child_impl(int parent_handle, int child_handle);
 void aether_ui_widget_set_hidden(int handle, int hidden);
 
 // Text mutation

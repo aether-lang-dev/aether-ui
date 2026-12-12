@@ -126,6 +126,7 @@ SUITES=(
   "hoverpaint|examples/hoverpaint_demo|hoverpaint_demo/spec_hoverpaint_demo|"
   "gradspread|examples/gradspread_demo|gradspread_demo/spec_gradspread_demo|"
   "placeholder|examples/placeholder_demo|placeholder_demo/spec_placeholder_demo|"
+  "buttoncontent|examples/button_content_demo|button_content_demo/spec_button_content_demo|"
   "textarea|examples/textarea_demo|textarea_demo/spec_textarea_demo|"
   "multikey|examples/multikey_demo|multikey_demo/spec_multikey_demo|"
   "listbox|examples/listbox_demo|listbox_demo/spec_listbox_demo|"

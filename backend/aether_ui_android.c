@@ -1536,6 +1536,12 @@ void aether_ui_widget_add_child_ctx(void* parent_ctx, int child_handle) {
     int parent_handle = (int)(intptr_t)parent_ctx;
     AeuiWidget* p = live_widget(parent_handle);
     if (!p || !live_widget(child_handle)) return;
+    if (p->type == AUI_BUTTON) {
+        // A button's block: what is declared in it is the button's face
+        // (button { canvas... }), as ui.button_set_content gives it.
+        aether_ui_widget_set_child_impl(parent_handle, child_handle);
+        return;
+    }
     if (p->type == AUI_GRID) {
         int r, c;
         aeui_grid_next_cell(parent_handle, &r, &c);

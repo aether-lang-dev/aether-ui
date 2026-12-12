@@ -1,0 +1,93 @@
+// Aether UI button content example: a button whose face is a picture.
+//
+// What is declared in a button's block becomes its face, in place of the
+// caption. The button stays a button: pressed by the mouse and from the
+// keyboard, focusable, and named by its label for a screen reader (the label
+// is the accessible name, here "Raise", "Lower" and "Stamp", though nothing
+// on screen says so). The face is any widget: a canvas of vector symbols, as
+// here, an image, a text, or a stack of those.
+//
+//   button("Raise") {
+//       tooltip("Raise")
+//       onclick() callback { ... }
+//       c = canvas_create(24, 24)        // the face
+//       ...draw on c...
+//   }
+//
+// button_set_content(button, face) is the same by handle, for a face made
+// outside the block (the "Stamp" button below).
+//
+//   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server (9222).
+
+import ui
+import ui (window, vstack, hstack, text, text_bound, button, button_set_content, tooltip,
+    onclick, canvas_create, canvas_widget, canvas_fill_rect, canvas_begin_path, canvas_move_to,
+    canvas_line_to, canvas_close_path, canvas_fill, canvas_redraw, ui_state_s, ui_get_s,
+    ui_set_s, ui_state_i, ui_get_i, ui_set_i, enable_test_server_root, root_vstack)
+import std.os (os_getenv)
+
+// An arrow, up (dir = -1) or down (dir = 1), drawn into canvas `c`.
+arrow(c: int, dir: int) {
+    canvas_begin_path(c)
+    if dir < 0 {
+        canvas_move_to(c, 12.0, 4.0)
+        canvas_line_to(c, 20.0, 18.0)
+        canvas_line_to(c, 4.0, 18.0)
+    } else {
+        canvas_move_to(c, 4.0, 6.0)
+        canvas_line_to(c, 20.0, 6.0)
+        canvas_line_to(c, 12.0, 20.0)
+    }
+    canvas_close_path(c)
+    canvas_fill(c, 0.15, 0.35, 0.8, 1.0, 0)
+    canvas_redraw(c)
+}
+
+main() {
+    last = ui_state_s("none")
+    presses = ui_state_i(0)
+
+    main_root = root_vstack(10) {
+        text("Button content demo")
+        hstack(6) {
+            button("Raise") {
+                tooltip("Raise the selection")
+                onclick() callback {
+                    ui_set_s(last, "Raise")
+                    ui_set_i(presses, ui_get_i(presses) + 1)
+                }
+                c = canvas_create(24, 24)
+                arrow(c, -1)
+            }
+            button("Lower") {
+                tooltip("Lower the selection")
+                onclick() callback {
+                    ui_set_s(last, "Lower")
+                    ui_set_i(presses, ui_get_i(presses) + 1)
+                }
+                c = canvas_create(24, 24)
+                arrow(c, 1)
+            }
+            // The handle form: the face is made first, then given to the button.
+            stamp = button("Stamp") {
+                tooltip("Stamp")
+                onclick() callback {
+                    ui_set_s(last, "Stamp")
+                    ui_set_i(presses, ui_get_i(presses) + 1)
+                }
+            }
+            sc = canvas_create(24, 24)
+            canvas_fill_rect(sc, 4.0, 4.0, 16.0, 16.0, 0.8, 0.2, 0.2, 1.0)
+            canvas_redraw(sc)
+            button_set_content(stamp, canvas_widget(sc))
+        }
+        text_bound(last, "Last: ", "")
+        text_bound(presses, "Presses: ", "")
+    }
+
+    app = ui.app_create("Button content demo", 300, 160)
+    if os_getenv("AETHER_UI_TEST_PORT") != null {
+        enable_test_server_root(9222, main_root)
+    }
+    ui.app_start(app, main_root)
+}

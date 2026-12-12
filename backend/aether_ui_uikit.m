@@ -1038,6 +1038,12 @@ void aether_ui_widget_add_child_ctx(void* parent_ctx, int child_handle) {
     UIView* parent = (__bridge UIView*)aether_ui_get_widget(parent_handle);
     UIView* child = (__bridge UIView*)aether_ui_get_widget(child_handle);
     if (!parent || !child) return;
+    if (get_widget_type(parent_handle) == AUI_BUTTON) {
+        // A button's block: what is declared in it is the button's face
+        // (button { canvas... }), as ui.button_set_content gives it.
+        aether_ui_widget_set_child_impl(parent_handle, child_handle);
+        return;
+    }
     if (get_widget_type(parent_handle) == AUI_GRID) {
         // A grid's block: each child takes the next cell, row by row (after
         // the last row's last cell; grid_place fills rows from the left).
@@ -6090,6 +6096,37 @@ void aether_ui_widget_set_child_impl(int parent_handle, int child_handle) {
     UIView* parent = (__bridge UIView*)aether_ui_get_widget(parent_handle);
     UIView* child = (__bridge UIView*)aether_ui_get_widget(child_handle);
     if (!parent || !child) return;
+    if (get_widget_type(parent_handle) == AUI_BUTTON && [parent isKindOfClass:[UIButton class]]) {
+        // A button's face (ui.button_set_content): the button is as big as
+        // the face and its padding, centred on it. The caption leaves the
+        // screen but stays the button's text (kTextOverride, for the driver)
+        // and its accessible name, as for the disclosure's chevron. The face
+        // is a picture, not a target: a touch on it is the button's.
+        UIButton* b = (UIButton*)parent;
+        for (UIView* k in [b.subviews copy]) {
+            if (k == child || k == b.titleLabel || k == b.imageView) continue;
+            aeui_unregister_view_tree(k);
+            [k removeFromSuperview];
+        }
+        NSString* kept = [b currentTitle];
+        if (kept && kept.length) {
+            objc_setAssociatedObject(b, &kTextOverride, kept, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if (!objc_getAssociatedObject(b, &kA11yName)) aether_ui_a11y_set_label_impl(parent_handle, kept.UTF8String);
+            [b setTitle:@"" forState:UIControlStateNormal];
+        }
+        [child removeFromSuperview];
+        child.translatesAutoresizingMaskIntoConstraints = NO;
+        child.userInteractionEnabled = NO;
+        child.isAccessibilityElement = NO;
+        [b addSubview:child];
+        [NSLayoutConstraint activateConstraints:@[
+            [child.centerXAnchor constraintEqualToAnchor:b.centerXAnchor],
+            [child.centerYAnchor constraintEqualToAnchor:b.centerYAnchor],
+            [b.widthAnchor constraintGreaterThanOrEqualToAnchor:child.widthAnchor constant:20],
+            [b.heightAnchor constraintGreaterThanOrEqualToAnchor:child.heightAnchor constant:10],
+        ]];
+        return;
+    }
     for (UIView* k in [parent.subviews copy]) {
         if (k == child) continue;
         aeui_unregister_view_tree(k);

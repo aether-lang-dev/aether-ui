@@ -272,6 +272,7 @@ typedef struct {
     int placed;               // a zstack's child at place_x, place_y (zstack_place), not filling it
     int place_x, place_y;
     int click_through;        // the pointer passes through it (set_click_through)
+    int face;                 // a button's face: the widget it shows in place of its caption (set_child)
     char* placeholder_u8;     // hint text, for driver readback (owned)
 
     // Fixed sizing (0 = auto)
@@ -1200,6 +1201,18 @@ static void measure_widget_intrinsic(Widget* w, int* out_w, int* out_h) {
         *out_h = w->pref_height > 0 ? w->pref_height : w32_px(dh, 80);
         return;
     }
+    if (w->kind == WK_BUTTON && w->face) {
+        // A button with a face is as big as the face and the button's own
+        // padding, as a GtkButton is: the caption it replaced is not drawn.
+        Widget* f = widget_at(w->face);
+        if (f) {
+            int fw = 0, fh = 0;
+            measure_widget_intrinsic(f, &fw, &fh);
+            *out_w = w->pref_width > 0 ? w->pref_width : fw + w32_px(dh, 20);
+            *out_h = w->pref_height > 0 ? w->pref_height : fh + w32_px(dh, 10);
+            return;
+        }
+    }
     if (w->kind == WK_CANVAS) {
         int nw = 0, nh = 0;
         w32_canvas_natural(w, &nw, &nh);
@@ -2052,6 +2065,9 @@ static void w32_set_text(Widget* w, const char* text) {
     if (!w || !w->hwnd) return;
     // A textarea's text is any length, and its runs and selection follow it.
     if (w->kind == WK_TEXTAREA && w->ta) { w32_ta_set_text(w, text); return; }
+    // A button whose face is a picture keeps its caption as text (the cache,
+    // the accessible name) and does not draw it.
+    if (w->kind == WK_BUTTON && w->face) { w32_cache_text(w, text); return; }
     w32_text_set_depth++;
     SetWindowTextW(w->hwnd, utf8_to_wide(text));
     w32_text_set_depth--;
@@ -4776,10 +4792,66 @@ int aether_ui_divider_create(void) {
 /* set_child — parent a widget INTO another widget (the chrome-drawn
    button face). On win32 the native BUTTON keeps its window text (so the
    /widgets text hook needs no stash) and the child hwnd covers its face. */
+// A button's face sits centred in the button, at its natural size, wherever
+// the button is put: a BUTTON window has no layout of its own, so the face
+// follows its WM_SIZE.
+static void w32_button_place_face(HWND hwnd) {
+    Widget* b = widget_at(handle_for_hwnd(hwnd));
+    Widget* f = b && b->face ? widget_at(b->face) : NULL;
+    if (!f || !f->hwnd) return;
+    int fw = 0, fh = 0;
+    measure_widget_intrinsic(f, &fw, &fh);
+    RECT r;
+    if (!GetClientRect(hwnd, &r)) return;
+    int x = (r.right - fw) / 2, y = (r.bottom - fh) / 2;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    MoveWindow(f->hwnd, x, y, fw, fh, TRUE);
+}
+
+static LRESULT CALLBACK w32_button_face_proc(HWND hwnd, UINT msg, WPARAM wp,
+                                             LPARAM lp, UINT_PTR id, DWORD_PTR ref) {
+    (void)ref;
+    if (msg == WM_SIZE) {
+        LRESULT r = DefSubclassProc(hwnd, msg, wp, lp);
+        w32_button_place_face(hwnd);
+        return r;
+    }
+    if (msg == WM_NCDESTROY) RemoveWindowSubclass(hwnd, w32_button_face_proc, id);
+    return DefSubclassProc(hwnd, msg, wp, lp);
+}
+
 void aether_ui_widget_set_child_impl(int parent_handle, int child_handle) {
     Widget* p = widget_at(parent_handle);
     Widget* c = widget_at(child_handle);
     if (!p || !c || !p->hwnd || !c->hwnd) return;
+    if (p->kind == WK_BUTTON) {
+        // The face replaces the caption: the label stays the button's text
+        // (the cache) and its accessible name, and the face is a picture on
+        // the button, not a target: a press on it is a press on the button.
+        Widget* old = p->face ? widget_at(p->face) : NULL;
+        if (old && old != c && old->hwnd) { ShowWindow(old->hwnd, SW_HIDE); SetParent(old->hwnd, widget_holder); }
+        if (!p->face) {
+            if (!p->a11y_name && p->text_cache && p->text_cache[0])
+                aether_ui_a11y_set_label_impl(parent_handle, p->text_cache);
+            SetWindowSubclass(p->hwnd, w32_button_face_proc, 9, 0);
+        }
+        p->face = child_handle;
+        SetWindowTextW(p->hwnd, L"");
+        c->click_through = 1;
+        SetParent(c->hwnd, p->hwnd);
+        LONG_PTR st = GetWindowLongPtrW(c->hwnd, GWL_STYLE);
+        if ((st & (WS_CHILD | WS_VISIBLE)) != (WS_CHILD | WS_VISIBLE))
+            SetWindowLongPtrW(c->hwnd, GWL_STYLE, st | WS_CHILD | WS_VISIBLE);
+        ShowWindow(c->hwnd, SW_SHOW);
+        w32_button_place_face(p->hwnd);
+        {   // the button is now the face's size: its stack lays out again
+            HWND ph = GetParent(p->hwnd);
+            Widget* pw = ph ? widget_at(handle_for_hwnd(ph)) : NULL;
+            if (pw && w32_is_stack(pw->kind)) w32_request_layout(ph);
+        }
+        return;
+    }
     SetParent(c->hwnd, p->hwnd);
     RECT r; GetClientRect(p->hwnd, &r);
     MoveWindow(c->hwnd, 0, 0, r.right, r.bottom, TRUE);
@@ -4790,6 +4862,11 @@ void aether_ui_widget_add_child_ctx(void* parent_ctx, int child_handle) {
     Widget* p = widget_at(parent_handle);
     Widget* c = widget_at(child_handle);
     if (!p || !c) return;
+    if (p->kind == WK_BUTTON) {
+        // A button's block: what is declared in it is the button's face.
+        aether_ui_widget_set_child_impl(parent_handle, child_handle);
+        return;
+    }
     if (p->kind == WK_GRID) {
         // A grid's block: each child takes the next empty cell, row by row.
         int r = 0, col = 0;

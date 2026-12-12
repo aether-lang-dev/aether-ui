@@ -10493,6 +10493,38 @@ void aether_ui_widget_set_child_impl(int parent_handle, int child_handle) {
     NSView* p = (__bridge NSView*)aether_ui_get_widget(parent_handle);
     NSView* c = (__bridge NSView*)aether_ui_get_widget(child_handle);
     if (!p || !c) return;
+    if (get_widget_type(parent_handle) == AUI_BUTTON && [p isKindOfClass:[NSButton class]]) {
+        /* A button's face (ui.button_set_content): the button is as big as
+           the face and its padding, centred on it, as a GtkButton is. The
+           title stays the button's title (the text hook, setTitle:) and is
+           not drawn; it is the accessible name unless the app set one. The
+           face is a picture, not a target: a press on it is the button's,
+           and it is not a stop of the Tab order. One face at a time. */
+        NSButton* b = (NSButton*)p;
+        for (NSView* old in [[b subviews] copy]) if (old != c) [old removeFromSuperview];
+        [c removeFromSuperview];
+        if (![b accessibilityLabel] || [[b accessibilityLabel] length] == 0)
+            [b setAccessibilityLabel:[b title]];
+        [b setImagePosition:NSImageOnly];
+        [c setTranslatesAutoresizingMaskIntoConstraints:NO];
+        // A canvas's own size is a natural one (priority 150, so it can take a
+        // stack's slack); in a button it is the size the button is built on.
+        for (NSLayoutConstraint* k in [c constraints])
+            if (k.priority < 999 && k.firstItem == c && k.secondItem == nil) k.priority = 999;
+        [c setContentHuggingPriority:NSLayoutPriorityDefaultHigh forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [c setContentHuggingPriority:NSLayoutPriorityDefaultHigh forOrientation:NSLayoutConstraintOrientationVertical];
+        if ([c isKindOfClass:[AetherCanvasView class]]) [(AetherCanvasView*)c setAeuiFocusable:NO];
+        [b addSubview:c];
+        [NSLayoutConstraint activateConstraints:@[
+            [c.centerXAnchor constraintEqualToAnchor:b.centerXAnchor],
+            [c.centerYAnchor constraintEqualToAnchor:b.centerYAnchor],
+            [b.widthAnchor constraintGreaterThanOrEqualToAnchor:c.widthAnchor constant:20],
+            [b.heightAnchor constraintGreaterThanOrEqualToAnchor:c.heightAnchor constant:10],
+        ]];
+        aether_ui_set_click_through(child_handle, 1);
+        [b invalidateIntrinsicContentSize];
+        return;
+    }
     [c removeFromSuperview];
     [c setTranslatesAutoresizingMaskIntoConstraints:YES];
     [c setFrame:[p bounds]];
@@ -10506,6 +10538,12 @@ void aether_ui_widget_add_child_ctx(void* parent_ctx, int child_handle) {
     NSView* child = (__bridge NSView*)aether_ui_get_widget(child_handle);
     if (!parent || !child) return;
 
+    if (get_widget_type(parent_handle) == AUI_BUTTON) {
+        // A button's block: what is declared in it is the button's face
+        // (button { canvas... }), as ui.button_set_content gives it.
+        aether_ui_widget_set_child_impl(parent_handle, child_handle);
+        return;
+    }
     if ([parent isKindOfClass:[NSGridView class]]) {
         // A grid's block: each child takes the next empty cell, row by row,
         // so `grid(4, 4, 4) { ... }` reads like the rows it lays out. Cells

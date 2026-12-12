@@ -12253,6 +12253,10 @@ void aether_ui_widget_set_child_impl(int parent_handle, int child_handle) {
        than stash a label for a face that never appears. */
     if (GTK_IS_CHECK_BUTTON(p)) return;
 #endif
+    /* A face made in some other container (a canvas declared in a stack,
+       then given to a button) is moved: the old parent's reference is the
+       one the widget lives on, so hold it across the unparent. */
+    g_object_ref(c);
     GtkWidget* cur = gtk_widget_get_parent(c);
     if (cur) gtk_widget_unparent(c);
     if (GTK_IS_CHECK_BUTTON(p)) {
@@ -12266,15 +12270,36 @@ void aether_ui_widget_set_child_impl(int parent_handle, int child_handle) {
 #if AEUI_HAVE_CHECK_BUTTON_CHILD
         gtk_check_button_set_child(GTK_CHECK_BUTTON(p), c);
 #endif
+        g_object_unref(c);
         return;
     }
     if (GTK_IS_BUTTON(p)) {
         const char* lbl = gtk_button_get_label(GTK_BUTTON(p));
-        if (lbl && *lbl)
+        if (lbl && *lbl) {
             g_object_set_data_full(G_OBJECT(p), "aeui-face-label",
                                    g_strdup(lbl), g_free);
+            /* The caption leaves the screen, but stays the button's
+               accessible name (a screen reader and the driver's /a11y both
+               read it) unless the app named the button itself. */
+            if (!g_object_get_data(G_OBJECT(p), "aeui-a11y-name"))
+                aether_ui_a11y_set_label_impl(parent_handle, lbl);
+        }
+        /* The button is as big as its face: a canvas expands to fill what
+           it is given (aether_ui_canvas_create_impl), which would make a
+           toolbar button as wide as the slack of its row. Centred at its
+           natural size instead, and out of the Tab order: the button is
+           the control, the face only its picture. */
+        gtk_widget_set_hexpand(c, FALSE);
+        gtk_widget_set_vexpand(c, FALSE);
+        gtk_widget_set_halign(c, GTK_ALIGN_CENTER);
+        gtk_widget_set_valign(c, GTK_ALIGN_CENTER);
+        gtk_widget_set_focusable(c, FALSE);
         gtk_button_set_child(GTK_BUTTON(p), c);
+        /* The content is a picture on the button's face: a press on it is a
+           press on the button, which keeps the click and the focus. */
+        aether_ui_set_click_through(child_handle, 1);
     }
+    g_object_unref(c);
 }
 
 void aether_ui_widget_add_child_ctx(void* parent_ctx, int child_handle) {
@@ -12283,6 +12308,12 @@ void aether_ui_widget_add_child_ctx(void* parent_ctx, int child_handle) {
     GtkWidget* child = aether_ui_get_widget(child_handle);
     if (!parent || !child) return;
 
+    if (GTK_IS_BUTTON(parent) || GTK_IS_CHECK_BUTTON(parent)) {
+        // A button's block: what is declared in it is the button's face
+        // (button { canvas... }), as ui.button_set_content gives it.
+        aether_ui_widget_set_child_impl(parent_handle, child_handle);
+        return;
+    }
     if (GTK_IS_GRID(parent)) {
         // A grid's block: each child takes the next empty cell, row by row.
         // Cells already filled by grid_place are skipped.

@@ -1,0 +1,113 @@
+// spec_button_content_demo.ae — a button's face can be any widget, and the
+// button stays a button.
+//
+// What the public API promises (ui.button_set_content, and what is declared
+// in a button's block), proved over the AetherUIDriver:
+//   - the face is INSIDE the button: it is the canvas widget's parent the
+//     driver reports, and its box lies within the button's box;
+//   - the button keeps its label as its text and its accessible name, though
+//     the caption is no longer drawn (an icon-only button must still be named);
+//   - the button still clicks (the block form and the handle form alike), and
+//     a press on the face is a press on the button;
+//   - the button is still reachable from the keyboard (it takes the focus).
+//
+//   AETHER_UI_TEST_PORT=9222 ./target/build/examples/button_content_demo/bin/button_content_demo &
+//   UI_SPEC=button_content_demo/spec_button_content_demo tests/run_spec.sh
+import std.spec
+import uidriver
+import std.string
+
+// The face of button `b`: the canvas the driver reports as its child.
+face_of(b: int) -> int {
+    return uidriver.widget_id_of_parent("canvas", b)
+}
+
+inside(b: int, f: int) -> int {
+    bx = uidriver.widget_int_field_by_id(b, "x")
+    by = uidriver.widget_int_field_by_id(b, "y")
+    bw = uidriver.widget_int_field_by_id(b, "w")
+    bh = uidriver.widget_int_field_by_id(b, "h")
+    fx = uidriver.widget_int_field_by_id(f, "x")
+    fy = uidriver.widget_int_field_by_id(f, "y")
+    fw = uidriver.widget_int_field_by_id(f, "w")
+    fh = uidriver.widget_int_field_by_id(f, "h")
+    if fw <= 0 { return 0 }
+    if fh <= 0 { return 0 }
+    if fx < bx { return 0 }
+    if fy < by { return 0 }
+    if fx + fw > bx + bw { return 0 }
+    if fy + fh > by + bh { return 0 }
+    return 1
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "a button with a canvas face") {
+        spec.it("the face is a child of the button and lies inside it, in a block and by handle") callback {
+            names = ["Raise", "Lower", "Stamp"]
+            i = 0
+            while i < 3 {
+                b = uidriver.widget_id_of("button", names[i])
+                spec.assert_gt(b, 0, "the ${names[i]} button exists, found by its label")
+                f = face_of(b)
+                spec.assert_gt(f, 0, "${names[i]}: a canvas is the button's child")
+                spec.assert_eq(inside(b, f), 1, "${names[i]}: the face lies inside the button")
+                i = i + 1
+            }
+        }
+
+        spec.it("the button is as big as its face, not the caption") callback {
+            b = uidriver.widget_id_of("button", "Raise")
+            f = face_of(b)
+            bw = uidriver.widget_int_field_by_id(b, "w")
+            bh = uidriver.widget_int_field_by_id(b, "h")
+            cw = uidriver.widget_int_field_by_id(f, "w")
+            ch = uidriver.widget_int_field_by_id(f, "h")
+            spec.assert_true(bw >= cw, "button at least as wide as its face")
+            spec.assert_true(bh >= ch, "button at least as high as its face")
+            // Its face is a 24x24 picture: the button is that and its padding,
+            // not the slack of the row it sits in (the hstack is 300 wide).
+            spec.assert_true(bw < cw + 40, "button not stretched wider than its face plus padding")
+            spec.assert_true(bh < ch + 40, "button not stretched higher than its face plus padding")
+            spec.assert_gt(uidriver.widget_int_field_by_id(f, "w"), 15, "the face has the size it was made at")
+        }
+
+        spec.it("the label is still the button's text and its accessible name") callback {
+            names = ["Raise", "Lower", "Stamp"]
+            i = 0
+            while i < 3 {
+                b = uidriver.widget_id_of("button", names[i])
+                spec.assert_str_eq(uidriver.widget_text_by_id(b), names[i], "${names[i]}: text")
+                body = uidriver.get_body("/widget/${b}/a11y")
+                spec.assert_contains(body, "\"role\":\"button\"", "${names[i]}: role button")
+                spec.assert_contains(body, "\"name\":\"${names[i]}\"", "${names[i]}: accessible name")
+                i = i + 1
+            }
+        }
+
+        spec.it("the button still clicks: the block form and the handle form") callback {
+            names = ["Raise", "Lower", "Stamp"]
+            i = 0
+            while i < 3 {
+                b = uidriver.widget_id_of("button", names[i])
+                uidriver.click_widget(b)
+                ok = uidriver.wait_body_contains("/widgets", "Last: ${names[i]}", 20)
+                spec.assert_true(ok, "${names[i]}: the click reached its handler")
+                i = i + 1
+            }
+            spec.assert_contains(uidriver.get_body("/widgets"), "Presses: 3", "one press each")
+        }
+
+        spec.it("the button can be reached from the keyboard") callback {
+            b = uidriver.widget_id_of("button", "Lower")
+            uidriver.focus_widget(b)
+            spec.assert_eq(uidriver.focused_widget(), b, "it takes the focus, as a labelled button does")
+            nxt = uidriver.focus_next()
+            spec.assert_gt(nxt, 0, "Tab moves on from it")
+            spec.assert_true(nxt != b, "to another widget")
+        }
+    }
+    return spec.run_summary(fw)
+}

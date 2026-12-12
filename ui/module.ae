@@ -24,7 +24,7 @@ exports (
     splitview, split_position, split_set_position, on_layout, weight, style_weight, rtl, wrap,
     tabs, tab, on_tab_change, tab_select, tab_selected,
     nav_push, nav_pop, nav_depth, nav_page,
-    text, text_wrapped, text_anchor, text_truncate, button, btn, spacer, divider,
+    text, text_wrapped, text_anchor, text_truncate, button, button_set_content, btn, spacer, divider,
     textfield, textfield_bound, textfield_select, textfield_insert, textfield_caret, securefield, on_submit, onsubmit, vslider,
     datagrid, datagrid_cells, datagrid_header, datagrid_scroll_to, datagrid_refresh,
     datagrid_set_col_widths, cells, headers, on_cell_click, on_cell_select, on_cell_activate,
@@ -1643,6 +1643,33 @@ button(_ctx: ptr, label: string) {
         aether_ui_widget_add_child_ctx(_ctx, handle)
     }
     return handle
+}
+
+// A button whose face is a picture. Whatever is declared in a button's block
+// becomes its face, in place of the caption, and the button stays a button:
+// it is pressed with the mouse, reached and pressed from the keyboard, takes
+// the focus, and is named by its label for a screen reader and for the driver.
+//
+//   button("Raise") {                       // "Raise" is the accessible name
+//       tooltip("Raise the selection")
+//       onclick() callback { raise() }
+//       c = canvas_create(24, 24)           // the face: any widget, here a canvas
+//       canvas_fill_rect(c, 4, 4, 16, 16, 0.2, 0.2, 0.2, 1.0)
+//       canvas_redraw(c)
+//   }
+//
+// The face may be a canvas (vector symbols), an image, a text, or a stack of
+// those (an icon above a caption). It does not take the pointer: a press on
+// it is a press on the button. The button is as big as its face. One face at
+// a time: a second replaces the first.
+//
+// button_set_content(button, content) is the same by handle, for a face made
+// outside the block; it returns the button. The label given to button() stays
+// the button's text (text(button), the driver's /widgets) and its accessible
+// name unless a11y_label gave it another.
+button_set_content(button: Widget, content: Widget) -> Widget {
+    aether_ui_widget_set_child_impl(button, content)
+    return button
 }
 
 // btn — quick callback-only form:

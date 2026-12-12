@@ -17,6 +17,7 @@ and what to look at in it. Every example has a driver spec under
 | A pane that is a row: a weighted column beside a fixed-width one | `examples/splitcol_demo` |
 | A split view whose divider opens at a position and holds it | `examples/splithold_demo`, `examples/split_demo` |
 | Tabs | `examples/tabs_demo` |
+| A toolbar button whose face is a picture (a canvas of vector symbols) and is still a button: clicks, takes the keyboard, is named by its label | `examples/button_content_demo`: `button("Raise") { canvas_create(24, 24) … }`, or `button_set_content(button, face)` by handle |
 
 The in-block words and their handle forms are tabled in
 [dsl-with-scope.md](dsl-with-scope.md).

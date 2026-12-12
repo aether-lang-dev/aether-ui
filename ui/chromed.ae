@@ -16,7 +16,7 @@
 exports ( enable )
 
 import ui
-import ui (NO_WIDGET, canvas_widget, Widget)
+import ui (NO_WIDGET, canvas_widget, button_set_content, Widget)
 import ui.chrome (chrome_tokens, chrome_measure, chrome_control,
                   chrome_toggle, chrome_toggle_measure, CHROME_NORMAL)
 import vg (scene_new, vg_root, scene_set_deferred, vg_flush, scene_free_recording)
@@ -61,7 +61,7 @@ _btn_face(handle: Widget, label: string) {
     t = chrome_tokens()
     w, h = chrome_measure(label, t)
     cv = aether_ui_canvas_create_impl(lrint(w) as int, lrint(h) as int)
-    aether_ui_widget_set_child_impl(handle, canvas_widget(cv))
+    button_set_content(handle, canvas_widget(cv))
     _face(cv, label, w, h)
 }
 

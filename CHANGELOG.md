@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A button's face can be any widget: `button_set_content`, and a button's
+  block.** Whatever is declared in a button's block (`button("Raise") {
+  canvas_create(24, 24) … }`) is its face in place of the caption, and the
+  button stays a button: it clicks, takes the keyboard focus, and is named by
+  its label (the label is still its text for the driver and its accessible
+  name unless `a11y_label` gave it another). The face is click-through and
+  out of the Tab order, and the button is as big as the face and its padding,
+  not as big as the slack of its row. `button_set_content(button, face)` is
+  the same by handle, for a face made outside the block, and replaces the
+  private `aether_ui_widget_set_child_impl` extern the drawn controls and
+  Voxael's toolbar reached for (`aether_ui_widget_set_child_impl` is now in
+  the backend ABI header). GTK4, AppKit, Win32 and UIKit implement it; the
+  Android backend's existing face mechanism takes it from a block as well.
+  A face moved from another container (a canvas declared in a stack and given
+  to a button) is no longer freed with its old parent on GTK4.
+  `examples/button_content_demo`, and its spec proves the face is the button's
+  child inside its box, the name and text are kept, the button clicks and
+  takes focus.
+
 - **A native view on AppKit (#193), and the driver reads what its engine
   shows.** `native_view` was Win32's alone. On AppKit it is now a
   layer-hosting NSView with a CAMetalLayer of its own, kept at the window's
