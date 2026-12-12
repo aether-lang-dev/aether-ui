@@ -122,6 +122,54 @@ static void test_input_widgets(void) {
     free(text);
 }
 
+// A boxed closure as the compiler makes one ({fn, env}); the backend owns the
+// box once it is handed over.
+typedef struct { void (*fn)(void*, intptr_t); void* env; } TestIdxClosure;
+static int picker_calls = 0, picker_last = -99;
+static void on_picker_idx(void* env, intptr_t idx) { (void)env; picker_calls++; picker_last = (int)idx; }
+
+// picker_set_selected: the same on every backend. A programmatic choice runs
+// the change callback once, with the new index, when it is a change; the item
+// already selected, an out-of-range index and adding items run nothing.
+static void test_picker_set_selected(void) {
+    AE_TEST(picker_set_selected);
+    TestIdxClosure* box = (TestIdxClosure*)malloc(sizeof(TestIdxClosure));
+    box->fn = on_picker_idx;
+    box->env = NULL;
+    int pk = aether_ui_picker_create(box);
+    AE_CASE(aether_ui_picker_get_selected(pk) == -1, "no items: -1");
+    aether_ui_picker_add_item(pk, "Red");
+    aether_ui_picker_add_item(pk, "Green");
+    aether_ui_picker_add_item(pk, "Blue");
+    AE_CASE(picker_calls == 0, "adding items runs nothing");
+    AE_CASE(aether_ui_picker_get_selected(pk) == 0, "the first item is selected");
+    aether_ui_picker_set_selected(pk, 2);
+    AE_CASE(aether_ui_picker_get_selected(pk) == 2, "set 2 reads back 2");
+    AE_CASE(picker_calls == 1 && picker_last == 2, "and ran the callback once with 2");
+    aether_ui_picker_set_selected(pk, 2);
+    AE_CASE(picker_calls == 1, "the item already selected runs nothing");
+    aether_ui_picker_set_selected(pk, 9);
+    aether_ui_picker_set_selected(pk, -1);
+    AE_CASE(aether_ui_picker_get_selected(pk) == 2 && picker_calls == 1, "an index outside the items is ignored");
+    aether_ui_picker_set_selected(pk, 0);
+    AE_CASE(aether_ui_picker_get_selected(pk) == 0 && picker_calls == 2 && picker_last == 0, "back to 0 runs it again");
+}
+
+// A button's face (button_set_content): the button keeps its label as its
+// accessible name, and a face given again replaces the first.
+static void test_button_face(void) {
+    AE_TEST(button_face);
+    int b = aether_ui_button_create("Raise", (void*)0);
+    int c1 = aether_ui_canvas_create_impl(24, 24);
+    int c2 = aether_ui_canvas_create_impl(24, 24);
+    aether_ui_widget_set_child_impl(b, aether_ui_canvas_get_widget(c1));
+    aether_ui_widget_set_child_impl(b, aether_ui_canvas_get_widget(c2));
+    char role[64] = "", name[128] = "", desc[128] = "";
+    aether_ui_a11y_get_impl(b, role, sizeof role, name, sizeof name, desc, sizeof desc);
+    AE_CASE(strcmp(name, "Raise") == 0, "the label is still the accessible name");
+    AE_CASE(strcmp(role, "button") == 0, "and it is still a button");
+}
+
 static void test_canvas(void) {
     AE_TEST(canvas);
     int c = aether_ui_canvas_create_impl(200, 100);
@@ -353,6 +401,8 @@ int main(void) {
     test_basic_widgets();
     test_layout_containers();
     test_input_widgets();
+    test_picker_set_selected();
+    test_button_face();
     test_canvas();
     test_styling();
     test_events();
