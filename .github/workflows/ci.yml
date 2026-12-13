@@ -320,7 +320,12 @@ jobs:
       # a private 0.984.0 built from its tag, AEB_NO_UPTODATE=1, ./ci.sh 19440
       # and ./ci.sh 19420, no outer xvfb-run): every phase passes on both, 220
       # OK lines and 9 skips each, the same lines but for two timing counts.
-      AETHER_REF: ${{ vars.AETHER_REF || 'v0.984.0' }}
+      # v0.985.0 (2026-12-13): tracking, no source change. It names a library
+      # builder's factory in the catalog (aether #4048); aether-ui is built
+      # from source, not imported as a binary library. Verified on ae-x64 at
+      # 3aa8ff60 plus the v0.984.0 commit (released 0.985.0, AEB_NO_UPTODATE=1,
+      # ./ci.sh 19720, no outer xvfb-run): every phase passes, 221 OK lines.
+      AETHER_REF: ${{ vars.AETHER_REF || 'v0.985.0' }}
       # v0.297 (2026-09-06), bumped alongside the aether v0.645.0 move and
       # verified building the whole fan-out under it (full matrix green).
       # Strict forward move from v0.296. aeb is not implicated in any of the
