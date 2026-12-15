@@ -1,32 +1,3 @@
-// The DSL shape: a word as a live path element. All path modifiers apply.
-text_path(_ctx: ptr, x: float, y: float, size: float, txt: string) -> ptr {
-    n = path(_ctx, text_paths(txt, x, y, size))
-    _text_path_words(_ctx, txt)
-    return n
-}
-
-// text_path in a font of the caller's own (font_open).
-text_path_in(_ctx: ptr, fh: ptr, x: float, y: float, size: float, txt: string) -> ptr {
-    n = path(_ctx, text_paths_in(fh, txt, x, y, size))
-    _text_path_words(_ctx, txt)
-    return n
-}
-
-// Outlines are still words: a deferred scene keeps them with the path just
-// recorded, so the driver's GET /canvas/{id}/nodes reads them as it reads a
-// text().
-_text_path_words(_ctx: ptr, txt: string) {
-    scene = node_scene(_ctx)
-    if scene_is_deferred(scene) == 1 {
-        s = scene as *VgScene
-        last, _e = list.get(s.pending, list.size(s.pending) - 1)
-        p = last as *VgPending
-        cc = string.copy(txt)
-        string_retain(cc)
-        p.content = cc
-    }
-}
-
 // aevg/vg.ae — the SVG-like declarative drawing DSL ("DSL with Scope").
 //
 // `vg(view_box(…), w, h) { … }` opens a vector-graphics scene inside any
@@ -973,8 +944,21 @@ text_paths_descent_in(fh: ptr, size: float) -> float {
 // The DSL shape: a word as a live path element. All path modifiers apply.
 text_path(_ctx: ptr, x: float, y: float, size: float, txt: string) -> ptr {
     n = path(_ctx, text_paths(txt, x, y, size))
-    // Outlines are still words: a deferred scene keeps them, so the driver's
-    // GET /canvas/{id}/nodes reads them as it reads a text().
+    _text_path_words(_ctx, txt)
+    return n
+}
+
+// text_path in a font of the caller's own (font_open).
+text_path_in(_ctx: ptr, fh: ptr, x: float, y: float, size: float, txt: string) -> ptr {
+    n = path(_ctx, text_paths_in(fh, txt, x, y, size))
+    _text_path_words(_ctx, txt)
+    return n
+}
+
+// Outlines are still words: a deferred scene keeps them with the path just
+// recorded, so the driver's GET /canvas/{id}/nodes reads them as it reads a
+// text().
+_text_path_words(_ctx: ptr, txt: string) {
     scene = node_scene(_ctx)
     if scene_is_deferred(scene) == 1 {
         s = scene as *VgScene
@@ -984,7 +968,6 @@ text_path(_ctx: ptr, x: float, y: float, size: float, txt: string) -> ptr {
         string_retain(cc)
         p.content = cc
     }
-    return n
 }
 
 // Anchored variant, mirroring text_anchored: "start" | "middle" | "end".
