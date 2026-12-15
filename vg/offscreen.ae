@@ -1,0 +1,380 @@
+// vg/offscreen.ae — a vg scene with no window: rendered to pixels or to a
+// draw list for a host that owns its own frame, and fed input by that host.
+//
+// The case (#218): a game owns its window (GLFW, presenting with Vulkan or
+// OpenGL) and draws its HUD and menus over its 3D frame every frame. Here
+// that UI is a vg scene, written in the same DSL a vg() block in a window
+// uses, with the same hit-testing, hover, clicks, keys and bindings:
+//
+//   off = offscreen(640, 360)               // canvas pixels, no OS window
+//   frame(off) {                            // build the scene (once)
+//       rrect(20, 20, 200, 36, 6) {
+//           fill("#223")
+//           on_hover() callback |inside: int| { … }
+//           on_click() callback |x: float, y: float| { … }
+//       }
+//       text(32, 44, "Resume") { fill("#fff") }
+//   }
+//   on_key(off) callback |key: string, down: int| { … }
+//
+//   // every frame, from the host's own loop:
+//   input_pointer(off, mx, my, buttons)     // bit 1 left, 2 right, 4 middle
+//   input_wheel(off, dx, dy)
+//   input_key(off, "Down", 1)
+//   rgba = pixels(off)                      // w*h*4 straight RGBA8, or:
+//   dl = draw_list(off)                     // the ops, for the host's renderer
+//
+// Build once and change it with the reactive verbs (bind_fill, bind_pos,
+// when, element_set_fill …): each pixels() / draw_list() re-evaluates the
+// bindings and advances animations, so a health bar bound to the game's
+// state follows it frame by frame. frame() may be called again to rebuild
+// from scratch; the key handler survives, and the pointer's hover is
+// re-entered on the new shapes at the next input_pointer.
+//
+// Pixels are drawn by vg.backend.pixels, pure Aether, the same on every OS.
+// A draw list is vg.backend.record's: each op's kind ("rectangle",
+// "circle", "line", "path", "text", "image", "raster", "group_begin",
+// "group_end", "clip") and its opts in canvas pixels (a path's "points" is
+// its flattened polyline). draw_list_text_as_paths(off, 1) turns each text
+// into a "path" op of its glyph outlines, for a host with no text renderer
+// of its own.
+
+exports (
+    offscreen, frame, offscreen_width, offscreen_height, offscreen_scene,
+    pixels, pixels_premultiplied, pixel_at,
+    draw_list, draw_list_text_as_paths, draw_op_count, draw_op_kind, draw_op, draw_op_has,
+    input_pointer, input_wheel, input_key, on_key,
+    pointer_cursor, pointer_tooltip
+)
+
+import vg
+import vg.backend.pixels
+import vg.backend.record
+import vg.backend.dispatch
+import vg.grammar.factories
+import vg.grammar.events
+import vg.grammar.shapes
+import std.map
+import std.string
+import std.os (now_monotonic_ms)
+
+extern malloc(size: int) -> ptr
+
+struct Offscreen {
+    w: int
+    h: int
+    scene: ptr       // the vg scene the DSL builds; null until frame()
+    es: ptr          // event state, kept across rebuilds (it holds on_key)
+    px: ptr          // the pixels backend (dispatch)
+    rec: ptr         // the record backend (dispatch), for draw_list
+    rec_paths: ptr   // record wrapped to turn text into outline paths
+    text_paths: int  // 1: draw_list records text as paths
+    built: int       // 1 once the scene has been flushed (hit-testable)
+    px_x: float      // the pointer, as the host last reported it
+    px_y: float
+    buttons: int
+    click_ms: long   // the last left click, for double clicks
+    click_x: float
+    click_y: float
+    key_cb: ptr      // on_key's handler, or null
+}
+
+// offscreen(w, h) — a w x h surface in canvas pixels, drawn by nothing
+// until frame() builds a scene on it.
+offscreen(w: int, h: int) -> ptr {
+    o = malloc(sizeof(Offscreen)) as *Offscreen
+    o.w = w
+    o.h = h
+    o.scene = null
+    o.es = events.event_state_new()
+    o.px = pixels.pixels_backend_new(w, h)
+    o.rec = record.backend_new()
+    o.rec_paths = _text_as_paths_backend(o.rec)
+    o.text_paths = 0
+    o.built = 0
+    o.px_x = -1.0
+    o.px_y = -1.0
+    o.buttons = 0
+    o.click_ms = 0
+    o.click_x = 0.0
+    o.click_y = 0.0
+    o.key_cb = null
+    // One key handler on the event state for the life of the surface; it
+    // calls whatever on_key set, so a rebuild does not drop it.
+    events.event_on_key_down(o.es) callback |k: string| { _key_to_app(o, k, 1) }
+    events.event_on_key_up(o.es) callback |k: string| { _key_to_app(o, k, 0) }
+    return o
+}
+
+offscreen_width(p: ptr) -> int  { o = p as *Offscreen; return o.w }
+offscreen_height(p: ptr) -> int { o = p as *Offscreen; return o.h }
+
+// The vg scene frame() built, for the scene-level verbs (scene_refresh,
+// scene_set_refreshing, animate …); null before the first frame().
+offscreen_scene(p: ptr) -> ptr { o = p as *Offscreen; return o.scene }
+
+// frame(off) { … } — build the surface's scene from the vg DSL in the
+// block, replacing any scene it had. The block's shapes are in canvas
+// pixels: the viewBox is the surface, 0 0 w h.
+frame(p: ptr) -> ptr {
+    o = p as *Offscreen
+    fopts = factories.opts_new()
+    factories.opts_set_view_box(fopts, "0 0 ${o.w} ${o.h}")
+    factories.opts_set_width(fopts, o.w * 1.0)
+    factories.opts_set_height(fopts, o.h * 1.0)
+    ctx = factories.create_aevg_context(fopts)
+    sc = vg.scene_new(ctx, o.px)
+    vg.scene_set_deferred(sc, 1)
+    vg.scene_set_event_state(sc, o.es)
+    o.scene = sc
+    o.built = 0
+    return vg.vg_root(sc)
+}
+
+// Bring the scene up to date — animations to now, bindings re-evaluated —
+// and flush it through `be`.
+_render(o: *Offscreen, be: @keep ptr) {
+    if o.scene == null { return }
+    _ = vg.scene_advance(o.scene, now_monotonic_ms())
+    if o.built == 1 { _ = vg.scene_eval_bindings(o.scene) }
+    vg.scene_set_backend(o.scene, be)
+    vg.vg_flush(o.scene)
+    if o.built == 0 {
+        // The first flush is what tracks the interactive shapes; the
+        // bindings it could not see yet are evaluated now, and drawn again.
+        o.built = 1
+        if vg.scene_eval_bindings(o.scene) > 0 {
+            _clear_backend(o, be)
+            vg.vg_flush(o.scene)
+        }
+    }
+}
+
+_clear_backend(o: *Offscreen, be: ptr) {
+    if be == o.px { pixels.pixels_clear(o.px) } else { record.backend_clear(o.rec) }
+}
+
+// Hit-testing needs the shapes' bounds, which the first flush computes: a
+// host that sends input before its first render still hits.
+_ensure_built(o: *Offscreen) {
+    if o.scene == null { return }
+    if o.built == 1 { return }
+    _render(o, o.rec)
+    record.backend_clear(o.rec)
+}
+
+// pixels(off) — render the scene and return its w*h*4 bytes of straight
+// RGBA8, rows top down. The buffer is the surface's own, valid until the
+// next render: upload it (or copy it) before rendering again.
+pixels(p: ptr) -> ptr {
+    o = p as *Offscreen
+    pixels.pixels_clear(o.px)
+    _render(o, o.px)
+    return pixels.pixels_straight(o.px)
+}
+
+// pixels_premultiplied(off) — the same frame with premultiplied alpha, for
+// a host blending ONE, ONE_MINUS_SRC_ALPHA. Also the surface's own buffer.
+pixels_premultiplied(p: ptr) -> ptr {
+    o = p as *Offscreen
+    pixels.pixels_clear(o.px)
+    _render(o, o.px)
+    return pixels.pixels_premultiplied(o.px)
+}
+
+// pixel_at(off, x, y) — one pixel of the last render: straight
+// (r, g, b, a), 0..255 each.
+pixel_at(p: ptr, x: int, y: int) -> (int, int, int, int) {
+    o = p as *Offscreen
+    r, g, b, a = pixels.pixels_at(o.px, x, y)
+    return r, g, b, a
+}
+
+// ─── draw list ───────────────────────────────────────────────────
+
+// draw_list(off) — render the scene as a list of ops instead of pixels.
+// Read it with draw_op_count / draw_op_kind / draw_op; it is rebuilt by
+// the next draw_list call.
+draw_list(p: ptr) -> ptr {
+    o = p as *Offscreen
+    record.backend_clear(o.rec)
+    if o.text_paths == 1 { _render(o, o.rec_paths) } else { _render(o, o.rec) }
+    return o.rec
+}
+
+// draw_list_text_as_paths(off, on) — 1: a text op is recorded as a "path"
+// of its glyph outlines (fill in "fillColor", the outline font's), so the
+// host fills polygons and needs no font; 0 (the default): as "text".
+draw_list_text_as_paths(p: ptr, on: int) {
+    o = p as *Offscreen
+    o.text_paths = on
+}
+
+draw_op_count(dl: ptr) -> int                    { return record.backend_call_count(dl) }
+draw_op_kind(dl: ptr, i: int) -> string          { return record.backend_kind(dl, i) }
+draw_op(dl: ptr, i: int, key: string) -> string  { return record.backend_opt_get(dl, i, key) }
+draw_op_has(dl: ptr, i: int, key: string) -> int { return record.backend_opt_has(dl, i, key) }
+
+// A dispatch that records into `rec`, with text turned into its outlines.
+_text_as_paths_backend(rec: @keep ptr) -> ptr {
+    d = dispatch.backend_make(rec) callback |be: ptr, op: int, opts: ptr| {
+        if op == 4 { return _text_op_as_path(rec, opts) }
+        return _forward(rec, op, opts)
+    }
+    dispatch.backend_set_image(d) callback |be: ptr, opts: ptr, rgba: ptr, byte_len: int| {
+        _ = dispatch.dispatch_image(rec, opts, rgba, byte_len)
+    }
+    return d
+}
+
+_forward(rec: ptr, op: int, opts: ptr) -> ptr {
+    if op == 0 { return dispatch.dispatch_circle(rec, opts) }
+    if op == 1 { return dispatch.dispatch_rectangle(rec, opts) }
+    if op == 2 { return dispatch.dispatch_line(rec, opts) }
+    if op == 3 { return dispatch.dispatch_path(rec, opts) }
+    if op == 5 { return dispatch.dispatch_raster(rec, opts) }
+    if op == 7 { return dispatch.dispatch_group_begin(rec, opts) }
+    if op == 8 { return dispatch.dispatch_group_end(rec, opts) }
+    if op == 9 { return dispatch.dispatch_clip(rec, opts) }
+    return dispatch.dispatch_tappable_raster(rec, opts)
+}
+
+_text_op_as_path(rec: ptr, opts: ptr) -> ptr {
+    txt, _a = map.get_string(opts, "text")
+    if txt == null { return dispatch.dispatch_text(rec, opts) }
+    size = _opt_f(opts, "textSize", 16.0)
+    x = _opt_f(opts, "x", 0.0)
+    y = _opt_f(opts, "y", 0.0)
+    d = vg.text_paths(txt, x, y, size)
+    if string.length(d) == 0 { return dispatch.dispatch_text(rec, opts) }
+    // Flattened in canvas pixels: an identity mapping.
+    fopts = factories.opts_new()
+    factories.opts_set_view_box(fopts, "0 0 1 1")
+    factories.opts_set_width(fopts, 1.0)
+    factories.opts_set_height(fopts, 1.0)
+    ctx = factories.create_aevg_context(fopts)
+    po = map.new()
+    _ = map.put(po, "points", shapes.mapped_points(ctx, d))
+    _ = map.put(po, "text", txt)
+    color, _c = map.get_string(opts, "color")
+    if color == null { color = "black" }
+    _ = map.put(po, "fillColor", color)
+    sc, _s = map.get_string(opts, "strokeColor")
+    if sc != null {
+        _ = map.put(po, "strokeColor", sc)
+        sw, _w = map.get_string(opts, "strokeWidth")
+        if sw != null { _ = map.put(po, "strokeWidth", sw) }
+    }
+    r = dispatch.dispatch_path(rec, po)
+    map.free(po)
+    return r
+}
+
+_opt_f(opts: ptr, key: string, dflt: float) -> float {
+    v, _ = map.get_string(opts, key)
+    if v == null { return dflt }
+    f, e = string.to_float(v)
+    if e != "" { return dflt }
+    return f
+}
+
+// ─── input from the host ─────────────────────────────────────────
+
+// input_pointer(off, x, y, buttons) — where the pointer is, in surface
+// pixels, and which buttons are down (1 left, 2 right, 4 middle, summed).
+// Send it every frame or on every change; it works out the rest: hover
+// enter / leave on a move, a drag while the left button is held over a
+// draggable shape, a click when the left button comes up (a double click
+// when two land within 400 ms and 4 px), a right click when the right one
+// does.
+input_pointer(p: ptr, x: float, y: float, buttons: int) {
+    o = p as *Offscreen
+    if o.scene == null { return }
+    _ensure_built(o)
+    ctx = vg.scene_ctx(o.scene)
+    was = o.buttons
+    moved = 0
+    if x != o.px_x || y != o.px_y { moved = 1 }
+    dx = x - o.px_x
+    dy = y - o.px_y
+    o.px_x = x
+    o.px_y = y
+    o.buttons = buttons
+    if moved == 1 {
+        events.dispatch_hover(o.es, ctx, x, y)
+        if (was & 1) != 0 && (buttons & 1) != 0 {
+            events.dispatch_drag(o.es, ctx, x, y, dx, dy)
+        }
+    }
+    if (was & 1) != 0 && (buttons & 1) == 0 {
+        if events.event_state_dragged(o.es) != null {
+            events.dispatch_drag_end(o.es, ctx)
+        } else {
+            events.dispatch_click(o.es, ctx, x, y)
+            now = now_monotonic_ms()
+            ddx = x - o.click_x
+            ddy = y - o.click_y
+            if o.click_ms > 0 && now - o.click_ms <= 400 && ddx * ddx + ddy * ddy <= 16.0 {
+                events.dispatch_double_click(o.es, ctx, x, y)
+                o.click_ms = 0
+            } else {
+                o.click_ms = now
+                o.click_x = x
+                o.click_y = y
+            }
+        }
+    }
+    if (was & 2) != 0 && (buttons & 2) == 0 {
+        events.dispatch_right_click(o.es, ctx, x, y)
+    }
+}
+
+// input_wheel(off, dx, dy) — a scroll at the pointer, to the topmost shape
+// under it with an on_scroll.
+input_wheel(p: ptr, dx: float, dy: float) {
+    o = p as *Offscreen
+    if o.scene == null { return }
+    _ensure_built(o)
+    events.dispatch_scroll(o.es, vg.scene_ctx(o.scene), dx, dy, o.px_x, o.px_y)
+}
+
+// input_key(off, key, down) — a key went down (1) or up (0); the name is
+// the host's own ("Down", "Return", "Escape" …), passed through to on_key.
+input_key(p: ptr, key: string, down: int) {
+    o = p as *Offscreen
+    if down == 1 { events.dispatch_key_down(o.es, key) } else { events.dispatch_key_up(o.es, key) }
+}
+
+// on_key(off) callback |key: string, down: int| { … } — the surface's key
+// handler: keyboard focus is the surface's, not a shape's, so a menu moves
+// its own selection here.
+on_key(p: ptr, h: @keep fn) {
+    o = p as *Offscreen
+    o.key_cb = h
+}
+
+_key_to_app(o: *Offscreen, k: string, down: int) {
+    if o.key_cb == null { return }
+    _call_key(o.key_cb, k, down)
+}
+
+_call_key(cb: fn, k: string, down: int) { cb(k, down) }
+
+// pointer_cursor(off) — the cursor the shape under the pointer asks for
+// (its cursor("…")), "default" off every shape: the host sets its own
+// pointer from it.
+pointer_cursor(p: ptr) -> string {
+    o = p as *Offscreen
+    if o.scene == null { return "" }
+    _ensure_built(o)
+    return events.cursor_at(vg.scene_ctx(o.scene), o.px_x, o.px_y)
+}
+
+// pointer_tooltip(off) — the tooltip("…") of the shape under the pointer,
+// "" for none.
+pointer_tooltip(p: ptr) -> string {
+    o = p as *Offscreen
+    if o.scene == null { return "" }
+    _ensure_built(o)
+    return events.tooltip_at(vg.scene_ctx(o.scene), o.px_x, o.px_y)
+}

@@ -1,0 +1,302 @@
+// offscreen_hud — a game's HUD and options menu drawn by aether-ui into a
+// frame the game owns (#218).
+//
+// A game presenting with Vulkan or OpenGL owns its window and its loop. It
+// cannot put native widgets in its frame, but it can take pixels: here the
+// whole HUD (a health bar a limb, stamina, a crosshair, a controls card) and
+// the options menu (rows, value arrows, hover, clicks, keyboard navigation)
+// are one vg.offscreen scene. Each tick the game draws its own frame, asks
+// the scene for its pixels and lays them over the frame, the way a game
+// uploads a texture and draws it as a quad. Pointer, buttons and keys go
+// the other way: the game passes on what its own input loop saw.
+//
+// The "game" here is a canvas with a sky, a ground and a sun moving across
+// it, standing in for a 3D frame. Everything over it is aether-ui.
+//
+//   Esc        the options menu, open / closed
+//   Up / Down  the row; Left / Right its value; Return activates
+//   H          take a hit (the torso's bar follows)
+//
+//   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server (9222).
+
+import ui
+import ui (window, vstack, text, canvas_create, canvas_on_move, canvas_on_click,
+           canvas_on_release, canvas_on_right_press, canvas_on_right_release,
+           canvas_on_key, canvas_on_key_release, canvas_on_scroll,
+           canvas_clear, canvas_fill_rect, canvas_draw_image_ptr, canvas_redraw,
+           timer, ui_state_s, ui_set_s, enable_test_server)
+import vg
+import vg (rect, rrect, line, text_anchored, fill, stroke, bind_fill, bind_text,
+           visible_when, on_hover, on_click, cursor)
+import vg.offscreen
+import vg.offscreen (offscreen, frame, pixels, input_pointer, input_wheel, input_key, on_key)
+import std.os (os_getenv)
+import std.string
+import std.map
+
+extern malloc(size: int) -> ptr
+
+const W: int = 640
+const H: int = 360
+const ROWS: int = 4
+
+struct Game {
+    menu: int        // 1 while the options menu is open
+    sel: int         // the menu's row
+    volume: int      // 0..100
+    sens: int        // 1..10
+    invert: int      // 0 / 1
+    head: int        // limb health, 0..100
+    torso: int
+    arms: int
+    legs: int
+    stamina: int     // 0..100
+    tick: int
+    buttons: int     // what the pointer holds, for input_pointer
+    px: float
+    py: float
+    status: int      // the ui state the status line is bound to
+}
+
+row_name(i: int) -> string {
+    if i == 0 { return "Volume" }
+    if i == 1 { return "Sensitivity" }
+    if i == 2 { return "Invert Y" }
+    return "Back"
+}
+
+row_value(g: *Game, i: int) -> string {
+    if i == 0 { return "${g.volume}" }
+    if i == 1 { return "${g.sens}" }
+    if i == 2 {
+        if g.invert == 1 { return "On" }
+        return "Off"
+    }
+    return ""
+}
+
+// Left (-1) / right (+1) on a row's value.
+change(g: *Game, i: int, d: int) {
+    if i == 0 { g.volume = clamp(g.volume + d * 10, 0, 100) }
+    if i == 1 { g.sens = clamp(g.sens + d, 1, 10) }
+    if i == 2 { g.invert = 1 - g.invert }
+    report(g)
+}
+
+activate(g: *Game, i: int) {
+    if i == 3 { g.menu = 0 } else { change(g, i, 1) }
+    report(g)
+}
+
+clamp(v: int, lo: int, hi: int) -> int {
+    if v < lo { return lo }
+    if v > hi { return hi }
+    return v
+}
+
+report(g: *Game) {
+    m = "closed"
+    if g.menu == 1 { m = "open" }
+    iv = "off"
+    if g.invert == 1 { iv = "on" }
+    ui_set_s(g.status, "menu: ${m} | row: ${row_name(g.sel)} | volume: ${g.volume} | sensitivity: ${g.sens} | invert: ${iv} | torso: ${g.torso}")
+}
+
+// One health bar: its label, a dark track and the bar, green turning red.
+limb(_ctx: ptr, g: *Game, i: int, name: string) {
+    y = 20 + i * 18
+    text_anchored(16, y + 10, 11, "", name) { fill("#dddddd") }
+    rect(64, y, 120, 12) { fill("#00000099") }
+    rect(64, y, 120, 12) {
+        bind_fill() callback {
+            if limb_hp(g, i) < 35 { return "#e03a3a" }
+            return "#4cd964"
+        }
+        // the bar's width is its health
+        vg.bind_pos() callback { return bar_width(limb_hp(g, i) * 1.2) }
+    }
+}
+
+// What bind_pos answers to make a bar `w` wide: the one geometry attr that
+// changes (x, y and height keep theirs).
+bar_width(w: float) -> ptr {
+    m = map.new()
+    _ = map.put(m, "width", string.from_float(w))
+    return m
+}
+
+limb_hp(g: *Game, i: int) -> int {
+    if i == 0 { return g.head }
+    if i == 1 { return g.torso }
+    if i == 2 { return g.arms }
+    return g.legs
+}
+
+// One row of the options menu: hover selects it, a click on its arrows
+// changes it, a click elsewhere on it activates it.
+menu_row(_ctx: ptr, g: *Game, i: int) {
+    y = 104 + i * 46
+    rrect(200, y, 240, 38, 6) {
+        visible_when() callback { return g.menu == 1 }
+        bind_fill() callback {
+            if g.sel == i { return "#2f5d8a" }
+            return "#1d2a38"
+        }
+        stroke("#4a6a8a", 1)
+        cursor("pointer")
+        on_hover() callback |inside: int| {
+            if inside == 1 {
+                g.sel = i
+                report(g)
+            }
+        }
+        on_click() callback |x: float, y2: float| {
+            if i < 3 && x < 330.0 { change(g, i, -1) }
+            if i < 3 && x >= 330.0 { change(g, i, 1) }
+            if i == 3 { activate(g, i) }
+        }
+    }
+    text_anchored(214, y + 25, 15, "", row_name(i)) {
+        visible_when() callback { return g.menu == 1 }
+        fill("#ffffff")
+    }
+    if i < 3 {
+        text_anchored(390, y + 25, 15, "middle", "") {
+            visible_when() callback { return g.menu == 1 }
+            bind_text() callback { return "< ${row_value(g, i)} >" }
+            fill("#9fe7ff")
+        }
+    }
+}
+
+main() {
+    g = malloc(sizeof(Game)) as *Game
+    g.menu = 0
+    g.sel = 0
+    g.volume = 60
+    g.sens = 5
+    g.invert = 0
+    g.head = 100
+    g.torso = 100
+    g.arms = 80
+    g.legs = 60
+    g.stamina = 100
+    g.tick = 0
+    g.buttons = 0
+    g.px = -1.0
+    g.py = -1.0
+    g.status = ui_state_s("")
+    report(g)
+
+    // The HUD and menu: one scene, built once, kept up to date by bindings.
+    hud = offscreen(W, H)
+    frame(hud) {
+        limb(g, 0, "Head")
+        limb(g, 1, "Torso")
+        limb(g, 2, "Arms")
+        limb(g, 3, "Legs")
+        text_anchored(16, 102, 11, "", "Stamina") { fill("#dddddd") }
+        rect(64, 92, 120, 8) { fill("#00000099") }
+        rect(64, 92, 120, 8) {
+            fill("#4ab8ff")
+            vg.bind_pos() callback { return bar_width(g.stamina * 1.2) }
+        }
+        // the crosshair, while the game has the pointer
+        line(310, 180, 330, 180) { stroke("#ffffff", 2); visible_when() callback { return g.menu == 0 } }
+        line(320, 170, 320, 190) { stroke("#ffffff", 2); visible_when() callback { return g.menu == 0 } }
+        // the controls card
+        rrect(456, 16, 168, 58, 8) { fill("#000000a0") }
+        text_anchored(468, 38, 12, "", "Esc  options") { fill("#ffffff") }
+        text_anchored(468, 58, 12, "", "H    take a hit") { fill("#ffffff") }
+        // the options menu
+        rect(0, 0, W, H) {
+            fill("#00000080")
+            visible_when() callback { return g.menu == 1 }
+        }
+        rrect(184, 50, 272, 252, 12) {
+            fill("#101820")
+            stroke("#4a6a8a", 2)
+            visible_when() callback { return g.menu == 1 }
+        }
+        text_anchored(320, 84, 20, "middle", "Options") {
+            fill("#ffffff")
+            visible_when() callback { return g.menu == 1 }
+        }
+        for (i = 0; i < ROWS; i++) {
+            menu_row(g, i)
+        }
+    }
+    on_key(hud) callback |key: string, down: int| {
+        if down == 0 { return }
+        if string.equals(key, "Escape") == 1 {
+            g.menu = 1 - g.menu
+            report(g)
+            return
+        }
+        if string.equals(key, "h") == 1 || string.equals(key, "H") == 1 {
+            g.torso = clamp(g.torso - 25, 0, 100)
+            report(g)
+            return
+        }
+        if g.menu == 0 { return }
+        if string.equals(key, "Up") == 1 { g.sel = (g.sel + ROWS - 1) % ROWS }
+        if string.equals(key, "Down") == 1 { g.sel = (g.sel + 1) % ROWS }
+        if string.equals(key, "Left") == 1 { change(g, g.sel, -1) }
+        if string.equals(key, "Right") == 1 { change(g, g.sel, 1) }
+        if string.equals(key, "Return") == 1 { activate(g, g.sel) }
+        report(g)
+    }
+
+    window("Offscreen HUD", W + 24, H + 64) {
+        vstack(6) {
+            ui.bind_text(text(""), g.status)
+            cv = canvas_create(W, H)
+
+            // The game's input loop, passing on what it saw.
+            canvas_on_move(cv) callback |x: float, y: float| {
+                g.px = x
+                g.py = y
+                input_pointer(hud, x, y, g.buttons)
+            }
+            canvas_on_click(cv) callback |x: float, y: float| {
+                g.buttons = g.buttons | 1
+                input_pointer(hud, x, y, g.buttons)
+            }
+            canvas_on_release(cv) callback |x: float, y: float| {
+                g.buttons = g.buttons & 6
+                input_pointer(hud, x, y, g.buttons)
+            }
+            canvas_on_right_press(cv) callback |x: float, y: float| {
+                g.buttons = g.buttons | 2
+                input_pointer(hud, x, y, g.buttons)
+            }
+            canvas_on_right_release(cv) callback |x: float, y: float| {
+                g.buttons = g.buttons & 5
+                input_pointer(hud, x, y, g.buttons)
+            }
+            canvas_on_scroll(cv) callback |dx: float, dy: float| {
+                input_wheel(hud, dx, dy)
+            }
+            canvas_on_key(cv) callback |k: string| { input_key(hud, k, 1) }
+            canvas_on_key_release(cv) callback |k: string| { input_key(hud, k, 0) }
+
+            // The game's frame loop: its own frame, then the HUD over it.
+            timer(33) callback {
+                g.tick = g.tick + 1
+                if g.menu == 0 && g.stamina > 20 { g.stamina = g.stamina - 1 }
+                if g.menu == 1 && g.stamina < 100 { g.stamina = g.stamina + 2 }
+                canvas_clear(cv)
+                canvas_fill_rect(cv, 0.0, 0.0, W * 1.0, H * 0.62, 0.35, 0.55, 0.85, 1.0)
+                canvas_fill_rect(cv, 0.0, H * 0.62, W * 1.0, H * 0.38, 0.25, 0.4, 0.2, 1.0)
+                sun = (g.tick * 2) % (W + 60) - 30
+                canvas_fill_rect(cv, sun * 1.0, 40.0, 30.0, 30.0, 1.0, 0.9, 0.4, 1.0)
+                rgba = pixels(hud)
+                canvas_draw_image_ptr(cv, 0.0, 0.0, W, H, rgba, W * H * 4)
+                canvas_redraw(cv)
+            }
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null {
+            enable_test_server(9222)
+        }
+    }
+}

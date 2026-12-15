@@ -1,0 +1,147 @@
+// spec_offscreen_hud.ae — drives the offscreen_hud example (#218): a HUD and
+// an options menu drawn by vg.offscreen into a frame the "game" owns, with
+// the game's input passed on to it.
+//
+// The canvas is the game's: it draws a sky, a ground and a moving sun, then
+// lays the offscreen scene's pixels over them. So what the canvas shows at a
+// point is the HUD where the HUD drew and the game's frame where it did not,
+// and a pointer or key sent to the canvas reaches the menu only through the
+// game handing it to input_pointer / input_key.
+//
+// The canvas's own input closures are what the driver calls: a click is
+// /click (the press) then /release, as a person's button goes down and up.
+//
+//   AETHER_UI_TEST_PORT=9222 ./build/offscreen_hud &
+//   UI_SPEC=offscreen_hud/spec_offscreen_hud tests/run_spec.sh
+import std.spec
+import uidriver
+import std.string
+import std.os
+import std.json
+
+// The status line ("menu: … | row: … | …").
+status() -> string {
+    b = uidriver.get_body("/widgets")
+    key = "\"text\":\"menu: "
+    i = string.string_index_of(b, key)
+    if i < 0 { return "" }
+    rest = string.string_substring(b, i + 8, string.length(b))
+    j = string.string_index_of(rest, "\"")
+    if j < 0 { return "" }
+    return string.string_substring(rest, 0, j)
+}
+
+// Wait (up to ~4 s) for the status line to contain `want`: the game hands
+// input on as it arrives, and the line follows.
+wait_status(want: string) -> string {
+    got = status()
+    i = 0
+    while i < 25 {
+        if string.contains(got, want) == 1 { return got }
+        sleep(150)
+        got = status()
+        i = i + 1
+    }
+    return got
+}
+
+// One pixel of the game's canvas, 0xAARRGGBB as a signed int.
+pixel(x: int, y: int) -> int {
+    body = uidriver.get_body("/canvas/1/pixel?x=${x}&y=${y}")
+    v, _jerr = json.parse(body)
+    if v == null { return 0 }
+    p = uidriver.field_int(v, "pixel")
+    json.json_free(v)
+    return p
+}
+
+red(p: int) -> int   { return (p >> 16) & 255 }
+green(p: int) -> int { return (p >> 8) & 255 }
+blue(p: int) -> int  { return p & 255 }
+
+// A frame or two for the game's 33 ms loop to draw what the input changed.
+settle() { sleep(250) }
+
+click(x: int, y: int) {
+    uidriver.post_ok("/canvas/1/move?x=${x}&y=${y}", "POST move")
+    uidriver.post_ok("/canvas/1/click?x=${x}&y=${y}", "POST click (press)")
+    uidriver.post_ok("/canvas/1/release?x=${x}&y=${y}", "POST release")
+}
+
+key(name: string) {
+    uidriver.post_ok("/canvas/1/key?name=${name}", "POST key ${name}")
+    uidriver.post_ok("/canvas/1/keyup?name=${name}", "POST keyup ${name}")
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    settle()
+
+    spec.describe(fw, "the HUD over the game's own frame") {
+        spec.it("the game's frame shows where the HUD draws nothing") callback {
+            p = pixel(600, 150)
+            spec.assert_true(blue(p) > 150 && blue(p) > red(p), "the sky, the game's blue")
+        }
+        spec.it("the crosshair is drawn over it, white") callback {
+            spec.assert_eq(pixel(320, 180), -1, "0xFFFFFFFF at the centre")
+        }
+        spec.it("each limb's health bar is green while it is healthy") callback {
+            p = pixel(100, 26)
+            spec.assert_true(green(p) > 180 && red(p) < 120, "the head's bar")
+        }
+    }
+
+    spec.describe(fw, "the options menu, driven by the game's input") {
+        spec.it("Escape, passed on as a key, opens it") callback {
+            key("Escape")
+            spec.assert_true(string.contains(wait_status("menu: open"), "menu: open") == 1, "the menu says it is open")
+            settle()
+            spec.assert_eq(pixel(200, 70), -15722464, "its panel is drawn: 0xFF101820")
+            spec.assert_true(pixel(320, 180) != -1, "and the crosshair is gone")
+        }
+        spec.it("the pointer over a row selects it (hover)") callback {
+            uidriver.post_ok("/canvas/1/move?x=300&y=170", "POST move")
+            got = wait_status("row: Sensitivity")
+            spec.assert_true(string.contains(got, "row: Sensitivity") == 1, "the second row")
+            settle()
+            p = pixel(210, 160)
+            spec.assert_true(blue(p) > red(p) + 60, "drawn in the selection's blue")
+        }
+        spec.it("a click on its right arrow raises its value") callback {
+            click(400, 170)
+            spec.assert_true(string.contains(wait_status("sensitivity: 6"), "sensitivity: 6") == 1, "5 -> 6")
+        }
+        spec.it("and on its left arrow lowers it") callback {
+            click(260, 170)
+            spec.assert_true(string.contains(wait_status("sensitivity: 5"), "sensitivity: 5") == 1, "6 -> 5")
+        }
+        spec.it("Down moves the selection, Return activates the row") callback {
+            key("Down")
+            spec.assert_true(string.contains(wait_status("row: Invert Y"), "row: Invert Y") == 1, "the third row")
+            key("Return")
+            spec.assert_true(string.contains(wait_status("invert: on"), "invert: on") == 1, "Invert Y toggled")
+        }
+        spec.it("a click on Back closes the menu") callback {
+            click(320, 260)
+            spec.assert_true(string.contains(wait_status("menu: closed"), "menu: closed") == 1, "closed")
+            settle()
+            spec.assert_eq(pixel(320, 180), -1, "the crosshair is back")
+        }
+    }
+
+    spec.describe(fw, "a bar bound to the game's state") {
+        spec.it("a hit shortens the torso's bar") callback {
+            before = pixel(150, 44)
+            spec.assert_true(green(before) > 180, "a full bar reaches x=150")
+            key("h")
+            key("h")
+            spec.assert_true(string.contains(wait_status("torso: 50"), "torso: 50") == 1, "two hits: 50 left")
+            settle()
+            after = pixel(150, 44)
+            spec.assert_true(green(after) < 150, "the bar no longer reaches x=150")
+            spec.assert_true(green(pixel(100, 44)) > 180, "but still starts green")
+        }
+    }
+    return spec.run_summary(fw)
+}

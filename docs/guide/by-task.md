@@ -49,6 +49,12 @@ The in-block words and their handle forms are tabled in
 | Keyboard shortcuts, chords, shortcuts in a scope | `examples/shortcut_demo` |
 | A context menu | `examples/context_menu` |
 
+## In a frame something else owns
+
+| To | Look at |
+|---|---|
+| A game's HUD and menus drawn by aether-ui into the game's own frame (a texture, or a list of ops for its renderer), with the game's input passed in | `examples/offscreen_hud`: `offscreen(w, h)`, `frame(off) { …vg DSL… }`, `pixels(off)` or `draw_list(off)`, `input_pointer` / `input_key` / `on_key`; [design/offscreen-host-frame.md](../design/offscreen-host-frame.md) |
+
 ## Testing it
 
 | To | Look at |

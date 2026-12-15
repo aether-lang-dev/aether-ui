@@ -1,0 +1,18 @@
+// offscreen_hud — aether-ui toolkit example, built as its own cached aeb node.
+import bldr
+import aether
+import aether (source, output, no_closure_regen)
+import build_support.aetherui (ui_backend)
+
+main() {
+    bldr.build() {
+        root = _get("root")
+        aether.program() {
+            source("offscreen_hud.ae")
+            output("offscreen_hud")
+            no_closure_regen()
+            ui_backend(root)
+        }
+        return 0
+    }
+}

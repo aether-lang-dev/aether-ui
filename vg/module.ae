@@ -60,7 +60,7 @@ exports (
     element_set_fill, element_set_stroke, element_set_opacity, element_set_text,
     text_set_pos, element_text_set_pos,
     // Scene construction — backend-agnostic (recording stub, GTK adapter, …).
-    scene_new, vg_root, node_element, scene_ctx, scene_backend, node_scene,
+    scene_new, vg_root, node_element, scene_ctx, scene_backend, scene_set_backend, node_scene,
     scene_set_canvas, scene_canvas, scene_set_ctx, mk_node,
     scene_px_to_vb_x, scene_px_to_vb_y,
     scene_set_event_state, scene_event_state,
@@ -232,6 +232,9 @@ node_group(p: ptr) -> ptr   { n = p as *VgNode; return n.group }
 
 scene_ctx(p: ptr) -> ptr     { s = p as *VgScene; return s.ctx }
 scene_backend(p: ptr) -> ptr { s = p as *VgScene; return s.backend }
+// Draw the scene through another backend from now on: vg.offscreen flushes
+// one scene to pixels or to a draw list, whichever the host asks for.
+scene_set_backend(p: ptr, be: @keep ptr) { s = p as *VgScene; s.backend = be }
 
 // scene_px_to_vb_x/y — invert the viewBox→canvas mapping: canvas-PIXEL
 // coords (what canvas_on_click/on_move/on_release deliver) → viewBox units.

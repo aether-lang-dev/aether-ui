@@ -1,0 +1,321 @@
+// test_offscreen.ae — a vg scene with no window (#218): drawn to pixels and
+// to a draw list, and driven by input a host feeds it.
+//
+// Headless and pure Aether, so it is the same test on every OS: what a game
+// that owns its own window gets from vg.offscreen. Pixels are read back from
+// the buffer the host would upload; nothing is compared with a toolkit's
+// rendering, because there is no toolkit here.
+
+import std.string
+import std.mem
+import std.map
+import vg
+import vg (rect, rrect, circle, line, path, text_anchored, g, defs, fill, stroke, opacity,
+           clip_path, css, css_class, on_click, on_hover, on_double_click, on_right_click, bind_fill,
+           cursor, tooltip, bind_pos, image, image_pixels, image_rendering, element_set_fill, node_element)
+import vg.offscreen
+import vg.offscreen (offscreen, frame, pixels, pixels_premultiplied, pixel_at, draw_list,
+                     draw_list_text_as_paths, draw_op_count, draw_op_kind, draw_op,
+                     input_pointer, input_key, on_key, pointer_cursor, pointer_tooltip)
+
+extern exit(code: int)
+extern malloc(size: int) -> ptr
+
+struct Counts {
+    clicks: int
+    doubles: int
+    rights: int
+    enters: int
+    leaves: int
+    keys: string
+    hp: int
+}
+
+ok(label: string, cond: int) {
+    if cond == 1 { println("  PASS: ${label}") }
+    else { println("  FAIL: ${label}"); exit(1) }
+}
+
+eq(label: string, got: int, want: int) {
+    if got == want { println("  PASS: ${label} (${got})") }
+    else { println("  FAIL: ${label}: got ${got} want ${want}"); exit(1) }
+}
+
+near(label: string, got: int, want: int, tol: int) {
+    d = got - want
+    if d < 0 { d = -d }
+    if d <= tol { println("  PASS: ${label} (${got} ~ ${want})") }
+    else { println("  FAIL: ${label}: got ${got} want ${want} +/- ${tol}"); exit(1) }
+}
+
+// The colour at (x, y) as "r,g,b,a".
+rgba_at(off: ptr, x: int, y: int) -> string {
+    r, gg, b, a = pixel_at(off, x, y)
+    return "${r},${gg},${b},${a}"
+}
+
+is(label: string, off: ptr, x: int, y: int, want: string) {
+    got = rgba_at(off, x, y)
+    if string.equals(got, want) == 1 { println("  PASS: ${label} (${got})") }
+    else { println("  FAIL: ${label}: at ${x},${y} got ${got} want ${want}"); exit(1) }
+}
+
+alpha_at(off: ptr, x: int, y: int) -> int {
+    _r, _g, _b, a = pixel_at(off, x, y)
+    return a
+}
+
+shapes() {
+    println("-- fills, strokes, edges --")
+    off = offscreen(100, 60)
+    frame(off) {
+        rect(10, 10, 30, 20) { fill("#ff0000") }
+        // a half-pixel edge: x from 50.5
+        rect(50.5, 10, 10, 10) { fill("#00ff00") }
+        rect(70, 10, 20, 20) { fill("none"); stroke("#0000ff", 4) }
+        circle(25, 45, 10) { fill("#ffffff") }
+        line(50, 40, 90, 40) { stroke("#ffff00", 2) }
+    }
+    _px = pixels(off)
+    is("inside the red rect", off, 20, 20, "255,0,0,255")
+    is("outside every shape", off, 5, 5, "0,0,0,0")
+    near("a pixel half covered is half opaque", alpha_at(off, 50, 15), 128, 2)
+    is("the next pixel is whole", off, 51, 15, "0,255,0,255")
+    is("on the stroke of the outlined rect", off, 70, 20, "0,0,255,255")
+    is("a stroke is centred on the edge: 2 px out", off, 68, 20, "0,0,255,255")
+    is("inside the outline, unfilled", off, 80, 20, "0,0,0,0")
+    is("miter corner: the outline's corner is square", off, 68, 8, "0,0,255,255")
+    is("centre of the disc", off, 25, 45, "255,255,255,255")
+    is("a disc is round: its box's corner is empty", off, 16, 36, "0,0,0,0")
+    is("on the line", off, 70, 40, "255,255,0,255")
+    is("a line has butt caps", off, 91, 40, "0,0,0,0")
+}
+
+winding() {
+    println("-- fill rules, alpha, premultiplication --")
+    off = offscreen(60, 30)
+    frame(off) {
+        css(".eo { fill-rule: evenodd }")
+        // two squares, the inner wound the same way: nonzero fills the hole,
+        // evenodd leaves it
+        path("M 0 0 L 20 0 L 20 20 L 0 20 Z M 5 5 L 15 5 L 15 15 L 5 15 Z") { fill("#ff0000") }
+        path("M 30 0 L 50 0 L 50 20 L 30 20 Z M 35 5 L 45 5 L 45 15 L 35 15 Z") { fill("#ff0000"); css_class("eo") }
+        rect(0, 22, 10, 8) { fill("rgba(255,0,0,0.5)") }
+    }
+    rgba = pixels(off)
+    is("nonzero: the inner square is filled", off, 10, 10, "255,0,0,255")
+    is("evenodd: the inner square is a hole", off, 40, 10, "0,0,0,0")
+    is("evenodd: the ring is filled", off, 32, 10, "255,0,0,255")
+    near("half-transparent red: alpha", alpha_at(off, 5, 25), 128, 1)
+    // straight: red stays 255 at half alpha; premultiplied: it is halved
+    o = (25 * 60 + 5) * 4
+    eq("straight RGBA keeps the colour", mem.get_byte(rgba, o), 255)
+    pm = pixels_premultiplied(off)
+    near("premultiplied RGBA scales it by alpha", mem.get_byte(pm, o), 128, 1)
+}
+
+layers() {
+    println("-- group opacity, clip paths, gradients, images --")
+    off = offscreen(120, 60)
+    img = malloc(16)
+    // 2x2: red, green / blue, white
+    set4(img, 0, 255, 0, 0)
+    set4(img, 1, 0, 255, 0)
+    set4(img, 2, 0, 0, 255)
+    set4(img, 3, 255, 255, 255)
+    frame(off) {
+        defs("<clipPath id='disc'><circle cx='75' cy='15' r='10'/></clipPath><linearGradient id='ramp' x1='0' y1='0' x2='1' y2='0'><stop offset='0' stop-color='#ff0000'/><stop offset='1' stop-color='#0000ff'/></linearGradient>")
+        // two overlapping squares at one group opacity: the overlap is not
+        // darker than the rest (one layer, painted once at 0.5)
+        g() {
+            opacity(0.5)
+            rect(0, 0, 20, 20) { fill("#000000") }
+            rect(10, 0, 20, 20) { fill("#000000") }
+        }
+        rect(60, 0, 30, 30) {
+            fill("#00ff00")
+            clip_path("url(#disc)")
+        }
+        rect(0, 40, 100, 10) { fill("url(#ramp)") }
+        image(100, 0, 20, 20) {
+            image_pixels(img, 2, 2)
+            image_rendering("pixelated")
+        }
+    }
+    _px = pixels(off)
+    a1 = alpha_at(off, 5, 10)
+    a2 = alpha_at(off, 15, 10)
+    near("a group at opacity 0.5", a1, 128, 1)
+    eq("its overlap is no darker", a2, a1)
+    is("inside the clip disc", off, 75, 15, "0,255,0,255")
+    is("the rect outside its clip is cut away", off, 62, 2, "0,0,0,0")
+    r0, _g0, b0, _a0 = pixel_at(off, 1, 45)
+    r1, _g1, b1, _a1 = pixel_at(off, 98, 45)
+    ok("the gradient starts red", r0 > 240 && b0 < 15)
+    ok("and ends blue", b1 > 240 && r1 < 15)
+    r5, _g5, b5, _a5 = pixel_at(off, 50, 45)
+    ok("and is a blend half way", r5 > 100 && r5 < 155 && b5 > 100 && b5 < 155)
+    is("image: top-left texel scaled up", off, 104, 4, "255,0,0,255")
+    is("image: top-right", off, 115, 4, "0,255,0,255")
+    is("image: bottom-left", off, 104, 15, "0,0,255,255")
+    is("image: bottom-right", off, 115, 15, "255,255,255,255")
+}
+
+set4(p: ptr, i: int, r: int, gg: int, b: int) {
+    _1 = mem.set_byte(p, i * 4, r)
+    _2 = mem.set_byte(p, i * 4 + 1, gg)
+    _3 = mem.set_byte(p, i * 4 + 2, b)
+    _4 = mem.set_byte(p, i * 4 + 3, 255)
+}
+
+words() {
+    println("-- text, in the outline font --")
+    if string.length(vg.typeface()) == 0 {
+        println("  SKIP: no outline font on this box")
+        return
+    }
+    off = offscreen(200, 40)
+    frame(off) {
+        text_anchored(100, 28, 20, "middle", "Options") { fill("#ffffff") }
+    }
+    _px = pixels(off)
+    minx = 1000
+    maxx = -1
+    for (y = 0; y < 40; y++) {
+        for (x = 0; x < 200; x++) {
+            if alpha_at(off, x, y) > 128 {
+                if x < minx { minx = x }
+                if x > maxx { maxx = x }
+            }
+        }
+    }
+    ok("the word draws", maxx > minx)
+    near("a middle-anchored word is centred on its x", (minx + maxx) / 2, 100, 2)
+    near("and is as wide as the font says", maxx - minx + 1, vg.text_paths_width("Options", 20.0) as int, 3)
+}
+
+input() {
+    println("-- input from the host --")
+    c = malloc(sizeof(Counts)) as *Counts
+    c.clicks = 0
+    c.doubles = 0
+    c.rights = 0
+    c.enters = 0
+    c.leaves = 0
+    c.keys = ""
+    c.hp = 100
+    off = offscreen(200, 100)
+    frame(off) {
+        rrect(20, 20, 100, 30, 6) {
+            fill("#223344")
+            cursor("pointer")
+            tooltip("Resume the game")
+            on_hover() callback |inside: int| {
+                if inside == 1 { c.enters = c.enters + 1 } else { c.leaves = c.leaves + 1 }
+            }
+            on_click() callback |x: float, y: float| { c.clicks = c.clicks + 1 }
+            on_double_click() callback |x: float, y: float| { c.doubles = c.doubles + 1 }
+            on_right_click() callback |x: float, y: float| { c.rights = c.rights + 1 }
+        }
+        // a health bar bound to the game's state: its colour and its width
+        rect(20, 70, 100, 10) {
+            bind_fill() callback {
+                if c.hp < 30 { return "#ff0000" }
+                return "#00ff00"
+            }
+            bind_pos() callback {
+                m = map.new()
+                _ = map.put(m, "width", string.from_int(c.hp))
+                return m
+            }
+        }
+    }
+    on_key(off) callback |key: string, down: int| {
+        c.keys = "${c.keys}${key}:${down} "
+    }
+    // input before the first render still hits
+    input_pointer(off, 50.0, 35.0, 0)
+    eq("hover enters", c.enters, 1)
+    string_is("the cursor the shape asks for", pointer_cursor(off), "pointer")
+    string_is("its tooltip", pointer_tooltip(off), "Resume the game")
+    input_pointer(off, 50.0, 35.0, 1)
+    eq("a press is not yet a click", c.clicks, 0)
+    input_pointer(off, 50.0, 35.0, 0)
+    eq("the release clicks", c.clicks, 1)
+    input_pointer(off, 51.0, 35.0, 1)
+    input_pointer(off, 51.0, 35.0, 0)
+    eq("a second click close by", c.clicks, 2)
+    eq("is a double click", c.doubles, 1)
+    input_pointer(off, 51.0, 35.0, 2)
+    input_pointer(off, 51.0, 35.0, 0)
+    eq("the right button right-clicks", c.rights, 1)
+    eq("and does not left-click", c.clicks, 2)
+    input_pointer(off, 180.0, 90.0, 0)
+    eq("hover leaves", c.leaves, 1)
+    string_is("the default cursor off the shape", pointer_cursor(off), "default")
+    input_pointer(off, 180.0, 90.0, 1)
+    input_pointer(off, 180.0, 90.0, 0)
+    eq("a click off the shape reaches nothing", c.clicks, 2)
+    input_key(off, "Down", 1)
+    input_key(off, "Down", 0)
+    input_key(off, "Return", 1)
+    string_is("keys reach on_key, down and up", c.keys, "Down:1 Down:0 Return:1 ")
+
+    _px = pixels(off)
+    is("the bar follows the state: healthy", off, 50, 75, "0,255,0,255")
+    c.hp = 10
+    _px2 = pixels(off)
+    is("each render re-reads it: hurt", off, 25, 75, "255,0,0,255")
+    is("and the bar is as wide as the health left", off, 35, 75, "0,0,0,0")
+
+    // a rebuild keeps on_key
+    frame(off) {
+        rect(0, 0, 10, 10) { fill("#ffffff") }
+    }
+    input_key(off, "Escape", 1)
+    string_is("on_key survives a rebuild", c.keys, "Down:1 Down:0 Return:1 Escape:1 ")
+}
+
+string_is(label: string, got: string, want: string) {
+    if string.equals(got, want) == 1 { println("  PASS: ${label} ('${got}')") }
+    else { println("  FAIL: ${label}: got '${got}' want '${want}'"); exit(1) }
+}
+
+ops() {
+    println("-- the draw list --")
+    off = offscreen(100, 50)
+    frame(off) {
+        rect(10, 10, 20, 10) { fill("#ff0000") }
+        path("M 40 10 L 60 10 L 50 30 Z") { fill("#00ff00") }
+        text_anchored(70, 30, 12, "", "Hi") { fill("#ffffff") }
+    }
+    dl = draw_list(off)
+    eq("one op a shape", draw_op_count(dl), 3)
+    string_is("op 0", draw_op_kind(dl, 0), "rectangle")
+    string_is("its fill", draw_op(dl, 0, "fillColor"), "#ff0000")
+    string_is("its far corner, in canvas px", "${draw_op(dl, 0, "x2")},${draw_op(dl, 0, "y2")}", "30,20")
+    string_is("op 1", draw_op_kind(dl, 1), "path")
+    ok("a path carries its flattened points", string.length(draw_op(dl, 1, "points")) > 0)
+    string_is("op 2", draw_op_kind(dl, 2), "text")
+    string_is("a text op carries its string", draw_op(dl, 2, "text"), "Hi")
+    if string.length(vg.typeface()) > 0 {
+        draw_list_text_as_paths(off, 1)
+        dl2 = draw_list(off)
+        eq("still one op a shape", draw_op_count(dl2), 3)
+        string_is("text as its outlines", draw_op_kind(dl2, 2), "path")
+        string_is("filled in its colour", draw_op(dl2, 2, "fillColor"), "#ffffff")
+        string_is("and still says what it reads", draw_op(dl2, 2, "text"), "Hi")
+        ok("with the glyphs' points", string.length(draw_op(dl2, 2, "points")) > 20)
+    }
+}
+
+main() {
+    println("=== test_offscreen ===")
+    shapes()
+    winding()
+    layers()
+    words()
+    input()
+    ops()
+    println("=== test_offscreen: all green ===")
+}
