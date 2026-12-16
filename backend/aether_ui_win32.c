@@ -16823,8 +16823,26 @@ static int hook_canvas_debug(int canvas_id, int* area, int* commands,
     Canvas* cv = &canvases[canvas_id - 1];
     if (area) *area = cv->last_paint_area;
     if (commands) *commands = cv->last_paint_count;
-    if (w) *w = cv->last_paint_w;
-    if (h) *h = cv->last_paint_h;
+    // The size of the last paint; before any paint, the canvas window's own
+    // size, and its natural size before it has been laid out. A window that
+    // is never exposed gets no WM_PAINT (a service session, a covered
+    // window), and a zero here sent the pixel read-backs to their 400x300
+    // fallback: a 640x360 canvas scaled into that answers with the wrong
+    // pixel. Android reports its size the same way.
+    int pw = cv->last_paint_w, ph = cv->last_paint_h;
+    if (pw <= 0 || ph <= 0) {
+        RECT rc;
+        if (cv->hwnd && GetClientRect(cv->hwnd, &rc)
+            && rc.right > rc.left && rc.bottom > rc.top) {
+            pw = rc.right - rc.left;
+            ph = rc.bottom - rc.top;
+        } else {
+            pw = cv->width;
+            ph = cv->height;
+        }
+    }
+    if (w) *w = pw;
+    if (h) *h = ph;
     return 0;
 }
 
