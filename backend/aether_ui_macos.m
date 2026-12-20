@@ -1473,9 +1473,16 @@ static void aeui_button_retitle(NSButton* btn);   // below, beside configure_but
 void aether_ui_button_set_label(int handle, const char* label) {
     NSView* v = (__bridge NSView*)aether_ui_get_widget(handle);
     if (v && [v isKindOfClass:[NSButton class]]) {
-        [(NSButton*)v setTitle:
-            [NSString stringWithUTF8String:label ? label : ""]];
-        aeui_button_retitle((NSButton*)v);
+        NSButton* b = (NSButton*)v;
+        NSString* nw = [NSString stringWithUTF8String:label ? label : ""];
+        /* A faced button carries its title as a pinned accessible name
+           (widget_set_child_impl). If that name is still the title, it
+           follows the new one; a name the app set itself stays. */
+        BOOL follows = [b imagePosition] == NSImageOnly
+            && [[b accessibilityLabel] isEqualToString:[b title] ?: @""];
+        [b setTitle:nw];
+        if (follows) [b setAccessibilityLabel:nw];
+        aeui_button_retitle(b);
     }
 }
 
@@ -10579,8 +10586,15 @@ void aether_ui_widget_set_child_impl(int parent_handle, int child_handle) {
         NSButton* b = (NSButton*)p;
         for (NSView* old in [[b subviews] copy]) if (old != c) [old removeFromSuperview];
         [c removeFromSuperview];
-        if (![b accessibilityLabel] || [[b accessibilityLabel] length] == 0)
-            [b setAccessibilityLabel:[b title]];
+        /* Pin the name BEFORE going image-only. Since macOS 27 an NSButton's
+           accessibilityLabel getter answers its title when none was set, and
+           image-only hides the title, so a name merely derived from it reads
+           back "" afterwards. Testing the getter for empty cannot tell a set
+           label from a derived one; setting what it answers now (an app's
+           label, else the title) keeps either. */
+        NSString* name = [b accessibilityLabel];
+        if (!name || [name length] == 0) name = [b title];
+        [b setAccessibilityLabel:name ?: @""];
         [b setImagePosition:NSImageOnly];
         [c setTranslatesAutoresizingMaskIntoConstraints:NO];
         // A canvas's own size is a natural one (priority 150, so it can take a
