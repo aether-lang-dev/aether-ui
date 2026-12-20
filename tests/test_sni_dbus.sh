@@ -22,6 +22,9 @@ set -u
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+# Driver-backed: build.sh leaves the AetherUIDriver out unless this is set.
+export AETHER_UI_WITH_DRIVER=1
 OS="$(uname -s)"
 
 [ "$OS" = "Linux" ] || { echo "Linux-only; exit 0 on $OS"; exit 0; }

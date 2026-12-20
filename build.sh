@@ -93,6 +93,21 @@ case "$SOURCE" in
 esac
 EXTRA_INCLUDES="${EXTRA_INCLUDES:-}"
 
+# The AetherUIDriver control server is a listening socket, and must not ship in
+# a release binary, so it is OUT of the build by default, as it is on the aeb
+# path (build_support/aetherui/module.ae, control_source) and in
+# tools/ios-app.sh and tools/android-apk.sh. A test build opts in with
+# AETHER_UI_WITH_DRIVER=1; ci.sh exports it, and the driver-backed test scripts
+# set it themselves. Without it the app links aether_ui_no_control.c, the same
+# API as no-ops, and never opens a port.
+if [ -n "${AETHER_UI_WITH_DRIVER:-}" ]; then
+    CONTROL_SRC="$SCRIPT_DIR/backend/aether_ui_test_server.c"
+    echo "Control: AetherUIDriver linked (AETHER_UI_WITH_DRIVER is set)"
+else
+    CONTROL_SRC="$SCRIPT_DIR/backend/aether_ui_no_control.c"
+    echo "Control: none (set AETHER_UI_WITH_DRIVER=1 to link the AetherUIDriver)"
+fi
+
 OS="$(uname -s)"
 case "$OS" in
     Darwin)
@@ -105,7 +120,7 @@ case "$OS" in
         clang -O0 -g -fobjc-arc \
             $AETHER_INCLUDES $EXTRA_INCLUDES \
             "$C_FILE" "$SCRIPT_DIR/backend/aether_ui_macos.m" \
-            "$SCRIPT_DIR/backend/aether_ui_test_server.c" \
+            "$CONTROL_SRC" \
             "$SCRIPT_DIR/backend/aether_ui_system_extras.c" \
             -L"$AETHER_LIB_PATH" -laether \
             -o "$OUTPUT" \
@@ -149,7 +164,7 @@ case "$OS" in
             $AETHER_INCLUDES $EXTRA_INCLUDES \
             $LIBNOTIFY_CFLAGS \
             "$C_FILE" "$SCRIPT_DIR/backend/aether_ui_gtk4.c" \
-            "$SCRIPT_DIR/backend/aether_ui_test_server.c" \
+            "$CONTROL_SRC" \
             "$SCRIPT_DIR/backend/aether_ui_system_extras.c" \
             "$SCRIPT_DIR/backend/aether_ui_sni.c" \
             -L"$AETHER_LIB_PATH" -laether \
@@ -176,7 +191,7 @@ case "$OS" in
         gcc -O2 -g -pipe \
             $AETHER_INCLUDES $EXTRA_INCLUDES \
             "$C_FILE" "$SCRIPT_DIR/backend/aether_ui_win32.c" \
-            "$SCRIPT_DIR/backend/aether_ui_test_server.c" \
+            "$CONTROL_SRC" \
             "$SCRIPT_DIR/backend/aether_ui_system_extras.c" \
             -L"$AETHER_LIB_PATH" -laether \
             -o "$ACTUAL_OUT" \

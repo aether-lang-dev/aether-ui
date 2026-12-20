@@ -24,6 +24,9 @@
 
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+
+# Driver-backed: build.sh leaves the AetherUIDriver out unless this is set.
+export AETHER_UI_WITH_DRIVER=1
 cd "$ROOT"
 
 # The driver port: $AETHER_UI_TEST_PORT if set (a box whose 9222 is taken --

@@ -831,7 +831,10 @@ ui.enable_test_server(9222)
 ```
 
 Or set `AETHER_UI_TEST_PORT=9222` in the environment before launching —
-no code changes needed. A red "Under Remote Control" banner is injected
+no code changes needed. The server is linked only into a test build: build
+with `AETHER_UI_WITH_DRIVER=1` set (`./build.sh` and aeb both honour it).
+Without it the app links a no-op control surface and never opens a port, so
+a release binary carries no listening socket. A red "Under Remote Control" banner is injected
 so a user can't mistake a test-driven session for a real one.
 
 The HTTP API exposes `/widgets` (list + filter), `/widget/{id}` (state),
