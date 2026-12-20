@@ -120,6 +120,42 @@ See [docs/design/win32-gdiplus-renderer.md](docs/design/win32-gdiplus-renderer.m
 for the Win32 rendering model, and [docs/README.md](docs/README.md) for the
 rest of the design notes.
 
+### Using aether-ui from your own build
+
+An app built with aeb gets the backend from `build_support.aetherui`'s
+`ui_backend`. Any other build (a Makefile running `ae build`) asks
+[`tools/ui-flags`](tools/ui-flags) what this OS needs, rather than restating
+it, the way pkg-config answers for a library:
+
+```make
+UI_DIR ?= ../aether-ui
+UI_SOURCES := $(shell $(UI_DIR)/tools/ui-flags --sources)
+export AETHER_UI_CFLAGS := $(shell $(UI_DIR)/tools/ui-flags --cflags)
+export AETHER_UI_LIBS   := $(shell $(UI_DIR)/tools/ui-flags --libs)
+
+app: app.ae
+	ae build app.ae --lib $(UI_DIR) $(foreach f,$(UI_SOURCES),--extra $(f)) -o $@
+```
+
+with an `aether.toml` beside `app.ae` carrying the flags into `ae build`
+(it expands only `${AETHER_*}` variables):
+
+```toml
+[build]
+cflags = "${AETHER_UI_CFLAGS}"
+link_flags = "${AETHER_UI_LIBS}"
+```
+
+`--sources` leaves the AetherUIDriver out; a test build adds `--driver` (or
+sets `AETHER_UI_WITH_DRIVER=1`). On Linux and FreeBSD each query fails, naming
+what is missing, when pkg-config cannot find gtk4 or epoxy. `./build.sh` reads
+the same answers, and `ci.sh` (Phase 1c2a) builds and runs an app this way.
+
+Aether: the floor is `MIN_AE` in [`bootstrap.sh`](bootstrap.sh) (0.841.0), and
+CI verifies against `AETHER_REF` in
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) (v0.985.0 when this
+was written; the file is the answer).
+
 ## DSL with Scope
 
 Aether UI is a **"DSL with Scope"** — Matz's own name (he coined it when

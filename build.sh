@@ -101,12 +101,19 @@ EXTRA_INCLUDES="${EXTRA_INCLUDES:-}"
 # set it themselves. Without it the app links aether_ui_no_control.c, the same
 # API as no-ops, and never opens a port.
 if [ -n "${AETHER_UI_WITH_DRIVER:-}" ]; then
-    CONTROL_SRC="$SCRIPT_DIR/backend/aether_ui_test_server.c"
     echo "Control: AetherUIDriver linked (AETHER_UI_WITH_DRIVER is set)"
 else
-    CONTROL_SRC="$SCRIPT_DIR/backend/aether_ui_no_control.c"
     echo "Control: none (set AETHER_UI_WITH_DRIVER=1 to link the AetherUIDriver)"
 fi
+
+# Which backend sources, cflags and libraries this OS needs comes from
+# tools/ui-flags, the same answer a non-aeb consumer's Makefile reads, so there
+# is one copy of it outside aeb (build_support/aetherui/module.ae keeps the
+# aeb one). It fails, saying why, on an OS with no backend or a Linux box
+# without GTK4; the platform arms below add only how to compile.
+UI_SOURCES="$("$SCRIPT_DIR/tools/ui-flags" --sources)" || exit 1
+UI_CFLAGS="$("$SCRIPT_DIR/tools/ui-flags" --cflags)" || exit 1
+UI_LIBS="$("$SCRIPT_DIR/tools/ui-flags" --libs)" || exit 1
 
 OS="$(uname -s)"
 case "$OS" in
@@ -117,23 +124,15 @@ case "$OS" in
         # -lpcre2-8 at link time; plain -laether doesn't pull it in (same as the
         # Linux branch — falling_blocks / rubiks_cube hit this on the Mac).
         AETHER_LIBS="$(ae_libs)"
-        clang -O0 -g -fobjc-arc \
+        clang -O0 -g $UI_CFLAGS \
             $AETHER_INCLUDES $EXTRA_INCLUDES \
-            "$C_FILE" "$SCRIPT_DIR/backend/aether_ui_macos.m" \
-            "$CONTROL_SRC" \
-            "$SCRIPT_DIR/backend/aether_ui_system_extras.c" \
+            "$C_FILE" $UI_SOURCES \
             -L"$AETHER_LIB_PATH" -laether \
             -o "$OUTPUT" \
-            -framework AppKit -framework Foundation -framework QuartzCore \
-            -framework CoreText -framework ImageIO -framework OpenGL -pthread -lm \
+            $UI_LIBS -pthread -lm \
             $AETHER_LIBS $CONTRIB_LIBS
         ;;
     Linux|FreeBSD)
-        if ! pkg-config --exists gtk4 2>/dev/null; then
-            echo "Error: GTK4 dev libraries not found."
-            [ "$OS" = "FreeBSD" ] && echo "  FreeBSD: pkg install gtk4 pkgconf; ensure a zlib.pc exists for freetype2->zlib."
-            exit 1
-        fi
         echo "Platform: $OS (GTK4)"
         # C compiler: honor $CC, else gcc on Linux, clang on FreeBSD (whose
         # base system ships clang, not gcc). Mirrors ae build's $AE_CC/$CC.
@@ -144,12 +143,8 @@ case "$OS" in
         # libnotify is optional — if present, the GTK4 backend wires real
         # OS notifications via NotifyNotification; otherwise notify*()
         # land in the registry only (still drivable via AetherUIDriver).
-        LIBNOTIFY_CFLAGS=""
-        LIBNOTIFY_LIBS=""
-        if pkg-config --exists libnotify 2>/dev/null; then
-            LIBNOTIFY_CFLAGS="-DAEUI_HAVE_LIBNOTIFY=1 $(pkg-config --cflags libnotify)"
-            LIBNOTIFY_LIBS="$(pkg-config --libs libnotify)"
-        fi
+        # ui-flags probes it and carries -DAEUI_HAVE_LIBNOTIFY=1 when found.
+        #
         # GDBus for StatusNotifierItem + DBusMenu is part of GIO, which
         # is a transitive dep of GTK4 — no extra pkg-config probe needed.
         #
@@ -159,17 +154,12 @@ case "$OS" in
         # need -lpcre2-8 at link time; plain -laether doesn't pull it in.
         AETHER_LIBS="$(ae_libs)"
         "$CC_BIN" -O0 -g -pipe \
-            $(pkg-config --cflags gtk4) \
-            $(pkg-config --cflags epoxy) \
+            $UI_CFLAGS \
             $AETHER_INCLUDES $EXTRA_INCLUDES \
-            $LIBNOTIFY_CFLAGS \
-            "$C_FILE" "$SCRIPT_DIR/backend/aether_ui_gtk4.c" \
-            "$CONTROL_SRC" \
-            "$SCRIPT_DIR/backend/aether_ui_system_extras.c" \
-            "$SCRIPT_DIR/backend/aether_ui_sni.c" \
+            "$C_FILE" $UI_SOURCES \
             -L"$AETHER_LIB_PATH" -laether \
             -o "$OUTPUT" \
-            -pthread -lm $(pkg-config --libs gtk4) $(pkg-config --libs epoxy) $LIBNOTIFY_LIBS $AETHER_LIBS $CONTRIB_LIBS
+            -pthread -lm $UI_LIBS $AETHER_LIBS $CONTRIB_LIBS
         ;;
     MINGW*|MSYS*|CYGWIN*)
         echo "Platform: Windows (native Win32)"
@@ -190,14 +180,10 @@ case "$OS" in
         AETHER_LIBS="$(ae_libs)"
         gcc -O2 -g -pipe \
             $AETHER_INCLUDES $EXTRA_INCLUDES \
-            "$C_FILE" "$SCRIPT_DIR/backend/aether_ui_win32.c" \
-            "$CONTROL_SRC" \
-            "$SCRIPT_DIR/backend/aether_ui_system_extras.c" \
+            $UI_CFLAGS "$C_FILE" $UI_SOURCES \
             -L"$AETHER_LIB_PATH" -laether \
             -o "$ACTUAL_OUT" \
-            -luser32 -lgdi32 -lgdiplus -lmsimg32 -lcomctl32 -lcomdlg32 \
-            -lshell32 -lole32 -loleaut32 -luuid -loleacc -ldwmapi -luxtheme \
-            -lws2_32 -lbcrypt -lpcre2-8 -lssl -lcrypto -pthread -lm \
+            $UI_LIBS -lpcre2-8 -lssl -lcrypto -pthread -lm \
             $AETHER_LIBS ${CONTRIB_LIBS:+-Wl,-Bdynamic $CONTRIB_LIBS}
         OUTPUT="$ACTUAL_OUT"
         ;;

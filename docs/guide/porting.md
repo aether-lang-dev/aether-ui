@@ -70,14 +70,18 @@ a newer release is needed, saying why in the commit.
 aether-ui comes from a sibling checkout, linked into the port with a
 relative symlink (`port/aether-ui -> ../aether-ui`), not a submodule. If a
 build says `Undefined function 'ui.window'`, the link points at nothing:
-check it before anything else. Two ways to build an app:
+check it before anything else. Three ways to build an app:
 
 - `aether-ui/build.sh path/to/app.ae app-name`: one file, quick; the binary
   lands under aether-ui's `build/`.
 - An aeb `.build.ae` using `build_support.aetherui`'s `ui_backend` (as every
   `examples/*/.build.ae` does).
+- The port's own `ae build`, from a Makefile or script, with the backend's
+  sources and flags from `aether-ui/tools/ui-flags` (README, "Using
+  aether-ui from your own build"). Do not copy the per-OS file list out of
+  `build.sh`: that copy drifts.
 
-**Either way, the driver is left out unless `AETHER_UI_WITH_DRIVER=1` is set
+**Whichever way, the driver is left out unless `AETHER_UI_WITH_DRIVER=1` is set
 when building**, so that no release ships a listening socket. Built without
 it the app runs, but never opens its test port, and every spec fails waiting
 for it.

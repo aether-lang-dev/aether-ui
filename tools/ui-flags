@@ -1,0 +1,154 @@
+#!/bin/sh
+# ui-flags: what a program that imports `ui` must compile and link, on this OS.
+#
+# For a build that is not aeb (aeb's build_support/aetherui/module.ae knows
+# this itself): a Makefile or script that runs `ae build` with --lib pointing
+# at this checkout. Like pkg-config, each query prints one line:
+#
+#   ui-flags --sources [--driver]  the backend's C/Objective-C sources, as
+#                                  absolute paths, for `ae build --extra`
+#   ui-flags --cflags              compiler flags the sources need
+#   ui-flags --libs                linker flags (frameworks / GTK / Win32)
+#   ui-flags --os                  which backend this OS gets: appkit, gtk4,
+#                                  win32
+#
+# In a Makefile:
+#
+#   UI_DIR ?= ../aether-ui
+#   UI_SOURCES := $(shell $(UI_DIR)/tools/ui-flags --sources)
+#   export AETHER_UI_CFLAGS := $(shell $(UI_DIR)/tools/ui-flags --cflags)
+#   export AETHER_UI_LIBS   := $(shell $(UI_DIR)/tools/ui-flags --libs)
+#   app: app.ae
+#   	ae build app.ae --lib $(UI_DIR) $(foreach f,$(UI_SOURCES),--extra $(f)) -o $@
+#
+# with, beside app.ae, an aether.toml that carries the flags into ae build
+# (it expands only ${AETHER_*} variables):
+#
+#   [build]
+#   cflags = "${AETHER_UI_CFLAGS}"
+#   link_flags = "${AETHER_UI_LIBS}"
+#
+# The driver. The AetherUIDriver control server is a listening socket, so it is
+# OUT by default: --sources lists aether_ui_no_control.c, the same API as
+# no-ops. A test build asks for the real server with --driver, or with
+# AETHER_UI_WITH_DRIVER set (non-empty), the one switch build.sh, aeb,
+# tools/ios-app.sh and tools/android-apk.sh all read.
+#
+# macOS: --cflags prints -fobjc-arc. It is meant for aether_ui_macos.m only;
+# ae build has no per-file flags, so it reaches every file, which the C
+# sources tolerate. When per-file flags exist it will apply to the .m alone.
+#
+# Linux / FreeBSD: gtk4 and epoxy must be known to pkg-config, or every query
+# but --os fails, naming what is missing, rather than printing nothing and
+# leaving the link to fail later on undefined symbols. libnotify is optional:
+# when present, --cflags carries -DAEUI_HAVE_LIBNOTIFY=1 and --libs links it.
+#
+# Exit status: 0 with the answer on stdout; 1 with the reason on stderr
+# (unsupported OS, missing GTK, an unknown option); 2 for a usage error.
+#
+# Paths are absolute and space-separated, so a checkout whose path holds a
+# space cannot be listed by --sources; the script refuses one rather than
+# printing paths a Makefile would split.
+
+set -u
+
+usage() {
+    sed -n '2,/^$/{/^$/d;s/^# \{0,1\}//;p;}' "$0"
+}
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+BACKEND="$ROOT/backend"
+
+QUERY=""
+DRIVER="${AETHER_UI_WITH_DRIVER:-}"
+for arg in "$@"; do
+    case "$arg" in
+        --sources|--cflags|--libs|--os)
+            if [ -n "$QUERY" ]; then
+                echo "ui-flags: one query at a time ($QUERY and $arg)" >&2; exit 2
+            fi
+            QUERY="$arg" ;;
+        --driver) DRIVER=1 ;;
+        -h|--help) usage; exit 0 ;;
+        *) echo "ui-flags: unknown option '$arg' (try --help)" >&2; exit 2 ;;
+    esac
+done
+if [ -z "$QUERY" ]; then
+    echo "ui-flags: say what to print: --sources, --cflags, --libs or --os (try --help)" >&2
+    exit 2
+fi
+
+# UI_FLAGS_UNAME stands in for `uname -s`, so ci.sh can check every arm's
+# answer from one host. Not for builds: the answer is for the OS it names.
+OS="${UI_FLAGS_UNAME:-$(uname -s)}"
+case "$OS" in
+    Darwin) BACKEND_NAME=appkit ;;
+    Linux|FreeBSD) BACKEND_NAME=gtk4 ;;
+    MINGW*|MSYS*|CYGWIN*) BACKEND_NAME=win32 ;;
+    *)
+        echo "ui-flags: no aether-ui backend for '$OS' (macOS: AppKit; Linux and FreeBSD: GTK4; Windows: Win32)" >&2
+        exit 1 ;;
+esac
+
+if [ "$QUERY" = "--os" ]; then
+    echo "$BACKEND_NAME"; exit 0
+fi
+
+if [ "$BACKEND_NAME" = gtk4 ]; then
+    if ! command -v pkg-config >/dev/null 2>&1; then
+        echo "ui-flags: pkg-config not found; the GTK4 backend needs it to find gtk4 and epoxy" >&2
+        exit 1
+    fi
+    missing=""
+    for p in gtk4 epoxy; do
+        pkg-config --exists "$p" 2>/dev/null || missing="$missing $p"
+    done
+    if [ -n "$missing" ]; then
+        echo "ui-flags: pkg-config cannot find:$missing (install the GTK4 and libepoxy development packages)" >&2
+        [ "$OS" = FreeBSD ] && echo "  FreeBSD: pkg install gtk4 libepoxy pkgconf; ensure a zlib.pc exists for freetype2->zlib." >&2
+        exit 1
+    fi
+    HAVE_NOTIFY=0
+    pkg-config --exists libnotify 2>/dev/null && HAVE_NOTIFY=1
+fi
+
+if [ -n "$DRIVER" ]; then CONTROL=aether_ui_test_server.c; else CONTROL=aether_ui_no_control.c; fi
+
+case "$QUERY" in
+    --sources)
+        case "$ROOT" in
+            *" "*) echo "ui-flags: the checkout path '$ROOT' holds a space; --sources cannot list it as one word per file" >&2
+                   exit 1 ;;
+        esac
+        case "$BACKEND_NAME" in
+            appkit) files="aether_ui_macos.m $CONTROL aether_ui_system_extras.c" ;;
+            gtk4)   files="aether_ui_gtk4.c $CONTROL aether_ui_system_extras.c aether_ui_sni.c" ;;
+            win32)  files="aether_ui_win32.c $CONTROL aether_ui_system_extras.c" ;;
+        esac
+        out=""
+        for f in $files; do
+            if [ ! -f "$BACKEND/$f" ]; then
+                echo "ui-flags: $BACKEND/$f is missing from this checkout" >&2; exit 1
+            fi
+            out="$out${out:+ }$BACKEND/$f"
+        done
+        echo "$out" ;;
+    --cflags)
+        case "$BACKEND_NAME" in
+            appkit) echo "-fobjc-arc" ;;
+            gtk4)
+                f="$(pkg-config --cflags gtk4 epoxy)"
+                [ "$HAVE_NOTIFY" = 1 ] && f="$f -DAEUI_HAVE_LIBNOTIFY=1 $(pkg-config --cflags libnotify)"
+                echo "$f" ;;
+            win32) echo "" ;;
+        esac ;;
+    --libs)
+        case "$BACKEND_NAME" in
+            appkit) echo "-framework AppKit -framework Foundation -framework QuartzCore -framework CoreText -framework ImageIO -framework OpenGL" ;;
+            gtk4)
+                f="$(pkg-config --libs gtk4 epoxy)"
+                [ "$HAVE_NOTIFY" = 1 ] && f="$f $(pkg-config --libs libnotify)"
+                echo "$f" ;;
+            win32) echo "-luser32 -lgdi32 -lgdiplus -lmsimg32 -lcomctl32 -lcomdlg32 -lshell32 -lole32 -loleaut32 -luuid -loleacc -ldwmapi -luxtheme -lws2_32 -lbcrypt" ;;
+        esac ;;
+esac

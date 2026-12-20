@@ -672,6 +672,38 @@ else
 fi
 
 echo
+echo "=== Phase 1c2a: tools/ui-flags, as a consumer outside aeb uses it ==="
+# A program built with plain `ae build` (RexxAE's Draw is one) learns the
+# backend's sources, cflags and libraries from tools/ui-flags and nothing
+# else. Build examples/counter that way twice: the --driver build must answer
+# /widgets, and the default build must link no control server and open no
+# port, which is what keeps a listening socket out of a release.
+if ./tests/test_ui_flags.sh > /tmp/ci_ui_flags.log 2>&1; then
+    cat /tmp/ci_ui_flags.log
+    UF_OUT="$ROOT/build/ui_flags_consumer"
+    run_server_test "$UF_OUT/app_driver" "$SCRIPT_DIR/tests/test_ui_flags.sh" ui_flags_driver || FAIL=$((FAIL + 1))
+    if [ "$LAUNCH_PREFIX" != "SKIP_RUNTIME" ]; then
+        AETHER_UI_TEST_PORT="$PORT" $LAUNCH_PREFIX "$UF_OUT/app_prod" > /tmp/ci_ui_flags_prod.app.log 2>&1 &
+        uf_pid=$!
+        sleep 3
+        if curl -sf -m 2 -o /dev/null "http://127.0.0.1:$PORT/widgets"; then
+            echo "  FAIL default (prod) build answered the driver on $PORT"
+            FAIL=$((FAIL + 1))
+        elif ! kill -0 "$uf_pid" 2>/dev/null; then
+            echo "  FAIL default (prod) build did not stay up"
+            tail -10 /tmp/ci_ui_flags_prod.app.log | sed 's/^/       /'
+            FAIL=$((FAIL + 1))
+        else
+            echo "  OK   default (prod) build runs and opens no port"
+        fi
+        kill_tree "$uf_pid"; wait "$uf_pid" 2>/dev/null
+    fi
+else
+    cat /tmp/ci_ui_flags.log
+    FAIL=$((FAIL + 1))
+fi
+
+echo
 echo "=== Phase 1c2b: canvas pixel readback renders once, not per read (tests/test_canvas_readback_cache.c) ==="
 # AppKit replayed the whole canvas into a fresh bitmap for EVERY read_pixel, so
 # reading a grid of pixels cost pixels x commands (GTK4 and Win32 kept the

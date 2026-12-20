@@ -81,8 +81,11 @@ nobody looks. What replaces branch review is `./ci.sh` green BEFORE the push.
 - `examples/`: The source of all example apps.
 - **Building**: the real build path is `aeb` (`aeb .all.ae`, per-app
   `.build.ae` nodes, backend link block in `build_support/aetherui/module.ae`).
-  `./build.sh <src.ae>` is the quick single-app shell twin — if you change how
-  a backend links, you must change BOTH.
+  `./build.sh <src.ae>` is the quick single-app shell twin; it and every
+  non-aeb consumer (RexxAE's Draw) take the backend's sources, cflags and libs
+  from `tools/ui-flags`. If you change how a backend links, change BOTH
+  `tools/ui-flags` and `build_support/aetherui/module.ae`; `ci.sh` Phase 1c2a
+  builds and runs an app the ui-flags way.
 
 ## Idioms that keep biting
 - **Widget Registry**: Native widgets (GtkWidget*, NSView*) are registered in a flat global array and referenced via 1-based integers (`handle`). Never leak these handles.
