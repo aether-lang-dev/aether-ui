@@ -2,7 +2,7 @@
 //
 // Factors the ~50-line per-platform backend-link block (GTK4 / AppKit / Win32)
 // out of every app's .build.ae. `ui_backend` is a `builder` so its bare setter
-// calls (include_dir/link_flag/extra_source) bind to the enclosing
+// calls (include_dir/link_flag) bind to the enclosing
 // aether.program(b){} block's injected _ctx — call it INSIDE that block:
 //
 //   aether.program(b) {
@@ -17,7 +17,7 @@
 import std.string
 import std.os (platform, os_getenv)
 import aether
-import aether (extra_source, link_flag, include_dir)
+import aether (link_flag, include_dir)
 
 // The Aether SDK prefix. /usr/local is the Linux/FreeBSD default; macOS
 // installs under ~/.local and any pinned-toolchain box may use another
@@ -35,24 +35,31 @@ sdk_prefix() -> string {
     return "/usr/local"
 }
 
-// The AetherUIDriver "control" surface has two implementations, chosen at build
-// time. The control server is a localhost HTTP server used only by specs/CI
-// (spec_matrix.sh, ci.sh) — a listening socket must NOT ship in a release / App
-// Store binary — so control is OUT of the build by DEFAULT:
-//   • aether_ui_no_control.c   — no-op control (the default; no socket ships).
-//   • aether_ui_test_server.c  — the real control server, linked only when a
-//                                build opts in with AETHER_UI_WITH_DRIVER=1
-//                                (ci.sh and the spec runs set it).
-control_source() -> string {
+// The AetherUIDriver "control" surface: a localhost HTTP server used only by
+// specs/CI (spec_matrix.sh, ci.sh). A listening socket must NOT ship in a
+// release / App Store binary, so it is OUT of the build by DEFAULT. ui/module.ae
+// links backend/aether_ui_control.c, which compiles the real server when the C
+// macro AETHER_UI_WITH_DRIVER is defined and the no-op otherwise. `ae build`
+// defines it from `-DAETHER_UI_WITH_DRIVER`; aeb cannot pass -D to aetherc, so
+// this adds the macro to the C compile when AETHER_UI_WITH_DRIVER is set in the
+// environment (ci.sh and the spec runs set it).
+with_driver() -> int {
     v = os_getenv("AETHER_UI_WITH_DRIVER")
     if v != null {
-        if string.length(v) > 0 { return "aether_ui_test_server.c" }
+        if string.length(v) > 0 { return 1 }
     }
-    return "aether_ui_no_control.c"
+    return 0
 }
 
 builder ui_backend(root: string) {
-    control_src = control_source()
+    // The backend's C and ObjC come from ui/module.ae's @source lines, which
+    // aeb compiles itself (the `// aether-source:` header), as it takes its
+    // @link lines. aeb does not read @cflags or @pkg_config yet, so the
+    // compile flags below stay here. Those @source lines follow aetherc's
+    // target, which under aeb is the host: the ios and android arms below
+    // give only flags, and a runnable app for either comes from
+    // tools/ios-app.sh or tools/android-apk.sh.
+    if with_driver() == 1 { link_flag("-DAETHER_UI_WITH_DRIVER") }
     // Aether runtime headers + libaether (+ its transitive deps via ae cflags).
     sdk = sdk_prefix()
     include_dir("${sdk}/include/aether/runtime")
@@ -96,9 +103,6 @@ builder ui_backend(root: string) {
     // docs/design/android-backend.md.
     if is_android == 1 { os_name = "android" }
     if is_android == 1 {
-        extra_source("${root}/backend/aether_ui_android.c")
-        extra_source("${root}/backend/${control_src}")
-        extra_source("${root}/backend/aether_ui_system_extras.c")
         link_flag("-llog")
         link_flag("-landroid")
         link_flag("-ljnigraphics")   // the canvas reads its Bitmaps' pixels
@@ -106,10 +110,6 @@ builder ui_backend(root: string) {
         link_flag("-lGLESv3")        // ... and the GL an app calls in it
     }
     if is_ios == 1 {
-        extra_source("${root}/backend/aether_ui_uikit.m")
-        // Same SHARED driver + system-extras the AppKit/Win32 backends carry.
-        extra_source("${root}/backend/${control_src}")
-        extra_source("${root}/backend/aether_ui_system_extras.c")
         link_flag("-fobjc-arc")
         link_flag("-framework UIKit")       // AppKit's iOS counterpart
         link_flag("-framework Foundation")
@@ -125,13 +125,6 @@ builder ui_backend(root: string) {
     // a zlib.pc for the freetype2->zlib chain (base zlib ships none); AE_CC
     // must be clang (no gcc in the base system). See docs/freebsd.md.
     if string.equals(os_name, "linux") == 1 {
-        extra_source("${root}/backend/aether_ui_gtk4.c")
-        // The SHARED AetherUIDriver. GTK4 used to carry its own HTTP server
-        // and so never compiled this; it now fills AetherDriverHooks like
-        // win32 and macOS (docs/design/one-driver-not-two.md).
-        extra_source("${root}/backend/${control_src}")
-        extra_source("${root}/backend/aether_ui_system_extras.c")
-        extra_source("${root}/backend/aether_ui_sni.c")
         link_flag("$(pkg-config --cflags gtk4)")
         // gpuview (#92) calls GL directly, and gtk4.pc exposes neither
         // epoxy's include path nor its library even though GTK4 hard-depends
@@ -143,13 +136,6 @@ builder ui_backend(root: string) {
         link_flag("$(pkg-config --libs gtk4)")
     }
     if string.equals(os_name, "freebsd") == 1 {
-        extra_source("${root}/backend/aether_ui_gtk4.c")
-        // The SHARED AetherUIDriver. GTK4 used to carry its own HTTP server
-        // and so never compiled this; it now fills AetherDriverHooks like
-        // win32 and macOS (docs/design/one-driver-not-two.md).
-        extra_source("${root}/backend/${control_src}")
-        extra_source("${root}/backend/aether_ui_system_extras.c")
-        extra_source("${root}/backend/aether_ui_sni.c")
         link_flag("$(pkg-config --cflags gtk4)")
         // gpuview (#92) calls GL directly, and gtk4.pc exposes neither
         // epoxy's include path nor its library even though GTK4 hard-depends
@@ -161,11 +147,6 @@ builder ui_backend(root: string) {
         link_flag("$(pkg-config --libs gtk4)")
     }
     if string.equals(os_name, "darwin") == 1 {
-        extra_source("${root}/backend/aether_ui_macos.m")
-        // macOS drives the SHARED test server (as win32 does) — it used to
-        // carry a private, drifted copy with no geometry/focus/key routes.
-        extra_source("${root}/backend/${control_src}")
-        extra_source("${root}/backend/aether_ui_system_extras.c")
         link_flag("-fobjc-arc")
         link_flag("-framework AppKit")
         link_flag("-framework Foundation")
@@ -175,9 +156,6 @@ builder ui_backend(root: string) {
         link_flag("-framework OpenGL")     // gpuview's GL context (#92)
     }
     if string.equals(os_name, "windows") == 1 {
-        extra_source("${root}/backend/aether_ui_win32.c")
-        extra_source("${root}/backend/${control_src}")
-        extra_source("${root}/backend/aether_ui_system_extras.c")
         link_flag("-luser32")
         link_flag("-lgdi32")
         link_flag("-lgdiplus")

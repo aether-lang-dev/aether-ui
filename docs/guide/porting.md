@@ -76,13 +76,16 @@ check it before anything else. Three ways to build an app:
   lands under aether-ui's `build/`.
 - An aeb `.build.ae` using `build_support.aetherui`'s `ui_backend` (as every
   `examples/*/.build.ae` does).
-- The port's own `ae build`, from a Makefile or script, with the backend's
-  sources and flags from `aether-ui/tools/ui-flags` (README, "Using
-  aether-ui from your own build"). Do not copy the per-OS file list out of
-  `build.sh`: that copy drifts.
+- The port's own `ae build app.ae --lib aether-ui`, from a Makefile or
+  script: `import ui` brings the backend for the target, with no flags or
+  file list of the port's own (README, "Using aether-ui from your own
+  build"). Do not copy the per-OS file list out of `build.sh` or
+  `ui/module.ae`, and don't pass the backend's sources as `--extra`: they
+  would be linked twice.
 
-**Whichever way, the driver is left out unless `AETHER_UI_WITH_DRIVER=1` is set
-when building**, so that no release ships a listening socket. Built without
+**Whichever way, the driver is left out unless the build asks for it**:
+`-DAETHER_UI_WITH_DRIVER` to `ae build`, `AETHER_UI_WITH_DRIVER=1` in the
+environment for `build.sh` and aeb. So no release ships a listening socket. Built without
 it the app runs, but never opens its test port, and every spec fails waiting
 for it.
 

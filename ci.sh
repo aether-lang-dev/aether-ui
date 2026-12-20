@@ -672,15 +672,17 @@ else
 fi
 
 echo
-echo "=== Phase 1c2a: tools/ui-flags, as a consumer outside aeb uses it ==="
-# A program built with plain `ae build` (RexxAE's Draw is one) learns the
-# backend's sources, cflags and libraries from tools/ui-flags and nothing
-# else. Build examples/counter that way twice: the --driver build must answer
-# /widgets, and the default build must link no control server and open no
-# port, which is what keeps a listening socket out of a release.
+echo "=== Phase 1c2a: a consumer outside aeb: import ui alone, and tools/ui-flags ==="
+# A program built with plain `ae build` (RexxAE's Draw is one) gets the native
+# backend from `import ui` and nothing else (ui/module.ae's @source, @link,
+# @cflags and @pkg_config). Build examples/counter that way twice: the
+# -DAETHER_UI_WITH_DRIVER build must answer /widgets, and the default build
+# must link no control server and open no port, which is what keeps a
+# listening socket out of a release. tools/ui-flags' answers, for a build that
+# drives aetherc and the C compiler itself, are checked first.
 if ./tests/test_ui_flags.sh > /tmp/ci_ui_flags.log 2>&1; then
     cat /tmp/ci_ui_flags.log
-    UF_OUT="$ROOT/build/ui_flags_consumer"
+    UF_OUT="$ROOT/build/import_ui_consumer"
     run_server_test "$UF_OUT/app_driver" "$SCRIPT_DIR/tests/test_ui_flags.sh" ui_flags_driver || FAIL=$((FAIL + 1))
     if [ "$LAUNCH_PREFIX" != "SKIP_RUNTIME" ]; then
         AETHER_UI_TEST_PORT="$PORT" $LAUNCH_PREFIX "$UF_OUT/app_prod" > /tmp/ci_ui_flags_prod.app.log 2>&1 &

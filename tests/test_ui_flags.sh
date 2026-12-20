@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
-# tools/ui-flags, held to what a consumer outside aeb does with it.
+# What a consumer outside aeb builds with: `import ui` alone, and
+# tools/ui-flags for a build that drives aetherc and the C compiler itself.
 #
-#   tests/test_ui_flags.sh            check every arm's answers, then build
-#                                     examples/counter twice the way a plain-ae
-#                                     consumer would (RexxAE's Draw does):
-#                                     build/ui_flags_consumer/app_prod (no
-#                                     driver) and .../app_driver (--driver)
+#   tests/test_ui_flags.sh            check every ui-flags arm's answers, then
+#                                     build examples/counter twice as a plain
+#                                     `ae build` consumer would (RexxAE's Draw
+#                                     does), with nothing but --lib:
+#                                     build/import_ui_consumer/app_prod (no
+#                                     driver) and .../app_driver
+#                                     (-DAETHER_UI_WITH_DRIVER)
 #   tests/test_ui_flags.sh PORT       the driver build's check, for ci.sh's
 #                                     run_server_test: /widgets answers on PORT
 #
-# The builds use nothing but ui-flags' answers: no backend file names, no
-# frameworks, no pkg-config of their own. ci.sh launches both, and requires
-# the driver build to answer and the prod build to open no port.
+# The builds name no backend file, framework or pkg-config package: ui/module.ae
+# brings them. ci.sh launches both, and requires the driver build to answer and
+# the prod build to open no port.
 
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -59,27 +62,17 @@ UI_FLAGS_UNAME=Plan9 "$UF" --libs >/dev/null 2>&1; [ $? -eq 1 ] || fail "an OS w
 "$UF" --libs --cflags >/dev/null 2>&1; [ $? -eq 2 ] || fail "two queries do not exit 2"
 [ "$FAIL" -eq 0 ] && echo "  OK   ui-flags answers on appkit, win32 and gtk4 (or refuses without GTK)"
 
-# -- The consumer build: examples/counter as a plain `ae build`.
-OUT="$ROOT/build/ui_flags_consumer"
+# -- The consumer build: examples/counter as a plain `ae build`, `import ui`
+#    and --lib only: no aether.toml, no --extra, no flags query.
+OUT="$ROOT/build/import_ui_consumer"
 rm -rf "$OUT"; mkdir -p "$OUT"
 cp "$ROOT/examples/counter/counter.ae" "$OUT/app.ae"
-cat > "$OUT/aether.toml" <<'TOML'
-[build]
-cflags = "${AETHER_UI_CFLAGS}"
-link_flags = "${AETHER_UI_LIBS}"
-TOML
-export AETHER_UI_CFLAGS AETHER_UI_LIBS
-AETHER_UI_CFLAGS="$("$UF" --cflags)" || { fail "--cflags on this host"; exit 1; }
-AETHER_UI_LIBS="$("$UF" --libs)" || { fail "--libs on this host"; exit 1; }
 for mode in prod driver; do
-    d=""; [ "$mode" = driver ] && d=--driver
-    # ci.sh exports AETHER_UI_WITH_DRIVER: clear it, so the prod build is one.
-    extras=()
-    for f in $(AETHER_UI_WITH_DRIVER= "$UF" --sources $d); do extras+=(--extra "$f"); done
-    if ( cd "$OUT" && ae build app.ae --lib "$ROOT" "${extras[@]}" -o "$OUT/app_$mode" ) > "$OUT/build_$mode.log" 2>&1; then
-        echo "  OK   plain ae build with ui-flags ($mode)"
+    d=(); [ "$mode" = driver ] && d=(-DAETHER_UI_WITH_DRIVER)
+    if ( cd "$OUT" && ae build app.ae --lib "$ROOT" ${d[@]+"${d[@]}"} -o "$OUT/app_$mode" ) > "$OUT/build_$mode.log" 2>&1; then
+        echo "  OK   plain ae build, import ui alone ($mode)"
     else
-        fail "plain ae build with ui-flags ($mode)"
+        fail "plain ae build, import ui alone ($mode)"
         tail -15 "$OUT/build_$mode.log" | sed 's/^/       /'
     fi
 done

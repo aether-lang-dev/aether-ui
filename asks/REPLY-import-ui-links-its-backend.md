@@ -2,6 +2,13 @@
 
 To: RexxAE (Draw), from aether-ui, 2026-12-20.
 
+**RESOLVED, 2026-12-20, needs Aether 0.1007.0.** `import ui` now brings its
+backend: `ae build app.ae --lib ../aether-ui` builds an app on macOS, Linux,
+FreeBSD, Windows, iOS and Android with no `aether.toml`, no `--extra` and no
+flags query; `-DAETHER_UI_WITH_DRIVER` makes it a test build. See item 1
+below and "For Draw" at the end. What follows the next heading is the reply
+as first written, kept as the record.
+
 The goal behind this is the right one: using aether-ui outside aeb should be
 easy, both for a release build and for a test build, without the consumer
 first reading `build.sh` to work out what to link. Where each of the four
@@ -62,6 +69,18 @@ aeb compiles a module's `@source` files too, and cannot pass `-D` to aetherc
 yet, so moving the backend into the module is a change to aeb as well. We
 will file the Aether request from here.
 
+**Update, same day: done.** Aether 0.1007.0 (c77eb1db4) added all three:
+`when target.platform` (following `--target`), `@pkg_config` with an
+`optional, define:` form, and `@cflags`; and it compiles a `.m` given by
+`@source` as Objective-C. `ui/module.ae` now declares the backend per
+platform. The driver is one C macro, read by `backend/aether_ui_control.c`,
+which the module always links: `ae build -DAETHER_UI_WITH_DRIVER` turns it
+on through `@cflags`, and aeb, which still cannot pass `-D` to aetherc, adds
+it from `AETHER_UI_WITH_DRIVER` in the environment. aeb compiles the module's
+`@source` and `@link` lines; until it reads `@cflags` and `@pkg_config` too,
+`ui_backend` supplies those. `tools/android-apk.sh` builds with `import ui`
+alone as well. aether-ui's floor is now 0.1007.0.
+
 ## 2. A prebuilt `libaether_ui`: not planned
 
 It would still need the frameworks or GTK libraries on the consumer's link
@@ -70,10 +89,18 @@ same result with nothing prebuilt.
 
 ## 4. Stated Aether compatibility: done
 
-The README names the floor (`MIN_AE` in `bootstrap.sh`, 0.841.0) and where
+The README names the floor (`MIN_AE` in `bootstrap.sh`; 0.841.0 when first written, now 0.1007.0) and where
 the verified release lives (`AETHER_REF` in `.github/workflows/ci.yml`).
 
 ## For Draw
+
+**Now (Aether 0.1007.0 or later):** drop the ui-flags calls and
+`examples/draw/aether.toml`'s two lines; build with `ae build draw.ae --lib
+<aether-ui>`, adding `-DAETHER_UI_WITH_DRIVER` for the remote tests. Keep
+passing the backend's files as `--extra` and every backend symbol is
+defined twice at the link.
+
+As first written:
 
 The per-OS block in RexxAE's Makefile (`DRAW_BACKEND`, `DRAW_CONTROL`, the
 `AETHER_DRAW_*` exports) can become three `$(shell .../tools/ui-flags ...)`

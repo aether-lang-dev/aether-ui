@@ -81,11 +81,16 @@ nobody looks. What replaces branch review is `./ci.sh` green BEFORE the push.
 - `examples/`: The source of all example apps.
 - **Building**: the real build path is `aeb` (`aeb .all.ae`, per-app
   `.build.ae` nodes, backend link block in `build_support/aetherui/module.ae`).
-  `./build.sh <src.ae>` is the quick single-app shell twin; it and every
-  non-aeb consumer (RexxAE's Draw) take the backend's sources, cflags and libs
-  from `tools/ui-flags`. If you change how a backend links, change BOTH
-  `tools/ui-flags` and `build_support/aetherui/module.ae`; `ci.sh` Phase 1c2a
-  builds and runs an app the ui-flags way.
+  A plain `ae build` (RexxAE's Draw) gets the backend from `import ui`:
+  `ui/module.ae`'s per-`target.platform` block of @source, @link, @cflags and
+  @pkg_config (Aether >= 0.1007.0). aeb compiles those @source and @link lines
+  but not @cflags/@pkg_config, which `build_support/aetherui/module.ae` still
+  adds. `./build.sh <src.ae>` drives aetherc and the C compiler itself and
+  takes the lists from `tools/ui-flags`. If you change how a backend links,
+  change ALL THREE: `ui/module.ae`, `tools/ui-flags` and
+  `build_support/aetherui/module.ae`. `ci.sh` Phase 1c2a builds and runs an
+  app with `import ui` alone. The driver is one C macro, AETHER_UI_WITH_DRIVER,
+  read by `backend/aether_ui_control.c`.
 
 ## Idioms that keep biting
 - **Widget Registry**: Native widgets (GtkWidget*, NSView*) are registered in a flat global array and referenced via 1-based integers (`handle`). Never leak these handles.

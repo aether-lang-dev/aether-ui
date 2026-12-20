@@ -9,12 +9,12 @@
 # that verb exists. Steps:
 #
 #   1. The app as a shared library: `ae build --target=aarch64-linux-android
-#      --emit=lib`, with the Android backend, the shared system extras and the
-#      driver (or the no-control stub) as --extra sources, and liblog,
-#      libandroid, libjnigraphics (the canvas reads its Bitmaps) and libEGL +
-#      libGLESv3 (the GPU view's context, and the GL an app calls in it) from
-#      the sysroot. Two things --emit=lib needs that an
-#      executable build does not:
+#      --emit=lib`. `import ui` brings the Android backend, the shared system
+#      extras, the control file and liblog, libandroid, libjnigraphics (the
+#      canvas reads its Bitmaps) and libEGL + libGLESv3 (the GPU view's
+#      context, and the GL an app calls in it): ui/module.ae's android arm.
+#      -DAETHER_UI_WITH_DRIVER links the driver. Two things --emit=lib needs
+#      that an executable build does not:
 #        * the program's main() is kept: --emit=lib (aether >= 0.789, #2489)
 #          exports it as aether_main(argc, argv), which runs the executable's
 #          prologue (argv, sandbox, the actor scheduler) and main()'s body,
@@ -93,14 +93,10 @@ TARGET_SDK="${ANDROID_TARGET_SDK:-${PLATFORM#android-}}"
 PACKAGE="${ANDROID_PACKAGE:-dev.aether.ui.$(echo "$APP" | tr -c 'a-zA-Z0-9_\n' '_')}"
 LABEL="${ANDROID_LABEL:-$APP}"
 
-SYSLIB="$AETHER_SYSROOT/usr/lib/aarch64-linux-android/$MIN_SDK"
-[ -f "$SYSLIB/liblog.so" ] || SYSLIB="$(ls -d "$AETHER_SYSROOT"/usr/lib/aarch64-linux-android/[0-9]* | sort -V | head -1)"
-
-if [ -n "${AETHER_UI_WITH_DRIVER:-}" ]; then
-    CONTROL="aether_ui_test_server.c"
-else
-    CONTROL="aether_ui_no_control.c"
-fi
+# The backend, its libraries and the control file come with `import ui`
+# (ui/module.ae's android arm); the driver is the -D that turns it on.
+DRIVER_DEF=()
+[ -z "${AETHER_UI_WITH_DRIVER:-}" ] || DRIVER_DEF=(-DAETHER_UI_WITH_DRIVER)
 INTERNET='<uses-permission android:name="android.permission.INTERNET" />'
 if [ -n "${ANDROID_NO_INTERNET:-}" ]; then
     [ -z "${AETHER_UI_WITH_DRIVER:-}" ] || {
@@ -128,15 +124,7 @@ done
 echo "[1/4] libapp.so  ($AE build --target=aarch64-linux-android --emit=lib)"
 AETHER_SYSROOT="$AETHER_SYSROOT" AETHER_ANDROID_API="$MIN_SDK" \
 "$AE" build "$GEN" --target=aarch64-linux-android --emit=lib --with=fs,net,os,extern \
-    --lib "$ROOT" --lib "$APP_DIR" \
-    --extra "$ROOT/backend/aether_ui_android.c" \
-    --extra "$ROOT/backend/$CONTROL" \
-    --extra "$ROOT/backend/aether_ui_system_extras.c" \
-    --extra "$SYSLIB/liblog.so" \
-    --extra "$SYSLIB/libandroid.so" \
-    --extra "$SYSLIB/libjnigraphics.so" \
-    --extra "$SYSLIB/libEGL.so" \
-    --extra "$SYSLIB/libGLESv3.so" \
+    --lib "$ROOT" --lib "$APP_DIR" ${DRIVER_DEF[@]+"${DRIVER_DEF[@]}"} \
     ${EXTRA_SRCS[@]+"${EXTRA_SRCS[@]}"} \
     -o "$STAGE/lib/arm64-v8a/libapp.so"
 

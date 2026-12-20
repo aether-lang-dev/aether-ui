@@ -188,6 +188,52 @@ exports (
 type Widget = distinct int
 const NO_WIDGET = 0 as Widget
 
+// ── The native backend comes with `import ui` ────────────────────────
+// `ae build app.ae --lib <aether-ui>` compiles and links the backend for
+// the target with no aether.toml, no --extra and no flags query, as
+// `import contrib.sqlite` brings SQLite (Aether >= 0.1007.0: @cflags,
+// @pkg_config, `when target.platform`). `when` follows --target, so an
+// iOS or Android cross build picks its own arm. aeb reads the @source and
+// @link lines; it does not read @cflags or @pkg_config yet, so its
+// ui_backend (build_support/aetherui) still supplies those. A build that
+// drives aetherc and the C compiler itself takes the same lists from
+// tools/ui-flags, which must agree with this block.
+when target.platform == "macos" {
+    @source("../backend/aether_ui_macos.m")
+    @source("../backend/aether_ui_system_extras.c")
+    @cflags("-fobjc-arc")
+    @link("-framework AppKit -framework Foundation -framework QuartzCore -framework CoreText -framework ImageIO -framework OpenGL")
+} else when target.platform == "ios" {
+    @source("../backend/aether_ui_uikit.m")
+    @source("../backend/aether_ui_system_extras.c")
+    @cflags("-fobjc-arc")
+    @link("-framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics -framework CoreText -framework ImageIO -framework UserNotifications")
+} else when target.platform == "android" {
+    @source("../backend/aether_ui_android.c")
+    @source("../backend/aether_ui_system_extras.c")
+    @link("-llog -landroid -ljnigraphics -lEGL -lGLESv3")
+} else when target.platform == "linux" || target.platform == "freebsd" {
+    @source("../backend/aether_ui_gtk4.c")
+    @source("../backend/aether_ui_system_extras.c")
+    @source("../backend/aether_ui_sni.c")
+    // gpuview calls GL itself, and gtk4.pc names neither epoxy's headers
+    // nor its library.
+    @pkg_config("gtk4 epoxy")
+    @pkg_config("libnotify", optional, define: "AEUI_HAVE_LIBNOTIFY")
+} else when target.platform == "windows" {
+    @source("../backend/aether_ui_win32.c")
+    @source("../backend/aether_ui_system_extras.c")
+    @link("-luser32 -lgdi32 -lgdiplus -lmsimg32 -lcomctl32 -lcomdlg32 -lshell32 -lole32 -loleaut32 -luuid -loleacc -ldwmapi -luxtheme -lws2_32 -lbcrypt")
+}
+// The AetherUIDriver is linked only into a test build: `ae build
+// -DAETHER_UI_WITH_DRIVER` (aeb: AETHER_UI_WITH_DRIVER=1 in the
+// environment). aether_ui_control.c picks the server or the no-op by the C
+// macro, so the one file serves ae and aeb alike.
+@source("../backend/aether_ui_control.c")
+when defined(AETHER_UI_WITH_DRIVER) {
+    @cflags("-DAETHER_UI_WITH_DRIVER")
+}
+
 import std.string   // overlay_anchor_code parses the anchor string
 import std.list     // each_update walks the items list
 import std.os (os_getenv)   // transition honours AETHER_UI_NO_ANIMATION

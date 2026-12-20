@@ -122,59 +122,37 @@ rest of the design notes.
 
 ### Using aether-ui from your own build
 
-An app built with aeb gets the backend from `build_support.aetherui`'s
-`ui_backend`. Any other build (a Makefile running `ae build`) asks
-[`tools/ui-flags`](tools/ui-flags) what this OS needs, rather than restating
-it, the way pkg-config answers for a library:
+`import ui` brings its native backend with it, as `import contrib.sqlite`
+brings SQLite: [`ui/module.ae`](ui/module.ae) names the backend's sources,
+frameworks, libraries and pkg-config packages for each target. A plain
+`ae build` needs nothing but the path to this checkout:
 
-```make
-UI_DIR ?= ../aether-ui
-UI_SOURCES := $(shell $(UI_DIR)/tools/ui-flags --sources)
-export AETHER_UI_CFLAGS := $(shell $(UI_DIR)/tools/ui-flags --cflags)
-export AETHER_UI_LIBS   := $(shell $(UI_DIR)/tools/ui-flags --libs)
-
-app: app.ae
-	ae build app.ae --lib $(UI_DIR) $(foreach f,$(UI_SOURCES),--extra $(f)) -o $@
+```sh
+ae build app.ae --lib ../aether-ui -o app                            # release
+ae build app.ae --lib ../aether-ui -DAETHER_UI_WITH_DRIVER -o app    # test build, with the AetherUIDriver
 ```
 
-with an `aether.toml` beside `app.ae` carrying the flags into `ae build`
-(it expands only `${AETHER_*}` variables):
+No `aether.toml`, no `--extra`, no flags query. `--target` picks the target's
+backend (`--target=aarch64-linux-android` gets the Android one, as
+[`tools/android-apk.sh`](tools/android-apk.sh) uses it). On Linux and FreeBSD
+the build fails at once, naming the package, when pkg-config cannot find gtk4
+or epoxy; libnotify is used when it is there. This needs Aether 0.1007.0 or
+later, which an older one cannot compile `import ui` without.
 
-```toml
-[build]
-cflags = "${AETHER_UI_CFLAGS}"
-link_flags = "${AETHER_UI_LIBS}"
-```
+An app built with aeb gets the same: aeb compiles the module's sources, and
+`build_support.aetherui`'s `ui_backend` adds the compile flags aeb does not
+read from the module yet. `AETHER_UI_WITH_DRIVER=1` in the environment is
+aeb's driver switch.
 
-`--sources` leaves the AetherUIDriver out; a test build adds `--driver`.
-ui-flags also reads `AETHER_UI_WITH_DRIVER` from its environment, but pass
-`--driver` from make explicitly, as below: a variable set *inside* a Makefile
-does not reach a recipe's environment unless it is `export`ed, so relying on
-the environment can quietly give the no-driver build.
+A build that runs `aetherc` and the C compiler itself, as `./build.sh` does,
+asks [`tools/ui-flags`](tools/ui-flags) for the same lists (`--sources
+[--driver]`, `--cflags`, `--libs`). Don't pass those sources to `ae build`
+as `--extra` as well: `import ui` already compiles them, and the link would
+find every backend symbol twice.
 
-On Linux and FreeBSD each query fails, naming what is missing, when
-pkg-config cannot find gtk4 or epoxy. But `$(shell ...)` ignores the exit
-status, so a failed query leaves its variable empty and the build goes on to
-a link error, unless guarded with
-`$(if $(UI_SOURCES),,$(error tools/ui-flags failed))`. Calling ui-flags in the
-recipe instead stops the build by itself, and only the targets that need
-aether-ui run it (RexxAE's Draw does this):
-
-```make
-app: app.ae
-	src="$$($(UI_DIR)/tools/ui-flags --sources $(if $(AETHER_UI_WITH_DRIVER),--driver))" && \
-	AETHER_UI_CFLAGS="$$($(UI_DIR)/tools/ui-flags --cflags)" && \
-	AETHER_UI_LIBS="$$($(UI_DIR)/tools/ui-flags --libs)" && \
-	export AETHER_UI_CFLAGS AETHER_UI_LIBS && \
-	ae build app.ae --lib $(UI_DIR) $$(for f in $$src; do printf ' --extra %s' "$$f"; done) -o $@
-```
-
-`./build.sh` reads the same answers, and `ci.sh` (Phase 1c2a) builds and runs
-an app this way.
-
-Aether: the floor is `MIN_AE` in [`bootstrap.sh`](bootstrap.sh) (0.841.0), and
+Aether: the floor is `MIN_AE` in [`bootstrap.sh`](bootstrap.sh) (0.1007.0), and
 CI verifies against `AETHER_REF` in
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) (v0.985.0 when this
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) (v0.1007.0 when this
 was written; the file is the answer).
 
 ## DSL with Scope
