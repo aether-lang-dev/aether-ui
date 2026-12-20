@@ -146,10 +146,31 @@ cflags = "${AETHER_UI_CFLAGS}"
 link_flags = "${AETHER_UI_LIBS}"
 ```
 
-`--sources` leaves the AetherUIDriver out; a test build adds `--driver` (or
-sets `AETHER_UI_WITH_DRIVER=1`). On Linux and FreeBSD each query fails, naming
-what is missing, when pkg-config cannot find gtk4 or epoxy. `./build.sh` reads
-the same answers, and `ci.sh` (Phase 1c2a) builds and runs an app this way.
+`--sources` leaves the AetherUIDriver out; a test build adds `--driver`.
+ui-flags also reads `AETHER_UI_WITH_DRIVER` from its environment, but pass
+`--driver` from make explicitly, as below: a variable set *inside* a Makefile
+does not reach a recipe's environment unless it is `export`ed, so relying on
+the environment can quietly give the no-driver build.
+
+On Linux and FreeBSD each query fails, naming what is missing, when
+pkg-config cannot find gtk4 or epoxy. But `$(shell ...)` ignores the exit
+status, so a failed query leaves its variable empty and the build goes on to
+a link error, unless guarded with
+`$(if $(UI_SOURCES),,$(error tools/ui-flags failed))`. Calling ui-flags in the
+recipe instead stops the build by itself, and only the targets that need
+aether-ui run it (RexxAE's Draw does this):
+
+```make
+app: app.ae
+	src="$$($(UI_DIR)/tools/ui-flags --sources $(if $(AETHER_UI_WITH_DRIVER),--driver))" && \
+	AETHER_UI_CFLAGS="$$($(UI_DIR)/tools/ui-flags --cflags)" && \
+	AETHER_UI_LIBS="$$($(UI_DIR)/tools/ui-flags --libs)" && \
+	export AETHER_UI_CFLAGS AETHER_UI_LIBS && \
+	ae build app.ae --lib $(UI_DIR) $$(for f in $$src; do printf ' --extra %s' "$$f"; done) -o $@
+```
+
+`./build.sh` reads the same answers, and `ci.sh` (Phase 1c2a) builds and runs
+an app this way.
 
 Aether: the floor is `MIN_AE` in [`bootstrap.sh`](bootstrap.sh) (0.841.0), and
 CI verifies against `AETHER_REF` in
