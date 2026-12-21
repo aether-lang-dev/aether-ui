@@ -4,6 +4,13 @@
 // This file is compiled separately and linked with Aether programs via:
 //   ae build app.ae --extra aether_ui_gtk4.c $(pkg-config --cflags --libs gtk4)
 
+// POSIX and GNU functions this file uses (strdup, usleep, ...) are declared by
+// glibc only when asked for. A project's own -std=c17 (aether.toml cflags reach
+// this file under `ae build`) asks for none, so ask here, before any header.
+#if !defined(_WIN32) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
+
 #include "aether_ui_backend.h"
 #include "aether_ui_a11y_grid.h"
 #include "aether_ui_a11y_announce.h"   // the last announcement each widget made (a11y_announce)

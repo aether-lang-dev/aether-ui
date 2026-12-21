@@ -1,11 +1,19 @@
 // Aether UI — system tray + desktop-notification registry.
 // See aether_ui_system_extras.h for the contract + design notes.
 
+// POSIX and GNU functions this file uses (strdup, usleep, ...) are declared by
+// glibc only when asked for. A project's own -std=c17 (aether.toml cflags reach
+// this file under `ae build`) asks for none, so ask here, before any header.
+#if !defined(_WIN32) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
+
 #include "aether_ui_system_extras.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>   // intptr_t
 
 #ifdef _WIN32
 #include <windows.h>
