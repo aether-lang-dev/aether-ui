@@ -1152,8 +1152,8 @@ void aether_ui_button_set_label(int handle, const char* label);
 
 // Context menu: append a right-click menu item to a widget. The menu (and
 // its right-click gesture) is created lazily on the first item; the boxed
-// closure fires when the item is chosen. GTK4 has the full implementation;
-// AppKit/Win32 are currently no-op stubs (same precedent as canvas_on_move).
+// closure fires when the item is chosen. Real on every desktop backend: a
+// GtkPopover on GTK4, -[NSView setMenu:] on AppKit, TrackPopupMenu on Win32.
 void aether_ui_context_menu_item_impl(int handle, const char* label,
                                       void* boxed_closure);
 

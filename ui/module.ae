@@ -8127,8 +8127,12 @@ datagrid_set_height(gp: @keep ptr, px: int) -> ptr {
 
 // datagrid_fit_height(g, px): the whole grid, its header, rows and
 // horizontal scrollbar, px tall, the rows getting what the other two leave
-// (datagrid_set_height sizes the rows alone). A grid filling a region is
-// given the region's height with this. Once the grid has been laid out the
+// (datagrid_set_height sizes the rows alone). For a grid of a fixed number
+// of rows. A filling grid (datagrid(0, …), 0 shown rows) is sized by the
+// region its parent gives it and follows the window by itself: do not hand
+// it a height, least of all its container's, which counts what sits beside
+// the grid (a toolbar above it) and makes the grid taller than its room, its
+// scrollbar clipped off. Once the grid has been laid out the
 // header's and the scrollbar's own heights are read off it; before that the
 // header's built height and DATAGRID_SCROLLBAR_ROOM, an upper bound, stand
 // in, so a grid sized as it is built never asks for more than px (on AppKit

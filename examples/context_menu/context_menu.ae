@@ -11,13 +11,14 @@
 //     left-click keeps its normal callback, right-click opens the menu
 //   - the status line at the bottom reports each action
 //
-// Platform note: GTK4 (Linux) has the full implementation. The menu surface
-// is a native GtkPopover (positions at the pointer, themed) on mainstream
-// Linux desktops. On ChromeOS/Crostini's sommelier compositor — where GTK4
+// Platform note: real on all three backends. AppKit hands the items to
+// -[NSView setMenu:] and pops them on a right click; Win32 pops a
+// TrackPopupMenu from WM_CONTEXTMENU. On GTK4 the menu is a native
+// GtkPopover (positions at the pointer, themed) on mainstream Linux
+// desktops. On ChromeOS/Crostini's sommelier compositor — where GTK4
 // popovers report mapped but never display — it falls back to a borderless
 // top-level window (auto-detected via $SOMMELIER_VERSION; override with
-// $AETHER_UI_MENU=popover|window). AppKit/Win32 are currently no-op stubs
-// (same precedent as canvas_on_move).
+// $AETHER_UI_MENU=popover|window).
 //
 // Automation note: AetherUIDriver drives it directly:
 //   POST /widget/{id}/context_menu        → open the menu ({"mapped":1})
