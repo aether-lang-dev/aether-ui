@@ -452,6 +452,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **macOS: Command-C, -V, -X, -A, -Z and Shift-Command-Z work in text fields
+  and `text_editor`s.** AppKit gives those keys to a text view only through
+  the main menu's key equivalents, and aether-ui's bar had the app menu
+  (Quit) alone, so they did nothing: text could not be copied out of a
+  read-only editor (found from RexxAE's Draw). Every bar now has the
+  standard Edit menu (Undo, Redo, Cut, Copy, Paste, Select All, sent to the
+  first responder), after the app menu and a leading File menu; a bar with
+  an "Edit" menu of its own keeps it instead, and an Edit item gives up a
+  key an app's own menu item has. The driver's real keys reach a hidden
+  (headless) window's first responder through those items as well. Checked
+  by spec_textarea_demo's Select All case, which failed before.
+
 - **AppKit: every page of a `tabs` fills the tab view, not only the one shown
   at build time.** NSTabView sizes a page by its frame, which a
   constraint-laid-out page does not keep, so a page first shown later (a strip

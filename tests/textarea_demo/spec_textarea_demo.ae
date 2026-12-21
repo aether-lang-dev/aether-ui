@@ -248,6 +248,29 @@ main() {
             spec.assert_gt(y0 + h0, y3, "the scroll taken into account: line 100 near the top")
             spec.assert_gt(y3, y0 - h0 * 2, "and in view")
         }
+
+        // Command-A on macOS reaches a text view only through the main menu's
+        // Edit menu (Select All, sent to the first responder); with no Edit
+        // menu the key did nothing, and neither did Command-C, -V, -X or -Z.
+        // Elsewhere the toolkit's own text view takes Ctrl+A.
+        spec.it("selects all on the platform's Select All key, as a person presses it") callback {
+            ta = editor()
+            uidriver.focus_widget(ta)
+            sleep(200)
+            // the text's end: a press past it puts the caret there (the
+            // driver's copy of the text is capped, so not its length)
+            _e = uidriver.post_body("/widget/${ta}/text_click?at=10000000&count=1&button=1")
+            sleep(200)
+            end = field("sel_end")
+            spec.assert_gt(end, 10, "the editor has text")
+            _c = uidriver.post_body("/widget/${ta}/text_click?at=10&count=1&button=1")
+            sleep(200)
+            spec.assert_eq(field("sel_end"), 10, "a caret, no selection, to start")
+            _k = uidriver.post_body("/window/key?combo=Primary%2BA&real=1")
+            sleep(300)
+            spec.assert_eq(field("sel_start"), 0, "selected from the start")
+            spec.assert_eq(field("sel_end"), end, "to the end")
+        }
     }
     return spec.run_summary(fw)
 }

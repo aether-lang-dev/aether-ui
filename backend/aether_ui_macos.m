@@ -978,18 +978,86 @@ void aether_ui_app_set_body(int app_handle, int root_handle) {
 
 // The menu bar the app attached (menu_bar_attach), kept as the main menu.
 static NSMenu* aeui_attached_bar = nil;
-enum { AEUI_APP_MENU_TAG = 0xAE01 };
+enum { AEUI_APP_MENU_TAG = 0xAE01, AEUI_EDIT_MENU_TAG = 0xAE02 };
+
+// Is the key equivalent (key + mask) already some item's in this menu tree,
+// outside the standard Edit menu?
+static BOOL aeui_menu_uses_key(NSMenu* m, NSString* key, NSEventModifierFlags mask) {
+    for (NSMenuItem* it in [m itemArray]) {
+        if ([it tag] == AEUI_EDIT_MENU_TAG) continue;
+        if ([[it keyEquivalent] isEqualToString:key]
+            && ([it keyEquivalentModifierMask] & 0xFFFF0000) == (mask & 0xFFFF0000)) return YES;
+        if ([it submenu] && aeui_menu_uses_key([it submenu], key, mask)) return YES;
+    }
+    return NO;
+}
+
+// The standard Edit menu's items keep a key equivalent only while none of the
+// app's own items has it: AppKit runs the FIRST item with a key, and the Edit
+// menu sits before the app's menus, so it would otherwise take an app's own
+// Command-C. Each item keeps its own key in representedObject, so the key
+// comes back if the app's item with it goes.
+static void aeui_edit_menu_dedupe(NSMenu* bar) {
+    NSInteger i = [bar indexOfItemWithTag:AEUI_EDIT_MENU_TAG];
+    if (i < 0) return;
+    for (NSMenuItem* it in [[[bar itemAtIndex:i] submenu] itemArray]) {
+        NSString* key = [it representedObject];
+        if (![key isKindOfClass:[NSString class]]) continue;
+        NSEventModifierFlags mask = NSEventModifierFlagCommand;
+        NSString* k = key;
+        if ([key length] == 1 && ![[key lowercaseString] isEqualToString:key]) {
+            mask |= NSEventModifierFlagShift;   // "Z": Shift-Command-Z
+            k = [key lowercaseString];
+        }
+        BOOL taken = aeui_menu_uses_key(bar, k, mask) || aeui_menu_uses_key(bar, key, mask);
+        [it setKeyEquivalent:taken ? @"" : key];
+    }
+}
+
+// The standard Edit menu, sent to the first responder: without it macOS has
+// no Command-C, -V, -X, -A or -Z for any text field or text_editor (AppKit
+// gives those keys to text views through the main menu's key equivalents,
+// not the view's own key handling). Not added when the app's bar has an
+// "Edit" menu of its own.
+static void aeui_bar_with_edit_menu(NSMenu* bar) {
+    if ([bar indexOfItemWithTag:AEUI_EDIT_MENU_TAG] >= 0) { aeui_edit_menu_dedupe(bar); return; }
+    for (NSMenuItem* it in [bar itemArray])
+        if ([[it title] isEqualToString:@"Edit"] || [[[it submenu] title] isEqualToString:@"Edit"]) return;
+    NSMenu* edit = [[NSMenu alloc] initWithTitle:@"Edit"];
+    static const struct { NSString* __unsafe_unretained t; const char* sel; NSString* __unsafe_unretained k; } I[] = {
+        {@"Undo", "undo:", @"z"}, {@"Redo", "redo:", @"Z"}, {nil, NULL, nil},
+        {@"Cut", "cut:", @"x"}, {@"Copy", "copy:", @"c"}, {@"Paste", "paste:", @"v"},
+        {@"Select All", "selectAll:", @"a"},
+    };
+    for (size_t j = 0; j < sizeof(I) / sizeof(I[0]); j++) {
+        if (!I[j].t) { [edit addItem:[NSMenuItem separatorItem]]; continue; }
+        NSMenuItem* it = [edit addItemWithTitle:I[j].t action:sel_registerName(I[j].sel)
+                                  keyEquivalent:I[j].k];
+        [it setRepresentedObject:I[j].k];   // nil target: the first responder
+    }
+    NSMenuItem* host = [[NSMenuItem alloc] initWithTitle:@"Edit" action:nil keyEquivalent:@""];
+    [host setTag:AEUI_EDIT_MENU_TAG];
+    [host setSubmenu:edit];
+    // After the app menu, and after a File menu when the bar starts with one.
+    NSInteger at = ([bar numberOfItems] > 0 && [[bar itemAtIndex:0] tag] == AEUI_APP_MENU_TAG) ? 1 : 0;
+    if ([bar numberOfItems] > at && [[[bar itemAtIndex:at] title] isEqualToString:@"File"]) at++;
+    [bar insertItem:host atIndex:at];
+    aeui_edit_menu_dedupe(bar);
+}
 
 // macOS shows a bar's first item as the app's own menu, under the app's
-// name: a bar of the app's menus gets one (Quit, Command-Q) first, once.
+// name: a bar of the app's menus gets one (Quit, Command-Q) first, once,
+// and the standard Edit menu (aeui_bar_with_edit_menu).
 static void aeui_bar_with_app_menu(NSMenu* bar) {
-    if ([bar numberOfItems] > 0 && [[bar itemAtIndex:0] tag] == AEUI_APP_MENU_TAG) return;
-    NSMenuItem* appMenuItem = [[NSMenuItem alloc] init];
-    [appMenuItem setTag:AEUI_APP_MENU_TAG];
-    NSMenu* appMenu = [[NSMenu alloc] init];
-    [appMenu addItemWithTitle:@"Quit" action:@selector(terminate:) keyEquivalent:@"q"];
-    [appMenuItem setSubmenu:appMenu];
-    [bar insertItem:appMenuItem atIndex:0];
+    if (!([bar numberOfItems] > 0 && [[bar itemAtIndex:0] tag] == AEUI_APP_MENU_TAG)) {
+        NSMenuItem* appMenuItem = [[NSMenuItem alloc] init];
+        [appMenuItem setTag:AEUI_APP_MENU_TAG];
+        NSMenu* appMenu = [[NSMenu alloc] init];
+        [appMenu addItemWithTitle:@"Quit" action:@selector(terminate:) keyEquivalent:@"q"];
+        [appMenuItem setSubmenu:appMenu];
+        [bar insertItem:appMenuItem atIndex:0];
+    }
+    aeui_bar_with_edit_menu(bar);
 }
 
 void aether_ui_app_run_raw(int app_handle) {
@@ -11395,6 +11463,27 @@ static NSEvent* aeui_driver_key_event(NSEventType type, const char* kname, int k
 // (aeui_key_monitor_consumed), and the menu's NSMenuDidSendActionNotification
 // says an item fired. (A sentinel monitor of our own cannot stand in for
 // either: the order monitors run in is not the order they were added.)
+// A main-menu item with this key equivalent and no target of its own (the
+// Edit menu's Copy, Select All, ...), its action sent to w's first responder:
+// what AppKit does for the key window, done for a window that is not key (a
+// headless one), which AppKit's own key path never sends menu actions to.
+static BOOL aeui_menu_key_to_window(NSMenu* m, NSEvent* e, NSWindow* w) {
+    NSString* chars = [[e charactersIgnoringModifiers] lowercaseString];
+    NSEventModifierFlags want = [e modifierFlags] & (NSEventModifierFlagCommand
+        | NSEventModifierFlagShift | NSEventModifierFlagOption | NSEventModifierFlagControl);
+    for (NSMenuItem* it in [m itemArray]) {
+        if ([it submenu]) { if (aeui_menu_key_to_window([it submenu], e, w)) return YES; continue; }
+        NSString* k = [it keyEquivalent];
+        if (![k length] || [it target] || ![it action]) continue;
+        NSEventModifierFlags have = [it keyEquivalentModifierMask];
+        if (![[k lowercaseString] isEqualToString:k]) have |= NSEventModifierFlagShift;
+        if (![[k lowercaseString] isEqualToString:chars] || have != want) continue;
+        id r = [w firstResponder];
+        return r && [r tryToPerform:[it action] with:it];
+    }
+    return NO;
+}
+
 static void aeui_driver_deliver_key(NSEvent* e, NSWindow* w) {
     if (!e || !w) return;
     // A window that is on screen gets the key from NSApp whether or not it is
@@ -11410,6 +11499,8 @@ static void aeui_driver_deliver_key(NSEvent* e, NSWindow* w) {
     [[NSNotificationCenter defaultCenter] removeObserver:obs];
     if (aeui_key_monitor_consumed || menu_fired) return;
     if ([e type] == NSEventTypeKeyDown && [w performKeyEquivalent:e]) return;
+    if ([e type] == NSEventTypeKeyDown && ([e modifierFlags] & NSEventModifierFlagCommand)
+        && aeui_menu_key_to_window([NSApp mainMenu], e, w)) return;
     [w sendEvent:e];
 }
 
@@ -12418,6 +12509,7 @@ void aether_ui_menu_add_item_accel(int menu_handle, const char* label,
         [item setKeyEquivalentModifierMask:m];
     }
     aeui_accel_note(menu_handle, label, accel, boxed_closure);
+    if (aeui_attached_bar) aeui_edit_menu_dedupe(aeui_attached_bar);
 }
 
 void aether_ui_menu_bar_add_menu(int bar_handle, int menu_handle) {
@@ -12430,6 +12522,7 @@ void aether_ui_menu_bar_add_menu(int bar_handle, int menu_handle) {
                                                   action:nil keyEquivalent:@""];
     [host setSubmenu:sub];
     [bar addItem:host];
+    aeui_edit_menu_dedupe(bar);   // an app menu added after attach
 }
 
 void aether_ui_menu_bar_attach(int app_handle, int bar_handle) {
