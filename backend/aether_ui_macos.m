@@ -2218,7 +2218,8 @@ static NSLayoutPriority aeui_slack_priority(NSView* stack) {
         && [(NSStackView*)stack orientation] == NSUserInterfaceLayoutOrientationVertical;
     NSLayoutPriority hug = [stack contentHuggingPriorityForOrientation:vertical
         ? NSLayoutConstraintOrientationVertical : NSLayoutConstraintOrientationHorizontal];
-    if ([[stack superview] isKindOfClass:[NSSplitView class]]) return AEUI_SLACK_PANE;
+    if ([[stack superview] isKindOfClass:[NSSplitView class]]
+        || [[stack superview] isKindOfClass:[NSTabView class]]) return AEUI_SLACK_PANE;
     if (objc_getAssociatedObject(stack, "aeui_tall")) return AEUI_SLACK_FILLED;
     if (hug < AEUI_SLACK_BASE) {
         // An expanding stack takes its parent's leftover only if its own
@@ -3168,8 +3169,44 @@ static TabsState* tabs_state_for_handle(int handle) {
 @interface AetherTabsDelegate : NSObject <NSTabViewDelegate>
 @end
 
+// A page vstack is constraint-laid-out (autoresizing translation off) and
+// NSTabView only sets its frame, which the constraint engine does not keep:
+// only the page shown at build time was sized; one first shown later (a
+// strip click, tab_select) kept its content's width, 0 for a lone text
+// editor (RexxAE's Draw). So once a page is selected, and so in the tab
+// view, its four edges are pinned to the content area. Constraints rather
+// than an autoresizing mask, so the page's content still sets the tab
+// view's minimum size. NSTabView takes a page out of the view tree when
+// another is selected, and its constraints go with it: this runs on every
+// selection. contentRect's insets are fixed (the strip on top, a border
+// round the rest) and come out right even while the tab view is 0 x 0.
+// tests/tabsfill_demo.
+static NSString* const kAeuiTabPin = @"aeui-tabpin";
+
+static void aeui_tabs_pin_page(NSTabView* tv, NSView* page) {
+    if (!page || [page superview] != tv) return;
+    for (NSLayoutConstraint* c in [tv constraints])
+        if ([c firstItem] == page && [[c identifier] isEqualToString:kAeuiTabPin]) return;
+    NSRect b = [tv bounds], cr = [tv contentRect];
+    CGFloat l = NSMinX(cr) - NSMinX(b), t = NSMinY(cr) - NSMinY(b);
+    CGFloat r = NSMaxX(b) - NSMaxX(cr), bt = NSMaxY(b) - NSMaxY(cr);
+    // The tab view's anchors are on its ALIGNMENT rect, inset from its
+    // bounds (7, 6, 7, 10 on macOS 27), not on the bounds contentRect is in.
+    NSEdgeInsets ai = [tv alignmentRectInsets];
+    l -= ai.left; t -= ai.top; r -= ai.right; bt -= ai.bottom;
+    NSArray* cs = @[
+        [page.leadingAnchor  constraintEqualToAnchor:tv.leadingAnchor  constant:l],
+        [page.topAnchor      constraintEqualToAnchor:tv.topAnchor      constant:t],
+        [page.trailingAnchor constraintEqualToAnchor:tv.trailingAnchor constant:-r],
+        [page.bottomAnchor   constraintEqualToAnchor:tv.bottomAnchor   constant:-bt],
+    ];
+    for (NSLayoutConstraint* c in cs) [c setIdentifier:kAeuiTabPin];
+    [NSLayoutConstraint activateConstraints:cs];
+}
+
 @implementation AetherTabsDelegate
 - (void)tabView:(NSTabView*)tabView didSelectTabViewItem:(NSTabViewItem*)item {
+    aeui_tabs_pin_page(tabView, [item view]);
     int handle = handle_for_view(tabView);
     TabsState* ts = tabs_state_for_handle(handle);
     if (!ts) return;
@@ -3214,6 +3251,15 @@ int aether_ui_tab_add(int tabs_handle, const char* title) {
     // way they would in any vstack.
     int page = aether_ui_vstack_create(8);
     NSView* pageView = (__bridge NSView*)aether_ui_get_widget(page);
+
+    // A page is the size of the tab view's content area whatever it holds,
+    // as a split view's pane is the size of its side: it lets go of its
+    // content. At a stack's default hugging (250) it held the tab view, once
+    // pinned to it, to its own content, above the leftover of the stack the
+    // tabs sit in: a page of one label dragged a split view to 46 of 456 pt.
+    // Its slack is priced as a pane's (aeui_slack_priority).
+    [pageView setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [pageView setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
 
     NSString* ident = [NSString stringWithFormat:@"page_%d", ts->page_count];
     NSTabViewItem* item = [[NSTabViewItem alloc] initWithIdentifier:ident];

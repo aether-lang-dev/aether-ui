@@ -452,6 +452,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **AppKit: every page of a `tabs` fills the tab view, not only the one shown
+  at build time.** NSTabView sizes a page by its frame, which a
+  constraint-laid-out page does not keep, so a page first shown later (a strip
+  click, `tab_select`) kept its content's width: 0 for a page that is just a
+  text editor, as in RexxAE's Draw, a label's width otherwise. A page is now
+  pinned to the content area each time it is selected, and, like a split
+  view's pane, lets go of its content, so a page of one label no longer holds
+  the tabs (and a split view around them) to its own size. A tabs now takes
+  its stack's spare space as GTK's does. `examples/tabsfill_demo` and its
+  spec, which fails on the old backend.
+
 - **AppKit and UIKit pixel readback renders the canvas once, not once per
   read.** `canvas_read_pixel` and `canvas_write_png` replayed the whole command
   buffer into a fresh bitmap on every call, so reading a grid of pixels cost

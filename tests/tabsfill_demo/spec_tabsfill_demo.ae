@@ -1,0 +1,91 @@
+// spec_tabsfill_demo.ae — a page of a tabs first shown after the build fills
+// the tab view as the first page does, and keeps filling it as the window
+// grows. Its body is the yardstick: a text editor has no width of its own,
+// a label page has only its label's.
+//
+// Run via ci.sh Phase 5k, or by hand:
+//   AETHER_UI_TEST_PORT=9222 ./target/build/examples/tabsfill_demo/bin/tabsfill_demo &
+//   UI_SPEC=tabsfill_demo/spec_tabsfill_demo tests/run_spec.sh
+import std.spec
+import uidriver
+
+tabs_handle() -> int { return uidriver.widget_id_of("tabs", "") }
+
+// The page vstack that holds widget id (a tab's body is the page's child).
+page_of(id: int) -> int { return uidriver.widget_int_field_by_id(id, "parent") }
+
+w_of(id: int) -> int { return uidriver.widget_int_field_by_id(id, "w") }
+
+// id's width once a layout pass has run after a switch: up to 3 s for it to
+// pass min, then whatever it is, for the assert to report.
+w_settled(id: int, min: int) -> int {
+    for (i = 0; i < 20; i++) {
+        if w_of(id) > min { return w_of(id) }
+        sleep(150)
+    }
+    return w_of(id)
+}
+h_of(id: int) -> int { return uidriver.widget_int_field_by_id(id, "h") }
+
+// The id of the n'th textarea (0-based) in tree order.
+nth_textarea(n: int) -> int {
+    first = uidriver.widget_id_of("textarea", "")
+    if n == 0 { return first }
+    return uidriver.widget_id_last_of("textarea", "")
+}
+
+show_tab(tv: int, i: int) {
+    uidriver.post_ok("/widget/${tv}/tab_select?i=${i}", "select tab ${i}")
+    uidriver.wait_body_contains("/widget/${tv}", "\"tabSelected\":${i}", 20)
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "every tabs page fills the tab view") {
+        spec.it("the page shown at build time fills it") callback {
+            tv = tabs_handle()
+            ta = nth_textarea(0)
+            spec.assert_gt(w_of(ta), w_of(tv) - 40, "script editor ${w_of(ta)} wide in ${w_of(tv)}")
+            spec.assert_gt(h_of(ta), h_of(tv) - 60, "script editor ${h_of(ta)} tall in ${h_of(tv)}")
+        }
+
+        spec.it("an editor page first shown by tab_select fills it") callback {
+            tv = tabs_handle()
+            show_tab(tv, 1)
+            ta = nth_textarea(1)
+            aw = w_settled(ta, w_of(tv) - 40)
+            spec.assert_gt(aw, w_of(tv) - 40, "trace editor ${aw} wide in ${w_of(tv)}")
+            spec.assert_gt(h_of(ta), h_of(tv) - 60, "trace editor ${h_of(ta)} tall in ${h_of(tv)}")
+        }
+
+        spec.it("a label page first shown fills it, not just its label's width") callback {
+            tv = tabs_handle()
+            show_tab(tv, 2)
+            page = page_of(uidriver.widget_id_by_text("NOTES PAGE"))
+            spec.assert_gt(page, 0, "notes page found")
+            pw = w_settled(page, w_of(tv) - 40)
+            spec.assert_gt(pw, w_of(tv) - 40, "notes page ${pw} wide in ${w_of(tv)}")
+        }
+
+        spec.it("a page shown again still fills the tab view after a window resize") callback {
+            tv = tabs_handle()
+            show_tab(tv, 0)
+            show_tab(tv, 1)
+            root = uidriver.widget_id_of("vstack", "")
+            was = w_of(root)
+            if uidriver.resize_window(900, 600) == 1 {
+                uidriver.wait_int_field_change(root, "w", was, 20)
+                spec.assert_gt(w_of(root), was, "the window took the new width")
+            }
+            // How much of it the tab view gets is the split view's business
+            // (GtkPaned and NSSplitView share a resize differently); the page
+            // has to fill whatever it got.
+            ta = nth_textarea(1)
+            aw = w_settled(ta, w_of(tv) - 40)
+            spec.assert_gt(aw, w_of(tv) - 40, "trace editor ${aw} wide in ${w_of(tv)}")
+        }
+    }
+    return spec.run_summary(fw)
+}

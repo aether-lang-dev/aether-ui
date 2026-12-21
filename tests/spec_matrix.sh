@@ -140,6 +140,7 @@ SUITES=(
   "splitreenter|examples/splitreenter_demo|splitreenter_demo/spec_splitreenter_demo|"
   "bindings|examples/bindings_demo|bindings_demo/spec_bindings_demo|"
   "tabs|examples/tabs_demo|tabs_demo/spec_tabs_demo|"
+  "tabsfill|examples/tabsfill_demo|tabsfill_demo/spec_tabsfill_demo|"
   "menu|examples/menu|menu/spec_menu|"
   "rbind|examples/rbind_demo|rbind_demo/spec_rbind_demo|"
   "typo|examples/typo_demo|typo_demo/spec_typo_demo|"

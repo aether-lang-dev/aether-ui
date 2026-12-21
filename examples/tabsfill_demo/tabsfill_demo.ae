@@ -1,0 +1,25 @@
+// tabsfill_demo — every page of a tabs fills the tab view, not only the one
+// on screen at build time. Two editors on two tabs in a split view's pane,
+// the shape of RexxAE's Draw. On AppKit a page first shown later (a strip
+// click, tab_select) kept its content's width: 0 for a page that is just a
+// text editor, the width of its widest label otherwise. Driven by
+// tests/tabsfill_demo.
+import ui (window, vstack, text, textarea, splitview, tabs, tab, weight, enable_test_server)
+import std.os (os_getenv)
+
+main() {
+    window("tabs fill demo", 700, 480) {
+        vstack(0) {
+            splitview("h") {
+                vstack(4) { text("left pane") }
+                tabs() {
+                    tab("Script") { textarea("script") callback |_s: string| { } }
+                    tab("Trace")  { textarea("trace") callback |_s: string| { } }
+                    tab("Notes")  { text("NOTES PAGE") }
+                }
+                weight(1)
+            }
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}
