@@ -17,7 +17,7 @@
 import std.string
 import std.os (platform, os_getenv)
 import aether
-import aether (link_flag, include_dir)
+import aether (link_flag, include_dir, define)
 
 // The Aether SDK prefix. /usr/local is the Linux/FreeBSD default; macOS
 // installs under ~/.local and any pinned-toolchain box may use another
@@ -39,10 +39,13 @@ sdk_prefix() -> string {
 // specs/CI (spec_matrix.sh, ci.sh). A listening socket must NOT ship in a
 // release / App Store binary, so it is OUT of the build by DEFAULT. ui/module.ae
 // links backend/aether_ui_control.c, which compiles the real server when the C
-// macro AETHER_UI_WITH_DRIVER is defined and the no-op otherwise. `ae build`
-// defines it from `-DAETHER_UI_WITH_DRIVER`; aeb cannot pass -D to aetherc, so
-// this adds the macro to the C compile when AETHER_UI_WITH_DRIVER is set in the
-// environment (ci.sh and the spec runs set it).
+// macro AETHER_UI_WITH_DRIVER is defined and the no-op otherwise. `ae build
+// -DAETHER_UI_WITH_DRIVER` turns on ui/module.ae's `when defined` arm, whose
+// @cflags carry the macro to that file; aeb's define() (aeb >= v0.354) is the
+// same -D, set here when AETHER_UI_WITH_DRIVER is in the environment (ci.sh
+// and the spec runs set it). Not a link_flag("-D..."), which reaches the file
+// only as a project-wide C flag and so skips aetherc's `when defined` (aeb
+// main 7db34651..9ed6d56b dropped it from @source compiles altogether).
 with_driver() -> int {
     v = os_getenv("AETHER_UI_WITH_DRIVER")
     if v != null {
@@ -59,7 +62,7 @@ builder ui_backend(root: string) {
     // target, which under aeb is the host: the ios and android arms below
     // give only flags, and a runnable app for either comes from
     // tools/ios-app.sh or tools/android-apk.sh.
-    if with_driver() == 1 { link_flag("-DAETHER_UI_WITH_DRIVER") }
+    if with_driver() == 1 { define("AETHER_UI_WITH_DRIVER") }
     // Aether runtime headers + libaether (+ its transitive deps via ae cflags).
     sdk = sdk_prefix()
     include_dir("${sdk}/include/aether/runtime")

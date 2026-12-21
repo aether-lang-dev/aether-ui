@@ -428,7 +428,13 @@ jobs:
       # shows SKIPPED and can fail a strict run), and javac/kotlinc/scalac/groovyc/clojure AOT
       # caches store only what the step produced; its floor is still Aether 0.967.0.
       # Verified: the build compiles (see the commit).
-      AEB_REF: ${{ vars.AEB_REF || 'v0.353' }}
+      # v0.354 (2026-12-21): needed. build_support/aetherui's ui_backend now
+      # declares the driver with define("AETHER_UI_WITH_DRIVER"), new in v0.354
+      # (aeb 4aab834d): aeb's own -D for aetherc, so ui/module.ae's `when
+      # defined` arm carries the macro to aether_ui_control.c. The old
+      # link_flag("-D...") was only a project-wide C flag, and aeb main
+      # 7db34651..9ed6d56b dropped those from @source compiles (fixed 8336c224).
+      AEB_REF: ${{ vars.AEB_REF || 'v0.354' }}
     # A hung step otherwise runs until the 6 hour default. Linux runs the full
     # pipeline in about 25 minutes; 45 leaves room without letting a hang sit.
     # The macOS runner rebuilt every aeb node cold and was still passing
