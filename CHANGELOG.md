@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A command palette over every command: `command_palette(accel)`.** Each
+  `command()` is now registered as it is made, so one line,
+  `command_palette("Primary+Shift+P")`, puts on a key a search field over all
+  of them. Rows are ranked by how well their labels match, each showing its
+  key. Up and Down move the highlight while the caret stays in the field,
+  Return runs it, a click runs a row, and Escape clears the query and then
+  closes. A disabled command is listed greyed and never runs.
+  `command_keywords(cmd, "exit close")` adds words a command is found by.
+  `command_palette_open`, `_close`, `_is_open`, `_highlighted` and
+  `_placeholder` round it out. The ranking, `palette_score`, is a port of
+  TokitoUI's fuzzy matcher (MIT, Copyright (c) 2026 TokitoAI; licence in
+  `ui/LICENSE-tokito-ui`). `examples/palette_demo` with its spec, and the
+  headless `tests/palette_score`. Toolkit-envy Round 7 (T1).
+
 - **The driver reports whether the OS has a window on screen: `GET /windows`
   gains `"mapped"`.** `live` said a window exists and is not closed; an app
   test that wanted to know the window system had actually shown it had to
@@ -451,6 +465,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gone and `asks/aether-closure-drain-through-fn-store.md` is RESOLVED.
 
 ### Fixed
+
+- **Escape while an overlay is open reaches the app's key handlers first, on
+  every backend.** A handler that uses it (`key_claim`) keeps the overlay
+  open, and otherwise the topmost overlay closes. Before this the three
+  backends disagreed. GTK closed the overlay before any handler heard the
+  key, so a field in an overlay could not clear itself on Escape. The macOS
+  driver path took "a `window_on_key` exists" as "the key was used", so any
+  such handler kept every overlay open. Win32 closed the overlay even when a
+  handler had claimed the key.
 
 - **macOS: Command-C, -V, -X, -A, -Z and Shift-Command-Z work in text fields
   and `text_editor`s.** AppKit gives those keys to a text view only through

@@ -6242,11 +6242,21 @@ void aether_ui_shortcut_when_impl(const char* combo, void* boxed_closure,
 // Escape dismisses the TOPMOST live overlay (runs its on_dismiss path via
 // overlay_close). Registered as an internal shortcut at activate; when no
 // overlay is open it reports unhandled so Escape propagates normally.
+//
+// The app's key handlers hear it FIRST, and one that uses it (key_claim)
+// keeps the overlay open: a search field in the overlay clears its query on
+// Escape and closes only when empty (the command palette, toolkit-envy T1).
+// The same order as macOS and Win32: handlers, then the overlay. Delivered
+// here because this shortcut consumes the key, so on_window_any_key never
+// sees an Escape while an overlay is open.
 static gboolean aeui_escape_overlays(GtkWidget* widget, GVariant* args,
                                      gpointer data) {
     (void)widget; (void)args; (void)data;
     for (int i = overlay_count - 1; i >= 0; i--) {
         if (overlays[i].live) {
+            aether_ui_key_claim_take();
+            aether_ui_window_key_deliver("Escape", 0);
+            if (aether_ui_key_claim_take()) return TRUE;
             aether_ui_overlay_close_impl(i + 1);
             return TRUE;
         }

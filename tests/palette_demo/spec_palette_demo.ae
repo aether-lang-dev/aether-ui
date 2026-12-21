@@ -1,0 +1,167 @@
+// spec_palette_demo.ae — the command palette over the AetherUIDriver
+// (toolkit-envy T1, from TokitoUI's Command; see Round 7).
+//
+// What a person relies on, asserted through what the platform reports:
+//   * the palette's key opens it, listing every command() the app made, with
+//     no list kept by the app;
+//   * the highlight starts on the first command and Up/Down move it while
+//     the caret stays in the field, stepping over a disabled command;
+//   * typing narrows and ranks, a keyword finds a command its label does not
+//     name, and Return runs the highlighted one and closes the palette;
+//   * a disabled command is listed greyed and never runs;
+//   * Escape clears a query first and closes only an empty palette.
+//
+// The highlight is read from the driver's `classes` field: the highlighted
+// row carries aui-row-selected, on every backend.
+//
+// Run via ci.sh / spec_matrix, or by hand:
+//   AETHER_UI_TEST_PORT=9222 ./target/build/examples/palette_demo/bin/palette_demo &
+//   UI_SPEC=palette_demo/spec_palette_demo tests/run_spec.sh
+import std.spec
+import uidriver
+import std.string
+import std.json
+import std.url
+
+// The label of the highlighted row's button, "" when no row is highlighted.
+highlighted() -> string {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    if v == null { return "" }
+    row = 0
+    n = json.json_array_size(v)
+    for (i = 0; i < n; i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.contains(uidriver.field_str(w, "classes"), "aui-row-selected") == 1 {
+            row = uidriver.field_int(w, "id")
+        }
+    }
+    json.json_free(v)
+    if row == 0 { return "" }
+    b = uidriver.widget_id_of_parent("button", row)
+    if b == 0 { return "" }
+    return uidriver.widget_text_by_id(b)
+}
+
+field() -> int { return uidriver.widget_id_of("textfield", "") }
+
+open_palette() {
+    uidriver.post_ok("/window/key?combo=Primary%2BShift%2BP", "press the palette key")
+    _ok = uidriver.wait_body_contains("/widgets", "\"textfield\"", 20)
+}
+
+type_query(q: string) {
+    f = field()
+    uidriver.post_ok("/widget/${f}/set_text?v=${url.encode(q)}", "type '${q}'")
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "command palette (toolkit-envy T1)") {
+        spec.it("is closed until its key is pressed") callback {
+            spec.assert_eq(field(), 0, "no search field before the key")
+        }
+
+        spec.it("its key opens it over every command the app made") callback {
+            open_palette()
+            spec.assert_gt(field(), 0, "the search field is up")
+            spec.assert_gt(uidriver.widget_id_of("button", "New Document"), 0, "New Document listed")
+            spec.assert_gt(uidriver.widget_id_of("button", "Quit Demo"), 0, "Quit Demo listed")
+            body = uidriver.get_body("/widgets")
+            spec.assert_contains(body, "Shift+F", "a row shows its command's key")
+        }
+
+        spec.it("the highlight starts on the first command") callback {
+            spec.assert_str_eq(highlighted(), "New Document", "first row highlighted")
+        }
+
+        spec.it("Down moves the highlight, the field keeps focus") callback {
+            uidriver.post_ok("/window/key?combo=Down", "press Down")
+            spec.assert_str_eq(highlighted(), "Open Recent", "second row")
+            spec.assert_eq(uidriver.focused_widget(), field(), "caret still in the field")
+        }
+
+        spec.it("Down steps over a disabled command") callback {
+            uidriver.post_ok("/window/key?combo=Down", "press Down")
+            spec.assert_str_eq(highlighted(), "Format Selection", "third row")
+            uidriver.post_ok("/window/key?combo=Down", "press Down")
+            spec.assert_str_eq(highlighted(), "Quit Demo", "Sync Now (disabled) skipped")
+            uidriver.post_ok("/window/key?combo=Up", "press Up")
+            spec.assert_str_eq(highlighted(), "Format Selection", "Up skips it too")
+        }
+
+        spec.it("the disabled command is listed greyed") callback {
+            s = uidriver.widget_id_of("button", "Sync Now")
+            spec.assert_gt(s, 0, "listed")
+            b = uidriver.get_body("/widget/${s}")
+            spec.assert_contains(b, "\"enabled\":false", "greyed at the platform")
+        }
+
+        spec.it("typing narrows to what matches, best first") callback {
+            type_query("fmt")
+            ok = uidriver.wait_body_contains("/widgets", "\"Format Selection\"", 20)
+            spec.assert_true(ok, "Format Selection matches 'fmt'")
+            spec.assert_eq(uidriver.widget_id_of("button", "New Document"), 0, "New Document dropped")
+            spec.assert_str_eq(highlighted(), "Format Selection", "and is highlighted")
+        }
+
+        spec.it("Return runs the highlighted command and closes") callback {
+            f = field()
+            uidriver.post_ok("/widget/${f}/submit", "press Return")
+            ok = uidriver.wait_body_contains("/widgets", "ran: Format Selection", 20)
+            spec.assert_true(ok, "the command ran")
+            spec.assert_eq(field(), 0, "the palette closed")
+        }
+
+        spec.it("a keyword finds a command its label does not name") callback {
+            open_palette()
+            type_query("exit")
+            _w = uidriver.wait_body_contains("/widgets", "\"Quit Demo\"", 20)
+            spec.assert_str_eq(highlighted(), "Quit Demo", "'exit' is a keyword of Quit Demo")
+            uidriver.post_ok("/widget/${field()}/submit", "press Return")
+            ok = uidriver.wait_body_contains("/widgets", "ran: Quit Demo", 20)
+            spec.assert_true(ok, "it ran")
+        }
+
+        spec.it("a disabled command never runs, even as the only match") callback {
+            open_palette()
+            type_query("sync")
+            _w = uidriver.wait_body_contains("/widgets", "\"Sync Now\"", 20)
+            spec.assert_str_eq(highlighted(), "", "nothing highlighted")
+            uidriver.post_ok("/widget/${field()}/submit", "press Return")
+            s = uidriver.widget_id_of("button", "Sync Now")
+            uidriver.post_ok("/widget/${s}/click", "click it")
+            body = uidriver.get_body("/widgets")
+            spec.assert_contains(body, "ran: Quit Demo", "status unchanged")
+            spec.assert_gt(field(), 0, "the palette stays open")
+        }
+
+        spec.it("no match says so") callback {
+            type_query("zzzz")
+            ok = uidriver.wait_body_contains("/widgets", "No matching commands", 20)
+            spec.assert_true(ok, "an empty list is explained")
+        }
+
+        spec.it("Escape clears the query first, then closes") callback {
+            uidriver.post_ok("/window/key?combo=Escape", "press Escape")
+            ok = uidriver.wait_body_contains("/widgets", "\"New Document\"", 20)
+            spec.assert_true(ok, "the full list is back")
+            spec.assert_gt(field(), 0, "still open")
+            uidriver.post_ok("/window/key?combo=Escape", "press Escape again")
+            spec.assert_eq(field(), 0, "closed")
+        }
+
+        spec.it("the button opens it too, and a click runs a row") callback {
+            b = uidriver.widget_id_by_text("Commands…")
+            uidriver.post_ok("/widget/${b}/click", "click Commands…")
+            _w = uidriver.wait_body_contains("/widgets", "\"textfield\"", 20)
+            r = uidriver.widget_id_of("button", "Open Recent")
+            uidriver.post_ok("/widget/${r}/click", "click Open Recent")
+            ok = uidriver.wait_body_contains("/widgets", "ran: Open Recent", 20)
+            spec.assert_true(ok, "the clicked row ran")
+            spec.assert_eq(field(), 0, "and the palette closed")
+        }
+    }
+    return spec.run_summary(fw)
+}

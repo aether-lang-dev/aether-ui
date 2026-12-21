@@ -16011,12 +16011,16 @@ static LRESULT CALLBACK driver_host_proc(HWND hwnd, UINT msg,
                 ctx->done = 1;
                 return 0;
             }
+            aether_ui_key_claim_take();
             aether_ui_window_key_deliver(ctx->sval[0] == 'S' ? "Tab" : ctx->sval,
                                          ctx->sval[0] == 'S' ? 1 : 0);
+            int esc_claimed = aether_ui_key_claim_take();
             if (strcmp(ctx->sval, "Escape") == 0) {
                 // Escape dismisses the topmost live overlay (the same
                 // wiring GTK/macOS give it); unhandled when none is open.
-                ctx->retval = w32_escape_overlays();
+                // A key handler that used it (key_claim) keeps the overlay:
+                // a field in it clears its query first (toolkit-envy T1).
+                ctx->retval = esc_claimed ? 1 : w32_escape_overlays();
                 ctx->result = 0;
                 ctx->done = 1;
                 return 0;

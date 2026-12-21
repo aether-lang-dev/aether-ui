@@ -11623,19 +11623,27 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
             char canonical[64];
             combo_normalize(ctx->sval, canonical, sizeof(canonical));
             ctx->retval = shortcut_dispatch(canonical) ? 1 : 0;
+            int claimed = 0;
             if (!ctx->retval) {
                 // Same fall-through the real key monitor takes.
                 char kname[64];
                 int kmods = aeui_combo_split(canonical, kname, sizeof(kname));
+                aether_ui_key_claim_take();
                 ctx->retval = aether_ui_window_key_deliver(kname, kmods);
+                claimed = aether_ui_key_claim_take();
+            }
+            // Escape closes the topmost overlay unless a key handler used it
+            // (key_claim), as on GTK and Win32. Having a handler at all is
+            // not using the key: before this, any window_on_key in the app
+            // kept every overlay open against Escape.
+            if (!claimed && primary_window && strcmp(canonical, "escape") == 0) {
+                if (aeui_escape_overlays()) ctx->retval = 1;
             }
             if (!ctx->retval && primary_window) {
                 if (strcmp(canonical, "tab") == 0) {
                     ctx->retval = aeui_tab_move(0);
                 } else if (strcmp(canonical, "shift+tab") == 0) {
                     ctx->retval = aeui_tab_move(1);
-                } else if (strcmp(canonical, "escape") == 0) {
-                    ctx->retval = aeui_escape_overlays() ? 1 : 0;
                 }
             }
             ctx->result = 0;

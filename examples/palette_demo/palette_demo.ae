@@ -1,0 +1,43 @@
+// Aether UI `command_palette` example (toolkit-envy T1).
+//
+// Every command() an app makes is already a label, a key and an action, so a
+// palette over all of them is one call: command_palette("Primary+Shift+P").
+// Press it, type a few letters of a command, and Return runs the best match.
+// Up and Down move the highlight, Escape clears and then closes.
+//
+// The idea and its ranking are TokitoUI's (MIT): see
+// docs/design/toolkit-envy.md Round 7.
+//
+//   AetherUIDriver: AETHER_UI_TEST_PORT arms the server (9222).
+import ui
+import ui (window, vstack, hstack, text, btn, divider, ui_state_s, ui_set_s,
+    bind_text, command, command_keywords, command_set_enabled, command_palette,
+    command_palette_open, enable_test_server)
+import std.os (os_getenv)
+
+main() {
+    status = ui_state_s("ran: nothing")
+
+    window("palette demo", 560, 420) {
+        vstack(10) {
+            bind_text(text(""), status)
+            text("Press Primary+Shift+P, or the button.")
+
+            _new = command("New Document", "Primary+N", || { ui_set_s(status, "ran: New Document") })
+            _open = command("Open Recent", "", || { ui_set_s(status, "ran: Open Recent") })
+            _fmt = command("Format Selection", "Primary+Shift+F", || { ui_set_s(status, "ran: Format Selection") })
+            sync = command("Sync Now", "", || { ui_set_s(status, "ran: Sync Now") })
+            command_set_enabled(sync, 0)   // listed, greyed, never run
+            leave = command("Quit Demo", "", || { ui_set_s(status, "ran: Quit Demo") })
+            command_keywords(leave, "exit close")
+
+            palette = command_palette("Primary+Shift+P")
+            divider()
+            hstack(8) {
+                btn("Commands…") callback { command_palette_open(palette) }
+            }
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+    return 0
+}

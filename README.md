@@ -42,6 +42,15 @@ source; the summary:
   therefore **GPL-3.0**, unlike the rest of this repository. See the
   header in that app's source before distributing binaries built from it.
 
+### Toolkit code from other projects
+
+- **The command palette's ranking** (`palette_score` in `ui/module.ae`) is a
+  port of the fuzzy matcher in [TokitoUI](https://tokito.dev)'s
+  `src/components/overlays/command.rs`, MIT, Copyright (c) 2026 TokitoAI; its
+  licence is reproduced verbatim in `ui/LICENSE-tokito-ui`. The palette
+  itself (`command_palette`) follows TokitoUI's `CommandDialog`.
+  `docs/design/toolkit-envy.md` Round 7 lists what else was read there.
+
 ## Quick start
 
 ### Linux (GTK4)

@@ -91,6 +91,9 @@ exports (
     states, on_state,
     commands, action, does, on_button, on_menu_item,
     command_group_set_enabled,
+    command_keywords, command_palette, command_palette_open, command_palette_close,
+    command_palette_is_open, command_palette_highlighted, command_palette_placeholder,
+    palette_score,
     command, command_fire, command_set_enabled, command_enabled,
     command_label, command_attach, btn_command, menu_item_command,
     undoable, undo, redo, undo_depth, redo_depth, undo_label,
@@ -499,6 +502,9 @@ extern aether_ui_widget_classes_impl(handle: Widget) -> string
 extern aether_ui_current_sheet_set_impl(sheet: ptr)
 extern aether_ui_commands_scope_set_impl(scope: ptr)
 extern aether_ui_commands_scope_get_impl() -> ptr
+extern aether_ui_command_register_impl(cmd: ptr)
+extern aether_ui_command_count_impl() -> int
+extern aether_ui_command_at_impl(i: int) -> ptr
 extern aether_ui_ctx_to_handle_impl(ctx: ptr) -> Widget
 extern aether_ui_current_sheet_get_impl() -> ptr
 extern aether_ui_appearance_register_impl(boxed_closure: ptr)
@@ -4125,7 +4131,8 @@ struct Command {
     scope: ptr,       // widget parent captured where the action was declared
     kmap: ptr,        // the ATTACHED keymap that owns this command's keys, or null
     kname: string,    // the name it is registered under in kmap
-    menus: ptr        // std.list of *MenuSurf: menu items showing its key
+    menus: ptr,       // std.list of *MenuSurf: menu items showing its key
+    keywords: string  // extra words the command palette matches (T1)
 }
 
 // A menu item wired to a command, with the text it is showing now -- the
@@ -4547,7 +4554,9 @@ command(label: string, accel: string, cb: @keep fn) -> ptr {
     c.kmap = null
     c.kname = ""
     c.menus = list.new()
+    c.keywords = ""
     cp = c as ptr
+    aether_ui_command_register_impl(cp)   // the palette lists it (T1)
     // The accelerator fires through the guard, so a disabled command's key is
     // inert without the backend having to unregister anything. And it is
     // CONDITIONAL: once an attached keymap owns the command, this key goes
@@ -4703,6 +4712,337 @@ btn_command(_ctx: ptr, cp: ptr) -> Widget {
     h = btn(_ctx, c.label) callback { command_fire(cp) }
     command_attach(cp, h)
     return h
+}
+
+// ── Command palette (toolkit-envy T1) ───────────────────────────────
+// Every command() is a label, a key and an action, registered in one table
+// as it is made, so a palette needs nothing from the app: no list to keep, no
+// second registration. One call puts it on a key:
+//
+//   _p = command_palette("Primary+Shift+P")
+//
+// and the key opens a modal search field over every command, ranked by how
+// well each label matches what is typed, with its key shown on the row. Up
+// and Down move the highlight while the caret stays in the field, Return
+// runs the highlighted command, a click runs a row, Escape clears the query
+// and then closes. A disabled command is listed greyed and skipped, so the
+// person learns it exists and that it cannot run now.
+//
+// The idea and the ranking are TokitoUI's (`Command` / `CommandDialog` in
+// src/components/overlays/command.rs, after cmdk), MIT, Copyright (c) 2026
+// TokitoAI; see docs/design/toolkit-envy.md Round 7. palette_score is a port
+// of its `fuzzy` and `match_score`, in integers out of 1000; TokitoUI's
+// licence is reproduced verbatim in ui/LICENSE-tokito-ui.
+
+const PALETTE_MAX_ROWS = 12
+
+struct Palette {
+    overlay: int,      // the open overlay, 0 when closed
+    field: Widget,
+    rows: Widget,
+    query: string,
+    matches: ptr,      // std.list of command ptrs, best first
+    hi: int,           // highlighted index into matches, -1 for none
+    placeholder: string
+}
+
+// palette_score(query, text) -> how well `query` matches `text`, 0..1000, or
+// -1 for no match. Case is ignored and an empty query matches everything at
+// 1000. Exact 1000; a prefix above 900; a match at a word start above 700;
+// any substring above 500; a subsequence below 500, higher when its letters
+// sit close together and when they land on word starts (initials: "sa"
+// finds "Save As" above "Disable").
+palette_score(query: string, text: string) -> int {
+    q = string.to_lower(string.trim(query))
+    if string.length(q) == 0 { return 1000 }
+    t = string.to_lower(text)
+    ql = string.length(q)
+    tl = string.length(t)
+    if string.equals(q, t) == 1 { return 1000 }
+    if ql > tl { return -1 }
+    if string.starts_with(t, q) == 1 { return 900 + 90 * ql / tl }
+    first = -1
+    for (i = 0; i + ql <= tl; i++) {
+        if string.equals(string.substring(t, i, i + ql), q) == 1 {
+            if first < 0 { first = i }
+            if _palette_word_start(t, i) == 1 { return 800 - 100 * i / tl }
+        }
+    }
+    if first >= 0 { return 600 - 100 * first / tl }
+    // A subsequence: each query letter found in order, the first place it
+    // can go.
+    next = 0
+    lo = -1
+    hi = -1
+    initials = 0
+    for (i = 0; i < tl; i++) {
+        if next < ql {
+            if string.char_at(t, i) == string.char_at(q, next) {
+                if lo < 0 { lo = i }
+                hi = i
+                initials += _palette_word_start(t, i)
+                next++
+            }
+        }
+    }
+    if next < ql { return -1 }
+    span = hi - lo + 1
+    return 100 + 250 * ql / span + 150 * initials / ql
+}
+
+// A letter starts a word when it is first or follows one that is not a
+// letter or a digit. A byte >= 128 counts as a letter, so UTF-8 text is not
+// split inside a character (and on macOS char_at returns such a byte
+// negative: see AGENTS.md).
+_palette_word_start(t: string, i: int) -> int {
+    if i == 0 { return 1 }
+    c = string.char_at(t, i - 1)
+    if c < 0 { return 0 }
+    if c >= 128 { return 0 }
+    if c >= 48 && c <= 57 { return 0 }
+    if c >= 65 && c <= 90 { return 0 }
+    if c >= 97 && c <= 122 { return 0 }
+    return 1
+}
+
+// The command's score: its label's, or nine tenths of its best keyword's
+// when that is higher, so a keyword hit never outranks the same hit on a
+// label.
+_palette_command_score(q: string, cp: ptr) -> int {
+    c = cp as *Command
+    best = palette_score(q, c.label)
+    if string.length(c.keywords) > 0 && string.length(string.trim(q)) > 0 {
+        words = string.string_split(c.keywords, " ")
+        n = string.string_array_size(words)
+        for (i = 0; i < n; i++) {
+            w = string.string_array_get(words, i)
+            if string.length(w) > 0 {
+                k = palette_score(q, w)
+                if k >= 0 {
+                    k = k * 9 / 10
+                    if k > best { best = k }
+                }
+            }
+        }
+        string.string_array_free(words)
+    }
+    return best
+}
+
+// command_keywords(cmd, "write disk") — more words the palette matches the
+// command by, besides its label. Space-separated.
+command_keywords(cp: ptr, words: string) {
+    c = cp as *Command
+    c.keywords = words
+}
+
+// command_palette(accel) -> palette. accel may be "" to open it only by
+// command_palette_open (from a button or a menu item).
+command_palette(accel: string) -> ptr {
+    p = malloc(sizeof(Palette)) as *Palette
+    p.overlay = 0
+    p.field = NO_WIDGET
+    p.rows = NO_WIDGET
+    p.query = ""
+    p.matches = list.new()
+    p.hi = -1
+    p.placeholder = "Type a command"
+    pp = p as ptr
+    if string.length(accel) > 0 {
+        shortcut(accel, || { command_palette_open(pp) })
+    }
+    // One key handler for the palette's life, live only while it is open and
+    // the field has the focus: a handler per open would pile up.
+    window_on_key(|k: string, m: int| { _palette_key(pp, k) })
+    return pp
+}
+
+command_palette_placeholder(pp: ptr, text: string) {
+    (pp as *Palette).placeholder = text
+}
+
+command_palette_is_open(pp: ptr) -> int {
+    p = pp as *Palette
+    if p.overlay == 0 { return 0 }
+    if overlay_is_live(p.overlay) == 0 {
+        p.overlay = 0
+        return 0
+    }
+    return 1
+}
+
+command_palette_open(pp: ptr) {
+    p = pp as *Palette
+    if command_palette_is_open(pp) == 1 {
+        focus(p.field)
+        return
+    }
+    p.query = ""
+    card = root_vstack(6)
+    _w = style_width(card, 460)
+    f = textfield(card as int, p.placeholder) callback |t: string| {
+        p.query = t
+        p.hi = -1
+        _palette_refresh(pp)
+    }
+    _s = on_submit(f) callback |t: string| { _palette_run_highlighted(pp) }
+    p.field = f
+    p.rows = vstack(card as int, 2)
+    _palette_refresh(pp)
+    p.overlay = overlay_modal(0, card, "top", 0, 72) callback {
+        p.overlay = 0
+    }
+    focus(f)
+}
+
+command_palette_close(pp: ptr) {
+    p = pp as *Palette
+    if p.overlay != 0 { dismiss_overlay(p.overlay) }
+    p.overlay = 0
+}
+
+// The command a Return would run now, or null.
+command_palette_highlighted(pp: ptr) -> ptr {
+    p = pp as *Palette
+    if p.hi < 0 { return null }
+    if p.hi >= list.size(p.matches) { return null }
+    cp, _e = list.get(p.matches, p.hi)
+    return cp
+}
+
+_palette_key(pp: ptr, k: string) {
+    p = pp as *Palette
+    if command_palette_is_open(pp) == 0 { return }
+    if _focus_within(p.field) == 0 { return }
+    if string.equals(k, "Down") == 1 {
+        _palette_step(pp, 1)
+        key_claim()
+    } else if string.equals(k, "Up") == 1 {
+        _palette_step(pp, -1)
+        key_claim()
+    } else if string.equals(k, "Escape") == 1 {
+        key_claim()
+        if string.length(p.query) > 0 {
+            p.query = ""
+            set_text(p.field, "")
+            p.hi = -1
+            _palette_refresh(pp)
+        } else {
+            command_palette_close(pp)
+        }
+    }
+}
+
+// Move the highlight `dir` rows, over disabled commands, stopping at the ends.
+_palette_step(pp: ptr, dir: int) {
+    p = pp as *Palette
+    n = list.size(p.matches)
+    if n > PALETTE_MAX_ROWS { n = PALETTE_MAX_ROWS }
+    i = p.hi
+    for (step = 0; step < n; step++) {
+        i = i + dir
+        if i < 0 || i >= n { return }
+        cp, _e = list.get(p.matches, i)
+        if (cp as *Command).enabled == 1 {
+            p.hi = i
+            _palette_rows(pp)
+            return
+        }
+    }
+}
+
+_palette_run_highlighted(pp: ptr) {
+    cp = command_palette_highlighted(pp)
+    if cp == null { return }
+    _palette_run(pp, cp)
+}
+
+// Close first, so the command runs against the window as the person sees it
+// and may open a palette, a sheet or a dialog of its own.
+_palette_run(pp: ptr, cp: ptr) {
+    if (cp as *Command).enabled == 0 { return }
+    command_palette_close(pp)
+    command_fire(cp)
+}
+
+// Rank every command against the query: best first, ties in the order the
+// commands were made, so an empty query lists them as the app declared them.
+_palette_refresh(pp: ptr) {
+    p = pp as *Palette
+    list.free(p.matches)
+    p.matches = list.new()
+    n = aether_ui_command_count_impl()
+    sc = intarr_new_raw(n + 1)
+    ord = intarr_new_raw(n + 1)
+    m = 0
+    for (i = 0; i < n; i++) {
+        s = _palette_command_score(p.query, aether_ui_command_at_impl(i))
+        if s >= 0 {
+            // Insertion after every entry scoring at least as well: stable.
+            j = m
+            while j > 0 && intarr_get_raw(sc, j - 1) < s {
+                intarr_set_raw(sc, j, intarr_get_raw(sc, j - 1))
+                intarr_set_raw(ord, j, intarr_get_raw(ord, j - 1))
+                j = j - 1
+            }
+            intarr_set_raw(sc, j, s)
+            intarr_set_raw(ord, j, i)
+            m = m + 1
+        }
+    }
+    for (k = 0; k < m; k++) {
+        _ = list.add(p.matches, aether_ui_command_at_impl(intarr_get_raw(ord, k)))
+    }
+    intarr_free(sc)
+    intarr_free(ord)
+    if p.hi < 0 || p.hi >= list.size(p.matches) {
+        p.hi = -1
+        p.hi = _palette_first_enabled(pp)
+    }
+    _palette_rows(pp)
+}
+
+_palette_first_enabled(pp: ptr) -> int {
+    p = pp as *Palette
+    n = list.size(p.matches)
+    if n > PALETTE_MAX_ROWS { n = PALETTE_MAX_ROWS }
+    for (i = 0; i < n; i++) {
+        cp, _e = list.get(p.matches, i)
+        if (cp as *Command).enabled == 1 { return i }
+    }
+    return -1
+}
+
+// Draw the rows. The highlighted one carries the selected-row class (what
+// the driver's `classes` field reports) and a tint.
+_palette_rows(pp: ptr) {
+    p = pp as *Palette
+    if p.rows == NO_WIDGET { return }
+    clear_children(p.rows)
+    n = list.size(p.matches)
+    if n == 0 {
+        _none = text(p.rows as int, "No matching commands")
+        return
+    }
+    if n > PALETTE_MAX_ROWS { n = PALETTE_MAX_ROWS }
+    for (i = 0; i < n; i++) {
+        cp, _e = list.get(p.matches, i)
+        c = cp as *Command
+        row = hstack(p.rows as int, 12)
+        b = btn(row as int, c.label) callback { _palette_run(pp, cp) }
+        _f = style_flat(b)
+        style_weight(b, 1)
+        key = _command_key(cp)
+        if string.length(key) > 0 {
+            _k = text(row as int, _accel_shown(key))
+        }
+        if c.enabled == 0 { _d = style_enabled(b, 0) }
+        if i == p.hi {
+            add_css_class(row, "aui-row-selected")
+            _bg = style_bg_color(row, 0.24, 0.48, 0.92, 0.28)
+            _r = style_corner_radius(row, 6.0)
+        }
+    }
 }
 
 // menu_item_command(menu, cmd) — a menu item wired to the command. The key

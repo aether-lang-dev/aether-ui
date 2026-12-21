@@ -1,0 +1,87 @@
+// The command palette's ranking (toolkit-envy T1), with no window.
+//
+// palette_score is a port of TokitoUI's fuzzy matcher (MIT, see
+// docs/design/toolkit-envy.md Round 7). What is pinned here is the ORDER of
+// its tiers, which is the whole of what a person sees: an exact label above a
+// prefix, a prefix above a word-start match, a word start above a substring
+// in the middle of a word, any substring above a subsequence, and among
+// subsequences the one landing on initials first. Falsify by dropping a tier
+// (say the word-start test): "Open Recent" and "Reopen" tie and the initials
+// case goes red.
+
+import ui
+import ui (root_vstack, palette_score, command, command_set_enabled,
+    command_keywords, command_palette, command_palette_open,
+    command_palette_highlighted, command_label)
+import std.string
+
+extern exit(code: int)
+
+var bad = 0
+
+check(label: string, got: int, want: int) {
+    if got != want { println("  MISMATCH: ${label} got=${got} want=${want}")  bad = bad + 1 }
+}
+above(label: string, hi: int, lo: int) {
+    if hi <= lo { println("  MISORDER: ${label}: ${hi} should be above ${lo}")  bad = bad + 1 }
+}
+
+main() {
+    _r = root_vstack(4) {
+    }
+
+    check("empty query matches all", palette_score("", "Save"), 1000)
+    check("blank query matches all", palette_score("   ", "Save"), 1000)
+    check("exact, any case", palette_score("SAVE", "save"), 1000)
+    check("no match", palette_score("xyz", "Save"), -1)
+    check("longer than text", palette_score("saves", "Save"), -1)
+    check("letters out of order", palette_score("evas", "Save"), -1)
+
+    prefix = palette_score("op", "Open")
+    word = palette_score("rec", "Open Recent")
+    mid = palette_score("pen", "Reopen")
+    sub = palette_score("oe", "Open Recent")
+    above("exact above prefix", palette_score("open", "Open"), prefix)
+    above("prefix above word start", prefix, word)
+    above("word start above mid-word", word, mid)
+    above("substring above subsequence", mid, sub)
+    above("prefix tier", prefix, 899)
+    above("word-start tier", word, 699)
+    above("substring tier", mid, 499)
+    above("subsequence floor", sub, 99)
+    if sub >= 500 { println("  MISORDER: subsequence reached the substring tier: ${sub}")  bad = bad + 1 }
+
+    // Initials: "sa" lands on the S and the A of "Save As" but inside
+    // "Disable", so Save As ranks first though both contain s..a.
+    above("initials", palette_score("sa", "Save As"), palette_score("sa", "Disable"))
+    // Denser beats sparser among subsequences, with no initials either way.
+    above("dense", palette_score("ae", "Rate"), palette_score("ae", "Rabble"))
+    // And initials outweigh density, as TokitoUI ranks them: "fmt" is three
+    // word starts in "Find main text" but one, though tighter, in "Format".
+    above("initials over density", palette_score("fmt", "Find main text"),
+          palette_score("fmt", "Format"))
+    // An earlier substring beats a later one.
+    above("earlier", palette_score("on", "Online"), palette_score("on", "Version"))
+
+    // The palette over real commands: the highlight starts on the first
+    // enabled row, in declaration order for an empty query.
+    s1 = command("Save", "", || { })
+    s2 = command("Save As…", "", || { })
+    q = command("Quit", "", || { })
+    command_keywords(q, "exit close")
+    command_set_enabled(s1, 0)
+    p = command_palette("")
+    command_palette_open(p)
+    h = command_palette_highlighted(p)
+    if h == null { println("  MISMATCH: nothing highlighted")  bad = bad + 1 }
+    else { if string.equals(command_label(h), "Save As…") == 0 {
+        println("  MISMATCH: highlight on '${command_label(h)}', want the first enabled, 'Save As…'")
+        bad = bad + 1 } }
+
+    if bad > 0 {
+        println("palette_score: ${bad} failure(s)")
+        exit(1)
+    }
+    println("palette_score: ok")
+    return 0
+}

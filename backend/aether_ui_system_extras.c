@@ -738,6 +738,29 @@ static void* aeui_commands_scope = NULL;
 void aether_ui_commands_scope_set_impl(void* scope) { aeui_commands_scope = scope; }
 void* aether_ui_commands_scope_get_impl(void) { return aeui_commands_scope; }
 
+// Every command() the process has made, in the order made, for the command
+// palette (toolkit-envy T1) to list. Same reason as the slots above: Aether
+// has no top-level mutable module state. Commands are never freed, so the
+// table only grows; it holds opaque Aether-heap pointers and owns nothing.
+static void** aeui_cmd_table = NULL;
+static int aeui_cmd_count = 0;
+static int aeui_cmd_cap = 0;
+void aether_ui_command_register_impl(void* cmd) {
+    if (!cmd) return;
+    if (aeui_cmd_count == aeui_cmd_cap) {
+        int cap = aeui_cmd_cap ? aeui_cmd_cap * 2 : 32;
+        void** t = (void**)realloc(aeui_cmd_table, (size_t)cap * sizeof(void*));
+        if (!t) return;
+        aeui_cmd_table = t;
+        aeui_cmd_cap = cap;
+    }
+    aeui_cmd_table[aeui_cmd_count++] = cmd;
+}
+int aether_ui_command_count_impl(void) { return aeui_cmd_count; }
+void* aether_ui_command_at_impl(int i) {
+    return (i >= 0 && i < aeui_cmd_count) ? aeui_cmd_table[i] : NULL;
+}
+
 // The DSL's state-observer table and the closure that receives every set (see
 // aether_ui_backend.h). One copy for all four backends: before this each kept
 // its own observer array and fired it synchronously per set, so a computed

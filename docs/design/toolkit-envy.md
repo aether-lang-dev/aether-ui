@@ -21,6 +21,7 @@ the ideas, leave the hierarchy.
 | 4 | Slint | its tree, 2026-10-01 | S1–S6 | an accessibility-addressed driver, state by condition, model adapters, gettext |
 | 5 | Qt Quick / QML | `qtdeclarative`, 2026-10-01 | Q1–Q6 | a UI-aware linter, platform dialog-button order, pooled delegates |
 | 6 | Zed's GPUI | `not-ours/zed/crates/gpui`, 2026-10-05 | G1–G10 | a semantics tree for drawn content, key contexts, a recording test platform |
+| 7 | TokitoUI | `not-ours/tokito-ui` at `5146c07`, 2026-12-21 | T1–T10 | a command palette over every command, reduced motion, overlay Escape, pure helpers worth copying |
 
 Each round cross-references earlier items where they overlap rather than
 repeating them, and ends with what that toolkit should envy back and its
@@ -30,8 +31,8 @@ own short list of picks.
 
 Landed from the change series (see CHANGELOG.md): **C1** `command`, **C5**
 `keymap` (bindings as data), **C10** `undo_group`, the sort half of **C2**
-(the table sorts its view, never the app's model), and clipboard read (half
-of **C6**). Code comments cite items by these IDs, e.g. `(toolkit-envy C5)`.
+(the table sorts its view, never the app's model), clipboard read (half
+of **C6**), and **T1**, the command palette. Code comments cite items by these IDs, e.g. `(toolkit-envy C5)`.
 
 ## If I had to pick, across the rounds
 
@@ -1654,3 +1655,209 @@ not three hand-grown paths.
 Next tier: the notification queue (G4), stall detection (G8), owned
 background work (G5), creation-site identity (G7), then the manual clock.
 IME for drawn text (G9) waits for maerkdown.
+
+---
+
+# Round 7 — TokitoUI
+
+`not-ours/tokito-ui` at `5146c07`, 2026-12-21: about 47k lines of Rust in
+`src/components` plus `focus.rs`, `keyboard.rs`, `motion.rs`, `a11y.rs` and
+`testing.rs`. It is a themed component library over egui 0.38, built for
+Tokito, a desktop app for designing circuit boards. Its `studio` module (chat,
+billing and settings screens) is Tokito's own and was not read.
+
+**The licence differs from the earlier rounds.** TokitoUI is MIT, as
+aether-ui is, so code can come across, not only ideas, as long as it carries
+TokitoAI's notice. Where it does, the code says so, the README lists it under
+"Toolkit code from other projects", and the licence is reproduced verbatim in
+`ui/LICENSE-tokito-ui`.
+
+Where it sits relative to F0: on Flutter's side. egui paints everything, so
+TokitoUI has to supply what a native toolkit gets from the OS: roles and names
+through AccessKit (`a11y.rs`), focus rings and focus traps (`focus.rs`),
+roving focus and typeahead (`keyboard.rs`), and its own overlay stack. Much
+of its code is therefore work that aether-ui leaves to the platform. Two
+things set it apart from the earlier rounds. It follows the WAI-ARIA
+Authoring Practices pattern by pattern (combobox, listbox, menu, toolbar,
+date-picker grid), saying which in each module's doc. And it ships pure,
+frame-free functions for its decisions (`place`, `pagination_range`,
+`match_score`), each with its own tests.
+
+## T1. A command palette over every command — LANDED
+
+**Theirs.** `Command` and `CommandDialog` (`overlays/command.rs`, after
+cmdk): a search field over grouped commands. The caret stays in the field
+while the list's highlight is virtual: Up and Down move it and Return runs the
+command. Escape clears the query first. A disabled command is listed but
+skipped. Ranking is by `match_score` in tiers: exact, then prefix, then a
+match at a word start, then any substring, then a subsequence scored by how
+tightly its letters cluster and how many land on word starts. A keyword hit
+counts nine tenths of the same hit on the label.
+
+**Ours, now.** Round 2's C1 made every `command()` a label, a key and an
+action, but nothing could list them. Registering each command in one table
+as it is made lets the palette cost an app one line:
+`command_palette("Primary+Shift+P")`. `palette_score` is a port of TokitoUI's
+ranking, in integers out of 1000. `command_keywords` adds the keywords.
+`examples/palette_demo` with its spec, and the headless
+`tests/palette_score`, pin the order of the tiers. Each was proven red against
+a broken version: with the word-start tier gone, and with disabled commands no
+longer skipped. Green on AppKit and GTK4; Win32 cross-compiled and linked.
+
+**What porting it found.** The palette's Escape exposed three backends
+disagreeing about the key while an overlay is open:
+
+- GTK closed the overlay before any app key handler heard the key.
+- The macOS driver path treated "a handler is registered" as "the key was
+  used", so any `window_on_key` kept every overlay open.
+- Win32 closed the overlay even when a handler had claimed the key.
+
+All three now follow `key_claim`: the handlers hear Escape first, and the
+overlay closes only if none of them used it.
+
+**Not yet:** groups with headings, and the list's roles. TokitoUI gives the
+field the combobox role and announces the highlighted row as its active
+descendant. Ours highlights the row with a tint and the selected-row class,
+and announces nothing (F2.7).
+
+## T2. Reduced motion from the OS — worth taking
+
+**Theirs.** `motion::reduced` is true when the theme says so or egui's
+animation time is zero. Every helper (`animate`, `hover`, `spin`) then snaps
+to its end value and schedules no repaint. A spinner turns, a skeleton
+pulses, and both stop for a person who has asked the OS for less motion.
+
+**Ours.** `transition`, `transition_overlay` and vg's `animate` all honour
+`AETHER_UI_NO_ANIMATION`, an environment variable meant for specs. None reads
+the person's setting: `accessibilityDisplayShouldReduceMotion` on AppKit,
+`gtk-enable-animations` on GTK, `SPI_GETCLIENTAREAANIMATION` on Win32. A
+`reduced_motion()` query and a backend hook would make the env var one of two
+inputs instead of the only one. Small: one getter per backend, read where the
+env var is read now.
+
+## T3. Escape on a real keyboard closes an overlay — a bug, found here
+
+**Theirs.** `engine/stack.rs` keeps every open overlay in order with its
+parent, so a select opened inside a popover sits above it, and only the
+topmost layer takes Escape.
+
+**Ours.** The topmost rule is already ours: each backend walks its overlays
+from the top. But a REAL Escape keypress reaches that walk only on GTK, where
+it is a window shortcut. On AppKit and Win32 only the driver's `/window/key`
+calls it (read in the code: neither backend's real key path calls its
+`escape_overlays`; not yet reproduced with a physical key), so a spec saw Escape close an overlay that a person's keyboard
+would not close. The palette handles its own Escape, which hides this for
+the palette, but `overlay_modal` everywhere else is affected. The fix is the
+real key path on both backends, after the app's handlers and their claim, in
+the order T1 settled.
+
+## T4. Placement that flips and shifts — consider
+
+**Theirs.** `engine/placement.rs` places a floating surface against an anchor
+by side and alignment. It flips to the opposite side when there is no room,
+shifts the surface inside padded bounds, and reports how much room is left
+for a max height. It is a pure function with collision tests.
+
+**Ours.** `overlay(win, content, anchor, dx, dy)` places against the window's
+corners and centre, and `menu_popup` lets the platform place a menu. There is
+no "below this widget, or above it if it does not fit", which a popover, an
+autocomplete list (F1) or a date picker would each need. When the first of
+them lands, port `place` with credit rather than writing it again.
+
+## T5. A number field that reports on commit — catalogue gap
+
+**Theirs.** `number_input` and `number_field` edit a private buffer, clamp to
+a range and report a value only on commit, so an app saves once, not per
+keystroke.
+
+**Ours.** There is no numeric field and no stepper, though each platform has
+one: `GtkSpinButton`, `NSStepper` beside a formatted `NSTextField`, Win32
+`UPDOWN_CLASS` (whose common control is already initialised in
+`aether_ui_win32.c`). Add it to F1's table, with TokitoUI's commit-only rule
+as its contract.
+
+## T6. Toasts a keyboard can reach — worth taking, with F2.7
+
+**Theirs.** `feedback/regions.rs`: one hotkey walks the notice regions,
+toasts first, and remembers where focus came from. Each region gives focus
+back on Escape, on Tab past its end, or when it closes. A toast's action can
+therefore be reached without a pointer, and focus does not get lost when the
+toast goes.
+
+**Ours.** `toast(win, text, ms)` is a label in an overlay. It is not
+announced and cannot be reached. The smallest step is to announce it politely
+(`a11y_announce` already exists). A region hotkey can follow once toasts gain
+actions.
+
+## T7. Pure helpers worth copying as they are — when a consumer appears
+
+Each of these is a small function with tests, and could be ported with
+credit the day an app needs it:
+
+- `pagination_range` (`layout/pagination.rs`): which page numbers and gaps
+  to show around the current page.
+- `initials` and `avatar_color` (`actions/avatar.rs`): two letters from a
+  name or email, and a stable colour from a string.
+- `CivilDate` (`overlays/date.rs`): Howard Hinnant's civil-date arithmetic,
+  for the calendar arithmetic a native date picker does not do for an app.
+- `chart/label.rs`: where a value label goes so it does not sit on its own
+  line, for `vg` charts.
+
+## T8. A focus ring only for the keyboard — the vg tier's concern
+
+**Theirs.** `focus::ring` paints only when focus came from the keyboard or
+assistive technology (`is_focus_visible`). Recent commits make a select
+opened by mouse show no ring.
+
+**Ours.** Native controls already behave this way. It matters for what vg and
+`ui.chrome` draw themselves, and belongs with G1's semantics tree: the tree
+can carry how focus arrived as well as where it is.
+
+## T9. Smaller things
+
+- **The toolbar pattern** (`layout/toolbar.rs`): one Tab stop and arrow keys
+  across the controls. It is the behaviour F1's "Toolbar" row should have.
+- **Keycaps** (`actions/kbd.rs`): a key shown as a keycap, kept out of the
+  tab order and the pointer. `_accel_shown` already resolves `Primary`, so a
+  `kbd()` would mainly be how it is drawn.
+- **Quiet surfaces** (`Tokens::with_quiet_surfaces`): one switch that turns
+  card and table borders down, implemented as a themed token. AeCS can
+  already express it, so it is a preset to ship, not a mechanism.
+- **An inline notice for a refused action** (`feedback/notice.rs`), for
+  example "Can't move a folder inside itself": a quiet one-liner instead of
+  an alert. A recipe for `by-task.md` rather than an API.
+
+## T10. Testing — converged
+
+`testing.rs` renders each fixture in the dark and the light preset, compares
+with zero differing pixels, and advances egui's input time by a fixed step
+without sleeping. Ours: `tests/goldens` for pixels, `AETHER_UI_NO_ANIMATION`
+for determinism, and G6's manual clock as the open item. One idea to take:
+rendering every golden in both schemes, now that `scheme_for_mode` exists.
+
+## Declined
+
+- **Painting everything** (F0, again). Most of TokitoUI's size is semantics
+  and focus work that a native control provides.
+- **Mobile idioms** in its catalogue (carousel, drawer with snap points,
+  OTP boxes), as F1 already declined.
+- **Tokens as the styling model.** AeCS's cascade (C8) covers what a flat
+  token table does, and adds selectors.
+
+## What TokitoUI should envy back
+
+- **A driver outside the process**, which an agent or another language can
+  use. TokitoUI's tests are snapshot fixtures inside the process.
+- **Native controls**, which would remove the need for its `a11y.rs`, its
+  `focus.rs` and most of its overlay engine.
+- **Commands as objects** (C1): its palette is handed rows each frame and
+  knows nothing of the app's menus or keys. Ours lists what the app already
+  declared.
+
+## If I had to pick three (Round 7)
+
+1. **T1, the palette.** Landed with this round.
+2. **T3, the real Escape on AppKit and Win32.** A bug in shipped overlays,
+   small, and its order is already settled.
+3. **T2, reduced motion from the OS.** A getter per backend, read where the
+   env var is read now.
