@@ -446,7 +446,17 @@ jobs:
       # -fobjc-arc on macae's non-ARC files; link_flag() flags still reach every
       # @source file (8336c224); release builds fetch Aether 0.1010.0.
       # Verified: full ./ci.sh green on cachyos with ae 0.1010.0 (see the commit).
-      AEB_REF: ${{ vars.AEB_REF || 'v0.355' }}
+      # v0.356 (2026-12-21): a tracking bump, no new primitive needed and no
+      # build-file change. It fixes a cache bug this repo hit: aether.program's
+      # cache key did not cover the files @source names, so an edit to
+      # backend/aether_ui_*.c/.m, a header beside them, or the
+      # aether_ui_test_server.c that aether_ui_control.c #includes restored the
+      # old binary ([hit]) until AEB_CACHE_DIR was emptied. The key now hashes
+      # every C-family file in each @source file's directory (aeb 9d1af0d9,
+      # 7508f6c6). Verified on cachyos: appending a string to aether_ui_gtk4.c,
+      # then to aether_ui_test_server.c, is a [miss] with the string in the
+      # binary on v0.356 and a [hit] without it on v0.355; full ./ci.sh green.
+      AEB_REF: ${{ vars.AEB_REF || 'v0.356' }}
     # A hung step otherwise runs until the 6 hour default. Linux runs the full
     # pipeline in about 25 minutes; 45 leaves room without letting a hang sit.
     # The macOS runner rebuilt every aeb node cold and was still passing
