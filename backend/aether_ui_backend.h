@@ -366,6 +366,19 @@ int aether_ui_appearance_invoke(int dark);
 void aether_ui_watch_appearance_impl(void);   // idempotent OS-event hookup
 int aether_ui_fire_appearance(int dark);      // driver: override + invoke
 
+// Reduced motion (toolkit-envy T2, from TokitoUI's motion::reduced). The OS
+// setting, per backend: AppKit accessibilityDisplayShouldReduceMotion, GTK
+// gtk-enable-animations, Win32 SPI_GETCLIENTAREAANIMATION, UIKit
+// UIAccessibilityIsReduceMotionEnabled, Android ValueAnimator.
+// areAnimatorsEnabled. 1 when the person asked for less motion.
+int aether_ui_os_reduced_motion_check(void);
+// What the toolkit acts on (system_extras): the driver's steer (POST
+// /appearance?reduced_motion=N) when set, else AETHER_UI_NO_ANIMATION (the
+// specs' switch), else AETHER_UI_REDUCED_MOTION=0|1, else the OS. Every
+// transition, overlay tween and vg behavior snaps to its end when it is 1.
+int aether_ui_reduced_motion_impl(void);
+void aether_ui_reduced_motion_override_set(int v);   // -1 follows the rest
+
 // Undo/redo (Swing UndoManager shape; stack lives in system_extras.c).
 // _step is the DIRECT call (UI thread — app-side undo()/redo());
 // fire_undo/redo are the driver's marshalled twins (HTTP thread safe).

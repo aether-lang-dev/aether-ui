@@ -2,12 +2,18 @@
 // the AetherUIDriver. Proves per-entry enter/exit transitions
 // (transition_overlay) via GET /overlays, whose entries carry live + exiting.
 //
-// The spec adapts to the animation mode it's launched in (read from
-// AETHER_UI_NO_ANIMATION), so ONE spec proves both contracts:
-//   * animation OFF (CI/matrix default): dismiss removes the entry at once
+// The spec adapts to the animation mode the app reports (GET /appearance's
+// reduced_motion: AETHER_UI_NO_ANIMATION, or the person's OS setting), so ONE
+// spec proves both contracts:
+//   * reduced motion (CI/matrix default): dismiss removes the entry at once
 //     (live → 0, exiting never 1) — the deterministic contract.
-//   * animation ON  (a dedicated phase unsets the flag): dismiss plays the
+//   * full motion (a dedicated phase unsets the flag): dismiss plays the
 //     exit tween first (exiting → 1), THEN removes (live → 0) — the feature.
+// Then it steers reduced motion through the driver both ways and checks the
+// next dismiss follows it, so both contracts run in every mode
+// (toolkit-envy T2). With AETHER_UI_EXPECT_OS_REDUCED_MOTION=1 (ci.sh's GTK
+// phase, which turns animations off in the process's GTK settings) it also
+// asserts the OS setting is read and acted on.
 //
 // Run via ci.sh, or by hand:
 //   AETHER_UI_TEST_PORT=9222 ./target/build/examples/overlaytr_demo/bin/overlaytr_demo &
@@ -16,12 +22,46 @@ import std.spec
 import uidriver
 import std.string
 import std.os
+import std.json
 
-anim_off() -> int {
-    v = os.os_getenv("AETHER_UI_NO_ANIMATION")
-    if string.length(v) == 0 { return 0 }
-    if string.equals(v, "0") == 1 { return 0 }
-    return 1
+appearance(name: string) -> int {
+    v, _e = json.parse(uidriver.get_body("/appearance"))
+    if v == null { return -1 }
+    n = uidriver.field_int(v, name)
+    json.json_free(v)
+    return n
+}
+
+anim_off() -> int { return appearance("reduced_motion") }
+
+// The newest overlay entry's JSON: handles are 1-based and monotonic, so it
+// is the one whose handle is the count.
+last_entry() -> string {
+    body = uidriver.get_body("/overlays")
+    v, _e = json.parse(body)
+    if v == null { return "" }
+    n = uidriver.field_int(v, "count")
+    json.json_free(v)
+    i = string.index_of(body, "\"handle\":${n},")
+    if i < 0 { return "" }
+    return string.substring(body, i, string.length(body))
+}
+
+// Open the panel, close it, and say whether its exit tween played.
+open_close_played() -> int {
+    o = uidriver.widget_id_by_text("Open panel")
+    uidriver.post_ok("/widget/${o}/click", "POST open panel")
+    c = uidriver.widget_id_by_text("Close")
+    uidriver.post_ok("/widget/${c}/click", "POST close")
+    for (i = 0; i < 30; i++) {
+        e = last_entry()
+        if string.contains(e, "\"live\":0") == 1 {
+            if string.contains(e, "\"exit_played\":1") == 1 { return 1 }
+            return 0
+        }
+        sleep(150)
+    }
+    return -1
 }
 
 main() {
@@ -69,6 +109,30 @@ main() {
                 gone = uidriver.wait_body_contains("/overlays", "\"live\":0", 30)
                 spec.assert_true(gone, "entry removed after the exit tween")
             }
+        }
+
+        spec.it("reports reduced motion, from the OS when it is the input (T2)") callback {
+            rm = appearance("reduced_motion")
+            spec.assert_true(rm == 0 || rm == 1, "reduced_motion is reported")
+            os_rm = appearance("os_reduced_motion")
+            spec.assert_true(os_rm == 0 || os_rm == 1, "os_reduced_motion is reported")
+            if string.equals(os.os_getenv("AETHER_UI_EXPECT_OS_REDUCED_MOTION"), "1") == 1 {
+                spec.assert_eq(os_rm, 1, "the OS setting reads as reduced")
+                spec.assert_eq(rm, 1, "and the app acts on it")
+            }
+        }
+
+        spec.it("steered to reduced motion, a dismiss is instant (T2)") callback {
+            uidriver.post_ok("/appearance?reduced_motion=1", "steer reduced motion on")
+            spec.assert_eq(appearance("reduced_motion"), 1, "reduced motion on")
+            spec.assert_eq(open_close_played(), 0, "removed with no exit tween")
+        }
+
+        spec.it("steered to full motion, a dismiss plays its exit (T2)") callback {
+            uidriver.post_ok("/appearance?reduced_motion=0", "steer reduced motion off")
+            spec.assert_eq(appearance("reduced_motion"), 0, "reduced motion off")
+            spec.assert_eq(open_close_played(), 1, "the exit tween played first")
+            uidriver.post_ok("/appearance?reduced_motion=-1", "follow the env and OS again")
         }
     }
     return spec.run_summary(fw)

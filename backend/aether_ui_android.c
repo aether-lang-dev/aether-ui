@@ -4683,9 +4683,9 @@ static int aeui_is_headless(void) {
     return v && v[0] && v[0] != '0';
 }
 
+// Reduced motion: the person's setting or a spec's (see the backend ABI).
 static int aeui_animations_off(void) {
-    const char* v = getenv("AETHER_UI_NO_ANIMATION");
-    return v && v[0] && v[0] != '0';
+    return aether_ui_reduced_motion_impl();
 }
 
 // The platform's API level (Build.VERSION.SDK_INT).
@@ -6099,6 +6099,25 @@ static int aeui_system_dark(void) {
     if (f) dark = (((*env)->GetIntField(env, cfg, f)) & 0x30) == 0x20;   // UI_MODE_NIGHT_YES
     aeui_unframe(env);
     return dark;
+}
+
+// Reduced motion (toolkit-envy T2): ValueAnimator.areAnimatorsEnabled() is
+// false when the animator duration scale is 0, which is what Settings >
+// Accessibility > Remove animations sets. API 26+; on an older one the
+// method does not resolve, jmem logs it once, and this reports 0.
+JCLASS(C_ValueAnimator, "android/animation/ValueAnimator");
+JSTATIC(M_VA_areAnimatorsEnabled, C_ValueAnimator, "areAnimatorsEnabled", "()Z");
+int aether_ui_os_reduced_motion_check(void) {
+    JNIEnv* env = aeui_frame(4);
+    if (!env) return 0;
+    int reduced = 0;
+    jmethodID id = (jmethodID)jmem(env, &M_VA_areAnimatorsEnabled);
+    if (id) {
+        jboolean on = (*env)->CallStaticBooleanMethod(env, C_ValueAnimator.cls, id);
+        if (!aeui_check(env, M_VA_areAnimatorsEnabled.name)) reduced = on ? 0 : 1;
+    }
+    aeui_unframe(env);
+    return reduced;
 }
 
 int aether_ui_dark_mode_check(void) {

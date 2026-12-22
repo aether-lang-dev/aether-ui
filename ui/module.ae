@@ -108,7 +108,7 @@ exports (
     fill_width, fill_height, margin, margin_of,
     alert, clipboard_write, clipboard_read, open_url, print_pdf, open_file, save_file,
     pick_folder,
-    is_dark_mode,
+    is_dark_mode, reduced_motion, os_reduced_motion,
     timer, timer_cancel, backend_name,
     timer_once, on_frame, frame_cancel, frame_source, frame_count,
     window_create, window_set_body, window_show, window_close, app_quit,
@@ -239,7 +239,7 @@ when defined(AETHER_UI_WITH_DRIVER) {
 
 import std.string   // overlay_anchor_code parses the anchor string
 import std.list     // each_update walks the items list
-import std.os (os_getenv)   // transition honours AETHER_UI_NO_ANIMATION
+import std.os (os_getenv)   // AETHER_UI_CHROME
 // ── chrome-drawn faces (vg-drawn controls, phase 2) ──────────────────
 // AETHER_UI_CHROME=drawn swaps a native button's FACE for a ui.chrome-
 // rendered canvas while keeping the native widget as host — click, focus,
@@ -554,6 +554,8 @@ extern aether_ui_file_pick_folder(title: string, start_dir: string) -> string @h
 extern aether_ui_open_url_impl(url: string)
 extern aether_ui_print_pdf_impl(path: string, title: string) -> int
 extern aether_ui_dark_mode_check() -> int
+extern aether_ui_reduced_motion_impl() -> int
+extern aether_ui_os_reduced_motion_check() -> int
 extern aether_ui_backend_name_impl() -> string
 extern aether_ui_timer_create_impl(interval_ms: int, boxed_closure: ptr) -> int
 extern aether_ui_timer_cancel_impl(timer_id: int)
@@ -5361,6 +5363,25 @@ is_dark_mode() {
     return aether_ui_dark_mode_check()
 }
 
+// Reduced motion (toolkit-envy T2, from TokitoUI's motion::reduced): 1 when
+// changes should be instant. It is the person's OS setting (Reduce motion on
+// macOS and iOS, Reduce Animation on GNOME, "Show animations" off on
+// Windows, Remove animations on Android) unless a spec steers it:
+// AETHER_UI_NO_ANIMATION, AETHER_UI_REDUCED_MOTION=0|1, or the driver's
+// POST /appearance?reduced_motion=N. transition, transition_overlay and vg's
+// behavior already snap to the end under it; read it for motion of your own
+// (a spinner, a pulsing placeholder) and draw the still state instead.
+// Read each time: the setting can change while the app runs.
+reduced_motion() -> int {
+    return aether_ui_reduced_motion_impl()
+}
+
+// The OS setting alone, without the spec switches: for showing a person
+// what their system says.
+os_reduced_motion() -> int {
+    return aether_ui_os_reduced_motion_check()
+}
+
 // "gtk4" | "win32" | "macos" — which backend this binary linked.
 backend_name() -> string {
     return aether_ui_backend_name_impl()
@@ -5593,7 +5614,7 @@ overlay_is_live(overlay_handle: int) -> int {
 // transition. Enter plays on open; exit plays on dismiss, and the entry is
 // only really removed after the exit tween (so overlay_is_exiting reads 1
 // during it, then live flips to 0). kind: "fade" | "slide-up" | "slide-down"
-// | "scale". AETHER_UI_NO_ANIMATION collapses both to instant (the entry is
+// | "scale". Reduced motion (the OS setting, or AETHER_UI_NO_ANIMATION) collapses both to instant (the entry is
 // removed immediately on dismiss) so driver suites stay deterministic.
 transition_overlay(overlay_handle: int, kind: string, ms: int) {
     aether_ui_overlay_set_transition_impl(overlay_handle, kind, ms)
@@ -6491,10 +6512,11 @@ on_select(lbp: ptr, cb: @keep fn) {
 // "spring" was accepted and ignored -- measured identical to ease_out, no
 // overshoot anywhere. That is the loss this widening closes.
 //
-// AETHER_UI_NO_ANIMATION=1 makes this a no-op — every change is instant
-// (ci.sh exports it for spec phases; specs assert END states).
+// Reduced motion makes this a no-op — every change is instant: the person's
+// OS setting, or AETHER_UI_NO_ANIMATION=1 (ci.sh exports it for spec phases;
+// specs assert END states). See reduced_motion().
 transition(handle: Widget, prop: string, ms: int, easing: string) -> Widget {
-    if os_getenv("AETHER_UI_NO_ANIMATION") != null { return handle }
+    if reduced_motion() != 0 { return handle }
     ease = "ease-out"
     if string.equals(easing, "linear") == 1 { ease = "linear" }
     // The overshooting bezier is what GTK4 animates with; the trailing

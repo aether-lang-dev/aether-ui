@@ -2529,10 +2529,32 @@ echo "=== Phase 5h2: overlay entry EXIT transition proof (animations ON) ==="
 # (exiting:1) BEFORE removal — the spec's anim-on branch asserts that. Same
 # binary + spec as the deterministic run above; only the flag differs.
 if [ "$SPEC_OK" -eq 1 ]; then
-    ( unset AETHER_UI_NO_ANIMATION
+    ( unset AETHER_UI_NO_ANIMATION; export AETHER_UI_REDUCED_MOTION=0
       UI_SPEC=overlaytr_demo/spec_overlaytr_demo \
       run_server_test "$(EX_BIN overlaytr_demo)" \
                       "$SCRIPT_DIR/tests/run_spec.sh" overlaytr_demo ) || FAIL=$((FAIL + 1))
+fi
+
+echo
+echo "=== Phase 5h3: reduced motion from the OS (GTK settings.ini) ==="
+# toolkit-envy T2: with no spec switch set, the person's setting decides. GTK
+# reads gtk-enable-animations from $XDG_CONFIG_HOME/gtk-4.0/settings.ini when
+# no settings daemon answers (Xvfb has none), which is a real OS input for one
+# process. The spec then asserts os_reduced_motion and reduced_motion are 1
+# and that a dismiss is instant. AppKit's and Win32's settings are the user's
+# own and are not changed from here; the driver steer covers their path.
+if [ "$SPEC_OK" -eq 1 ] && [ "$OS" = "Linux" ]; then
+    rm_cfg="$(mktemp -d)"
+    mkdir -p "$rm_cfg/gtk-4.0"
+    printf '[Settings]\ngtk-enable-animations=0\n' > "$rm_cfg/gtk-4.0/settings.ini"
+    ( unset AETHER_UI_NO_ANIMATION AETHER_UI_REDUCED_MOTION
+      export XDG_CONFIG_HOME="$rm_cfg" AETHER_UI_EXPECT_OS_REDUCED_MOTION=1
+      UI_SPEC=overlaytr_demo/spec_overlaytr_demo \
+      run_server_test "$(EX_BIN overlaytr_demo)" \
+                      "$SCRIPT_DIR/tests/run_spec.sh" overlaytr_os_rm ) || FAIL=$((FAIL + 1))
+    rm -rf "$rm_cfg"
+else
+    echo "  SKIP not GTK (the OS setting is the user's own there)"
 fi
 
 echo
@@ -2540,11 +2562,11 @@ echo "=== Phase 5h: implicit transitions tween proof (animations ON) ==="
 # ui.transition must actually TWEEN: screenshot mid-flight differs from
 # settled. Shell checks (PNG byte compare — see tests/transitions_demo/).
 if true; then
-    ( unset AETHER_UI_NO_ANIMATION
+    ( unset AETHER_UI_NO_ANIMATION; export AETHER_UI_REDUCED_MOTION=0
       run_server_test "$(EX_BIN transitions_demo)"                       "$SCRIPT_DIR/tests/transitions_demo/test_tween.sh" transitions ) || FAIL=$((FAIL + 1))
-    ( unset AETHER_UI_NO_ANIMATION
+    ( unset AETHER_UI_NO_ANIMATION; export AETHER_UI_REDUCED_MOTION=0
       run_server_test "$(EX_BIN transitions_demo)"                       "$SCRIPT_DIR/tests/transitions_demo/test_easing_curve.sh" easingcurve ) || FAIL=$((FAIL + 1))
-    ( unset AETHER_UI_NO_ANIMATION
+    ( unset AETHER_UI_NO_ANIMATION; export AETHER_UI_REDUCED_MOTION=0
       run_server_test "$(EX_BIN transitions_demo)"                       "$SCRIPT_DIR/tests/transitions_demo/test_spring_curve.sh" springcurve ) || FAIL=$((FAIL + 1))
 fi
 

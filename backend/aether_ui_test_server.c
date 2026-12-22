@@ -1222,11 +1222,25 @@ static void handle_request_inner(AeuiReply* out,
                  aether_ui_undo_depth_impl(), aether_ui_redo_depth_impl(),
                  aether_ui_undo_label_impl());
         send_http(out, 200, "OK", "application/json", body);
+    } else if (method == 0 && strncmp(path, "/appearance", 11) == 0) {
+        // GET /appearance — what the app is acting on, and what the OS says
+        // underneath: dark mode, and reduced motion (toolkit-envy T2) both
+        // as the toolkit applies it and as the person's OS setting reads.
+        char body[128];
+        snprintf(body, sizeof(body),
+                 "{\"dark\":%d,\"reduced_motion\":%d,\"os_reduced_motion\":%d}",
+                 aether_ui_dark_mode_check(), aether_ui_reduced_motion_impl(),
+                 aether_ui_os_reduced_motion_check());
+        send_http(out, 200, "OK", "application/json", body);
     } else if (method == 1 && strncmp(path, "/appearance", 11) == 0) {
         // POST /appearance?dark=N — steer the OS-appearance override
         // headlessly (AeCS styles_for_mode re-theme; see the GTK4 twin).
+        // ?reduced_motion=N steers reduced motion the same way (-1 follows
+        // the env and the OS again); a request with only that leaves dark be.
+        const char* rm = extract_query_param(path, "reduced_motion");
+        if (rm) aether_ui_reduced_motion_override_set(atoi(rm));
         const char* v = extract_query_param(path, "dark");
-        int fired = aether_ui_fire_appearance(v ? atoi(v) : 0);
+        int fired = (v || !rm) ? aether_ui_fire_appearance(v ? atoi(v) : 0) : 1;
         char body[64];
         snprintf(body, sizeof(body), "{\"fired\":%s}", fired ? "true" : "false");
         send_http(out, 200, "OK", "application/json", body);

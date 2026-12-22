@@ -9910,10 +9910,18 @@ static LRESULT CALLBACK scrim_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-// Animation globally suppressed (driver determinism switch)?
+// Animation off: the person asked the OS for less motion, or a spec did
+// (aether_ui_reduced_motion_impl has the order).
 static int w32_anim_off(void) {
-    const char* n = getenv("AETHER_UI_NO_ANIMATION");
-    return n && n[0] && n[0] != '0';
+    return aether_ui_reduced_motion_impl();
+}
+
+// "Show animations in Windows" (Settings > Accessibility > Visual effects),
+// which is SPI_GETCLIENTAREAANIMATION.
+int aether_ui_os_reduced_motion_check(void) {
+    BOOL on = TRUE;
+    if (!SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0)) return 0;
+    return on ? 0 : 1;
 }
 
 // Make a child HWND layered so SetLayeredWindowAttributes can fade its alpha.

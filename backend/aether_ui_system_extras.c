@@ -857,6 +857,23 @@ void aether_ui_appearance_register_impl(void* boxed) { appearance_boxed = boxed;
 int aether_ui_appearance_override_get(void) { return appearance_override; }
 void aether_ui_appearance_override_set(int dark) { appearance_override = dark; }
 
+// Reduced motion (toolkit-envy T2): see aether_ui_backend.h for the order.
+// Read on every call, not cached, so a person who turns the OS setting on
+// while the app runs gets instant changes from the next one on.
+int aether_ui_os_reduced_motion_check(void);   // per backend (aether_ui_backend.h)
+static int reduced_motion_override = -1;
+void aether_ui_reduced_motion_override_set(int v) {
+    reduced_motion_override = v < 0 ? -1 : (v ? 1 : 0);
+}
+int aether_ui_reduced_motion_impl(void) {
+    if (reduced_motion_override >= 0) return reduced_motion_override;
+    const char* n = getenv("AETHER_UI_NO_ANIMATION");
+    if (n && n[0] && n[0] != '0') return 1;
+    const char* r = getenv("AETHER_UI_REDUCED_MOTION");
+    if (r && r[0]) return r[0] != '0';
+    return aether_ui_os_reduced_motion_check() ? 1 : 0;
+}
+
 // Invoke the registered callback with the new mode. Backends call this from
 // their OS event ON THE UI THREAD; the driver's fire goes through the
 // per-backend aether_ui_fire_appearance, which owns thread marshalling.

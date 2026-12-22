@@ -6683,12 +6683,18 @@ int aether_ui_overlay_open_impl(int win_handle, int content_handle,
     return handle;
 }
 
-// True when the app was launched with AETHER_UI_NO_ANIMATION — the CI/matrix
-// default. Transitions then resolve to their end-state instantly (no tween),
-// which is the deterministic contract specs assert against.
+// True when motion is reduced: the person's Reduce Motion setting, or
+// AETHER_UI_NO_ANIMATION (the CI/matrix default), in the order
+// aether_ui_reduced_motion_impl gives. Transitions then resolve to their
+// end-state instantly (no tween), which is also the deterministic contract
+// specs assert against.
 static int aeui_animations_off(void) {
-    const char* v = getenv("AETHER_UI_NO_ANIMATION");
-    return v && v[0] && v[0] != '0';
+    return aether_ui_reduced_motion_impl();
+}
+
+// System Settings > Accessibility > Display > Reduce motion.
+int aether_ui_os_reduced_motion_check(void) {
+    return [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion] ? 1 : 0;
 }
 
 // Tear an overlay entry's views out of the tree and mark it dead. Shared by the

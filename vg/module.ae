@@ -131,6 +131,8 @@ extern aether_ui_canvas_nodes_publish(canvas_id: int, json: string)
 // shared identity cast an Aether string needs to reach a ptr-taking entry.
 extern aether_ui_image_decode_rgba_impl(data: ptr, length: int, out_w: ptr, out_h: ptr) -> ptr
 extern aether_ui_string_ptr(s: string) -> ptr
+// Reduced motion (toolkit-envy T2): the OS setting or a spec's, as ui's.
+extern aether_ui_reduced_motion_impl() -> int
 
 // ─── VgScene: the shared drawing target ──────────────────────────
 //
@@ -1181,10 +1183,11 @@ shadow(_ctx: ptr, dx: float, dy: float, blur: float, color: string) {
 // vg.element_set_fill / element_set_opacity on THIS element tweens from the
 // current value to the target over ms instead of snapping. prop: "fill" |
 // "opacity"; easing: "linear" | "ease_out". The tween rides the scene's
-// existing animation manager + live loop (idle stays zero). Honours
-// AETHER_UI_NO_ANIMATION=1 (no-op → instant, for deterministic specs).
+// existing animation manager + live loop (idle stays zero). Reduced motion
+// (the person's OS setting, or AETHER_UI_NO_ANIMATION for deterministic
+// specs) makes it a no-op: every change is instant (toolkit-envy T2).
 behavior(_ctx: ptr, prop: string, ms: long, easing: string) {
-    if os_getenv("AETHER_UI_NO_ANIMATION") != null { return }
+    if aether_ui_reduced_motion_impl() != 0 { return }
     el = node_payload(_ctx)
     if el == null { return }
     ease = 0

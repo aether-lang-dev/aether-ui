@@ -34,6 +34,16 @@ unsigned char* aether_ui_image_decode_rgba_impl(const unsigned char* data, int l
 }
 void* aether_ui_string_ptr(const char* s) { return (void*)s; }
 
+/* Reduced motion (toolkit-envy T2): no OS to ask in a unit test, so only the
+ * env inputs system_extras.c reads, in its order. */
+#include <stdlib.h>
+int aether_ui_reduced_motion_impl(void) {
+    const char* n = getenv("AETHER_UI_NO_ANIMATION");
+    if (n && n[0] && n[0] != '0') return 1;
+    const char* r = getenv("AETHER_UI_REDUCED_MOTION");
+    return r && r[0] && r[0] != '0';
+}
+
 /* GET /canvas/{id}/nodes: no driver in a unit test, so vg never builds it. */
 int  aether_ui_canvas_nodes_wanted(void) { return 0; }
 void aether_ui_canvas_nodes_publish(int canvas_id, const char* json) { (void)canvas_id; (void)json; }

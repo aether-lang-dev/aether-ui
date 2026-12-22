@@ -5540,9 +5540,9 @@ static void aeui_overlay_css_once(void) {
 
     // Enter transitions for overlay chrome (item 6): toasts and the modal
     // scrim fade in via CSS keyframes — zero code, zero timers. Suppressed
-    // by AETHER_UI_NO_ANIMATION so driver suites stay deterministic.
-    const char* noanim = getenv("AETHER_UI_NO_ANIMATION");
-    if (!(noanim && noanim[0] && noanim[0] != '0')) {
+    // by reduced motion (the OS setting, or AETHER_UI_NO_ANIMATION so
+    // driver suites stay deterministic). Read once, at startup.
+    if (!aether_ui_reduced_motion_impl()) {
         GtkCssProvider* anim = gtk_css_provider_new();
         gtk_css_provider_load_from_data(anim,
             "@keyframes aui-fade-in { from { opacity: 0; } to { opacity: 1; } }"
@@ -5606,10 +5606,21 @@ static void overlay_fire_dismiss(OverlayEntry* e) {
         ((void(*)(void*))e->on_dismiss->fn)(e->on_dismiss->env);
 }
 
-// Animation globally suppressed (driver determinism switch)?
+// Animation off: the person asked the OS for less motion, or a spec did
+// (aether_ui_reduced_motion_impl has the order).
 static int aeui_anim_off(void) {
-    const char* n = getenv("AETHER_UI_NO_ANIMATION");
-    return n && n[0] && n[0] != '0';
+    return aether_ui_reduced_motion_impl();
+}
+
+// gtk-enable-animations is the GNOME/GTK "reduce animation" switch
+// (Settings > Accessibility > Reduce Animation; settings.ini for a process).
+int aether_ui_os_reduced_motion_check(void) {
+    ensure_gtk_init();
+    GtkSettings* settings = gtk_settings_get_default();
+    if (!settings) return 0;
+    gboolean on = TRUE;
+    g_object_get(settings, "gtk-enable-animations", &on, NULL);
+    return on ? 0 : 1;
 }
 
 // Map a transition kind to its enter/exit CSS class. Returns NULL for an

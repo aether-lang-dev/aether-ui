@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Reduced motion follows the OS: `reduced_motion()`.** Transitions,
+  overlay enter and exit tweens and vg's `behavior` snap to their end state
+  when the person has asked their system for less motion: Reduce motion on
+  macOS and iOS, Reduce Animation (`gtk-enable-animations`) on GNOME, "Show
+  animations" off on Windows, Remove animations on Android. Before, only
+  `AETHER_UI_NO_ANIMATION`, a switch for specs, did this. That switch still
+  works, `AETHER_UI_REDUCED_MOTION=0|1` overrides the OS for one process, and
+  `reduced_motion()` lets an app still its own motion (a spinner, a pulsing
+  placeholder); `os_reduced_motion()` is the OS setting alone. The driver
+  reports both at `GET /appearance` and steers it with
+  `POST /appearance?reduced_motion=N` (toolkit-envy T2, from TokitoUI's
+  `motion::reduced`). ci.sh Phase 5h3 turns animations off in a GTK
+  settings.ini and checks the app follows it; the Android getter is not yet
+  compiled here (no Android sysroot).
 - **A command palette over every command: `command_palette(accel)`.** Each
   `command()` is now registered as it is made, so one line,
   `command_palette("Primary+Shift+P")`, puts on a key a search field over all

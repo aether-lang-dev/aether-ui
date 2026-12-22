@@ -6600,9 +6600,14 @@ int aether_ui_split_position_impl(int handle) {
 // entry state so specs can observe it; views are added only when a window
 // exists. Modal scrim uses a real UIBlurEffect for "blur", a dim fill otherwise.
 // ===========================================================================
+// Reduced motion: the person's setting or a spec's (see the backend ABI).
 static int aeui_animations_off(void) {
-    const char* v = getenv("AETHER_UI_NO_ANIMATION");
-    return v && v[0] && v[0] != '0';
+    return aether_ui_reduced_motion_impl();
+}
+
+// Settings > Accessibility > Motion > Reduce Motion.
+int aether_ui_os_reduced_motion_check(void) {
+    return UIAccessibilityIsReduceMotionEnabled() ? 1 : 0;
 }
 
 typedef struct {

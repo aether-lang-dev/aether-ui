@@ -32,7 +32,7 @@ own short list of picks.
 Landed from the change series (see CHANGELOG.md): **C1** `command`, **C5**
 `keymap` (bindings as data), **C10** `undo_group`, the sort half of **C2**
 (the table sorts its view, never the app's model), clipboard read (half
-of **C6**), **T1**, the command palette, and **T3**, a real Escape closing overlays. Code comments cite items by these IDs, e.g. `(toolkit-envy C5)`.
+of **C6**), **T1**, the command palette, **T2**, reduced motion from the OS, and **T3**, a real Escape closing overlays. Code comments cite items by these IDs, e.g. `(toolkit-envy C5)`.
 
 ## If I had to pick, across the rounds
 
@@ -1720,7 +1720,7 @@ field the combobox role and announces the highlighted row as its active
 descendant. Ours highlights the row with a tint and the selected-row class,
 and announces nothing (F2.7).
 
-## T2. Reduced motion from the OS — worth taking
+## T2. Reduced motion from the OS — worth taking (landed)
 
 **Theirs.** `motion::reduced` is true when the theme says so or egui's
 animation time is zero. Every helper (`animate`, `hover`, `spin`) then snaps
@@ -1734,6 +1734,21 @@ the person's setting: `accessibilityDisplayShouldReduceMotion` on AppKit,
 `reduced_motion()` query and a backend hook would make the env var one of two
 inputs instead of the only one. Small: one getter per backend, read where the
 env var is read now.
+
+**Landed.** Each backend has `aether_ui_os_reduced_motion_check` (the three
+above, plus UIKit's `UIAccessibilityIsReduceMotionEnabled` and Android's
+`ValueAnimator.areAnimatorsEnabled`). `aether_ui_reduced_motion_impl` in
+system_extras decides: the driver's steer, then `AETHER_UI_NO_ANIMATION`,
+then `AETHER_UI_REDUCED_MOTION=0|1`, then the OS, read on every call so a
+setting changed while the app runs takes effect. Every place that read the
+env var calls it now, and `ui.reduced_motion()` / `ui.os_reduced_motion()`
+expose it. `GET /appearance` reports both; `POST /appearance?reduced_motion=N`
+steers it, which the overlaytr spec uses to run the instant and the animated
+dismiss in every mode on every backend. On GTK, ci.sh Phase 5h3 sets
+`gtk-enable-animations=0` in a settings.ini for one process and the spec
+asserts the app reads and acts on it. The macOS and Windows settings are the
+user's own and are not changed by a test. What TokitoUI also has and we do
+not yet: no stock spinner or skeleton exists here to still.
 
 ## T3. Escape on a real keyboard closes an overlay — a bug, found here (landed)
 
@@ -1871,4 +1886,4 @@ rendering every golden in both schemes, now that `scheme_for_mode` exists.
 2. **T3, the real Escape on AppKit and Win32.** A bug in shipped overlays,
    small, and its order is already settled. Landed.
 3. **T2, reduced motion from the OS.** A getter per backend, read where the
-   env var is read now.
+   env var is read now. Landed.
