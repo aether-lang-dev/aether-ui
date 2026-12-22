@@ -5604,6 +5604,51 @@ int aether_ui_textarea_point_impl(int handle, int at, int what) {
     return r;
 }
 
+// Placement geometry for overlay_beside (toolkit-envy T4; the ABI comment
+// says what each `what` is), in dp from the inside of the host's padding,
+// where overlay margins count from (as textarea_point above). The natural
+// size is the view measured unconstrained (MeasureSpec.UNSPECIFIED), or the
+// fixed size the overlay layer will give it.
+JMETHOD(M_View_getPaddingRight, C_View, "getPaddingRight", "()I");
+JMETHOD(M_View_getPaddingBottom, C_View, "getPaddingBottom", "()I");
+int aether_ui_overlay_geom_impl(int win_handle, int handle, int what) {
+    if (win_handle < 1) win_handle = 1;
+    JNIEnv* env = aeui_frame(8);
+    if (!env) return 0;
+    int r = 0;
+    jobject host = aeui_window_host(win_handle);
+    if (host && (what == 4 || what == 5)) {
+        int px = what == 4
+            ? JI(host, M_View_getWidth) - JI(host, M_View_getPaddingLeft) - JI(host, M_View_getPaddingRight)
+            : JI(host, M_View_getHeight) - JI(host, M_View_getPaddingTop) - JI(host, M_View_getPaddingBottom);
+        r = aeui_px_to_dp((double)px);
+    } else if (host && what >= 0 && what <= 7) {
+        AeuiWidget* c = live_widget(handle);
+        if (c && (what == 6 || what == 7)) {
+            int fixed = what == 6 ? c->fixed_w : c->fixed_h;
+            if (fixed > 0) {
+                r = fixed;
+            } else {
+                JV(c->view, M_View_measure, (jint)0, (jint)0);   // UNSPECIFIED both ways
+                r = aeui_px_to_dp((double)(what == 6 ? JI(c->view, M_View_getMeasuredWidth)
+                                                     : JI(c->view, M_View_getMeasuredHeight)));
+            }
+        } else if (c) {
+            jint v[2], h[2] = { 0, 0 };
+            aeui_loc_px(env, c->view, v);
+            aeui_loc_px(env, host, h);
+            h[0] += JI(host, M_View_getPaddingLeft);
+            h[1] += JI(host, M_View_getPaddingTop);
+            int x0 = aeui_px_to_dp((double)(v[0] - h[0])), y0 = aeui_px_to_dp((double)(v[1] - h[1]));
+            int x1 = aeui_px_to_dp((double)(v[0] - h[0] + JI(c->view, M_View_getWidth)));
+            int y1 = aeui_px_to_dp((double)(v[1] - h[1] + JI(c->view, M_View_getHeight)));
+            r = what == 0 ? x0 : what == 1 ? y0 : what == 2 ? x1 - x0 : y1 - y0;
+        }
+    }
+    aeui_unframe(env);
+    return r;
+}
+
 // A real backdrop blur where the platform has one: from API 31 a View can
 // carry a RenderEffect, so a "blur" scrim blurs the window's body behind it
 // (and the dim on top stays faint). Below 31 it degrades to "tint" and

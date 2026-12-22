@@ -874,6 +874,131 @@ int aether_ui_reduced_motion_impl(void) {
     return aether_ui_os_reduced_motion_check() ? 1 : 0;
 }
 
+// ---------------------------------------------------------------------------
+// Placement beside an anchor (toolkit-envy T4). Ported from TokitoUI's
+// engine/placement.rs `place` (MIT, Copyright (c) 2026 TokitoAI; see
+// ui/LICENSE-tokito-ui), in integer pixels, without its arrow, text
+// direction, clip and avoid inputs, which nothing here has yet. The rules
+// are theirs: flip to the opposite side only when that overflows less, then
+// clamp along the edge into the padded bounds, and with partial stickiness
+// stop where the surface would no longer meet the anchor's edge.
+// ---------------------------------------------------------------------------
+static int aeui_clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+int aether_ui_place_impl(int ax, int ay, int aw, int ah, int sw, int sh,
+                         int bw, int bh, int side, int align, int gap,
+                         int align_offset, int padding, int flags, int max_main,
+                         int what) {
+    int pl = padding, pt = padding, pr = bw - padding, pb = bh - padding;
+    int avoid = flags & 1, always = flags & 2;
+    if (side < 0 || side > 3) side = 2;
+    #define AEUI_VERT(s) ((s) == 0 || (s) == 2)
+    #define AEUI_ROOM(s) ((s) == 2 ? pb - (ay + ah) - gap \
+                        : (s) == 0 ? ay - gap - pt \
+                        : (s) == 1 ? pr - (ax + aw) - gap \
+                        :            ax - gap - pl)
+    #define AEUI_OVER(s) ((AEUI_VERT(s) ? sh : sw) - AEUI_ROOM(s) > 0 \
+                        ? (AEUI_VERT(s) ? sh : sw) - AEUI_ROOM(s) : 0)
+    int opp = (side + 2) % 4;
+    int s = (avoid && AEUI_OVER(side) > 0 && AEUI_OVER(opp) < AEUI_OVER(side)) ? opp : side;
+    int room = AEUI_ROOM(s);
+    if (room < 0) room = 0;
+    if (max_main != -2) {
+        int cap = max_main == -1 ? room : (max_main < room ? max_main : room);
+        if (AEUI_VERT(s)) { if (sh > cap) sh = cap; }
+        else              { if (sw > cap) sw = cap; }
+    }
+    int main = s == 2 ? ay + ah + gap
+             : s == 0 ? ay - gap - sh
+             : s == 1 ? ax + aw + gap
+             :          ax - gap - sw;
+    int lo  = AEUI_VERT(s) ? ax : ay;
+    int hi  = AEUI_VERT(s) ? ax + aw : ay + ah;
+    int len = AEUI_VERT(s) ? sw : sh;
+    int cross = align == 1 ? (lo + hi - len) / 2 + align_offset
+              : align == 2 ? hi - len - align_offset
+              :              lo + align_offset;
+    if (avoid) {
+        int mn = AEUI_VERT(s) ? pl : pt;
+        int mx = (AEUI_VERT(s) ? pr : pb) - len;
+        cross = mx < mn ? mn : aeui_clampi(cross, mn, mx);
+        if (!always) {
+            int a = lo - len, b = hi > lo - len ? hi : lo - len;
+            cross = aeui_clampi(cross, a, b);
+        }
+    }
+    #undef AEUI_VERT
+    #undef AEUI_ROOM
+    #undef AEUI_OVER
+    int vert = (s == 0 || s == 2);
+    switch (what) {
+        case 0: return vert ? cross : main;
+        case 1: return vert ? main : cross;
+        case 2: return sw;
+        case 3: return sh;
+        case 4: return s;
+        default: return room;
+    }
+}
+
+// Which side each overlay opened beside its anchor took (-1: placed by
+// corner). Indexed by overlay handle; overlay handles are 1-based and never
+// reused, as every backend's overlay table is append-only.
+static int* aeui_overlay_sides = NULL;
+static int aeui_overlay_sides_cap = 0;
+int aether_ui_overlay_side_impl(int overlay_handle) {
+    if (overlay_handle <= 0 || overlay_handle >= aeui_overlay_sides_cap) return -1;
+    return aeui_overlay_sides[overlay_handle] - 1;   // stored +1, so 0 is "none"
+}
+static void aeui_overlay_side_set(int overlay_handle, int side) {
+    if (overlay_handle <= 0) return;
+    if (overlay_handle >= aeui_overlay_sides_cap) {
+        int cap = aeui_overlay_sides_cap ? aeui_overlay_sides_cap : 16;
+        while (cap <= overlay_handle) cap *= 2;
+        int* n = (int*)realloc(aeui_overlay_sides, sizeof(int) * (size_t)cap);
+        if (!n) return;
+        memset(n + aeui_overlay_sides_cap, 0, sizeof(int) * (size_t)(cap - aeui_overlay_sides_cap));
+        aeui_overlay_sides = n;
+        aeui_overlay_sides_cap = cap;
+    }
+    aeui_overlay_sides[overlay_handle] = side + 1;
+}
+
+int aether_ui_overlay_geom_impl(int win_handle, int handle, int what);
+int aether_ui_overlay_open_impl(int win_handle, int content_handle,
+                                int anchor, int dx, int dy, int modal);
+
+int aether_ui_overlay_beside_rect_impl(int win_handle, int content_handle,
+                                       int ax, int ay, int aw, int ah,
+                                       int side, int align, int gap, int modal) {
+    int bw = aether_ui_overlay_geom_impl(win_handle, 0, 4);
+    int bh = aether_ui_overlay_geom_impl(win_handle, 0, 5);
+    int sw = aether_ui_overlay_geom_impl(win_handle, content_handle, 6);
+    int sh = aether_ui_overlay_geom_impl(win_handle, content_handle, 7);
+    // The surface keeps its natural size (-2: no cap). Shrinking it to the
+    // room left would need it to scroll, which is the content's to decide;
+    // an app that wants that reads the room from place() and sizes a list.
+    int x = aether_ui_place_impl(ax, ay, aw, ah, sw, sh, bw, bh, side, align, gap, 0, 8, 1, -2, 0);
+    int y = aether_ui_place_impl(ax, ay, aw, ah, sw, sh, bw, bh, side, align, gap, 0, 8, 1, -2, 1);
+    int s = aether_ui_place_impl(ax, ay, aw, ah, sw, sh, bw, bh, side, align, gap, 0, 8, 1, -2, 4);
+    // anchor 0 is top-start: x and y are margins from the host's top left.
+    int h = aether_ui_overlay_open_impl(win_handle, content_handle, 0,
+                                        x > 0 ? x : 0, y > 0 ? y : 0, modal);
+    if (h > 0) aeui_overlay_side_set(h, s);
+    return h;
+}
+
+int aether_ui_overlay_beside_impl(int win_handle, int content_handle,
+                                  int anchor_handle, int side, int align,
+                                  int gap, int modal) {
+    int ax = aether_ui_overlay_geom_impl(win_handle, anchor_handle, 0);
+    int ay = aether_ui_overlay_geom_impl(win_handle, anchor_handle, 1);
+    int aw = aether_ui_overlay_geom_impl(win_handle, anchor_handle, 2);
+    int ah = aether_ui_overlay_geom_impl(win_handle, anchor_handle, 3);
+    return aether_ui_overlay_beside_rect_impl(win_handle, content_handle,
+                                              ax, ay, aw, ah, side, align, gap, modal);
+}
+
 // Invoke the registered callback with the new mode. Backends call this from
 // their OS event ON THE UI THREAD; the driver's fire goes through the
 // per-backend aether_ui_fire_appearance, which owns thread marshalling.

@@ -5694,6 +5694,50 @@ static void on_scrim_pressed(GtkGestureClick* g, int n, double x, double y,
 
 // aether_ui_overlay_open_impl(win_handle, content_handle, anchor, dx, dy,
 // modal) -> overlay handle (1-based, 0 on failure).
+static int aeui_round_edge(float v);   // with hook_widget_rect, below
+
+// Placement geometry for overlay_beside (toolkit-envy T4; the ABI comment
+// says what each `what` is). Rects are relative to the window's GtkOverlay,
+// which is where overlay margins count from: the window's own coordinates
+// would put a header bar's height into every y.
+//
+// Measured against the window's child, not by asking aeui_window_overlay:
+// that makes the host on first use, re-parenting the window's content, and a
+// host made now has no allocation yet, so the first popover of a run was
+// placed against a 0x0 window. The child is the host once there is one, and
+// before that the widget the host will wrap, in the same box.
+int aether_ui_overlay_geom_impl(int win_handle, int handle, int what) {
+    GtkWindow* win = aeui_resolve_window(win_handle);
+    GtkWidget* host = win ? gtk_window_get_child(win) : NULL;
+    if (!host) return 0;
+    if (what == 4) return gtk_widget_get_width(host);
+    if (what == 5) return gtk_widget_get_height(host);
+    GtkWidget* w = aether_ui_get_widget(handle);
+    if (!w) return 0;
+    if (what == 6 || what == 7) {
+        // The natural size, less margins a previous placement left on it
+        // (overlay_open sets them again from the placement).
+        int mn = 0, nat = 0;
+        if (what == 6) {
+            gtk_widget_measure(w, GTK_ORIENTATION_HORIZONTAL, -1, &mn, &nat, NULL, NULL);
+            nat -= gtk_widget_get_margin_start(w) + gtk_widget_get_margin_end(w);
+        } else {
+            gtk_widget_measure(w, GTK_ORIENTATION_VERTICAL, -1, &mn, &nat, NULL, NULL);
+            nat -= gtk_widget_get_margin_top(w) + gtk_widget_get_margin_bottom(w);
+        }
+        return nat > 0 ? nat : 0;
+    }
+    graphene_rect_t r;
+    if (!gtk_widget_compute_bounds(w, host, &r)) return 0;
+    int x0 = aeui_round_edge(r.origin.x), y0 = aeui_round_edge(r.origin.y);
+    switch (what) {
+        case 0: return x0;
+        case 1: return y0;
+        case 2: return aeui_round_edge(r.origin.x + r.size.width) - x0;
+        default: return aeui_round_edge(r.origin.y + r.size.height) - y0;
+    }
+}
+
 int aether_ui_overlay_open_impl(int win_handle, int content_handle,
                                 int anchor, int dx, int dy, int modal) {
     GtkWindow* win = aeui_resolve_window(win_handle);

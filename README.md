@@ -50,6 +50,10 @@ source; the summary:
   licence is reproduced verbatim in `ui/LICENSE-tokito-ui`. The palette
   itself (`command_palette`) follows TokitoUI's `CommandDialog`.
   `docs/design/toolkit-envy.md` Round 7 lists what else was read there.
+- **Placement beside an anchor** (`aether_ui_place_impl` in
+  `backend/aether_ui_system_extras.c`, behind `place` and `overlay_beside`)
+  is a port of TokitoUI's `src/components/overlays/engine/placement.rs`,
+  same licence and file.
 
 ## Quick start
 

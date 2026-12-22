@@ -686,6 +686,35 @@ int  aether_ui_widget_window_impl(int widget_handle);   /* widget's window, 0=no
 void aether_ui_close_window_by_handle_impl(int win_handle);
 
 /* In-window overlay layer (roadmap item 1). */
+/* Placement beside an anchor (toolkit-envy T4, ported from TokitoUI's
+ * engine/placement.rs, MIT; see ui/LICENSE-tokito-ui). Pure, in
+ * system_extras.c. A surface sw x sh beside the anchor rect, inside bounds
+ * 0,0..bw,bh less `padding`: on `side` (0 top, 1 right, 2 bottom, 3 left),
+ * `align`ed along the anchor edge (0 start, 1 center, 2 end), `gap` away.
+ * flags bit 0: flip to the opposite side when that overflows less, and shift
+ * along the edge to stay inside; bit 1: shift as far as the bounds need, not
+ * only while the surface still meets the anchor's edge. max_main caps the
+ * main-axis size (-1 the room left on the side, -2 no cap). what: 0 x, 1 y,
+ * 2 w, 3 h, 4 the side used, 5 the room on that side. */
+int aether_ui_place_impl(int ax, int ay, int aw, int ah, int sw, int sh,
+                         int bw, int bh, int side, int align, int gap,
+                         int align_offset, int padding, int flags, int max_main,
+                         int what);
+/* Per backend: what 0-3 the rect (x, y, w, h) of widget `handle` in window
+ * `win_handle`'s overlay host, in the coordinates overlay margins use; 4, 5
+ * the host's width and height; 6, 7 `handle`'s natural width and height, as
+ * the overlay layer will size it when it opens. */
+int aether_ui_overlay_geom_impl(int win_handle, int handle, int what);
+/* Shared (system_extras.c): open `content` as an overlay beside the anchor
+ * rect (host coordinates) or widget, placed by aether_ui_place_impl with the
+ * flip and the shift on, then report the side it took. */
+int aether_ui_overlay_beside_rect_impl(int win_handle, int content_handle,
+                                       int ax, int ay, int aw, int ah,
+                                       int side, int align, int gap, int modal);
+int aether_ui_overlay_beside_impl(int win_handle, int content_handle,
+                                  int anchor_handle, int side, int align,
+                                  int gap, int modal);
+int aether_ui_overlay_side_impl(int overlay_handle);   /* -1: not placed beside */
 int aether_ui_overlay_open_impl(int win_handle, int content_handle,
                                 int anchor, int dx, int dy, int modal);
 void aether_ui_overlay_close_impl(int overlay_handle);

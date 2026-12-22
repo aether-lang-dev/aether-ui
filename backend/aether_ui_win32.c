@@ -10031,6 +10031,39 @@ static void CALLBACK w32_overlay_fade_proc(HWND hwnd, UINT msg, UINT_PTR id, DWO
 // window; otherwise the WK_WINDOW widget handle a window_create() returned (a
 // secondary window), so a secondary window's overlays land in IT, not the
 // primary. Falls back to the content widget's own top-level, then the primary.
+static HWND aeui_overlay_host_hwnd(int win_handle, Widget* content);
+
+// Placement geometry for overlay_beside (toolkit-envy T4; the ABI comment
+// says what each `what` is), in the host window's client coordinates, where
+// overlay children are placed. The natural size is the overlay layer's own
+// measure with its own floor (aether_ui_overlay_open_impl), so the size
+// placed for is the size it opens at.
+int aether_ui_overlay_geom_impl(int win_handle, int handle, int what) {
+    w32_flush_layout();
+    Widget* w = (what == 4 || what == 5) ? NULL : widget_at(handle);
+    HWND host = aeui_overlay_host_hwnd(win_handle, NULL);
+    if (!host) return 0;
+    RECT cr; GetClientRect(host, &cr);
+    if (what == 4) return (int)(cr.right - cr.left);
+    if (what == 5) return (int)(cr.bottom - cr.top);
+    if (!w || !w->hwnd) return 0;
+    if (what == 6 || what == 7) {
+        int cw = 0, ch = 0;
+        measure_subtree(w->hwnd, &cw, &ch);
+        if (cw < 40) cw = 40;
+        if (ch < 24) ch = 24;
+        return what == 6 ? cw : ch;
+    }
+    RECT r; GetWindowRect(w->hwnd, &r);
+    MapWindowPoints(NULL, host, (POINT*)&r, 2);
+    switch (what) {
+        case 0: return (int)r.left;
+        case 1: return (int)r.top;
+        case 2: return (int)(r.right - r.left);
+        default: return (int)(r.bottom - r.top);
+    }
+}
+
 static HWND aeui_overlay_host_hwnd(int win_handle, Widget* content) {
     if (win_handle > 0) {
         Widget* w = widget_at(win_handle);

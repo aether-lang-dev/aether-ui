@@ -1,0 +1,114 @@
+// spec_popover_demo.ae — overlay_beside over the AetherUIDriver
+// (toolkit-envy T4, placement from TokitoUI's engine/placement.rs).
+//
+// What a person sees, asserted from the geometry the platform reports
+// (GET /widgets rects, the same coordinates the overlay is placed in):
+//   * a popover opens below its button, 4 px under it, when there is room;
+//   * near the bottom it flips above, ending 4 px over the button;
+//   * at a side edge it shifts along to stay 8 px inside the window, and
+//     still meets its button;
+//   * "right" opens beside the button, centred on it;
+//   * a point near the bottom (a caret) flips above the point;
+//   * overlay_side reports the side it took.
+//
+// Run via ci.sh / spec_matrix, or by hand:
+//   AETHER_UI_TEST_PORT=9222 ./target/build/examples/popover_demo/bin/popover_demo &
+//   UI_SPEC=popover_demo/spec_popover_demo tests/run_spec.sh
+import std.spec
+import uidriver
+import std.string
+
+btn_id(label: string) -> int { return uidriver.widget_id_of("button", label) }
+f(id: int, name: string) -> int { return uidriver.widget_int_field_by_id(id, name) }
+
+// Click a corner button and return the popover card's id (the text's
+// grandparent: the card around the inner stack), 0 if none appeared.
+open_for(label: string, title: string) -> int {
+    uidriver.post_ok("/widget/${btn_id(label)}/click", "click ${label}")
+    _w = uidriver.wait_body_contains("/widgets", title, 20)
+    t = uidriver.widget_id_by_text(title)
+    if t == 0 { return 0 }
+    return f(f(t, "parent"), "parent")
+}
+
+status_says(s: string) -> int { return uidriver.wait_body_contains("/widgets", s, 20) }
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    br0 = btn_id("Bottom right")
+    win_w = f(br0, "x") + f(br0, "w")
+    win_h = f(br0, "y") + f(br0, "h")
+
+    spec.describe(fw, "overlay_beside (toolkit-envy T4)") {
+        spec.it("opens below its button when there is room") callback {
+            b = btn_id("Top left")
+            c = open_for("Top left", "Popover for Top left")
+            spec.assert_gt(c, 0, "the popover opened")
+            spec.assert_eq(f(c, "y"), f(b, "y") + f(b, "h") + 4, "4 px under the button")
+            spec.assert_true(f(c, "x") >= 8, "8 px inside the left edge")
+            spec.assert_true(status_says("Top left: bottom"), "overlay_side says bottom")
+        }
+
+        spec.it("at the right edge shifts left, still meeting its button") callback {
+            b = btn_id("Top right")
+            c = open_for("Top right", "Popover for Top right")
+            spec.assert_gt(c, 0, "the popover opened")
+            spec.assert_eq(f(c, "y"), f(b, "y") + f(b, "h") + 4, "below the button")
+            spec.assert_true(f(c, "x") + f(c, "w") <= win_w - 8, "inside the right edge")
+            spec.assert_true(f(c, "x") <= f(b, "x") + f(b, "w"), "meets the button's edge")
+        }
+
+        spec.it("near the bottom flips above its button") callback {
+            b = btn_id("Bottom right")
+            c = open_for("Bottom right", "Popover for Bottom right")
+            spec.assert_gt(c, 0, "the popover opened")
+            spec.assert_eq(f(c, "y") + f(c, "h"), f(b, "y") - 4, "ends 4 px above the button")
+            spec.assert_true(f(c, "y") >= 8, "inside the top edge")
+            spec.assert_true(f(c, "x") + f(c, "w") <= win_w - 8, "inside the right edge")
+            spec.assert_true(status_says("Bottom right: top"), "overlay_side says top")
+        }
+
+        spec.it("bottom left flips above too, inside the left edge") callback {
+            b = btn_id("Bottom left")
+            c = open_for("Bottom left", "Popover for Bottom left")
+            spec.assert_gt(c, 0, "the popover opened")
+            spec.assert_eq(f(c, "y") + f(c, "h"), f(b, "y") - 4, "above the button")
+            spec.assert_true(f(c, "x") >= 8, "inside the left edge")
+        }
+
+        spec.it("side right opens beside the button, centred on it") callback {
+            b = btn_id("Middle")
+            c = open_for("Middle", "Popover for Middle")
+            spec.assert_gt(c, 0, "the popover opened")
+            spec.assert_eq(f(c, "x"), f(b, "x") + f(b, "w") + 4, "4 px right of the button")
+            mid_b = f(b, "y") * 2 + f(b, "h")
+            mid_c = f(c, "y") * 2 + f(c, "h")
+            spec.assert_true(mid_c - mid_b <= 2 && mid_b - mid_c <= 2, "centred on it")
+            spec.assert_true(status_says("Middle: right"), "overlay_side says right")
+        }
+
+        spec.it("a point near the bottom flips above the point") callback {
+            uidriver.post_ok("/widget/${btn_id("At the point")}/click", "click At the point")
+            _w = uidriver.wait_body_contains("/widgets", "Beside the point", 20)
+            t = uidriver.widget_id_by_text("Beside the point 300,370")
+            c = f(f(t, "parent"), "parent")
+            spec.assert_eq(f(c, "y") + f(c, "h"), 366, "ends 4 px above the point")
+            spec.assert_eq(f(c, "x"), 300, "start-aligned on the point")
+            spec.assert_true(status_says("point: top"), "overlay_side says top")
+            spec.assert_true(win_h > 370, "the point is inside the window")
+        }
+
+        spec.it("one popover at a time, and Done closes it") callback {
+            _c = open_for("Top left", "Popover for Top left")
+            spec.assert_eq(uidriver.widget_id_by_text("Beside the point 300,370"), 0, "the last one closed")
+            uidriver.post_ok("/widget/${btn_id("Done")}/click", "click Done")
+            ok = 0
+            for (i = 0; i < 20 && ok == 0; i++) {
+                if uidriver.widget_id_by_text("Popover for Top left") == 0 { ok = 1 } else { sleep(100) }
+            }
+            spec.assert_eq(ok, 1, "closed")
+        }
+    }
+    return spec.run_summary(fw)
+}

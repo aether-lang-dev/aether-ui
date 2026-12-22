@@ -48,6 +48,9 @@ The in-block words and their handle forms are tabled in
 | Open and save dialogs, answerable from a test | `examples/prompt_demo`: `open_file`, and the driver's queued answers |
 | Keyboard shortcuts, chords, shortcuts in a scope | `examples/shortcut_demo` |
 | A context menu | `examples/context_menu` |
+| A command palette over every command | `examples/palette_demo`: `command_palette("Primary+Shift+P")` |
+| A popover beside its button: below it, above it near the bottom, kept in the window | `examples/popover_demo`: `overlay_beside(0, card, anchor, "bottom", "center")`; `overlay_beside_rect` beside a caret or a point |
+| Motion that stops when the person asked their OS for less | `reduced_motion()`; `transition` and overlay tweens already do |
 
 ## In a frame something else owns
 

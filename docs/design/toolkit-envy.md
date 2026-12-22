@@ -32,7 +32,7 @@ own short list of picks.
 Landed from the change series (see CHANGELOG.md): **C1** `command`, **C5**
 `keymap` (bindings as data), **C10** `undo_group`, the sort half of **C2**
 (the table sorts its view, never the app's model), clipboard read (half
-of **C6**), **T1**, the command palette, **T2**, reduced motion from the OS, and **T3**, a real Escape closing overlays. Code comments cite items by these IDs, e.g. `(toolkit-envy C5)`.
+of **C6**), **T1**, the command palette, **T2**, reduced motion from the OS, **T3**, a real Escape closing overlays, and **T4**, placement that flips and shifts. Code comments cite items by these IDs, e.g. `(toolkit-envy C5)`.
 
 ## If I had to pick, across the rounds
 
@@ -1777,7 +1777,7 @@ passes after it, and the palette spec checks that a claimed real Escape
 clears the query rather than closing. Win32 is compiled and linked
 (`-Wall -Werror`) but not run, as nothing here runs Windows.
 
-## T4. Placement that flips and shifts — consider
+## T4. Placement that flips and shifts — consider (landed)
 
 **Theirs.** `engine/placement.rs` places a floating surface against an anchor
 by side and alignment. It flips to the opposite side when there is no room,
@@ -1789,6 +1789,26 @@ corners and centre, and `menu_popup` lets the platform place a menu. There is
 no "below this widget, or above it if it does not fit", which a popover, an
 autocomplete list (F1) or a date picker would each need. When the first of
 them lands, port `place` with credit rather than writing it again.
+
+**Landed.** `place` is ported to shared C (`aether_ui_place_impl` in
+system_extras), in integer pixels, with its flip, its shift, partial and
+full stickiness, alignment and the size cap. Its arrow, text direction,
+clip and avoid inputs are left out until something needs them.
+`overlay_beside` / `overlay_beside_rect` open an overlay where it says, at
+TokitoUI's defaults here (4 px gap, 8 px padding, flip and partial shift
+on); they keep the content's natural size rather than cutting it, as a cut
+needs the content to scroll, and `place` gives the room for an app that
+sizes a list to it. Each backend adds one getter, `overlay_geom`: the
+anchor's rect, the host's size and the content's natural size, all in the
+coordinates overlay margins use (on GTK the window's child, so a header bar
+is not counted and the first overlay is not measured against a host that
+has not been laid out). `overlay_side` reports the side taken.
+`tests/place` pins the collisions headlessly (falsified: with the flip and
+the shift off, 11 checks fail); `examples/popover_demo`'s spec checks real
+geometry from the driver on AppKit and GTK (with the flip off, 9 fail).
+Win32 and UIKit compile and link; Android is not compiled here. The
+consumers T4 named (a popover, F1's autocomplete, a date picker) can now
+use it; none is built yet beyond the demo.
 
 ## T5. A number field that reports on commit — catalogue gap
 

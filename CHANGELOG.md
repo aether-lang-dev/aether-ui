@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Popovers beside what they belong to: `overlay_beside`.**
+  `overlay_beside(win, content, anchor, "bottom", "center")` opens an overlay
+  beside a widget: on the side asked for, flipped to the opposite side when
+  that overflows the window less, and shifted along the edge to stay 8 px
+  inside it while still meeting the anchor. `overlay_beside_rect` does the
+  same beside a rect or a point (a caret from `textarea_point`, a pointer
+  position), `overlay_side` says which side it took, and `place` is the
+  placement itself, pure, for a surface an app draws: it also cuts the size
+  to the room left, which is how a list knows how tall it may be. Ported
+  from TokitoUI's `engine/placement.rs` (MIT; toolkit-envy T4). Each
+  backend reports the anchor's rect, the host's size and the content's
+  natural size in the overlay's own coordinates. `examples/popover_demo` and
+  its spec check the geometry on AppKit and GTK; `tests/place` checks the
+  collisions headlessly. Win32 and UIKit are compiled and linked, not run;
+  Android is not compiled here.
 - **Reduced motion follows the OS: `reduced_motion()`.** Transitions,
   overlay enter and exit tweens and vg's `behavior` snap to their end state
   when the person has asked their system for less motion: Reduce motion on

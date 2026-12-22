@@ -1,0 +1,93 @@
+// place: where a surface goes beside its anchor (toolkit-envy T4), with no
+// window. place is a port of TokitoUI's engine/placement.rs (MIT, see
+// ui/LICENSE-tokito-ui); the cases are the collisions it exists for, each
+// checked as numbers a person would see: which side, and inside the window.
+// Bounds are 320 x 200, 8 px of padding, a 4 px gap.
+//
+// Falsify by turning the flip off (flags 0 in ui.place): the corner case
+// opens below and off the window. By dropping the shift: the right-edge case
+// runs past the edge.
+
+import ui
+import ui (root_vstack, place)
+import std.string
+
+extern exit(code: int)
+
+var bad = 0
+
+check(label: string, got: int, want: int) {
+    if got != want { println("  MISMATCH: ${label} got=${got} want=${want}")  bad = bad + 1 }
+}
+check_s(label: string, got: string, want: string) {
+    if string.equals(got, want) == 0 { println("  MISMATCH: ${label} got=${got} want=${want}")  bad = bad + 1 }
+}
+inside(label: string, x: int, y: int, w: int, h: int) {
+    if x < 8 || y < 8 || x + w > 312 || y + h > 192 {
+        println("  OUTSIDE: ${label} ${x},${y} ${w}x${h} leaves the padded window")
+        bad = bad + 1
+    }
+}
+
+main() {
+    _r = root_vstack(4) {
+    }
+
+    // Room below: below, centred on the anchor, 4 px under it.
+    x, y, w, h, s = place(100, 40, 60, 20, 80, 50, 320, 200, "bottom", "center")
+    check_s("room below: side", s, "bottom")
+    check("room below: y", y, 64)
+    check("room below: centred x", x, 90)
+    check("room below: natural height kept", h, 50)
+
+    // TokitoUI's corner case: an anchor in the bottom-right corner and a
+    // 200-wide surface flips above and shifts left, staying in the window.
+    x, y, w, h, s = place(290, 180, 20, 12, 200, 60, 320, 200, "bottom", "center")
+    check_s("corner: flipped", s, "top")
+    check("corner: above the anchor", y + h, 176)
+    inside("corner", x, y, w, h)
+
+    // A flip only when the other side overflows LESS: no room either way,
+    // more room below, so it stays below and is cut to the room there.
+    x, y, w, h, s = place(10, 80, 40, 20, 80, 150, 320, 200, "bottom", "start")
+    check_s("tight: stays on the side with more room", s, "bottom")
+    check("tight: cut to the room below", h, 192 - 104)
+    x, y, w, h, s = place(10, 60, 40, 20, 80, 150, 320, 200, "top", "start")
+    check_s("tight above: flips to the bigger room", s, "bottom")
+
+    // Shift: start-aligned at the right edge moves left into the window, but
+    // (partial stickiness) never so far it no longer meets the anchor.
+    x, y, w, h, s = place(280, 40, 30, 20, 120, 40, 320, 200, "bottom", "start")
+    check("shift: right edge kept in", x + w, 312)
+    inside("shift", x, y, w, h)
+    x, y, w, h, s = place(-200, 40, 30, 20, 120, 40, 320, 200, "bottom", "start")
+    check("partial: stops where it still meets the anchor", x, -170)
+
+    // Alignment along the edge.
+    x, y, w, h, s = place(100, 40, 60, 20, 40, 30, 320, 200, "bottom", "start")
+    check("align start", x, 100)
+    x, y, w, h, s = place(100, 40, 60, 20, 40, 30, 320, 200, "bottom", "end")
+    check("align end", x, 120)
+
+    // Sideways: right of the anchor, flipping left at the right edge; the
+    // cross axis then is y.
+    x, y, w, h, s = place(40, 80, 30, 20, 60, 40, 320, 200, "right", "center")
+    check_s("right: side", s, "right")
+    check("right: x", x, 74)
+    check("right: centred y", y, 70)
+    x, y, w, h, s = place(270, 80, 30, 20, 60, 40, 320, 200, "right", "center")
+    check_s("right edge: flipped left", s, "left")
+    check("right edge: left of the anchor", x + w, 266)
+
+    // A zero-size anchor is a point: a caret or a pointer position.
+    x, y, w, h, s = place(150, 190, 0, 0, 100, 60, 320, 200, "bottom", "start")
+    check_s("point near the bottom: above", s, "top")
+    check("point: ends 4 px above it", y + h, 186)
+
+    if bad > 0 {
+        println("place: ${bad} failure(s)")
+        exit(1)
+    }
+    println("place: ok")
+    return 0
+}

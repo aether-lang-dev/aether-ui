@@ -6638,6 +6638,31 @@ static OverlayEntry* overlay_at(int handle) {
 }
 @end
 
+// Placement geometry for overlay_beside (toolkit-envy T4; the ABI comment
+// says what each `what` is), in the key window's coordinates, which an
+// overlay at anchor 0 counts its leading and top constants from.
+int aether_ui_overlay_geom_impl(int win_handle, int handle, int what) {
+    (void)win_handle;
+    UIWindow* w = aeui_key_window();
+    if (!w) return 0;
+    if (what == 4) return (int)lround(w.bounds.size.width);
+    if (what == 5) return (int)lround(w.bounds.size.height);
+    UIView* v = (__bridge UIView*)aether_ui_get_widget(handle);
+    if (!v) return 0;
+    if (what == 6 || what == 7) {
+        CGSize fit = [v systemLayoutSizeFittingSize:UILayoutFittingCompressedSize];
+        return (int)lround(what == 6 ? fit.width : fit.height);
+    }
+    CGRect r = [v convertRect:v.bounds toView:w];
+    int x0 = (int)lround(r.origin.x), y0 = (int)lround(r.origin.y);
+    switch (what) {
+        case 0: return x0;
+        case 1: return y0;
+        case 2: return (int)lround(r.origin.x + r.size.width) - x0;
+        default: return (int)lround(r.origin.y + r.size.height) - y0;
+    }
+}
+
 int aether_ui_overlay_open_impl(int win_handle, int content_handle,
                                 int anchor, int dx, int dy, int modal) {
     (void)win_handle;

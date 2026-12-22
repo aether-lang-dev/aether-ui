@@ -1,0 +1,99 @@
+// Aether UI `overlay_beside` example (toolkit-envy T4).
+//
+// A popover opens beside the button it belongs to: below it when there is
+// room, above it when there is more room there, and shifted along the edge
+// to stay in the window. The buttons sit in the four corners and the middle
+// so each case can be seen (and is driven by tests/popover_demo). "At the
+// point" opens beside a point, as a list of completions under a caret does.
+//
+// The placement rules are TokitoUI's (MIT): see docs/design/toolkit-envy.md
+// Round 7 and ui/LICENSE-tokito-ui.
+//
+//   AetherUIDriver: AETHER_UI_TEST_PORT arms the server (9222).
+import ui
+import ui (window, vstack, hstack, text, btn, spacer, weight, bg_color, corner_radius, margin, ui_state_s, ui_set_s,
+    ui_state_i, ui_get_i, ui_set_i, bind_text, root_vstack, overlay_beside,
+    overlay_beside_rect, overlay_side, dismiss_overlay, overlay_is_live,
+    enable_test_server)
+import std.os (os_getenv)
+
+// One popover at a time: a new one closes the last.
+open_beside(open: int, status: int, anchor: Widget, name: string, side: string) {
+    last = ui_get_i(open)
+    if last > 0 && overlay_is_live(last) == 1 { dismiss_overlay(last) }
+    // Non-modal overlays are bare: the card gives itself a ground.
+    card = root_vstack(0) {
+        bg_color(0.93, 0.94, 0.97, 1.0)
+        corner_radius(8.0)
+        vstack(6) {
+            margin(10, 12, 10, 12)
+            text("Popover for ${name}")
+            text("It opens ${side} when it fits.")
+            btn("Done") callback { dismiss_overlay(ui_get_i(open)) }
+        }
+    }
+    o = overlay_beside(0, card, anchor, side, "center")
+    ui_set_i(open, o)
+    ui_set_s(status, "${name}: ${overlay_side(o)}")
+}
+
+main() {
+    status = ui_state_s("nothing open")
+    open = ui_state_i(0)
+    // Each button's own handle, for its callback: set after it is made.
+    tl = ui_state_i(0)
+    tr = ui_state_i(0)
+    mid = ui_state_i(0)
+    bl = ui_state_i(0)
+    br = ui_state_i(0)
+
+    window("popover demo", 520, 380) {
+        vstack(8) {
+            hstack(8) {
+                ui_set_i(tl, btn("Top left") callback {
+                    open_beside(open, status, ui_get_i(tl) as Widget, "Top left", "bottom")
+                } as int)
+                spacer()
+                ui_set_i(tr, btn("Top right") callback {
+                    open_beside(open, status, ui_get_i(tr) as Widget, "Top right", "bottom")
+                } as int)
+            }
+            vstack(8) {
+                weight(1)
+                bind_text(text(""), status)
+                hstack(8) {
+                    spacer()
+                    ui_set_i(mid, btn("Middle") callback {
+                        open_beside(open, status, ui_get_i(mid) as Widget, "Middle", "right")
+                    } as int)
+                    btn("At the point") callback {
+                        last = ui_get_i(open)
+                        if last > 0 && overlay_is_live(last) == 1 { dismiss_overlay(last) }
+                        card = root_vstack(0) {
+                            bg_color(0.93, 0.94, 0.97, 1.0)
+                            vstack(4) {
+                                margin(6, 8, 6, 8)
+                                text("Beside the point 300,370")
+                            }
+                        }
+                        o = overlay_beside_rect(0, card, 300, 370, 0, 0, "bottom", "start")
+                        ui_set_i(open, o)
+                        ui_set_s(status, "point: ${overlay_side(o)}")
+                    }
+                    spacer()
+                }
+            }
+            hstack(8) {
+                ui_set_i(bl, btn("Bottom left") callback {
+                    open_beside(open, status, ui_get_i(bl) as Widget, "Bottom left", "bottom")
+                } as int)
+                spacer()
+                ui_set_i(br, btn("Bottom right") callback {
+                    open_beside(open, status, ui_get_i(br) as Widget, "Bottom right", "bottom")
+                } as int)
+            }
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+    return 0
+}

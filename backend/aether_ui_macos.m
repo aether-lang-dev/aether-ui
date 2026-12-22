@@ -6602,6 +6602,36 @@ static OverlayEntry* overlay_at(int handle) {
 }
 @end
 
+// Placement geometry for overlay_beside (toolkit-envy T4; the ABI comment
+// says what each `what` is), in the overlay host's coordinates from its top
+// left, as the overlay's leading and top constraints count. The rect is the
+// alignment rect, as hook_widget_rect reports, so a placed overlay lines up
+// with what the driver says the anchor is.
+int aether_ui_overlay_geom_impl(int win_handle, int handle, int what) {
+    AetherOverlayHost* host = overlay_host_for(win_handle);
+    if (!host) return 0;
+    NSRect hb = [host bounds];
+    if (what == 4) return (int)lround(hb.size.width);
+    if (what == 5) return (int)lround(hb.size.height);
+    NSView* v = (__bridge NSView*)aether_ui_get_widget(handle);
+    if (!v) return 0;
+    if (what == 6 || what == 7) {
+        NSSize fit = [v fittingSize];
+        return (int)lround(what == 6 ? fit.width : fit.height);
+    }
+    NSView* sup = [v superview];
+    NSRect r = sup ? [sup convertRect:[v alignmentRectForFrame:[v frame]] toView:host]
+                   : [v convertRect:[v bounds] toView:host];
+    CGFloat top = [host isFlipped] ? r.origin.y : hb.size.height - (r.origin.y + r.size.height);
+    int x0 = (int)lround(r.origin.x), y0 = (int)lround(top);
+    switch (what) {
+        case 0: return x0;
+        case 1: return y0;
+        case 2: return (int)lround(r.origin.x + r.size.width) - x0;
+        default: return (int)lround(top + r.size.height) - y0;
+    }
+}
+
 int aether_ui_overlay_open_impl(int win_handle, int content_handle,
                                 int anchor, int dx, int dy, int modal) {
     // Each window carries its own AetherOverlayHost (the primary's from
