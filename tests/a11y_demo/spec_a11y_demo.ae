@@ -103,6 +103,22 @@ main() {
             spec.assert_contains(r, "\"role\":\"heading\"", "title reports heading role")
         }
 
+        spec.it("a plain text is not a heading: only the tagged title says heading") callback {
+            // AppKit read every label back as a heading (its static-text role
+            // was the name heading mapped to), so a screen reader could not
+            // tell the title from "a grid" or a list row's text.
+            g = uidriver.widget_id_by_text("a grid")
+            spec.assert_gt(g, 0, "the plain text is there")
+            spec.assert_contains(uidriver.get_body("/widget/${g}/a11y"), "\"role\":\"\"", "a plain text has no role")
+            v, _je = json.parse(uidriver.get_body("/widgets"))
+            heads = 0
+            for (i = 0; v != null && i < json.json_array_size(v); i++) {
+                if string.equals(uidriver.field_str(json.json_array_get_raw(v, i), "role"), "heading") == 1 { heads += 1 }
+            }
+            json.json_free(v)
+            spec.assert_eq(heads, 1, "one widget says heading: the title")
+        }
+
         spec.it("listbox rows are auto-tagged listitem") callback {
             row = row_of("Beta")
             spec.assert_gt(row, 0, "row of Beta found")

@@ -46,6 +46,7 @@ main() {
             r = uidriver.get_body("/widget/${s}/a11y")
             spec.assert_contains(r, "\"announced\":\"Saved.\"", "the toast said its text")
             spec.assert_contains(r, "\"announcements\":1", "once")
+            spec.assert_contains(r, "\"role\":\"\"", "a toast's text is plain text, not a heading")
         }
 
         spec.it("the toast auto-dismisses (live → 0)") callback {

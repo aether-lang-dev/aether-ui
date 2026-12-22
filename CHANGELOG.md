@@ -495,6 +495,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **On macOS a plain label is no longer a heading, and a heading is one.**
+  `a11y_role(t, "heading")` set AppKit's static-text role, the role every
+  label already has, and the driver read that role back as "heading": every
+  `text()` reported heading (5 in `a11y_demo`, where only the title is), and
+  VoiceOver heard the tagged title as plain text. A heading is now
+  `AXHeading` (the role WebKit gives `<h1>`, spoken as a heading and listed
+  in VoiceOver's rotor) with "heading" as its role description, and a plain
+  label reports no role, as on GTK and Win32. `spec_a11y_demo` counts one
+  heading; the overlay spec checks a toast's text is not one.
 - **A screen reader hears a toast.** `toast(win, text, ms)` was a label in
   an overlay that nothing focuses, so VoiceOver, Orca, Narrator and TalkBack
   never mentioned it. Each backend now announces the text politely when the

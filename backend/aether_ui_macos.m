@@ -5557,13 +5557,19 @@ void aether_ui_set_tooltip(int handle, const char* text) {
 // NSView conforms to NSAccessibility, so set the role/label/help directly on
 // the view — real, VoiceOver-visible. The driver reads the effective values
 // back. See docs/design/accessibility.md.
+// AppKit has no heading role constant; "AXHeading" is the role WebKit gives
+// an <h1>..<h6>, which VoiceOver speaks as a heading and lists in its rotor.
+// Mapping "heading" to StaticText (as before) made a tagged heading
+// indistinguishable from any label, and read every plain label back as one.
+static NSAccessibilityRole const AEUI_AX_HEADING = @"AXHeading";
+
 static NSAccessibilityRole aeui_ns_role(const char* role) {
     if (!role) return nil;
     if (!strcmp(role, "button"))      return NSAccessibilityButtonRole;
     if (!strcmp(role, "checkbox"))    return NSAccessibilityCheckBoxRole;
     if (!strcmp(role, "radio"))       return NSAccessibilityRadioButtonRole;
     if (!strcmp(role, "link"))        return NSAccessibilityLinkRole;
-    if (!strcmp(role, "heading"))     return NSAccessibilityStaticTextRole;
+    if (!strcmp(role, "heading"))     return AEUI_AX_HEADING;
     if (!strcmp(role, "image"))       return NSAccessibilityImageRole;
     if (!strcmp(role, "group"))       return NSAccessibilityGroupRole;
     if (!strcmp(role, "list"))        return NSAccessibilityListRole;
@@ -5592,7 +5598,7 @@ static const char* aeui_role_name_from_ns(NSAccessibilityRole r) {
     if ([r isEqualToString:NSAccessibilityCheckBoxRole])          return "checkbox";
     if ([r isEqualToString:NSAccessibilityRadioButtonRole])       return "radio";
     if ([r isEqualToString:NSAccessibilityLinkRole])              return "link";
-    if ([r isEqualToString:NSAccessibilityStaticTextRole])        return "heading";
+    if ([r isEqualToString:AEUI_AX_HEADING])                      return "heading";
     if ([r isEqualToString:NSAccessibilityImageRole])             return "image";
     if ([r isEqualToString:NSAccessibilityGroupRole])             return "group";
     if ([r isEqualToString:NSAccessibilityListRole])              return "list";
@@ -5690,6 +5696,8 @@ void aether_ui_a11y_set_role_impl(int handle, const char* role) {
     if (!v) return;
     NSAccessibilityRole r = aeui_ns_role(role);
     if (r) [v setAccessibilityRole:r];
+    // A role AppKit does not know has no description of its own to speak.
+    if (r == AEUI_AX_HEADING) [v setAccessibilityRoleDescription:@"heading"];
 }
 
 void aether_ui_a11y_set_label_impl(int handle, const char* name) {
@@ -5731,7 +5739,8 @@ static const char* aeui_auto_role_for_type(int t) {
     switch (t) {
         case AUI_BUTTON:      return "button";
         case AUI_TOGGLE:      return "checkbox";
-        case AUI_TEXT:        return "heading";   // a static label
+        // AUI_TEXT, a plain label, has no role in the vocabulary: it reports
+        // "" as on GTK and Win32. Only a11y_role(t, "heading") makes one.
         case AUI_TEXTFIELD:   return "textbox";
         case AUI_SLIDER:      return "slider";
         case AUI_SCROLLBAR:   return "scrollbar";
