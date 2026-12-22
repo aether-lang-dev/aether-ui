@@ -32,7 +32,7 @@ own short list of picks.
 Landed from the change series (see CHANGELOG.md): **C1** `command`, **C5**
 `keymap` (bindings as data), **C10** `undo_group`, the sort half of **C2**
 (the table sorts its view, never the app's model), clipboard read (half
-of **C6**), and **T1**, the command palette. Code comments cite items by these IDs, e.g. `(toolkit-envy C5)`.
+of **C6**), **T1**, the command palette, and **T3**, a real Escape closing overlays. Code comments cite items by these IDs, e.g. `(toolkit-envy C5)`.
 
 ## If I had to pick, across the rounds
 
@@ -1735,7 +1735,7 @@ the person's setting: `accessibilityDisplayShouldReduceMotion` on AppKit,
 inputs instead of the only one. Small: one getter per backend, read where the
 env var is read now.
 
-## T3. Escape on a real keyboard closes an overlay — a bug, found here
+## T3. Escape on a real keyboard closes an overlay — a bug, found here (landed)
 
 **Theirs.** `engine/stack.rs` keeps every open overlay in order with its
 parent, so a select opened inside a popover sits above it, and only the
@@ -1750,6 +1750,17 @@ would not close. The palette handles its own Escape, which hides this for
 the palette, but `overlay_modal` everywhere else is affected. The fix is the
 real key path on both backends, after the app's handlers and their claim, in
 the order T1 settled.
+
+**Landed.** Both backends' real key paths (the AppKit key monitor, the Win32
+message loop) now close the topmost overlay of the window the Escape was
+typed in, after the app's handlers and only if none claimed it, and consume
+the key. AppKit installs its key monitor when an overlay opens, since an app
+with overlays need not have a shortcut. Specs drive it with
+`/window/key?combo=Escape&real=1`, a real key event through the platform's
+own path: the overlay spec's new case failed on AppKit before the change and
+passes after it, and the palette spec checks that a claimed real Escape
+clears the query rather than closing. Win32 is compiled and linked
+(`-Wall -Werror`) but not run, as nothing here runs Windows.
 
 ## T4. Placement that flips and shifts — consider
 
@@ -1858,6 +1869,6 @@ rendering every golden in both schemes, now that `scheme_for_mode` exists.
 
 1. **T1, the palette.** Landed with this round.
 2. **T3, the real Escape on AppKit and Win32.** A bug in shipped overlays,
-   small, and its order is already settled.
+   small, and its order is already settled. Landed.
 3. **T2, reduced motion from the OS.** A getter per backend, read where the
    env var is read now.

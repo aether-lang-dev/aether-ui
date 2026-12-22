@@ -1946,6 +1946,8 @@ static int aeui_combo_split(const char* canonical, char* name, int namesize) {
 // delivery (aeui_driver_deliver_key) reads it to know the key was taken.
 static int aeui_key_monitor_consumed = 0;
 
+static int aeui_escape_overlays_in(NSWindow* w);
+
 // One local key-down monitor serves every accelerator AND the chord layer.
 // Swallow the event when consumed so the key doesn't also reach the focused
 // control (a Ctrl+B accelerator must not type "b" into the focused entry).
@@ -1974,6 +1976,19 @@ static void ensure_shortcut_monitor(void) {
                 // then does not also act on it (the key view loop, a scroll
                 // view's arrows, a default button's Return).
                 if (aether_ui_key_claim_take()) { aeui_key_monitor_consumed = 1; return nil; }
+            }
+            // A plain Escape that no handler claimed closes the topmost
+            // overlay of the window it was typed in, as GTK's and the
+            // driver's route do. Before toolkit-envy T3 only the driver's
+            // route did this: a person pressing Escape left a modal open.
+            // Consumed, so the focused control does not also act on it.
+            if ([ev keyCode] == 53
+                && !([ev modifierFlags] & (NSEventModifierFlagCommand
+                                         | NSEventModifierFlagControl
+                                         | NSEventModifierFlagOption))
+                && aeui_escape_overlays_in([ev window])) {
+                aeui_key_monitor_consumed = 1;
+                return nil;
             }
             return ev;
         }];
@@ -6595,6 +6610,9 @@ int aether_ui_overlay_open_impl(int win_handle, int content_handle,
     NSView* content = (__bridge NSView*)aether_ui_get_widget(content_handle);
     AetherOverlayHost* host = overlay_host_for(win_handle);
     if (!content || !host) return 0;
+    // The key monitor is what hears a typed Escape (ensure_shortcut_monitor):
+    // an app with overlays and no shortcut of its own needs it too.
+    ensure_shortcut_monitor();
 
     if (overlay_count >= overlay_capacity) {
         overlay_capacity = overlay_capacity == 0 ? 8 : overlay_capacity * 2;
@@ -6841,6 +6859,19 @@ const char* aether_ui_overlay_material_effective_impl(int overlay_handle) {
 static int aeui_escape_overlays(void) {
     for (int i = overlay_count - 1; i >= 0; i--) {
         if (overlays[i].live) {
+            aether_ui_overlay_close_impl(i + 1);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// The same for one window: each window has its own overlay host, so an
+// Escape typed in a window closes that window's topmost overlay only.
+static int aeui_escape_overlays_in(NSWindow* w) {
+    if (!w) return 0;
+    for (int i = overlay_count - 1; i >= 0; i--) {
+        if (overlays[i].live && [overlays[i].content window] == w) {
             aether_ui_overlay_close_impl(i + 1);
             return 1;
         }

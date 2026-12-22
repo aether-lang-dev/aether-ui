@@ -120,6 +120,26 @@ main() {
             spec.assert_true(okdown, "scrim gone via Escape")
         }
 
+        // The same through the platform's own key path (?real=1): on AppKit
+        // a real key event through NSApp and its key monitor, on Win32 a
+        // WM_KEYDOWN through the message loop. Before toolkit-envy T3 only
+        // the driver's own route closed overlays: a person pressing Escape
+        // on macOS or Windows left the modal open.
+        spec.it("a real Escape keypress dismisses a modal (T3)") callback {
+            c = uidriver.widget_id_by_text("Confirm")
+            uidriver.post_ok("/widget/${c}/click", "open modal again")
+            b = uidriver.widget_id_by_text("Bump counter")
+            cx = uidriver.widget_int_field_by_id(b, "x") + uidriver.widget_int_field_by_id(b, "w") / 2
+            cy = uidriver.widget_int_field_by_id(b, "y") + uidriver.widget_int_field_by_id(b, "h") / 2
+            okup = uidriver.wait_body_contains("/window/pick?x=${cx}&y=${cy}",
+                                               "\"on_scrim\":1", 30)
+            spec.assert_true(okup, "modal scrim up again")
+            uidriver.post_ok("/window/key?combo=Escape&real=1", "a real Escape")
+            okdown = uidriver.wait_body_contains("/window/pick?x=${cx}&y=${cy}",
+                                                 "\"on_scrim\":0", 30)
+            spec.assert_true(okdown, "scrim gone via a real Escape")
+        }
+
         // Regression: closing an overlay must UNREGISTER its widget subtree,
         // not merely detach it. When it only detached, every open/close cycle
         // stranded the whole card in the registry -- the census grew by four

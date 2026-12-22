@@ -466,6 +466,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A real Escape keypress closes the topmost overlay on macOS and Windows.**
+  Only the driver's `/window/key` route did before, so a spec saw a modal
+  close that a person's keyboard left open. The key monitor (AppKit) and the
+  message loop (Win32) now close the topmost overlay of the window the key
+  was typed in, after the app's key handlers and only if none claimed it
+  (toolkit-envy T3). The overlay spec drives it with a real key event
+  (`?real=1`). The Win32 change is compiled and linked, not run.
 - **Escape while an overlay is open reaches the app's key handlers first, on
   every backend.** A handler that uses it (`key_claim`) keeps the overlay
   open, and otherwise the topmost overlay closes. Before this the three

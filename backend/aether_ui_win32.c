@@ -3577,6 +3577,8 @@ static int w32_key_from_msg(WPARAM vk, char* combo, int combosize,
                             char* name, int namesize);
 static int aeui_win32_fire_shortcut(const char* combo);
 static int aeui_win32_fire_resolved(const char* combo);
+// Defined with the overlay layer: a typed Escape closes an overlay.
+static int w32_escape_overlays_in(HWND root);
 
 /* #93: the thread running the message loop. PostQuitMessage only affects the
    CALLING thread, so a quit requested from anywhere else has to be posted to
@@ -3733,6 +3735,15 @@ void aether_ui_app_run_raw(int app_handle) {
                 aether_ui_key_claim_take();
                 aether_ui_window_key_deliver(w32_name, w32_mods);
                 if (aether_ui_key_claim_take()) continue;
+                // A plain Escape no handler claimed closes the topmost
+                // overlay of the window it was typed in, as GTK's and the
+                // driver's route do; before toolkit-envy T3 only the driver's
+                // route did, and the dialog manager turned a typed Escape
+                // into an IDCANCEL nothing answered. Consumed, so neither
+                // the dialog manager nor the control acts on it too.
+                if (msg.wParam == VK_ESCAPE && w32_mods == 0
+                    && w32_escape_overlays_in(GetAncestor(msg.hwnd, GA_ROOT)))
+                    continue;
             }
         }
         // Return in a field with on_submit: its callback, before the dialog
@@ -10218,6 +10229,20 @@ const char* aether_ui_overlay_material_effective_impl(int overlay_handle) {
 static int w32_escape_overlays(void) {
     for (int i = w32_overlay_count - 1; i >= 0; i--) {
         if (w32_overlays[i].live) {
+            aether_ui_overlay_close_impl(i + 1);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// The same for one window: an Escape typed in a window closes that window's
+// topmost overlay only (each overlay is a child of its own window's client).
+static int w32_escape_overlays_in(HWND root) {
+    if (!root) return 0;
+    for (int i = w32_overlay_count - 1; i >= 0; i--) {
+        if (w32_overlays[i].live && w32_overlays[i].content
+            && GetAncestor(w32_overlays[i].content, GA_ROOT) == root) {
             aether_ui_overlay_close_impl(i + 1);
             return 1;
         }
