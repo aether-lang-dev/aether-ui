@@ -10325,6 +10325,9 @@ int aether_ui_toast_impl(int win_handle, const char* text, int ms) {
     int content = aether_ui_text_create(text ? text : "");
     aether_ui_widget_add_child_ctx((void*)(intptr_t)card, content);
     int handle = aether_ui_overlay_open_impl(win_handle, card, 9, 0, -24, 0);
+    // T6: say it, politely, so a screen reader user hears the toast too
+    // (it is never focused, so nothing else would tell them).
+    if (handle > 0) aether_ui_a11y_announce_impl(content, text ? text : "");
     if (handle > 0 && ms > 0) {
         UINT_PTR sid = SetTimer(NULL, 0, (UINT)ms, toast_timer_proc);
         for (int i = 0; i < 16; i++) {

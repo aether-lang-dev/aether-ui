@@ -495,6 +495,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A screen reader hears a toast.** `toast(win, text, ms)` was a label in
+  an overlay that nothing focuses, so VoiceOver, Orca, Narrator and TalkBack
+  never mentioned it. Each backend now announces the text politely when the
+  toast opens (`a11y_announce` from the toast's text widget; UIKit posts
+  VoiceOver's announcement directly), and the driver reads it back from
+  `/widget/{id}/a11y`. The overlay spec checks it. Win32 and UIKit are
+  compiled, not run; Android is not compiled here (toolkit-envy T6, first
+  step).
 - **A real Escape keypress closes the topmost overlay on macOS and Windows.**
   Only the driver's `/window/key` route did before, so a spec saw a modal
   close that a person's keyboard left open. The key monitor (AppKit) and the

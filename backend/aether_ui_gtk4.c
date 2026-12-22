@@ -6447,6 +6447,9 @@ int aether_ui_toast_impl(int win_handle, const char* text, int ms) {
     // Bottom-center (anchor v=bottom(2)<<2 | h=center(1) = 9), margin handled
     // by the .aui-toast CSS.
     int h = aether_ui_overlay_open_impl(win_handle, content, 9, 0, 0, 0);
+    // T6: say it, politely, so a screen reader user hears the toast too
+    // (it is never focused, so nothing else would tell them).
+    if (h > 0) aether_ui_a11y_announce_impl(content, text ? text : "");
     if (h > 0 && ms > 0) {
         ToastTimer* t = malloc(sizeof(ToastTimer));
         t->overlay_handle = h;

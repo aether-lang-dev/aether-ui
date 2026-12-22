@@ -5898,6 +5898,9 @@ int aether_ui_toast_impl(int win_handle, const char* text, int ms) {
         if (e2) { aeui_retire_tree(e2, content); aeui_unframe(e2); }
         return 0;
     }
+    // T6: say it, politely, so a screen reader user hears the toast too
+    // (it is never focused, so nothing else would tell them).
+    aether_ui_a11y_announce_impl(content, text ? text : "");
     if (ms > 0) aeui_after(ms, aeui_toast_expire, (void*)(intptr_t)h);
     return h;
 }

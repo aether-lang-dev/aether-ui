@@ -1822,7 +1822,7 @@ one: `GtkSpinButton`, `NSStepper` beside a formatted `NSTextField`, Win32
 `aether_ui_win32.c`). Add it to F1's table, with TokitoUI's commit-only rule
 as its contract.
 
-## T6. Toasts a keyboard can reach — worth taking, with F2.7
+## T6. Toasts a keyboard can reach — worth taking, with F2.7 (announcement landed)
 
 **Theirs.** `feedback/regions.rs`: one hotkey walks the notice regions,
 toasts first, and remembers where focus came from. Each region gives focus
@@ -1834,6 +1834,10 @@ toast goes.
 announced and cannot be reached. The smallest step is to announce it politely
 (`a11y_announce` already exists). A region hotkey can follow once toasts gain
 actions.
+
+**Landed: the announcement.** Every backend's `toast` announces its text
+when it opens, and `spec_overlay_demo` reads it back. The region hotkey waits
+for toasts with actions.
 
 ## T7. Pure helpers worth copying as they are — when a consumer appears
 

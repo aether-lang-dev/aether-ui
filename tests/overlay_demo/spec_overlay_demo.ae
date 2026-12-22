@@ -1,6 +1,7 @@
 // spec_overlay_demo.ae — drives the overlay_demo example over the
 // AetherUIDriver. Proves the in-window overlay layer (roadmap item 1):
-//   - a toast opens as a live overlay and auto-dismisses (live → 0);
+//   - a toast opens as a live overlay, is announced to a screen reader,
+//     and auto-dismisses (live → 0);
 //   - a modal overlay inserts a scrim that a REAL hit-test (/window/pick)
 //     resolves to instead of the button beneath it — the glass pane eats
 //     clicks by z-order, not by any handler bypass;
@@ -35,6 +36,16 @@ main() {
             r = uidriver.get_body("/overlays")
             spec.assert_contains(r, "\"modal\":0", "a non-modal overlay is present")
             spec.assert_contains(r, "\"live\":1", "the toast is live")
+        }
+
+        spec.it("the toast is announced to a screen reader (T6)") callback {
+            // Nothing focuses a toast, so without an announcement a screen
+            // reader user never hears it. Its text widget said it once.
+            s = uidriver.widget_id_by_text("Saved.")
+            spec.assert_gt(s, 0, "the toast's text widget is found")
+            r = uidriver.get_body("/widget/${s}/a11y")
+            spec.assert_contains(r, "\"announced\":\"Saved.\"", "the toast said its text")
+            spec.assert_contains(r, "\"announcements\":1", "once")
         }
 
         spec.it("the toast auto-dismisses (live → 0)") callback {

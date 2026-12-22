@@ -6367,6 +6367,9 @@ int aether_ui_toast_impl(int win_handle, const char* text, int ms) {
     toast.clipsToBounds = YES;
     toast.translatesAutoresizingMaskIntoConstraints = NO;
     [w addSubview:toast];
+    // T6: say it, politely (the label is not a registered widget, so this
+    // goes straight to VoiceOver rather than through a11y_announce).
+    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, toast.text);
     [NSLayoutConstraint activateConstraints:@[
         [toast.centerXAnchor constraintEqualToAnchor:w.centerXAnchor],
         [toast.bottomAnchor constraintEqualToAnchor:w.safeAreaLayoutGuide.bottomAnchor constant:-40],

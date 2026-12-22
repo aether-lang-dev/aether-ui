@@ -6933,6 +6933,9 @@ int aether_ui_toast_impl(int win_handle, const char* text, int ms) {
     int content = register_widget_typed((__bridge void*)lbl, AUI_TEXT);
     // anchor 9 = bottom-center (h=1, v=2), non-modal, lifted 24px off the edge.
     int handle = aether_ui_overlay_open_impl(win_handle, content, 9, 0, -24, 0);
+    // T6: say it, politely, so a screen reader user hears the toast too
+    // (it is never focused, so nothing else would tell them).
+    if (handle > 0) aether_ui_a11y_announce_impl(content, text ? text : "");
     if (handle > 0 && ms > 0) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)ms * NSEC_PER_MSEC),
                        dispatch_get_main_queue(), ^{
