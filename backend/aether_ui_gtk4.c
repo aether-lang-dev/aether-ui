@@ -2594,6 +2594,75 @@ int aether_ui_scrollbar_create(int vertical, double min, double max, double page
     return h;
 }
 
+// Number field -- a GtkSpinButton (toolkit-envy T5). The rules are shared
+// (aether_ui_numberfield.h): its "input" signal parses the typed text by
+// them, so not-a-number puts the last value back rather than GTK's 0, and
+// its "value-changed" (a commit: Return, focus out, an arrow) reports
+// through aether_ui_numberfield_user_set, which tells the program once.
+#include "aether_ui_numberfield.h"
+
+static int aeui_nf_rendering = 0;
+
+static void aeui_nf_render(AeuiNumberField* s) {
+    GtkWidget* w = aether_ui_get_widget(s->handle);
+    if (!w || !GTK_IS_SPIN_BUTTON(w)) return;
+    GtkSpinButton* sb = GTK_SPIN_BUTTON(w);
+    aeui_nf_rendering = 1;
+    gtk_spin_button_set_digits(sb, (guint)s->digits);
+    gtk_spin_button_set_range(sb, s->min, s->max);
+    gtk_spin_button_set_increments(sb, s->step, s->step * 10);
+    gtk_spin_button_set_value(sb, s->value);
+    char buf[64];
+    aeui_nf_format(s, s->value, buf, (int)sizeof(buf));
+    gtk_editable_set_text(GTK_EDITABLE(sb), buf);
+    aeui_nf_rendering = 0;
+}
+
+static void aeui_nf_read(AeuiNumberField* s, char* buf, int n) {
+    GtkWidget* w = aether_ui_get_widget(s->handle);
+    if (!w || !GTK_IS_EDITABLE(w)) return;
+    g_strlcpy(buf, gtk_editable_get_text(GTK_EDITABLE(w)), (gsize)n);
+}
+
+static void aeui_nf_write(AeuiNumberField* s, const char* text) {
+    GtkWidget* w = aether_ui_get_widget(s->handle);
+    if (!w || !GTK_IS_EDITABLE(w)) return;
+    aeui_nf_rendering = 1;
+    gtk_editable_set_text(GTK_EDITABLE(w), text);
+    aeui_nf_rendering = 0;
+}
+
+static gint on_nf_input(GtkSpinButton* sb, gdouble* out, gpointer data) {
+    (void)sb;
+    AeuiNumberField* s = aeui_nf_get(GPOINTER_TO_INT(data));
+    if (!s) return FALSE;
+    double v;
+    *out = aeui_nf_parse(gtk_editable_get_text(GTK_EDITABLE(sb)), &v) ? aeui_nf_fix(s, v) : s->value;
+    return TRUE;
+}
+
+static void on_nf_changed(GtkSpinButton* sb, gpointer data) {
+    if (aeui_nf_rendering) return;
+    aether_ui_numberfield_user_set(GPOINTER_TO_INT(data), gtk_spin_button_get_value(sb));
+}
+
+int aether_ui_numberfield_create(double min, double max, double step, double value,
+                                 void* boxed_closure) {
+    ensure_gtk_init();
+    AeuiNumberField* s = aeui_nf_new(min, max, step, value, boxed_closure);
+    if (!s) return 0;
+    GtkWidget* sb = gtk_spin_button_new_with_range(s->min, s->max > s->min ? s->max : s->min + 1, s->step);
+    gtk_spin_button_set_update_policy(GTK_SPIN_BUTTON(sb), GTK_UPDATE_ALWAYS);
+    gtk_spin_button_set_numeric(GTK_SPIN_BUTTON(sb), FALSE);
+    gtk_editable_set_alignment(GTK_EDITABLE(sb), 1.0);   // a number reads from the right, as on the others
+    int h = aether_ui_register_widget(sb);
+    s->handle = h;
+    aeui_nf_render(s);
+    g_signal_connect(sb, "input", G_CALLBACK(on_nf_input), GINT_TO_POINTER(h));
+    g_signal_connect(sb, "value-changed", G_CALLBACK(on_nf_changed), GINT_TO_POINTER(h));
+    return h;
+}
+
 // A vertical GtkScale already has its minimum at the top.
 static void aeui_slider_set_vertical(int handle, int on) {
     GtkWidget* w = aether_ui_get_widget(handle);
@@ -10375,6 +10444,7 @@ static const char* widget_type_name(GtkWidget* w) {
     if (GTK_IS_CHECK_BUTTON(w)) return "toggle";
     if (GTK_IS_SCALE(w)) return "slider";
     if (GTK_IS_SCROLLBAR(w)) return "scrollbar";
+    if (GTK_IS_SPIN_BUTTON(w)) return "numberfield";
     if (GTK_IS_DROP_DOWN(w)) return "picker";
     if (GTK_IS_TEXT_VIEW(w)) return "textarea";
     if (GTK_IS_PROGRESS_BAR(w)) return "progressbar";
@@ -12080,6 +12150,23 @@ static void hook_dispatch_action(AetherDriverActionCtx* ctx) {
             aether_ui_scrollbar_user_set(ctx->handle, ctx->dval);
             ctx->result = 0; ctx->done = 1;
             return;
+        case AETHER_DRV_NUMBERFIELD: {
+            /* Return and the focus leaving run the spin button's update, so
+               a commit goes through it here too. An arrow is the shared step
+               (the typed text taken first, then one report), as on the other
+               backends. */
+            GtkWidget* w = aether_ui_get_widget(ctx->handle);
+            if (!w || !GTK_IS_SPIN_BUTTON(w)) { ctx->result = 3; ctx->done = 1; return; }
+            GtkSpinButton* sb = GTK_SPIN_BUTTON(w);
+            switch (ctx->ival) {
+                case 0: aether_ui_numberfield_edit(ctx->handle, ctx->sval); break;
+                case 1: gtk_spin_button_update(sb); break;
+                case 2: aether_ui_numberfield_step(ctx->handle, ctx->dval < 0 ? -1 : 1); break;
+                default: aether_ui_numberfield_user_set(ctx->handle, ctx->dval); break;
+            }
+            ctx->result = 0; ctx->done = 1;
+            return;
+        }
         case AETHER_DRV_SECONDARY:
             ctx->retval = aether_ui_secondary_drive(ctx->handle, ctx->dval, ctx->dval2);
             ctx->result = 0; ctx->done = 1;

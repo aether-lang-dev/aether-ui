@@ -1810,7 +1810,7 @@ Win32 and UIKit compile and link; Android is not compiled here. The
 consumers T4 named (a popover, F1's autocomplete, a date picker) can now
 use it; none is built yet beyond the demo.
 
-## T5. A number field that reports on commit — catalogue gap
+## T5. A number field that reports on commit — catalogue gap (landed)
 
 **Theirs.** `number_input` and `number_field` edit a private buffer, clamp to
 a range and report a value only on commit, so an app saves once, not per
@@ -1821,6 +1821,16 @@ one: `GtkSpinButton`, `NSStepper` beside a formatted `NSTextField`, Win32
 `UPDOWN_CLASS` (whose common control is already initialised in
 `aether_ui_win32.c`). Add it to F1's table, with TokitoUI's commit-only rule
 as its contract.
+
+**Landed: `numberfield(min, max, step, value) callback |v|`.** The rules live
+once, in `backend/aether_ui_numberfield.h`: the typed text is the field's
+own; Return, the focus leaving and an arrow commit; not-a-number puts the
+last value back, out of range clamps, and the value is rounded to the digits
+the step implies. on_commit runs only when the value changed. GtkSpinButton
+(its `input` signal parses by those rules), NSTextField + NSStepper, an EDIT
+with an UPDOWN inside its edge, UITextField + UIStepper, Android's EditText
+with two buttons. `examples/numberfield_demo` and its spec check it on AppKit
+and GTK; Win32 and UIKit are compiled, Android only syntax-checked.
 
 ## T6. Toasts a keyboard can reach — worth taking, with F2.7 (announcement landed)
 

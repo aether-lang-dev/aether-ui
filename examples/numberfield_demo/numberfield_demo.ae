@@ -1,0 +1,45 @@
+// Aether UI `numberfield` example (toolkit-envy T5).
+//
+// A number typed into a field is the field's own until it is committed:
+// Return, the focus leaving, or an arrow (the stepper's, or Up and Down).
+// Only then does the program hear it, once, so "Saves" counts saves, not
+// keystrokes. Text that is not a number puts the last value back; a number
+// out of range is clamped; Price shows two digits because its step is 0.25.
+//
+// The commit-only rule is TokitoUI's number_input (MIT): see
+// docs/design/toolkit-envy.md Round 7 and ui/LICENSE-tokito-ui.
+//
+//   AetherUIDriver: AETHER_UI_TEST_PORT arms the server (9222).
+import ui (window, vstack, hstack, text, textfield, numberfield, margin, width,
+    ui_state_s, ui_set_s, ui_state_i, ui_get_i, ui_set_i, bind_text, enable_test_server)
+import std.os (os_getenv)
+
+main() {
+    saves = ui_state_i(0)
+    status = ui_state_s("Saves: 0")
+    save = |what: string, v: float| {
+        ui_set_i(saves, ui_get_i(saves) + 1)
+        ui_set_s(status, "Saves: ${ui_get_i(saves)} (${what} ${v})")
+    }
+
+    window("numberfield demo", 360, 200) {
+        vstack(10) {
+            margin(16, 16, 16, 16)
+            hstack(8) {
+                text("Quantity") { width(70) }
+                numberfield(0.0, 10.0, 1.0, 3.0) callback |v: float| { call(save, "quantity", v) }
+            }
+            hstack(8) {
+                text("Price") { width(70) }
+                numberfield(0.0, 100.0, 0.25, 9.5) callback |v: float| { call(save, "price", v) }
+            }
+            hstack(8) {
+                text("Note") { width(70) }
+                textfield("anything") callback |t: string| { }
+            }
+            bind_text(text(""), status)
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+    return 0
+}

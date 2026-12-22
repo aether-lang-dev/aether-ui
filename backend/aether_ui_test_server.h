@@ -119,6 +119,10 @@ typedef enum {
     AETHER_DRV_CANVAS_RIGHT_RELEASE = 37,
     /* Relative pointer motion (dval dx, dval2 dy) into canvas_on_pointer_delta. */
     AETHER_DRV_CANVAS_DELTA = 38,
+    /* A number field driven as a person drives it (aether_ui_numberfield.h):
+       ival 0 the buffer typed (sval), nothing committed; 1 committed, as
+       Return; 2 an arrow (dval +1/-1); 3 dval committed. */
+    AETHER_DRV_NUMBERFIELD = 39,
     AETHER_DRV_WIN_FRONT = 32,   /* the window brought to the front and made key: retval 1 key, 2 key and the app active */   /* a widget's secondary click at (dval, dval2): retval 1 if it had one */
 } AetherDriverActionKind;
 

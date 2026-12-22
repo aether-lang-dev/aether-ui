@@ -119,7 +119,7 @@ enum {
     AUI_VSTACK, AUI_HSTACK, AUI_ZSTACK, AUI_SPACER,
     AUI_CANVAS, AUI_IMAGE, AUI_FORM_SECTION, AUI_FORM_SECTION_INNER,
     AUI_NAVSTACK, AUI_BANNER,
-    AUI_SPLITVIEW, AUI_WRAP, AUI_SCRIM, AUI_TABS, AUI_SCROLLBAR,
+    AUI_SPLITVIEW, AUI_WRAP, AUI_SCRIM, AUI_TABS, AUI_SCROLLBAR, AUI_NUMBERFIELD,
     AUI_NATIVE_VIEW                // laid out as a canvas is; an engine's pixels (#193)
 };
 
@@ -2079,6 +2079,10 @@ void aether_ui_on_focus_change_impl(int handle, void* boxed_closure) {
 void aether_ui_focus_impl(int handle) {
     NSView* v = (__bridge NSView*)aether_ui_get_widget(handle);
     if (!v) return;
+    // A number field is a box around a text field and a stepper: the text
+    // field is what takes the focus.
+    NSView* inner = objc_getAssociatedObject(v, "aeui-nf-field");
+    if (inner) v = inner;
     NSWindow* win = [v window] ?: primary_window;
     if (!win) return;
     // NSTextField's editing first responder is its field editor, so focusing
@@ -4002,6 +4006,124 @@ int aether_ui_scrollbar_create(int vertical, double min, double max, double page
     s->handle = h;
     sc.aeuiHandle = h;
     aeui_sb_render(s);
+    return h;
+}
+
+// Number field (toolkit-envy T5) -- an NSTextField with an NSStepper beside
+// it, in a box that is the registered widget. The rules are shared
+// (aether_ui_numberfield.h). The field's end of editing (Return, or the focus
+// leaving) commits; Up and Down in it, and the stepper, are arrows.
+#include "aether_ui_numberfield.h"
+
+static int aeui_nf_rendering = 0;
+
+@interface AetherNumberField : NSView <NSTextFieldDelegate>
+@property (assign) int aeuiHandle;
+@property (strong) NSTextField* field;
+@property (strong) NSStepper* stepper;
+- (void)aeuiStepped:(id)sender;
+@end
+
+@implementation AetherNumberField
+- (void)controlTextDidEndEditing:(NSNotification*)n {
+    (void)n;
+    if (!aeui_nf_rendering) aether_ui_numberfield_commit(self.aeuiHandle);
+}
+- (BOOL)control:(NSControl*)c textView:(NSTextView*)tv doCommandBySelector:(SEL)sel {
+    (void)c; (void)tv;
+    if (sel == @selector(moveUp:))   { aether_ui_numberfield_step(self.aeuiHandle, 1);  return YES; }
+    if (sel == @selector(moveDown:)) { aether_ui_numberfield_step(self.aeuiHandle, -1); return YES; }
+    return NO;
+}
+// The stepper sits at 0 between clicks; which way it moved is the arrow.
+- (void)aeuiStepped:(id)sender {
+    (void)sender;
+    int dir = [self.stepper doubleValue] > 0 ? 1 : -1;
+    [self.stepper setDoubleValue:0];
+    aether_ui_numberfield_step(self.aeuiHandle, dir);
+}
+@end
+
+static AetherNumberField* aeui_nf_view(AeuiNumberField* s) {
+    NSView* v = (__bridge NSView*)aether_ui_get_widget(s->handle);
+    return [v isKindOfClass:[AetherNumberField class]] ? (AetherNumberField*)v : nil;
+}
+
+static void aeui_nf_render(AeuiNumberField* s) {
+    AetherNumberField* nf = aeui_nf_view(s);
+    if (!nf) return;
+    char buf[64];
+    aeui_nf_format(s, s->value, buf, (int)sizeof(buf));
+    aeui_nf_rendering = 1;
+    NSString* t = [NSString stringWithUTF8String:buf];
+    NSText* ed = [nf.field currentEditor];
+    if (ed) [ed setString:t];   // being edited: the field editor holds the text
+    [nf.field setStringValue:t];
+    aeui_nf_rendering = 0;
+}
+
+static void aeui_nf_read(AeuiNumberField* s, char* buf, int n) {
+    AetherNumberField* nf = aeui_nf_view(s);
+    if (!nf) return;
+    NSText* ed = [nf.field currentEditor];
+    NSString* t = ed ? [ed string] : [nf.field stringValue];
+    snprintf(buf, (size_t)n, "%s", t ? [t UTF8String] : "");
+}
+
+static void aeui_nf_write(AeuiNumberField* s, const char* text) {
+    AetherNumberField* nf = aeui_nf_view(s);
+    if (!nf) return;
+    NSString* t = [NSString stringWithUTF8String:text] ?: @"";
+    aeui_nf_rendering = 1;
+    NSText* ed = [nf.field currentEditor];
+    if (ed) [ed setString:t];
+    [nf.field setStringValue:t];
+    aeui_nf_rendering = 0;
+}
+
+int aether_ui_numberfield_create(double min, double max, double step, double value,
+                                 void* boxed_closure) {
+    AeuiNumberField* s = aeui_nf_new(min, max, step, value, boxed_closure);
+    if (!s) return 0;
+    AetherNumberField* box = [[AetherNumberField alloc] initWithFrame:NSZeroRect];
+    [box setTranslatesAutoresizingMaskIntoConstraints:NO];
+    NSTextField* f = [[NSTextField alloc] init];
+    [f setTranslatesAutoresizingMaskIntoConstraints:NO];
+    [f setEditable:YES];
+    [f setBezeled:YES];
+    [f setAlignment:NSTextAlignmentRight];
+    [f setDelegate:box];
+    [f setContentHuggingPriority:200 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    NSStepper* st = [[NSStepper alloc] init];
+    [st setTranslatesAutoresizingMaskIntoConstraints:NO];
+    [st setMinValue:-1];
+    [st setMaxValue:1];
+    [st setIncrement:1];
+    [st setDoubleValue:0];
+    [st setValueWraps:NO];
+    [st setAutorepeat:YES];
+    [st setTarget:box];
+    [st setAction:@selector(aeuiStepped:)];
+    [box addSubview:f];
+    [box addSubview:st];
+    box.field = f;
+    box.stepper = st;
+    [NSLayoutConstraint activateConstraints:@[
+        [f.leadingAnchor constraintEqualToAnchor:box.leadingAnchor],
+        [f.centerYAnchor constraintEqualToAnchor:box.centerYAnchor],
+        [f.widthAnchor constraintGreaterThanOrEqualToConstant:64],
+        [st.leadingAnchor constraintEqualToAnchor:f.trailingAnchor constant:4],
+        [st.trailingAnchor constraintEqualToAnchor:box.trailingAnchor],
+        [st.centerYAnchor constraintEqualToAnchor:box.centerYAnchor],
+        [box.heightAnchor constraintGreaterThanOrEqualToAnchor:f.heightAnchor],
+        [box.heightAnchor constraintGreaterThanOrEqualToAnchor:st.heightAnchor],
+    ]];
+    [box setContentHuggingPriority:200 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    objc_setAssociatedObject(box, "aeui-nf-field", f, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    int h = register_widget_typed((__bridge void*)box, AUI_NUMBERFIELD);
+    s->handle = h;
+    box.aeuiHandle = h;
+    aeui_nf_render(s);
     return h;
 }
 
@@ -11096,6 +11218,7 @@ static const char* widget_type_name_for(int handle) {
         case AUI_TOGGLE: return "toggle";
         case AUI_SLIDER: return "slider";
         case AUI_SCROLLBAR: return "scrollbar";
+        case AUI_NUMBERFIELD: return "numberfield";
         case AUI_PICKER: return "picker";
         case AUI_TEXTFIELD: return "textfield";
         case AUI_SECUREFIELD: return "securefield";
@@ -11403,6 +11526,9 @@ int aether_ui_focused_widget(void) { return hook_focused_widget(); }
 static int aeui_is_focusable(int handle) {
     NSView* v = (__bridge NSView*)aether_ui_get_widget(handle);
     if (!v || [v isHiddenOrHasHiddenAncestor]) return 0;
+    // A number field's box: its text field is what Tab reaches.
+    NSTextField* nff = objc_getAssociatedObject(v, "aeui-nf-field");
+    if (nff) return [nff isEnabled] ? 1 : 0;
     if ([v isKindOfClass:[NSTextField class]]) {
         NSTextField* tf = (NSTextField*)v;   // a label is a non-editable field
         return ([tf isEditable] && [tf isEnabled]) ? 1 : 0;
@@ -12122,6 +12248,25 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
             break;
         case AETHER_DRV_SCROLLBAR_SET:
             aether_ui_scrollbar_user_set(ctx->handle, ctx->dval);
+            break;
+        case AETHER_DRV_NUMBERFIELD:
+            if (get_widget_type(ctx->handle) != AUI_NUMBERFIELD) { ctx->result = 3; break; }
+            switch (ctx->ival) {
+                case 0: aether_ui_numberfield_edit(ctx->handle, ctx->sval); break;
+                case 1: {
+                    /* Return through the field's own path when it is being
+                       edited: the field editor's insertNewline: ends editing,
+                       which is the commit a person's Return makes. */
+                    AeuiNumberField* s = aeui_nf_get(ctx->handle);
+                    AetherNumberField* nf = s ? aeui_nf_view(s) : nil;
+                    NSText* ed = nf ? [nf.field currentEditor] : nil;
+                    if (ed) [(NSTextView*)ed insertNewline:nil];
+                    else aether_ui_numberfield_commit(ctx->handle);
+                    break;
+                }
+                case 2: aether_ui_numberfield_step(ctx->handle, ctx->dval < 0 ? -1 : 1); break;
+                default: aether_ui_numberfield_user_set(ctx->handle, ctx->dval); break;
+            }
             break;
         case AETHER_DRV_TEXT_CLICK: {
             NSTextView* tv = aeui_textarea_view(ctx->handle);

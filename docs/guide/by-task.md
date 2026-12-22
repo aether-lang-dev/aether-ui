@@ -28,6 +28,7 @@ The in-block words and their handle forms are tabled in
 |---|---|
 | A status line, a greyed button, a spinner, bound to state | [state-and-binding.md](state-and-binding.md), then `examples/bindings_demo`: `ui_state_s`, `bind_text`, `bind_enabled`, `bind_hidden` |
 | A text field two-way bound to a string | `examples/bindings_demo`, `examples/submit_demo`: `textfield_bound` |
+| A number typed or stepped, saved once on commit (Return, focus out, an arrow), not per keystroke | `examples/numberfield_demo`: `numberfield(min, max, step, value) callback \|v: float\| { … }` |
 | A value derived from two others, a list rebuilt from list state | `examples/rbind_demo`: `computed_s`, `each_bind` |
 
 ## Lists, grids and text

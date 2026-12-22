@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A number field that reports on commit: `numberfield`.**
+  `numberfield(min, max, step, value) callback |v: float| { … }` is a number
+  typed or stepped that the program hears only on commit (Return, the focus
+  leaving, an arrow), never per keystroke, so it saves once. Text that is
+  not a number puts the last value back, a number out of range is clamped,
+  and the value is rounded to the digits the step implies (0.25 shows two;
+  `numberfield_digits` sets them). `numberfield_set`, `numberfield_value`
+  and `numberfield_range` set and read it without a callback. Native on
+  every backend: GtkSpinButton, NSTextField with an NSStepper, Win32's EDIT
+  with an UPDOWN, UITextField with a UIStepper, Android's EditText with two
+  buttons; the rules are shared in `aether_ui_numberfield.h`. The driver
+  reports the typed text, value, range, step, digits and commits, and its
+  `set_text` types without committing. `examples/numberfield_demo` and its
+  spec check it on AppKit and GTK. Win32 and UIKit are compiled and linked,
+  not run; Android is syntax-checked only. After TokitoUI's `number_input`
+  (MIT; toolkit-envy T5).
 - **Popovers beside what they belong to: `overlay_beside`.**
   `overlay_beside(win, content, anchor, "bottom", "center")` opens an overlay
   beside a widget: on the side asked for, flipped to the opposite side when

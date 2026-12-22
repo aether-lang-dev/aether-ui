@@ -54,6 +54,9 @@ source; the summary:
   `backend/aether_ui_system_extras.c`, behind `place` and `overlay_beside`)
   is a port of TokitoUI's `src/components/overlays/engine/placement.rs`,
   same licence and file.
+- **The number field's contract** (`numberfield`: typed text is the field's
+  own until committed) follows TokitoUI's `number_input`; the design only,
+  no code was taken.
 
 ## Quick start
 
@@ -272,6 +275,7 @@ a live window has "a life of its own" that ends on an external event, so only
 | SecureField | `ui.securefield("hint") callback \|val\| { }`  | GtkPasswordEntry   | NSSecureTextField       | EDIT (ES_PASSWORD)         |
 | Toggle      | `ui.toggle("label") callback \|active\| { }`   | GtkCheckButton     | NSButton (switch)       | BUTTON (BS_AUTOCHECKBOX)   |
 | Slider      | `ui.slider(min, max, init) callback \|val\|`   | GtkScale           | NSSlider                | TRACKBAR (comctl32)        |
+| NumberField | `ui.numberfield(min, max, step, v) callback \|v\|` (on commit only) | GtkSpinButton | NSTextField + NSStepper | EDIT + UPDOWN (comctl32) |
 | Picker      | `ui.picker() callback \|idx\| { }`             | GtkDropDown        | NSPopUpButton           | COMBOBOX (CBS_DROPDOWNLIST)|
 | TextArea    | `ui.textarea("hint") callback \|val\| { }`     | GtkTextView        | NSTextView              | EDIT (ES_MULTILINE)        |
 | ProgressBar | `ui.progressbar(0.75)`                         | GtkProgressBar     | NSProgressIndicator     | PROGRESS (comctl32)        |

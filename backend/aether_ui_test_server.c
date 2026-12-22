@@ -342,7 +342,9 @@ static int widget_to_json(const AetherDriverHooks* h, int handle,
     }
 
     char text[1024];
-    h->widget_text_into(handle, text, sizeof(text));
+    // A number field's text is its buffer: what is typed, committed or not.
+    if (strcmp(type, "numberfield") != 0 || !aether_ui_numberfield_text(handle, text, sizeof(text)))
+        h->widget_text_into(handle, text, sizeof(text));
 
     // Escape for JSON. Beyond " \ \n \r \t, ANY control char (U+0000–U+001F)
     // must be emitted as \uXXXX — a raw control byte in a widget's text (e.g. a
@@ -581,6 +583,14 @@ static int widget_to_json(const AetherDriverHooks* h, int handle,
                       aether_ui_scrollbar_info(handle, 0), aether_ui_scrollbar_info(handle, 1),
                       aether_ui_scrollbar_info(handle, 2), aether_ui_scrollbar_info(handle, 3),
                       aether_ui_scrollbar_info(handle, 4), aether_ui_scrollbar_info(handle, 5));
+    } else if (strcmp(type, "numberfield") == 0) {
+        // The committed value (the buffer is "text"), the range, the step,
+        // the digits shown, and how many commits the program has heard.
+        n += snprintf(buf + n, bufsize - n,
+                      ",\"value\":%.6g,\"min\":%.6g,\"max\":%.6g,\"step\":%.6g,\"digits\":%d,\"commits\":%d",
+                      aether_ui_numberfield_info(handle, 0), aether_ui_numberfield_info(handle, 1),
+                      aether_ui_numberfield_info(handle, 2), aether_ui_numberfield_info(handle, 3),
+                      (int)aether_ui_numberfield_info(handle, 4), (int)aether_ui_numberfield_info(handle, 5));
     } else if (strcmp(type, "progressbar") == 0) {
         n += snprintf(buf + n, bufsize - n, ",\"value\":%.2f",
                       h->progressbar_fraction(handle));
@@ -1408,6 +1418,9 @@ static void handle_request_inner(AeuiReply* out,
         AetherDriverActionCtx ctx = {0};
         ctx.action = AETHER_DRV_SUBMIT;
         ctx.handle = extract_id_from_path(path, "/widget/");
+        // A number field's Return is a commit.
+        const char* ty = ctx.handle > 0 ? h->widget_type(ctx.handle) : "";
+        if (ty && strcmp(ty, "numberfield") == 0) { ctx.action = AETHER_DRV_NUMBERFIELD; ctx.ival = 1; }
         dispatch_and_reply(out, h, &ctx, "submitted");
     } else if (method == 1 && strncmp(path, "/widget/", 8) == 0
                && strstr(path, "/set_text")) {
@@ -1415,6 +1428,9 @@ static void handle_request_inner(AeuiReply* out,
         ctx.action = AETHER_DRV_SET_TEXT;
         ctx.handle = extract_id_from_path(path, "/widget/");
         query_param_decoded(path, "v", ctx.sval, sizeof(ctx.sval), 1);
+        // A number field's text is typed, not committed.
+        const char* ty = ctx.handle > 0 ? h->widget_type(ctx.handle) : "";
+        if (ty && strcmp(ty, "numberfield") == 0) { ctx.action = AETHER_DRV_NUMBERFIELD; ctx.ival = 0; }
         dispatch_and_reply(out, h, &ctx, "set");
     } else if (method == 1 && strncmp(path, "/widget/", 8) == 0
                && strstr(path, "/toggle")) {
@@ -1432,6 +1448,8 @@ static void handle_request_inner(AeuiReply* out,
         // A scrollbar's value is set as a person moves it (on_change told).
         const char* ty = ctx.handle > 0 ? h->widget_type(ctx.handle) : "";
         if (ty && strcmp(ty, "scrollbar") == 0) ctx.action = AETHER_DRV_SCROLLBAR_SET;
+        // A number field's value is committed as a person's.
+        if (ty && strcmp(ty, "numberfield") == 0) { ctx.action = AETHER_DRV_NUMBERFIELD; ctx.ival = 3; }
         dispatch_and_reply(out, h, &ctx, "set");
     } else if (method == 1 && strncmp(path, "/widget/", 8) == 0
                && strstr(path, "/scroll?")) {
@@ -1442,7 +1460,14 @@ static void handle_request_inner(AeuiReply* out,
         ctx.handle = extract_id_from_path(path, "/widget/");
         const char* ty = ctx.handle > 0 ? h->widget_type(ctx.handle) : "";
         const char* by = extract_query_param(path, "by");
-        if (!ty || strcmp(ty, "scrollbar") != 0 || !by) {
+        if (ty && strcmp(ty, "numberfield") == 0 && by
+            && (strncmp(by, "step", 4) == 0 || strncmp(by, "-step", 5) == 0)) {
+            // A number field's arrow: one step up or down, as its stepper's.
+            ctx.action = AETHER_DRV_NUMBERFIELD;
+            ctx.ival = 2;
+            ctx.dval = by[0] == '-' ? -1 : 1;
+            dispatch_and_reply(out, h, &ctx, "scrolled");
+        } else if (!ty || strcmp(ty, "scrollbar") != 0 || !by) {
             send_http(out, 400, "Bad Request", "text/plain", "/scroll: a scrollbar, and by=step|-step|page|-page");
         } else {
             double d = 0;

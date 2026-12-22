@@ -41,7 +41,7 @@ exports (
     datagrid_freeze_rows, datagrid_frozen_rows, datagrid_cell_tooltip, cell_tooltip,
     datagrid_merge, datagrid_unmerge, datagrid_merge_of, datagrid_set_row_height,
     datagrid_row_height, datagrid_fit_row, datagrid_on_edit_change, datagrid_edit_insert,
-    on_cell_edit_change, toggle, toggle_group, slider, picker, picker_add, picker_set_selected, picker_get_selected,
+    on_cell_edit_change, toggle, toggle_group, slider, numberfield, numberfield_set, numberfield_value, numberfield_range, numberfield_digits, picker, picker_add, picker_set_selected, picker_get_selected,
     scrollbar, scrollbar_set, scrollbar_steps, scrollbar_value, scrollbar_page, scrollbar_min, scrollbar_max,
     textarea, textarea_bound, textarea_set_text, textarea_get_text, progressbar,
     textarea_selection, textarea_caret, textarea_select, textarea_set_caret,
@@ -412,6 +412,12 @@ extern aether_ui_slider_create(min_val: float, max_val: float,
                                initial: float, boxed_closure: ptr) -> Widget
 extern aether_ui_slider_set_value(handle: Widget, value: float)
 extern aether_ui_slider_get_value(handle: Widget) -> float
+
+extern aether_ui_numberfield_create(min: float, max: float, step: float, value: float, boxed_closure: ptr) -> Widget
+extern aether_ui_numberfield_configure(handle: Widget, min: float, max: float, step: float)
+extern aether_ui_numberfield_set_digits(handle: Widget, digits: int)
+extern aether_ui_numberfield_set_value(handle: Widget, value: float)
+extern aether_ui_numberfield_info(handle: Widget, what: int) -> float
 
 extern aether_ui_picker_create(boxed_closure: ptr) -> Widget
 extern aether_ui_picker_add_item(handle: Widget, item: string)
@@ -1902,6 +1908,47 @@ slider(_ctx: ptr, min_val: float, max_val: float, initial: float, on_change: fn)
         aether_ui_widget_add_child_ctx(_ctx, handle)
     }
     _style_on_create(handle)   // use_styles: arrive themed
+    return handle
+}
+
+// numberfield(min, max, step, value, on_commit): a number typed or stepped,
+// reported on COMMIT only -- Return, the focus leaving, an arrow (the
+// stepper's or Up/Down) -- never per keystroke, so a program saves once, not
+// per digit (TokitoUI's number_input, MIT; toolkit-envy T5). A commit takes
+// the typed text: not a number puts the last value back, outside [min, max]
+// is clamped, and it is rounded to the digits shown, which the step implies
+// (0.25 shows two) and numberfield_digits sets. on_commit(value) runs only
+// when the value changed. Native on every backend: GtkSpinButton, a text
+// field with an NSStepper, Win32's EDIT with an up-down, UITextField with a
+// UIStepper, Android's EditText with two buttons. numberfield_set changes it
+// without a callback; numberfield_value reads the committed value. The
+// driver reads value, min, max, step, digits, commits and the typed "text"
+// in /widgets; set_text types without committing, submit commits, set_value
+// commits a value, and scroll?by=step|-step is an arrow.
+numberfield(_ctx: ptr, min: float, max: float, step: float, value: float, on_commit: fn) {
+    boxed = box_closure(on_commit)
+    handle = aether_ui_numberfield_create(min, max, step, value, boxed)
+    if _ctx != 0 {
+        aether_ui_widget_add_child_ctx(_ctx, handle)
+    }
+    _style_on_create(handle)   // use_styles: arrive themed
+    return handle
+}
+
+numberfield_set(handle: Widget, value: float) -> Widget {
+    aether_ui_numberfield_set_value(handle, value)
+    return handle
+}
+
+numberfield_value(handle: Widget) -> float { return aether_ui_numberfield_info(handle, 0) }
+
+numberfield_range(handle: Widget, min: float, max: float, step: float) -> Widget {
+    aether_ui_numberfield_configure(handle, min, max, step)
+    return handle
+}
+
+numberfield_digits(handle: Widget, digits: int) -> Widget {
+    aether_ui_numberfield_set_digits(handle, digits)
     return handle
 }
 

@@ -1,0 +1,96 @@
+// spec_numberfield_demo.ae — numberfield over the AetherUIDriver
+// (toolkit-envy T5, the commit-only rule from TokitoUI's number_input).
+//
+// What the program hears, asserted from the field's own report (/widgets:
+// the typed "text", the committed "value", and "commits", how many times
+// on_commit ran) and from the demo's status line:
+//   * typing is the field's own: the value and the commits do not move;
+//   * the focus leaving commits (a real Tab through the toolkit's order);
+//   * Return commits; text that is not a number puts the last value back;
+//   * a number out of range is clamped, and the field shows the clamp;
+//   * an arrow at the maximum reports nothing; one below it steps down;
+//   * typed text then an arrow is taken first, and reported once;
+//   * the value is rounded to the digits the step implies (0.25: two).
+//
+// Run via ci.sh / spec_matrix, or by hand:
+//   AETHER_UI_TEST_PORT=9222 ./target/build/examples/numberfield_demo/bin/numberfield_demo &
+//   UI_SPEC=numberfield_demo/spec_numberfield_demo tests/run_spec.sh
+import std.spec
+import uidriver
+import std.string
+
+commits(id: int) -> int { return uidriver.widget_int_field_by_id(id, "commits") }
+shown(id: int) -> string { return uidriver.widget_text_by_id(id) }
+typed(id: int, s: string) { uidriver.post_ok("/widget/${id}/set_text?v=${s}", "type ${s}") }
+ret(id: int) { uidriver.post_ok("/widget/${id}/submit", "Return") }
+arrow(id: int, by: string) { uidriver.post_ok("/widget/${id}/scroll?by=${by}", "arrow ${by}") }
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    q = uidriver.widget_id_of("numberfield", "3")
+    p = uidriver.widget_id_of("numberfield", "9.50")
+
+    spec.describe(fw, "numberfield_demo over AetherUIDriver") {
+        spec.it("starts with its values shown, and nothing committed") callback {
+            spec.assert_gt(q, 0, "Quantity's field found")
+            spec.assert_gt(p, 0, "Price's field found, showing two digits")
+            spec.assert_contains(uidriver.get_body("/widget/${q}"), "\"min\":0,\"max\":10,\"step\":1,\"digits\":0", "Quantity's range")
+            spec.assert_contains(uidriver.get_body("/widget/${p}"), "\"step\":0.25,\"digits\":2", "Price's step implies two digits")
+            spec.assert_eq(commits(q), 0, "no commits yet")
+        }
+
+        spec.it("typing is the field's own: nothing is reported") callback {
+            uidriver.focus_widget(q)
+            typed(q, "7")
+            spec.assert_str_eq(shown(q), "7", "the field shows what was typed")
+            spec.assert_contains(uidriver.get_body("/widget/${q}"), "\"value\":3,", "the value is still 3")
+            spec.assert_eq(commits(q), 0, "the program heard nothing")
+        }
+
+        spec.it("the focus leaving commits it (Tab)") callback {
+            spec.assert_gt(uidriver.focus_next(), 0, "Tab moved the focus")
+            spec.assert_contains(uidriver.get_body("/widget/${q}"), "\"value\":7,", "the value is 7")
+            spec.assert_eq(commits(q), 1, "heard once")
+            spec.assert_gt(uidriver.wait_body_contains("/widgets", "Saves: 1 (quantity 7", 20), 0, "the program saved once")
+        }
+
+        spec.it("Return on text that is not a number puts the last value back") callback {
+            uidriver.focus_widget(q)
+            typed(q, "abc")
+            ret(q)
+            spec.assert_str_eq(shown(q), "7", "the field shows 7 again")
+            spec.assert_eq(commits(q), 1, "nothing reported")
+        }
+
+        spec.it("a number out of range is clamped, and shown clamped") callback {
+            typed(q, "42")
+            ret(q)
+            spec.assert_str_eq(shown(q), "10", "clamped to the maximum")
+            spec.assert_eq(commits(q), 2, "reported once")
+        }
+
+        spec.it("an arrow at the maximum reports nothing; one down steps") callback {
+            arrow(q, "step")
+            spec.assert_eq(commits(q), 2, "nothing past the maximum")
+            arrow(q, "-step")
+            spec.assert_str_eq(shown(q), "9", "one step down")
+            spec.assert_eq(commits(q), 3, "reported")
+        }
+
+        spec.it("typed text then an arrow: taken first, reported once") callback {
+            typed(q, "2")
+            arrow(q, "step")
+            spec.assert_str_eq(shown(q), "3", "2 taken, then stepped")
+            spec.assert_eq(commits(q), 4, "one report, not two")
+        }
+
+        spec.it("a value is rounded to the digits shown") callback {
+            uidriver.post_ok("/widget/${p}/set_value?v=3.14159", "set price")
+            spec.assert_str_eq(shown(p), "3.14", "two digits")
+            spec.assert_contains(uidriver.get_body("/widget/${p}"), "\"value\":3.14,", "the value itself is rounded")
+            spec.assert_gt(uidriver.wait_body_contains("/widgets", "(price 3.14)", 20), 0, "the program heard 3.14")
+        }
+    }
+    return spec.run_summary(fw)
+}

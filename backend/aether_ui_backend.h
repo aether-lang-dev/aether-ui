@@ -178,6 +178,31 @@ double aether_ui_scrollbar_info(int handle, int what);
 /* As a person's move: the value set (clamped) and the closure told. */
 void aether_ui_scrollbar_user_set(int handle, double value);
 
+/* A number field (toolkit-envy T5): a value over [min, max] moved by
+ * `step`, typed into a private buffer and reported only on COMMIT -- Return,
+ * the focus leaving, an arrow -- never per keystroke. Text that is not a
+ * number puts the last value back; a number outside the range is clamped;
+ * the value is rounded to the digits shown (implied by step: 0.25 shows 2).
+ * The closure gets the new value, a double, only when a commit changed it.
+ * Native everywhere: GtkSpinButton, NSTextField + NSStepper, EDIT + UPDOWN,
+ * UITextField + UIStepper, EditText + two buttons. The rules are shared
+ * (aether_ui_numberfield.h). */
+int aether_ui_numberfield_create(double min, double max, double step, double value,
+                                 void* boxed_closure);
+void aether_ui_numberfield_configure(int handle, double min, double max, double step);
+void aether_ui_numberfield_set_digits(int handle, int digits);
+/* The program's own set: no callback. */
+void aether_ui_numberfield_set_value(int handle, double value);
+/* 0 value, 1 min, 2 max, 3 step, 4 digits, 5 commits so far. */
+double aether_ui_numberfield_info(int handle, int what);
+/* As a person's: the buffer committed; an arrow (dir +1/-1); v committed. */
+void aether_ui_numberfield_commit(int handle);
+void aether_ui_numberfield_step(int handle, int dir);
+void aether_ui_numberfield_user_set(int handle, double v);
+/* The buffer: read (0 when not a number field), and typed without commit. */
+int aether_ui_numberfield_text(int handle, char* buf, int n);
+void aether_ui_numberfield_edit(int handle, const char* text);
+
 int aether_ui_picker_create(void* boxed_closure);
 void aether_ui_picker_add_item(int handle, const char* item);
 void aether_ui_picker_set_selected(int handle, int index);

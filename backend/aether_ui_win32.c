@@ -75,6 +75,8 @@ typedef struct {
 
 // The scrollbar's (windowing slider's) shared state and rules.
 #include "aether_ui_scrollbar.h"
+// The number field's shared state and commit rules.
+#include "aether_ui_numberfield.h"
 // on_secondary_click's closures (a right click on any widget).
 #include "aether_ui_secondary.h"
 // Labels' typography beyond the font's (applied by aeui_typo_apply below).
@@ -201,6 +203,7 @@ typedef enum {
     WK_WRAP,      // flow layout — children wrap to new rows (real 2026-07-20)
     WK_NATIVE_VIEW, // a child window an engine presents into (#193)
     WK_SCROLLBAR, // a windowing slider: the SCROLLBAR control (u.slider.vertical)
+    WK_NUMBERFIELD, // an EDIT with an UPDOWN inside its right edge (toolkit-envy T5)
 } WidgetKind;
 
 typedef struct {
@@ -1131,6 +1134,11 @@ static void measure_widget_intrinsic(Widget* w, int* out_w, int* out_h) {
                  + GetSystemMetricsForDpi(SM_CXVSCROLL, w32_dpi_for(dh));
         *out_h = w->pref_height > 0 ? w->pref_height
                : sl->padding_top + sl->padding_bottom;
+        return;
+    }
+    if (w->kind == WK_NUMBERFIELD) {
+        *out_w = w->pref_width > 0 ? w->pref_width : w32_px(dh, 96);
+        *out_h = w->pref_height > 0 ? w->pref_height : w32_px(dh, 26);
         return;
     }
     if (w->kind == WK_TEXTFIELD || w->kind == WK_SECUREFIELD
@@ -3752,6 +3760,11 @@ void aether_ui_app_run_raw(int app_handle) {
         if ((msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN)
             || (msg.message == WM_CHAR && msg.wParam == '\r')) {
             Widget* fw = widget_at(handle_for_hwnd(msg.hwnd));
+            // A number field's Return is a commit.
+            if (fw && fw->kind == WK_NUMBERFIELD) {
+                if (msg.message == WM_KEYDOWN) aether_ui_numberfield_commit(handle_for_hwnd(msg.hwnd));
+                continue;
+            }
             if (fw && fw->on_submit
                 && (fw->kind == WK_TEXTFIELD || fw->kind == WK_SECUREFIELD)) {
                 if (msg.message == WM_KEYDOWN) w32_fire_submit(fw);
@@ -5222,6 +5235,121 @@ int aether_ui_scrollbar_create(int vertical, double min, double max, double page
     if (w) w->u.slider.vertical = vertical ? 1 : 0;
     s->handle = handle;
     aeui_sb_render(s);
+    return handle;
+}
+
+// Number field (toolkit-envy T5) -- the EDIT is the widget, so focus, Tab,
+// layout and Return go as a text field's do; an UPDOWN sits inside its right
+// edge as its child (the EDIT clips it and keeps its text clear of it with a
+// right margin). The rules are shared (aether_ui_numberfield.h). A subclass
+// of the EDIT turns the arrow (UDN_DELTAPOS: the UPDOWN never moves its own
+// position), Up and Down, and the focus leaving into steps and a commit;
+// Return comes through the message loop, as a field's on_submit does.
+static int aeui_nf_rendering = 0;
+
+static HWND aeui_nf_hwnd(AeuiNumberField* s) {
+    Widget* w = widget_at(s->handle);
+    return (w && w->kind == WK_NUMBERFIELD) ? w->hwnd : NULL;
+}
+
+static void aeui_nf_write(AeuiNumberField* s, const char* text) {
+    HWND h = aeui_nf_hwnd(s);
+    if (!h) return;
+    aeui_nf_rendering = 1;
+    w32_text_set_depth++;
+    SetWindowTextW(h, utf8_to_wide(text));
+    w32_text_set_depth--;
+    aeui_nf_rendering = 0;
+}
+
+static void aeui_nf_render(AeuiNumberField* s) {
+    char buf[64];
+    aeui_nf_format(s, s->value, buf, (int)sizeof(buf));
+    aeui_nf_write(s, buf);
+}
+
+static void aeui_nf_read(AeuiNumberField* s, char* buf, int n) {
+    HWND h = aeui_nf_hwnd(s);
+    if (!h) return;
+    wchar_t wb[256];
+    GetWindowTextW(h, wb, 256);
+    snprintf(buf, (size_t)n, "%s", wide_to_utf8(wb));
+}
+
+static void aeui_nf_place_updown(HWND edit) {
+    HWND ud = FindWindowExW(edit, NULL, UPDOWN_CLASSW, NULL);
+    if (!ud) return;
+    RECT r;
+    GetClientRect(edit, &r);
+    int uw = w32_px(edit, 16);
+    SetWindowPos(ud, HWND_TOP, r.right - uw, 0, uw, r.bottom, SWP_NOACTIVATE);
+    SendMessageW(edit, EM_SETMARGINS, EC_RIGHTMARGIN, MAKELPARAM(0, uw + w32_px(edit, 2)));
+}
+
+static LRESULT CALLBACK aeui_nf_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+                                     UINT_PTR id, DWORD_PTR ref) {
+    (void)id;
+    int handle = (int)ref;
+    switch (msg) {
+        case WM_NOTIFY: {
+            NMHDR* nh = (NMHDR*)lp;
+            if (nh && nh->code == UDN_DELTAPOS) {
+                NMUPDOWN* nm = (NMUPDOWN*)lp;
+                if (nm->iDelta != 0) aether_ui_numberfield_step(handle, nm->iDelta > 0 ? 1 : -1);
+                return 1;   /* the UPDOWN keeps its own position: the value is ours */
+            }
+            break;
+        }
+        case WM_VSCROLL:
+            return 0;       /* the UPDOWN's notice after a click: UDN_DELTAPOS had it */
+        case WM_KEYDOWN:
+            if (wp == VK_UP || wp == VK_DOWN) {
+                aether_ui_numberfield_step(handle, wp == VK_UP ? 1 : -1);
+                return 0;
+            }
+            break;
+        case WM_KILLFOCUS: {
+            LRESULT r = DefSubclassProc(hwnd, msg, wp, lp);
+            if (!aeui_nf_rendering) aether_ui_numberfield_commit(handle);
+            return r;
+        }
+        case WM_SIZE: {
+            LRESULT r = DefSubclassProc(hwnd, msg, wp, lp);
+            aeui_nf_place_updown(hwnd);
+            return r;
+        }
+        case WM_NCDESTROY:
+            RemoveWindowSubclass(hwnd, aeui_nf_proc, id);
+            break;
+    }
+    return DefSubclassProc(hwnd, msg, wp, lp);
+}
+
+int aether_ui_numberfield_create(double min, double max, double step, double value,
+                                 void* boxed_closure) {
+    ensure_win_init();
+    AeuiNumberField* s = aeui_nf_new(min, max, step, value, boxed_closure);
+    if (!s) return 0;
+    HWND h = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPCHILDREN | ES_RIGHT | ES_AUTOHSCROLL,
+        0, 0, 0, 0, widget_holder, NULL, GetModuleHandleW(NULL), NULL);
+    if (!h) return 0;
+    SendMessageW(h, WM_SETFONT, (WPARAM)w32_ui_font(h), TRUE);
+    w32_system_dark_edit(h);
+    w32_field_frame(h);
+    HWND ud = CreateWindowExW(0, UPDOWN_CLASSW, L"",
+        WS_CHILD | WS_VISIBLE | UDS_ARROWKEYS,
+        0, 0, 0, 0, h, NULL, GetModuleHandleW(NULL), NULL);
+    if (ud) {
+        SendMessageW(ud, UDM_SETRANGE32, 0, 100);   /* up is +1 in this range */
+        SendMessageW(ud, UDM_SETPOS32, 0, 50);
+    }
+    int handle = register_widget_typed(h, WK_NUMBERFIELD);
+    Widget* w = widget_at(handle);
+    if (w) w->pref_height = 24;
+    s->handle = handle;
+    SetWindowSubclass(h, aeui_nf_proc, 14, (DWORD_PTR)handle);
+    aeui_nf_render(s);
     return handle;
 }
 
@@ -8609,6 +8737,7 @@ static const char* w32_auto_role(WidgetKind k) {
         case WK_BUTTON:      return "button";
         case WK_TOGGLE:      return "checkbox";
         case WK_TEXTFIELD:   return "textbox";
+        case WK_NUMBERFIELD: return "textbox";
         case WK_SLIDER:      return "slider";
         case WK_SCROLLBAR:   return "scrollbar";
         case WK_PROGRESSBAR: return "progressbar";
@@ -15644,6 +15773,7 @@ static const char* widget_kind_name(WidgetKind k) {
         case WK_TOGGLE: return "toggle";
         case WK_SLIDER: return "slider";
         case WK_SCROLLBAR: return "scrollbar";
+        case WK_NUMBERFIELD: return "numberfield";
         case WK_PICKER: return "picker";
         case WK_PROGRESSBAR: return "progressbar";
         case WK_IMAGE: return "image";
@@ -16552,6 +16682,16 @@ static LRESULT CALLBACK driver_host_proc(HWND hwnd, UINT msg,
                 break;
             case AETHER_DRV_SCROLLBAR_SET:
                 aether_ui_scrollbar_user_set(ctx->handle, ctx->dval);
+                ctx->retval = 1;
+                break;
+            case AETHER_DRV_NUMBERFIELD:
+                if (w->kind != WK_NUMBERFIELD) { ctx->result = 3; break; }
+                switch (ctx->ival) {
+                    case 0: aether_ui_numberfield_edit(ctx->handle, ctx->sval); break;
+                    case 1: aether_ui_numberfield_commit(ctx->handle); break;   /* as the loop's Return */
+                    case 2: aether_ui_numberfield_step(ctx->handle, ctx->dval < 0 ? -1 : 1); break;
+                    default: aether_ui_numberfield_user_set(ctx->handle, ctx->dval); break;
+                }
                 ctx->retval = 1;
                 break;
             case AETHER_DRV_SECONDARY:

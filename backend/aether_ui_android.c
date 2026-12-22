@@ -249,6 +249,8 @@ typedef struct {
 
 // The scrollbar's (windowing slider's) shared state and rules.
 #include "aether_ui_scrollbar.h"
+// The number field's shared state and commit rules.
+#include "aether_ui_numberfield.h"
 // on_secondary_click's closures (a long press or a mouse's secondary click).
 #include "aether_ui_secondary.h"
 // Menu items' accelerators (menu_item_accel): Primary is Ctrl here.
@@ -636,7 +638,8 @@ enum {
     AUI_LIST,           // a native list (ListView); reported as a vstack, as AppKit's is
     AUI_NATIVE_VIEW,    // a native view (SurfaceView)
     AUI_GPUVIEW,        // a GPU view (SurfaceView + EGL); "widget", as GTK4's GtkGLArea reports
-    AUI_SCROLLBAR       // a windowing slider: AetherScrollbar, drawn
+    AUI_SCROLLBAR,      // a windowing slider: AetherScrollbar, drawn
+    AUI_NUMBERFIELD     // a LinearLayout: an EditText, a minus and a plus Button
 };
 
 // Which Java listeners a View already carries (one of each per View).
@@ -887,6 +890,7 @@ static const char* aeui_kind_name(int type) {
         case AUI_TOGGLE:      return "toggle";
         case AUI_SLIDER:      return "slider";
         case AUI_SCROLLBAR:   return "scrollbar";
+        case AUI_NUMBERFIELD: return "numberfield";
         case AUI_PICKER:      return "picker";
         case AUI_TEXTFIELD:   return "textfield";
         case AUI_SECUREFIELD: return "securefield";
@@ -3809,9 +3813,12 @@ JCLASS(C_VTO, "android/view/ViewTreeObserver");
 JMETHOD(M_VTO_addGlobalFocus, C_VTO, "addOnGlobalFocusChangeListener",
         "(Landroid/view/ViewTreeObserver$OnGlobalFocusChangeListener;)V");
 
-void aether_ui_on_focus_change_impl(int handle, void* boxed_closure) {
-    if (!live_widget(handle) || !boxed_closure) return;
-    if (!aeui_focus_watch_add(handle, boxed_closure)) return;
+// The window's global focus listener, added once for the app's life: by the
+// first on_focus_change, or the first number field (whose commit on the
+// focus leaving it is told of the same way).
+static int g_global_focus_armed = 0;
+static void aeui_arm_global_focus(void) {
+    if (g_global_focus_armed) return;
     JNIEnv* env = aeui_frame(16);
     if (!env) return;
     jobject window = g_activity ? (*env)->CallObjectMethod(env, g_activity, J.Activity_getWindow) : NULL;
@@ -3821,9 +3828,135 @@ void aether_ui_on_focus_change_impl(int handle, void* boxed_closure) {
     if (l) {
         (*env)->NewGlobalRef(env, l);   /* the observer holds it too; kept for the app's life */
         JV(vto, M_VTO_addGlobalFocus, l);
+        g_global_focus_armed = 1;
     }
     aeui_check(env, "addOnGlobalFocusChangeListener");
     aeui_unframe(env);
+}
+
+void aether_ui_on_focus_change_impl(int handle, void* boxed_closure) {
+    if (!live_widget(handle) || !boxed_closure) return;
+    aeui_focus_watch_add(handle, boxed_closure);
+    aeui_arm_global_focus();
+}
+
+// Number field (toolkit-envy T5) -- a horizontal LinearLayout (the
+// registered widget) holding an EditText and a minus and a plus Button. The
+// rules are shared (aether_ui_numberfield.h). The keyboard's Done (or Enter)
+// commits, through the field's editor action; the focus leaving the EditText
+// commits, through the global focus listener; the buttons are arrows.
+JMETHOD(M_View_isFocused, C_View, "isFocused", "()Z");
+enum { IT_NUMBER_SIGNED_DECIMAL = 0x3002 };   // TYPE_CLASS_NUMBER | FLAG_SIGNED | FLAG_DECIMAL
+
+typedef struct { int handle; jobject edit; int had_focus; } AeuiNfViews;
+static AeuiNfViews* g_nfv = NULL;
+static int g_nfv_n = 0;
+static int aeui_nf_rendering = 0;
+
+static jobject aeui_nf_edit(int handle) {
+    for (int i = 0; i < g_nfv_n; i++) if (g_nfv[i].handle == handle) return g_nfv[i].edit;
+    return NULL;
+}
+
+static void aeui_nf_write(AeuiNumberField* s, const char* text) {
+    jobject et = aeui_nf_edit(s->handle);
+    JNIEnv* env = et ? aeui_frame(4) : NULL;
+    if (!env) return;
+    aeui_nf_rendering = 1;
+    g_programmatic++;
+    set_text_on(env, et, text);
+    g_programmatic--;
+    aeui_nf_rendering = 0;
+    aeui_unframe(env);
+}
+
+static void aeui_nf_render(AeuiNumberField* s) {
+    char buf[64];
+    aeui_nf_format(s, s->value, buf, (int)sizeof(buf));
+    aeui_nf_write(s, buf);
+}
+
+static void aeui_nf_read(AeuiNumberField* s, char* buf, int n) {
+    jobject et = aeui_nf_edit(s->handle);
+    JNIEnv* env = et ? aeui_frame(4) : NULL;
+    if (!env) return;
+    jobject cs = (*env)->CallObjectMethod(env, et, J.TextView_getText);
+    char* t = aeui_check(env, "getText") ? NULL : aeui_charseq_dup(env, cs);
+    snprintf(buf, (size_t)n, "%s", t ? t : "");
+    free(t);
+    aeui_unframe(env);
+}
+
+// The global focus listener's turn: a field that had the focus and has lost
+// it commits what was typed.
+static void aeui_nf_focus_check(void) {
+    if (g_nfv_n == 0 || aeui_nf_rendering) return;
+    JNIEnv* env = aeui_frame(4);
+    if (!env) return;
+    for (int i = 0; i < g_nfv_n; i++) {
+        int now = JZ(g_nfv[i].edit, M_View_isFocused) ? 1 : 0;
+        int was = g_nfv[i].had_focus;
+        g_nfv[i].had_focus = now;
+        if (was && !now) aether_ui_numberfield_commit(g_nfv[i].handle);
+    }
+    aeui_unframe(env);
+}
+
+// The number field whose EditText v is, or 0 (focus inside one is its own).
+static int aeui_nf_handle_of(JNIEnv* env, jobject v) {
+    for (int i = 0; v && i < g_nfv_n; i++)
+        if ((*env)->IsSameObject(env, v, g_nfv[i].edit)) return g_nfv[i].handle;
+    return 0;
+}
+
+int aether_ui_numberfield_create(double min, double max, double step, double value,
+                                 void* boxed_closure) {
+    if (!g_activity) return 0;
+    AeuiNfViews* nv = (AeuiNfViews*)realloc(g_nfv, sizeof(AeuiNfViews) * (size_t)(g_nfv_n + 1));
+    if (!nv) return 0;
+    g_nfv = nv;
+    JNIEnv* env = aeui_frame(16);
+    if (!env) return 0;
+    int h = 0;
+    jobject row = JNEW(M_LL_init, g_activity);
+    jobject et = JNEW(M_ET_init, g_activity);
+    jobject minus = (*env)->NewObject(env, J.Button, J.Button_init, g_activity);
+    jobject plus = (*env)->NewObject(env, J.Button, J.Button_init, g_activity);
+    if (aeui_check(env, "new numberfield views")) row = NULL;
+    AeuiNumberField* s = row && et && minus && plus
+        ? aeui_nf_new(min, max, step, value, boxed_closure) : NULL;
+    if (s) {
+        JV(row, M_LL_setOrientation, (jint)LL_HORIZONTAL);
+        JV(et, M_TV_setSingleLine, JNI_TRUE);
+        JV(et, M_TV_setInputType, (jint)IT_NUMBER_SIGNED_DECIMAL);
+        JV(et, M_TV_setGravity, (jint)(GRAV_END | GRAV_CENTER_V));
+        JV(et, M_TV_setImeOptions, (jint)AEUI_IME_ACTION_DONE);
+        set_text_on(env, minus, "\xe2\x88\x92");   // U+2212 MINUS SIGN
+        set_text_on(env, plus, "+");
+        jobject elp = JNEW(M_LLP_init, (jint)0, (jint)LP_WRAP_CONTENT, (jfloat)1.0f);
+        JV(row, M_VG_addView, et, elp);
+        jobject blp = JNEW(M_LLP_init, (jint)LP_WRAP_CONTENT, (jint)LP_WRAP_CONTENT, (jfloat)0.0f);
+        JV(row, M_VG_addView, minus, blp);
+        JV(row, M_VG_addView, plus, blp);
+        h = register_widget_typed(env, row, AUI_NUMBERFIELD);
+        s->handle = h;
+        g_nfv[g_nfv_n].handle = h;
+        g_nfv[g_nfv_n].edit = (*env)->NewGlobalRef(env, et);
+        g_nfv[g_nfv_n].had_focus = 0;
+        g_nfv_n++;
+        jobject l = aeui_listener(env, h, AEUI_EV_SUBMIT);
+        if (l) JV(et, M_TV_setOnEditorActionListener, l);
+        jobject lm = aeui_listener3(env, h, AEUI_EV_CLICK, -1);
+        if (lm) JV(minus, M_View_setOnClickListener, lm);
+        jobject lp = aeui_listener3(env, h, AEUI_EV_CLICK, 1);
+        if (lp) JV(plus, M_View_setOnClickListener, lp);
+        AeuiWidget* w = widget_at(h);
+        if (w) w->own_hexp = w->hexp = 1;
+        aeui_nf_render(s);
+    }
+    aeui_unframe(env);
+    if (h) aeui_arm_global_focus();
+    return h;
 }
 
 void aether_ui_focus_impl(int handle) {
@@ -3844,6 +3977,7 @@ int aether_ui_focused_widget(void) {
     if (!env) return 0;
     jobject f = g_activity ? JO(g_activity, M_Act_getCurrentFocus) : NULL;
     int h = f ? aether_ui_handle_for_widget(f) : 0;
+    if (!h && f) h = aeui_nf_handle_of(env, f);
     aeui_unframe(env);
     return h;
 }
@@ -10256,6 +10390,7 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
         case AETHER_DRV_TOGGLE:
         case AETHER_DRV_SET_VALUE:
         case AETHER_DRV_SCROLLBAR_SET:
+        case AETHER_DRV_NUMBERFIELD:
         case AETHER_DRV_SECONDARY:
         case AETHER_DRV_FOCUS:
         case AETHER_DRV_HOVER:
@@ -10378,6 +10513,15 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
             break;
         case AETHER_DRV_SCROLLBAR_SET:
             aether_ui_scrollbar_user_set(ctx->handle, ctx->dval);
+            break;
+        case AETHER_DRV_NUMBERFIELD:
+            if (w->type != AUI_NUMBERFIELD) { ctx->result = 3; break; }
+            switch (ctx->ival) {
+                case 0: aether_ui_numberfield_edit(ctx->handle, ctx->sval); break;
+                case 1: aether_ui_numberfield_commit(ctx->handle); break;
+                case 2: aether_ui_numberfield_step(ctx->handle, ctx->dval < 0 ? -1 : 1); break;
+                default: aether_ui_numberfield_user_set(ctx->handle, ctx->dval); break;
+            }
             break;
         case AETHER_DRV_SECONDARY:
             ctx->retval = aether_ui_secondary_drive(ctx->handle, ctx->dval, ctx->dval2);
@@ -10737,6 +10881,7 @@ static void JNICALL native_event(JNIEnv* env, jclass cls, jint handle, jint kind
     // window's, the activity's.
     switch (kind) {
         case AEUI_EV_FOCUS:
+            aeui_nf_focus_check();
             aeui_focus_watch_check();
             return;
         case AEUI_EV_MENU:
@@ -10773,6 +10918,12 @@ static void JNICALL native_event(JNIEnv* env, jclass cls, jint handle, jint kind
     }
     AeuiWidget* w = live_widget(handle);
     if (!w) return;
+    if (w->type == AUI_NUMBERFIELD) {
+        // Its buttons are arrows (a: -1 or +1); its Done is a commit.
+        if (kind == AEUI_EV_CLICK && !w->disabled) aether_ui_numberfield_step(handle, a < 0 ? -1 : 1);
+        else if (kind == AEUI_EV_SUBMIT) aether_ui_numberfield_commit(handle);
+        return;
+    }
     switch (kind) {
         case AEUI_EV_CLICK: {
             int n = w->nclicks;   // a closure may add more; run the ones there were

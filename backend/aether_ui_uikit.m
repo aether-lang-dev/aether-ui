@@ -157,7 +157,7 @@ enum {
     AUI_VSTACK, AUI_HSTACK, AUI_ZSTACK, AUI_SPACER,
     AUI_CANVAS, AUI_IMAGE,
     AUI_TABS, AUI_NAVSTACK, AUI_SPLITVIEW, AUI_WRAP, AUI_GRID, AUI_FORM,
-    AUI_BANNER, AUI_SCROLLBAR
+    AUI_BANNER, AUI_SCROLLBAR, AUI_NUMBERFIELD
 };
 
 // ---------------------------------------------------------------------------
@@ -213,6 +213,7 @@ static const char* aeui_kind_name(int type) {
         case AUI_TOGGLE:      return "toggle";
         case AUI_SLIDER:      return "slider";
         case AUI_SCROLLBAR:   return "scrollbar";
+        case AUI_NUMBERFIELD: return "numberfield";
         case AUI_PICKER:      return "picker";
         case AUI_TEXTFIELD:   return "textfield";
         case AUI_SECUREFIELD: return "securefield";
@@ -1652,6 +1653,102 @@ int aether_ui_scrollbar_create(int vertical, double min, double max, double page
     s->handle = h;
     v.aeuiHandle = h;
     aeui_sb_render(s);
+    return h;
+}
+
+// Number field (toolkit-envy T5) -- a UITextField with a UIStepper beside
+// it, in a view that is the registered widget. The rules are shared
+// (aether_ui_numberfield.h): the field's end of editing (Return, or the focus
+// leaving) commits, and the stepper is an arrow.
+#include "aether_ui_numberfield.h"
+
+static int aeui_nf_rendering = 0;
+
+@interface AeuiNumberFieldView : UIView
+@property (assign) int aeuiHandle;
+@property (strong) UITextField* field;
+@property (strong) UIStepper* stepper;
+@end
+
+@implementation AeuiNumberFieldView
+- (void)aeuiEnded:(id)sender {
+    (void)sender;
+    if (!aeui_nf_rendering) aether_ui_numberfield_commit(self.aeuiHandle);
+}
+// The stepper sits at 0 between taps; which way it moved is the arrow.
+- (void)aeuiStepped:(id)sender {
+    (void)sender;
+    int dir = self.stepper.value > 0 ? 1 : -1;
+    self.stepper.value = 0;
+    aether_ui_numberfield_step(self.aeuiHandle, dir);
+}
+@end
+
+static AeuiNumberFieldView* aeui_nf_view(AeuiNumberField* s) {
+    UIView* v = (__bridge UIView*)aether_ui_get_widget(s->handle);
+    return [v isKindOfClass:[AeuiNumberFieldView class]] ? (AeuiNumberFieldView*)v : nil;
+}
+
+static void aeui_nf_write(AeuiNumberField* s, const char* text) {
+    AeuiNumberFieldView* v = aeui_nf_view(s);
+    if (!v) return;
+    aeui_nf_rendering = 1;
+    v.field.text = [NSString stringWithUTF8String:text] ?: @"";
+    aeui_nf_rendering = 0;
+}
+
+static void aeui_nf_render(AeuiNumberField* s) {
+    char buf[64];
+    aeui_nf_format(s, s->value, buf, (int)sizeof(buf));
+    aeui_nf_write(s, buf);
+}
+
+static void aeui_nf_read(AeuiNumberField* s, char* buf, int n) {
+    AeuiNumberFieldView* v = aeui_nf_view(s);
+    if (!v) return;
+    snprintf(buf, (size_t)n, "%s", v.field.text ? v.field.text.UTF8String : "");
+}
+
+int aether_ui_numberfield_create(double min, double max, double step, double value,
+                                 void* boxed_closure) {
+    AeuiNumberField* s = aeui_nf_new(min, max, step, value, boxed_closure);
+    if (!s) return 0;
+    AeuiNumberFieldView* box = [[AeuiNumberFieldView alloc] initWithFrame:CGRectZero];
+    box.translatesAutoresizingMaskIntoConstraints = NO;
+    UITextField* f = [[UITextField alloc] initWithFrame:CGRectZero];
+    f.translatesAutoresizingMaskIntoConstraints = NO;
+    f.borderStyle = UITextBorderStyleRoundedRect;
+    f.textAlignment = NSTextAlignmentRight;
+    f.keyboardType = UIKeyboardTypeNumbersAndPunctuation;   // has Return and a minus
+    f.returnKeyType = UIReturnKeyDone;
+    [f addTarget:box action:@selector(aeuiEnded:) forControlEvents:UIControlEventEditingDidEnd];
+    [f addTarget:box action:@selector(aeuiEnded:) forControlEvents:UIControlEventEditingDidEndOnExit];
+    UIStepper* st = [[UIStepper alloc] initWithFrame:CGRectZero];
+    st.translatesAutoresizingMaskIntoConstraints = NO;
+    st.minimumValue = -1;
+    st.maximumValue = 1;
+    st.stepValue = 1;
+    st.value = 0;
+    st.wraps = NO;
+    [st addTarget:box action:@selector(aeuiStepped:) forControlEvents:UIControlEventValueChanged];
+    [box addSubview:f];
+    [box addSubview:st];
+    box.field = f;
+    box.stepper = st;
+    [NSLayoutConstraint activateConstraints:@[
+        [f.leadingAnchor constraintEqualToAnchor:box.leadingAnchor],
+        [f.centerYAnchor constraintEqualToAnchor:box.centerYAnchor],
+        [f.widthAnchor constraintGreaterThanOrEqualToConstant:64],
+        [st.leadingAnchor constraintEqualToAnchor:f.trailingAnchor constant:8],
+        [st.trailingAnchor constraintEqualToAnchor:box.trailingAnchor],
+        [st.centerYAnchor constraintEqualToAnchor:box.centerYAnchor],
+        [box.heightAnchor constraintGreaterThanOrEqualToAnchor:f.heightAnchor],
+        [box.heightAnchor constraintGreaterThanOrEqualToAnchor:st.heightAnchor],
+    ]];
+    int h = register_widget_typed((__bridge void*)box, AUI_NUMBERFIELD);
+    s->handle = h;
+    box.aeuiHandle = h;
+    aeui_nf_render(s);
     return h;
 }
 
@@ -8538,6 +8635,15 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
             break;
         case AETHER_DRV_SCROLLBAR_SET:
             aether_ui_scrollbar_user_set(ctx->handle, ctx->dval);
+            break;
+        case AETHER_DRV_NUMBERFIELD:
+            if (get_widget_type(ctx->handle) != AUI_NUMBERFIELD) { ctx->result = 3; break; }
+            switch (ctx->ival) {
+                case 0: aether_ui_numberfield_edit(ctx->handle, ctx->sval); break;
+                case 1: aether_ui_numberfield_commit(ctx->handle); break;
+                case 2: aether_ui_numberfield_step(ctx->handle, ctx->dval < 0 ? -1 : 1); break;
+                default: aether_ui_numberfield_user_set(ctx->handle, ctx->dval); break;
+            }
             break;
         case AETHER_DRV_SECONDARY:
             ctx->retval = aether_ui_secondary_drive(ctx->handle, ctx->dval, ctx->dval2);
