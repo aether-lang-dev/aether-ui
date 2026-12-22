@@ -1,0 +1,129 @@
+// ui/pagination.ae — which page numbers, and which gaps, a pager shows.
+//
+// Ported from TokitoUI's `pagination_range` (layout/pagination.rs, MIT,
+// Copyright (c) 2026 TokitoAI; ui/LICENSE-tokito-ui), toolkit-envy T7. Pure
+// arithmetic: it imports no widget and links no backend, so a page drawing
+// its own pager (buttons, vg, a text row) asks it what to draw.
+//
+// Pages are 1-based. An item is a page number, or 0 for a gap (draw "…").
+// `siblings` pages show on each side of the current one and `boundaries`
+// pages always show at each end; when every page fits, there is no gap.
+// `current` is clamped into 1..total, and a total of 0 gives no items.
+//
+//   n = pagination_len(5, 10, 1, 1)              // 7
+//   for (i = 0; i < n; i++) {
+//       p = pagination_at(5, 10, 1, 1, i)        // 1 0 4 5 6 0 10
+//       if p == 0 { text("…") } else { btn("${p}") callback { go(p) } }
+//   }
+//
+// The items are recomputed on each call instead of handed back in an array
+// the caller would have to free: there are at most 2*boundaries+2*siblings+3
+// of them, so the loop above costs nothing worth saving.
+
+exports (pagination_len, pagination_at, pagination_text)
+
+import std.string
+
+_max(a: int, b: int) -> int { if a > b { return a } return b }
+_min(a: int, b: int) -> int { if a < b { return a } return b }
+
+// One step of the walk: the item at position `want` is `p` when this is
+// position k, otherwise what was found so far.
+_pick(k: int, want: int, p: int, got: int) -> int {
+    if k == want { return p }
+    return got
+}
+
+// Walks the item sequence. Returns the number of items and the item at
+// position `want` (-1 when there is none).
+_walk(current: int, total: int, siblings: int, boundaries: int, want: int) -> (int, int) {
+    if total <= 0 { return 0, -1 }
+    if siblings < 0 { siblings = 0 }
+    if boundaries < 0 { boundaries = 0 }
+    c = current
+    if c < 1 { c = 1 }
+    if c > total { c = total }
+    k = 0
+    got = -1
+    last = 0     // the highest page emitted, so the end pages are not repeated
+
+    if total <= boundaries * 2 + siblings * 2 + 3 {
+        for (p = 1; p <= total; p++) { got = _pick(k, want, p, got); k++ }
+        return k, got
+    }
+
+    tail = _max(total - boundaries, 0)          // the last page before the end run
+    left = _max(_max(c - siblings, 0), boundaries + 1)
+    right = _min(c + siblings, tail)
+    gap_left = left > boundaries + 2
+    gap_right = right + 1 < tail
+
+    for (p = 1; p <= _min(boundaries, total); p++) {
+        got = _pick(k, want, p, got); k++; last = p
+    }
+
+    if !gap_left && gap_right {
+        left_end = _min(boundaries + 2 * siblings + 2, tail)
+        for (p = boundaries + 1; p <= left_end; p++) {
+            got = _pick(k, want, p, got); k++; last = p
+        }
+        got = _pick(k, want, 0, got); k++
+    } else if gap_left && !gap_right {
+        got = _pick(k, want, 0, got); k++
+        right_start = _max(_max(total - (boundaries + 2 * siblings + 1), 0), boundaries + 1)
+        for (p = right_start; p <= tail; p++) {
+            got = _pick(k, want, p, got); k++; last = p
+        }
+    } else {
+        if gap_left {
+            got = _pick(k, want, 0, got); k++
+        } else {
+            for (p = boundaries + 1; p < left; p++) {
+                got = _pick(k, want, p, got); k++; last = p
+            }
+        }
+        for (p = left; p <= right; p++) {
+            got = _pick(k, want, p, got); k++; last = p
+        }
+        if gap_right {
+            got = _pick(k, want, 0, got); k++
+        } else {
+            for (p = right + 1; p <= tail; p++) {
+                got = _pick(k, want, p, got); k++; last = p
+            }
+        }
+    }
+
+    for (p = tail + 1; p <= total; p++) {
+        if p > last { got = _pick(k, want, p, got); k++; last = p }
+    }
+    return k, got
+}
+
+// How many items the pager shows.
+pagination_len(current: int, total: int, siblings: int, boundaries: int) -> int {
+    n, _g = _walk(current, total, siblings, boundaries, -1)
+    return n
+}
+
+// The item at position i (0-based): a page number, 0 for a gap, or -1 when
+// i is outside 0..pagination_len-1.
+pagination_at(current: int, total: int, siblings: int, boundaries: int, i: int) -> int {
+    if i < 0 { return -1 }
+    _n, got = _walk(current, total, siblings, boundaries, i)
+    return got
+}
+
+// The items as one line, pages and "…" separated by spaces ("1 … 4 5 6 … 10"):
+// for a log, a test, or a pager that is a single label.
+pagination_text(current: int, total: int, siblings: int, boundaries: int) -> string {
+    n = pagination_len(current, total, siblings, boundaries)
+    out = ""
+    for (i = 0; i < n; i++) {
+        p = pagination_at(current, total, siblings, boundaries, i)
+        item = "…"
+        if p > 0 { item = "${p}" }
+        if i == 0 { out = item } else { out = "${out} ${item}" }
+    }
+    return out
+}

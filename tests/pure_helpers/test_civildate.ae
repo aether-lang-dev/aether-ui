@@ -1,0 +1,149 @@
+// tests/pure_helpers/test_civildate.ae — ui.civildate (toolkit-envy T7).
+//
+// Pure Aether: links libaether only. TokitoUI's own date tests
+// (overlays/date.rs), ported case for case, with its two-million-day round
+// trip. Its clamping tests at i32::MAX are left out: a date here is a
+// 64-bit day count, and years that far out do not arise.
+
+import ui.civildate
+
+extern exit(code: int)
+
+var failed: int = 0
+var passed: int = 0
+
+eq_int(label: string, got: int, want: int) {
+    if got == want { passed++ } else {
+        failed++
+        println("  FAIL: ${label}: got ${got} want ${want}")
+    }
+}
+
+eq_str(label: string, got: string, want: string) {
+    if got == want { passed++ } else {
+        failed++
+        println("  FAIL: ${label}: got '${got}' want '${want}'")
+    }
+}
+
+d(y: int, m: int, day: int) -> int { return civildate.date_of(y, m, day) }
+
+// A date as text, so a failure names the date.
+ds(x: int) -> string { return civildate.date_string(x) }
+
+main() {
+    // leap_years_follow_the_gregorian_rule
+    eq_int("2000 leap", civildate.is_leap_year(2000), 1)
+    eq_int("1900 not", civildate.is_leap_year(1900), 0)
+    eq_int("2024 leap", civildate.is_leap_year(2024), 1)
+    eq_int("2026 not", civildate.is_leap_year(2026), 0)
+    eq_int("2100 not", civildate.is_leap_year(2100), 0)
+    eq_int("0 leap", civildate.is_leap_year(0), 1)
+    eq_int("-4 leap", civildate.is_leap_year(-4), 1)
+    eq_int("-100 not", civildate.is_leap_year(-100), 0)
+
+    // month_lengths
+    lengths = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    for (i = 0; i < 12; i++) { eq_int("2026 month ${i + 1}", civildate.days_in_month(2026, i + 1), lengths[i]) }
+    eq_int("Feb 2024", civildate.days_in_month(2024, 2), 29)
+    eq_int("month 0", civildate.days_in_month(2026, 0), 0)
+    eq_int("month 13", civildate.days_in_month(2026, 13), 0)
+
+    // new_rejects_dates_that_do_not_exist
+    eq_int("2026-02-29", civildate.date_valid(2026, 2, 29), 0)
+    eq_int("2024-02-29", civildate.date_valid(2024, 2, 29), 1)
+    eq_int("2026-04-31", civildate.date_valid(2026, 4, 31), 0)
+    eq_int("2026-00-01", civildate.date_valid(2026, 0, 1), 0)
+    eq_int("2026-01-00", civildate.date_valid(2026, 1, 0), 0)
+    eq_int("2026-13-01", civildate.date_valid(2026, 13, 1), 0)
+
+    // weekdays_match_known_dates (Monday 0)
+    eq_int("1970-01-01 Thu", civildate.date_weekday(d(1970, 1, 1)), 3)
+    eq_int("2000-01-01 Sat", civildate.date_weekday(d(2000, 1, 1)), 5)
+    eq_int("2024-02-29 Thu", civildate.date_weekday(d(2024, 2, 29)), 3)
+    eq_int("2026-12-16 Wed", civildate.date_weekday(d(2026, 12, 16)), 2)
+    eq_int("1969-12-31 Wed", civildate.date_weekday(d(1969, 12, 31)), 2)
+    eq_int("1600-01-01 Sat", civildate.date_weekday(d(1600, 1, 1)), 5)
+
+    // epoch_days_round_trip_over_two_million_days
+    eq_int("epoch", d(1970, 1, 1), 0)
+    eq_int("2000-03-01", d(2000, 3, 1), 11017)
+    bad = 0
+    for (n = -1000000; n <= 1000000; n++) {
+        y, m, dd = civildate.date_ymd(n)
+        if civildate.date_of(y, m, dd) != n || civildate.date_valid(y, m, dd) == 0 {
+            if bad < 5 { println("  FAIL: round trip ${n}: ${y}-${m}-${dd}") }
+            bad++
+        }
+    }
+    eq_int("two million days round trip", bad, 0)
+
+    // consecutive_days_are_consecutive_dates
+    x = d(1999, 12, 25)
+    bad = 0
+    for (i = 0; i < 4000; i++) {
+        y1, m1, d1 = civildate.date_ymd(x)
+        y2, m2, d2 = civildate.date_ymd(x + 1)
+        next_ok = 0
+        if y2 == y1 && m2 == m1 && d2 == d1 + 1 { next_ok = 1 }
+        if y2 == y1 && m2 == m1 + 1 && d2 == 1 && d1 == civildate.days_in_month(y1, m1) { next_ok = 1 }
+        if y2 == y1 + 1 && m2 == 1 && d2 == 1 && m1 == 12 && d1 == 31 { next_ok = 1 }
+        if next_ok == 0 || civildate.date_weekday(x + 1) != (civildate.date_weekday(x) + 1) % 7 { bad++ }
+        x = x + 1
+    }
+    eq_int("4000 consecutive days", bad, 0)
+
+    // add_days_crosses_month_and_year_boundaries (a day is + 1)
+    eq_str("Dec 31 + 1", ds(d(2026, 12, 31) + 1), "2027-01-01")
+    eq_str("Jan 1 - 1", ds(d(2027, 1, 1) - 1), "2026-12-31")
+    eq_str("leap Feb 28 + 1", ds(d(2024, 2, 28) + 1), "2024-02-29")
+    eq_str("Feb 28 + 1", ds(d(2026, 2, 28) + 1), "2026-03-01")
+    eq_str("+ 365", ds(d(2026, 12, 16) + 365), "2027-12-16")
+
+    // add_months_clamps_the_day
+    eq_str("Jan 31 + 1m leap", ds(civildate.date_add_months(d(2024, 1, 31), 1)), "2024-02-29")
+    eq_str("Jan 31 + 1m", ds(civildate.date_add_months(d(2026, 1, 31), 1)), "2026-02-28")
+    eq_str("Mar 31 - 1m", ds(civildate.date_add_months(d(2026, 3, 31), -1)), "2026-02-28")
+    eq_str("Dec + 1m", ds(civildate.date_add_months(d(2026, 12, 16), 1)), "2027-01-16")
+    eq_str("Jan - 1m", ds(civildate.date_add_months(d(2026, 1, 16), -1)), "2025-12-16")
+    eq_str("+ 13m", ds(civildate.date_add_months(d(2026, 5, 31), 13)), "2027-06-30")
+    eq_str("- 17m", ds(civildate.date_add_months(d(2026, 5, 31), -17)), "2024-12-31")
+
+    // add_years_clamps_a_leap_day
+    eq_str("leap day + 1y", ds(civildate.date_add_years(d(2024, 2, 29), 1)), "2025-02-28")
+    eq_str("leap day + 4y", ds(civildate.date_add_years(d(2024, 2, 29), 4)), "2028-02-29")
+    eq_str("- 1y", ds(civildate.date_add_years(d(2026, 12, 16), -1)), "2025-12-16")
+
+    // month_helpers
+    eq_str("start of month", ds(civildate.date_start_of_month(d(2026, 12, 16))), "2026-12-01")
+    eq_str("end of month", ds(civildate.date_end_of_month(d(2024, 2, 10))), "2024-02-29")
+    eq_str("with day 31", ds(civildate.date_with_day(d(2026, 2, 3), 31)), "2026-02-28")
+    eq_str("with day 0", ds(civildate.date_with_day(d(2026, 2, 3), 0)), "2026-02-01")
+
+    // iso_weeks_follow_the_thursday_rule
+    y, w = civildate.date_iso_week(d(2026, 12, 16))
+    eq_str("2026-12-16", "${y}-W${w}", "2026-W51")
+    y, w = civildate.date_iso_week(d(2021, 1, 3))
+    eq_str("2021-01-03", "${y}-W${w}", "2020-W53")
+    y, w = civildate.date_iso_week(d(2021, 1, 4))
+    eq_str("2021-01-04", "${y}-W${w}", "2021-W1")
+    y, w = civildate.date_iso_week(d(2024, 12, 30))
+    eq_str("2024-12-30", "${y}-W${w}", "2025-W1")
+    y, w = civildate.date_iso_week(d(2026, 1, 1))
+    eq_str("2026-01-01", "${y}-W${w}", "2026-W1")
+    y, w = civildate.date_iso_week(d(2026, 12, 31))
+    eq_str("2026-12-31", "${y}-W${w}", "2026-W53")
+    y, w = civildate.date_iso_week(d(2016, 1, 1))
+    eq_str("2016-01-01", "${y}-W${w}", "2015-W53")
+
+    // dates_order_chronologically_and_display_as_iso
+    eq_int("order across a year", d(2026, 12, 16) < d(2027, 1, 1), 1)
+    eq_int("order within a year", d(2026, 2, 1) < d(2026, 12, 1), 1)
+    eq_str("ISO text", ds(d(2026, 1, 5)), "2026-01-05")
+    eq_str("small year padded", ds(d(44, 3, 15)), "0044-03-15")
+    eq_str("negative year", ds(d(-43, 3, 15)), "-43-03-15")
+    eq_int("field getters", civildate.date_year(d(2026, 12, 16)) * 10000 + civildate.date_month(d(2026, 12, 16)) * 100 + civildate.date_day(d(2026, 12, 16)), 20261216)
+
+    println("civildate: ${passed} passed, ${failed} failed")
+    if failed > 0 { exit(1) }
+}

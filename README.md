@@ -54,6 +54,12 @@ source; the summary:
   `backend/aether_ui_system_extras.c`, behind `place` and `overlay_beside`)
   is a port of TokitoUI's `src/components/overlays/engine/placement.rs`,
   same licence and file.
+- **Three pure helpers**, `ui/pagination.ae` (`pagination_range`),
+  `ui/avatar.ae` (`initials`, `avatar_color` and its palette) and
+  `ui/civildate.ae` (`CivilDate`, itself Howard Hinnant's civil-date
+  algorithms), are ports of TokitoUI's `layout/pagination.rs`,
+  `actions/avatar.rs` and `overlays/date.rs`, same licence and file. Their
+  tests take the expected values from TokitoUI's own tests.
 - **The number field's contract** (`numberfield`: typed text is the field's
   own until committed) follows TokitoUI's `number_input`; the design only,
   no code was taken.

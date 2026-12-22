@@ -520,6 +520,28 @@ for t in "${CHART_TESTS[@]}"; do
     fi
 done
 
+# ui's pure helpers (toolkit-envy T7: ui.pagination, ui.avatar,
+# ui.civildate): plain arithmetic modules that import no widget, so their
+# tests link libaether alone. That they link with no backend is itself part
+# of the test.
+PURE_HELPER_TESTS=(test_pagination test_avatar test_civildate)
+echo
+echo "=== Phase 0: ui pure helpers (pagination, avatar, civildate) ==="
+for t in "${PURE_HELPER_TESTS[@]}"; do
+    src="tests/pure_helpers/${t}.ae"; cfile="build/ph_${t}.c"; bin="build/ph_${t}"
+    if ! aetherc --lib "$ROOT" "$src" "$cfile" > "/tmp/ci_ph_${t}.log" 2>&1; then
+        echo "  FAIL $t (compile)"; tail -15 "/tmp/ci_ph_${t}.log" | sed 's/^/       /'; FAIL=$((FAIL + 1)); continue
+    fi
+    if ! "$HOST_CC" "$cfile" $(ae cflags) -o "$bin" >> "/tmp/ci_ph_${t}.log" 2>&1; then
+        echo "  FAIL $t (link)"; tail -15 "/tmp/ci_ph_${t}.log" | sed 's/^/       /'; FAIL=$((FAIL + 1)); continue
+    fi
+    if "$bin" > "/tmp/ci_ph_${t}_run.log" 2>&1; then
+        echo "  OK   $t ($(tail -1 "/tmp/ci_ph_${t}_run.log" | sed 's/^[^:]*: //'))"
+    else
+        echo "  FAIL $t (run)"; grep "FAIL" "/tmp/ci_ph_${t}_run.log" | head -15 | sed 's/^/       /'; FAIL=$((FAIL + 1))
+    fi
+done
+
 # App-level pure engine tests — game logic factored out of an app with NO UI
 # or vg dependency, so it's unit-testable in isolation (the svg_tetris engine:
 # collision, rotation, line-clear, ghost, scoring, game-over). Compiled with

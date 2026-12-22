@@ -1849,19 +1849,32 @@ actions.
 when it opens, and `spec_overlay_demo` reads it back. The region hotkey waits
 for toasts with actions.
 
-## T7. Pure helpers worth copying as they are — when a consumer appears
+## T7. Pure helpers worth copying as they are (landed, three of four)
 
-Each of these is a small function with tests, and could be ported with
-credit the day an app needs it:
+Each of these is a small function with tests, ported with credit:
 
 - `pagination_range` (`layout/pagination.rs`): which page numbers and gaps
-  to show around the current page.
+  to show around the current page. Now `ui/pagination.ae`, as
+  `pagination_len` and `pagination_at` (0 is a gap) so a caller loops
+  without an array to free, and `pagination_text` for one line.
 - `initials` and `avatar_color` (`actions/avatar.rs`): two letters from a
-  name or email, and a stable colour from a string.
+  name or email, and a stable colour from a string. Now `ui/avatar.ae`; the
+  colour is packed 0xRRGGBB. Upper-casing covers ASCII and Latin-1, where
+  Rust's covers all of Unicode.
 - `CivilDate` (`overlays/date.rs`): Howard Hinnant's civil-date arithmetic,
   for the calendar arithmetic a native date picker does not do for an app.
+  Now `ui/civildate.ae`, with a date held as an int, the days since
+  1970-01-01, so adding days, the days between and comparing need no
+  function.
+
+The three were checked against TokitoUI's Rust, compiled from its source,
+over a grid of inputs (all output identical), and its own tests are ported
+in `tests/pure_helpers`.
+
 - `chart/label.rs`: where a value label goes so it does not sit on its own
-  line, for `vg` charts.
+  line, for `vg` charts. **Not ported**: `vg/chart` is a Chartist port, and
+  Chartist draws no value labels on a line, so nothing would call it. It
+  waits for a chart that labels its points.
 
 ## T8. A focus ring only for the keyboard — the vg tier's concern
 

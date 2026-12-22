@@ -1,0 +1,80 @@
+// tests/pure_helpers/test_avatar.ae — ui.avatar (toolkit-envy T7).
+//
+// Pure Aether: links libaether only. The initials cases are TokitoUI's own
+// (tests/visual/actions/avatar.rs) and a few read off its Rust; the colour
+// checks are its stability, case and palette-coverage tests, plus the
+// colours its Rust gives for fixed seeds, so a change of hash or palette
+// order is caught.
+
+import ui.avatar
+
+extern exit(code: int)
+
+var failed: int = 0
+var passed: int = 0
+
+eq_str(label: string, got: string, want: string) {
+    if got == want { passed++ } else {
+        failed++
+        println("  FAIL: ${label}: got '${got}' want '${want}'")
+    }
+}
+
+eq_int(label: string, got: int, want: int) {
+    if got == want { passed++ } else {
+        failed++
+        println("  FAIL: ${label}: got ${got} want ${want}")
+    }
+}
+
+main() {
+    // TokitoUI's initials_from_names_and_emails.
+    eq_str("name", avatar.initials("Joel Libni"), "JL")
+    eq_str("one word, padded", avatar.initials("  ada  "), "A")
+    eq_str("first and last word", avatar.initials("Ada B. Lovelace"), "AL")
+    eq_str("email local part", avatar.initials("ada.lovelace@x.dev"), "AL")
+    eq_str("email one word", avatar.initials("joel@x.dev"), "J")
+    eq_str("accented", avatar.initials("émile zola"), "ÉZ")
+    eq_str("empty", avatar.initials(""), "?")
+    eq_str("blank", avatar.initials("  "), "?")
+    eq_str("no local part", avatar.initials("@x.dev"), "?")
+    // Read off TokitoUI's Rust.
+    eq_str("all separators", avatar.initials("a_b-c+d"), "AD")
+    eq_str("a digit counts", avatar.initials("9lives"), "9")
+    eq_str("Latin-1 capitals kept", avatar.initials("Ümit Öz"), "ÜÖ")
+    eq_str("Latin-1 small letters raised", avatar.initials("ågot ærø"), "ÅÆ")
+    eq_str("only separators", avatar.initials("  _-+. "), "?")
+    eq_str("an apostrophe is in the word", avatar.initials("o'brien kate"), "OK")
+
+    // TokitoUI's avatar_color_is_stable_and_case_insensitive.
+    eq_int("trim and case", avatar.avatar_color("Ada@X.dev "), avatar.avatar_color("ada@x.dev"))
+    // The colours TokitoUI's Rust gives (FNV-1a, its palette order).
+    eq_int("ada@x.dev", avatar.avatar_color("ada@x.dev"), 0x6461C4)
+    eq_int("empty seed", avatar.avatar_color(""), 0x3C72B0)
+    eq_int("Joel Libni", avatar.avatar_color("Joel Libni"), 0x3C72B0)
+    eq_int("Z", avatar.avatar_color("Z"), 0x3C72B0)
+    eq_int("person-0", avatar.avatar_color("person-0@x.dev"), 0xB4524E)
+    // One seed per palette colour, as TokitoUI's Rust assigns them, so the
+    // palette's order is pinned as well as its hash.
+    eq_int("person-0@x.dev", avatar.avatar_color("person-0@x.dev"), 0xB4524E)
+    eq_int("person-7@x.dev", avatar.avatar_color("person-7@x.dev"), 0xB0612C)
+    eq_int("person-2@x.dev", avatar.avatar_color("person-2@x.dev"), 0x8A7420)
+    eq_int("person-1@x.dev", avatar.avatar_color("person-1@x.dev"), 0x3F8452)
+    eq_int("person-4@x.dev", avatar.avatar_color("person-4@x.dev"), 0x1F8079)
+    eq_int("person-3@x.dev", avatar.avatar_color("person-3@x.dev"), 0x3C72B0)
+    eq_int("person-6@x.dev", avatar.avatar_color("person-6@x.dev"), 0x6461C4)
+    eq_int("person-5@x.dev", avatar.avatar_color("person-5@x.dev"), 0xA04F94)
+
+    // Every palette colour is used across 400 people (TokitoUI's R3 test).
+    seen = 0
+    for (i = 0; i < 400; i++) {
+        c = avatar.avatar_color("person-${i}@x.dev")
+        for (k = 0; k < avatar.avatar_palette_size(); k++) {
+            if avatar.avatar_palette(k) == c { seen = seen | (1 << k) }
+        }
+    }
+    eq_int("all eight colours used", seen, 255)
+
+    println("avatar: ${passed} passed, ${failed} failed")
+    if failed > 0 { exit(1) }
+}

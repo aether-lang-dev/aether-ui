@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Three pure helpers: `ui.pagination`, `ui.avatar`, `ui.civildate`.**
+  Arithmetic an app would otherwise write itself, in modules that import no
+  widget and link no backend. `pagination_len` and `pagination_at` say
+  which page numbers and gaps a pager shows around the current page, always
+  the same number of items so the pager keeps its width. `initials` gives
+  two letters from a name or an email ("ada.lovelace@x.dev" is "AL") and
+  `avatar_color` a stable 0xRRGGBB from an eight-colour palette that carries
+  white text. `ui.civildate` is calendar arithmetic on a date held as an int
+  (days since 1970-01-01): year, month and day, weekday, ISO week, adding
+  months and years with the day clamped, ISO text. Ported from TokitoUI
+  (MIT; toolkit-envy T7) and checked against its Rust: identical output over
+  a grid of pager inputs, 405 avatar seeds and 1.6 million days, and its own
+  tests are ported as `tests/pure_helpers`, run by `ci.sh`.
 - **A number field that reports on commit: `numberfield`.**
   `numberfield(min, max, step, value) callback |v: float| { … }` is a number
   typed or stepped that the program hears only on commit (Return, the focus

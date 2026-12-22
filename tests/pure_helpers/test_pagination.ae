@@ -1,0 +1,87 @@
+// tests/pure_helpers/test_pagination.ae — ui.pagination (toolkit-envy T7).
+//
+// Pure Aether: links libaether only. The expected values are TokitoUI's
+// (its doc example) and ones read off its Rust over a grid of inputs; the
+// properties below hold for every point of that grid.
+
+import ui.pagination
+
+extern exit(code: int)
+
+var failed: int = 0
+var passed: int = 0
+
+eq_str(label: string, got: string, want: string) {
+    if got == want { passed++ } else {
+        failed++
+        println("  FAIL: ${label}: got '${got}' want '${want}'")
+    }
+}
+
+check(label: string, ok: int) {
+    if ok == 1 { passed++ } else {
+        failed++
+        println("  FAIL: ${label}")
+    }
+}
+
+main() {
+    // TokitoUI's doc example: one sibling, one boundary page.
+    eq_str("doc example", pagination.pagination_text(5, 10, 1, 1), "1 … 4 5 6 … 10")
+    eq_str("near the start", pagination.pagination_text(2, 10, 1, 1), "1 2 3 4 5 … 10")
+    eq_str("near the end", pagination.pagination_text(9, 10, 1, 1), "1 … 6 7 8 9 10")
+    eq_str("everything fits", pagination.pagination_text(3, 7, 1, 1), "1 2 3 4 5 6 7")
+    eq_str("two boundaries", pagination.pagination_text(10, 20, 1, 2), "1 2 … 9 10 11 … 19 20")
+    eq_str("no boundaries", pagination.pagination_text(10, 20, 1, 0), "… 9 10 11 …")
+    eq_str("current clamped low", pagination.pagination_text(0, 10, 1, 1), "1 2 3 4 5 … 10")
+    eq_str("current clamped high", pagination.pagination_text(99, 10, 1, 1), "1 … 6 7 8 9 10")
+    eq_str("no pages", pagination.pagination_text(1, 0, 1, 1), "")
+    check("no pages has length 0", pagination.pagination_len(1, 0, 1, 1) == 0)
+    check("position past the end is -1", pagination.pagination_at(5, 10, 1, 1, 7) == -1)
+    check("negative position is -1", pagination.pagination_at(5, 10, 1, 1, -1) == -1)
+    check("a gap is 0", pagination.pagination_at(5, 10, 1, 1, 1) == 0)
+
+    // Properties over the grid TokitoUI's Rust was compared on.
+    for (total = 1; total <= 30; total++) {
+        for (cur = 1; cur <= total; cur++) {
+            for (s = 0; s <= 3; s++) {
+                for (b = 0; b <= 3; b++) {
+                    at = "(${cur}, ${total}, ${s}, ${b})"
+                    n = pagination.pagination_len(cur, total, s, b)
+                    want = 2 * b + 2 * s + 3
+                    if total < want { want = total }
+                    // The pager never changes width as the page moves.
+                    check("length ${at}", n == want)
+                    prev = 0
+                    prev_gap = 0
+                    has_cur = 0
+                    for (i = 0; i < n; i++) {
+                        p = pagination.pagination_at(cur, total, s, b, i)
+                        if p == 0 {
+                            check("no two gaps together ${at}", prev_gap == 0)
+                            prev_gap = 1
+                        } else {
+                            check("pages rise ${at}", p > prev)
+                            check("page in range ${at}", p >= 1 && p <= total)
+                            if p == cur { has_cur = 1 }
+                            // a gap hides at least two pages: one page would
+                            // fit in the gap's own place
+                            if prev_gap == 1 { check("gap hides two ${at}", p - prev >= 3) }
+                            if prev_gap == 0 && prev > 0 { check("no hidden jump ${at}", p == prev + 1) }
+                            prev = p
+                            prev_gap = 0
+                        }
+                    }
+                    check("current shown ${at}", has_cur)
+                    if b >= 1 {
+                        check("first page shown ${at}", pagination.pagination_at(cur, total, s, b, 0) == 1)
+                        check("last page shown ${at}", pagination.pagination_at(cur, total, s, b, n - 1) == total)
+                    }
+                }
+            }
+        }
+    }
+
+    println("pagination: ${passed} passed, ${failed} failed")
+    if failed > 0 { exit(1) }
+}

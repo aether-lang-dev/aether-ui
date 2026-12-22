@@ -1,0 +1,179 @@
+// ui/civildate.ae — calendar dates with no time zone and no time of day.
+//
+// Ported from TokitoUI's `CivilDate` (overlays/date.rs, MIT, Copyright (c)
+// 2026 TokitoAI; ui/LICENSE-tokito-ui), toolkit-envy T7, which is Howard
+// Hinnant's civil-date algorithms (public domain). Pure arithmetic: it
+// imports no widget and links no backend. It is the calendar arithmetic a
+// native date picker does not do for an app: a month grid, "the same day
+// next month", ISO week numbers.
+//
+// A date is an int, the days since 1970-01-01 (negative before it), in the
+// proleptic Gregorian calendar. So dates compare with < and ==, a later day
+// is `d + 1`, and the days between two dates are `b - a`:
+//
+//   d = date_of(2024, 1, 31)
+//   date_weekday(d)                 // 2: Wednesday (Monday is 0)
+//   date_string(date_add_months(d, 1))   // "2024-02-29": the day is clamped
+//   y, w = date_iso_week(date_of(2021, 1, 3))   // 2020, 53
+//
+// Years count astronomically (year 0 is 1 BC). date_of does not check its
+// arguments; date_valid says whether a year, month and day exist.
+
+exports (
+    date_of, date_valid, date_year, date_month, date_day, date_ymd,
+    date_weekday, date_add_months, date_add_years,
+    date_start_of_month, date_end_of_month, date_with_day,
+    date_iso_week, date_string,
+    is_leap_year, days_in_month
+)
+
+import std.string
+
+// Floor division and modulo: Aether's / and % truncate toward zero, as C's
+// do, and the algorithms need them to round toward minus infinity.
+_fdiv(a: int, b: int) -> int {
+    q = a / b
+    if (a % b != 0) && ((a < 0) != (b < 0)) { q = q - 1 }
+    return q
+}
+
+_fmod(a: int, b: int) -> int { return a - _fdiv(a, b) * b }
+
+// Whether year has 366 days: 1 or 0.
+is_leap_year(year: int) -> int {
+    if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 { return 1 }
+    return 0
+}
+
+// The days in month (1 to 12) of year; 0 for any other month.
+days_in_month(year: int, month: int) -> int {
+    if month == 2 { return 28 + is_leap_year(year) }
+    if month == 4 || month == 6 || month == 9 || month == 11 { return 30 }
+    if month >= 1 && month <= 12 { return 31 }
+    return 0
+}
+
+// Whether year, month and day name a day that exists: 1 or 0.
+date_valid(year: int, month: int, day: int) -> int {
+    if month < 1 || month > 12 { return 0 }
+    if day < 1 || day > days_in_month(year, month) { return 0 }
+    return 1
+}
+
+// The date year-month-day, as days since 1970-01-01 (Hinnant's
+// days_from_civil).
+date_of(year: int, month: int, day: int) -> int {
+    y = year
+    if month <= 2 { y = y - 1 }
+    era = _fdiv(y, 400)
+    yoe = y - era * 400
+    mp = month + 9
+    if month > 2 { mp = month - 3 }
+    doy = (153 * mp + 2) / 5 + day - 1
+    doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+// The year, month and day of a date (Hinnant's civil_from_days).
+date_ymd(d: int) -> (int, int, int) {
+    z = d + 719468
+    era = _fdiv(z, 146097)
+    doe = z - era * 146097
+    yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    mp = (5 * doy + 2) / 153
+    day = doy - (153 * mp + 2) / 5 + 1
+    month = mp - 9
+    if mp < 10 { month = mp + 3 }
+    year = yoe + era * 400
+    if month <= 2 { year = year + 1 }
+    return year, month, day
+}
+
+date_year(d: int) -> int {
+    y, _m, _dd = date_ymd(d)
+    return y
+}
+
+date_month(d: int) -> int {
+    _y, m, _dd = date_ymd(d)
+    return m
+}
+
+date_day(d: int) -> int {
+    _y, _m, dd = date_ymd(d)
+    return dd
+}
+
+// The day of the week, Monday 0 to Sunday 6 (1970-01-01 was a Thursday).
+date_weekday(d: int) -> int {
+    return _fmod(d + 3, 7)
+}
+
+// The date n months later (earlier for a negative n), the day clamped to the
+// target month's length: 31 January plus one month is the end of February.
+date_add_months(d: int, n: int) -> int {
+    y, m, dd = date_ymd(d)
+    total = y * 12 + (m - 1) + n
+    ny = _fdiv(total, 12)
+    nm = _fmod(total, 12) + 1
+    dim = days_in_month(ny, nm)
+    if dd > dim { dd = dim }
+    return date_of(ny, nm, dd)
+}
+
+// The date n years later, 29 February becoming 28 February in a common year.
+date_add_years(d: int, n: int) -> int {
+    y, m, dd = date_ymd(d)
+    ny = y + n
+    dim = days_in_month(ny, m)
+    if dd > dim { dd = dim }
+    return date_of(ny, m, dd)
+}
+
+// The first day of the date's month.
+date_start_of_month(d: int) -> int {
+    y, m, _dd = date_ymd(d)
+    return date_of(y, m, 1)
+}
+
+// The last day of the date's month.
+date_end_of_month(d: int) -> int {
+    y, m, _dd = date_ymd(d)
+    return date_of(y, m, days_in_month(y, m))
+}
+
+// The date with its day replaced, clamped into the month: what a month grid
+// does when the user moves to a month without the selected day.
+date_with_day(d: int, day: int) -> int {
+    y, m, _dd = date_ymd(d)
+    dim = days_in_month(y, m)
+    if day < 1 { day = 1 }
+    if day > dim { day = dim }
+    return date_of(y, m, day)
+}
+
+// The ISO 8601 week-numbering year and week (1 to 53). Weeks start on
+// Monday, and week 1 is the one holding the year's first Thursday, so the
+// first days of January can be in the previous year's last week.
+date_iso_week(d: int) -> (int, int) {
+    thursday = d + 3 - date_weekday(d)
+    ty = date_year(thursday)
+    ordinal = thursday - date_of(ty, 1, 1)
+    return ty, ordinal / 7 + 1
+}
+
+_pad(v: int, width: int) -> string {
+    s = "${v}"
+    while string.length(s) < width { s = "0${s}" }
+    return s
+}
+
+// The date as ISO 8601, YYYY-MM-DD ("2026-12-16"). A year outside 0..9999
+// is written unpadded, with its sign: 44 BC is year -43, "-43-03-15".
+date_string(d: int) -> string {
+    y, m, dd = date_ymd(d)
+    ys = "${y}"
+    if y >= 0 { ys = _pad(y, 4) }
+    return "${ys}-${_pad(m, 2)}-${_pad(dd, 2)}"
+}

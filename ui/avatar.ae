@@ -1,0 +1,142 @@
+// ui/avatar.ae — two letters and a stable colour for a person.
+//
+// Ported from TokitoUI's `initials` and `avatar_color` (actions/avatar.rs,
+// MIT, Copyright (c) 2026 TokitoAI; ui/LICENSE-tokito-ui), toolkit-envy T7.
+// Pure string arithmetic: it imports no widget and links no backend.
+//
+//   initials("Joel Libni")      // "JL": first letters of the first and last word
+//   initials("ada.l@x.dev")     // "AL": an email uses its local part, split on . _ - +
+//   initials("Ada")             // "A"
+//   initials("  ")              // "?": nothing to take a letter from
+//   avatar_color("ada@x.dev")   // 0xRRGGBB, one of eight; the same seed always
+//                               // gives the same colour, on every launch
+//
+// The colour is packed 0xRRGGBB, the form AeCS rules (`st_bg`) take; the
+// palette is TokitoUI's, chosen so white initials read on every entry, in
+// either theme.
+//
+// One difference from the original: Rust's `to_uppercase` covers all of
+// Unicode, ours covers ASCII and the accented Latin letters of Latin-1
+// ("émile zola" gives "ÉZ"). A first letter outside those keeps its case
+// ("ğ" stays "ğ"). The colour's lower-casing is ASCII only, as before, so a
+// seed with an accented capital ("Émile" vs "émile") hashes differently
+// here and can get another colour than in TokitoUI.
+
+exports (initials, avatar_color, avatar_palette, avatar_palette_size)
+
+import std.string
+
+const AVATAR_PALETTE_SIZE = 8
+
+// À..Þ, U+00C0..U+00DE: the capital of the small letter 0x20 above each.
+const LATIN1_CAPITALS = "ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞ"
+
+// TokitoUI's AVATAR_PALETTE (tokens.rs), in order: the order is part of the
+// contract, since it decides which colour a given person gets.
+avatar_palette(i: int) -> int {
+    if i == 0 { return 0xB4524E }
+    if i == 1 { return 0xB0612C }
+    if i == 2 { return 0x8A7420 }
+    if i == 3 { return 0x3F8452 }
+    if i == 4 { return 0x1F8079 }
+    if i == 5 { return 0x3C72B0 }
+    if i == 6 { return 0x6461C4 }
+    if i == 7 { return 0xA04F94 }
+    return 0
+}
+
+avatar_palette_size() -> int { return AVATAR_PALETTE_SIZE }
+
+// A byte of s, 0..255 (string_char_at is sign-extended on some targets).
+_byte(s: string, i: int) -> int {
+    b = string.char_at(s, i)
+    if b < 0 { b += 256 }
+    return b
+}
+
+_is_sep(b: int) -> int {
+    if b == 32 || b == 9 || b == 10 || b == 13 || b == 11 || b == 12 { return 1 }
+    if b == 46 || b == 95 || b == 45 || b == 43 { return 1 }    // . _ - +
+    return 0
+}
+
+// A letter or digit: ASCII alphanumerics, and any non-ASCII character
+// (a UTF-8 lead byte), which is how a name in another script gets a letter.
+_is_alnum(b: int) -> int {
+    if b >= 48 && b <= 57 { return 1 }
+    if b >= 65 && b <= 90 { return 1 }
+    if b >= 97 && b <= 122 { return 1 }
+    if b >= 0xC0 { return 1 }
+    return 0
+}
+
+// The whole character starting at byte i: one byte, or a UTF-8 sequence.
+_char_at(s: string, n: int, i: int) -> string {
+    b = _byte(s, i)
+    len = 1
+    if b >= 0xF0 { len = 4 } else if b >= 0xE0 { len = 3 } else if b >= 0xC0 { len = 2 }
+    end = i + len
+    if end > n { end = n }
+    return string.substring(s, i, end)
+}
+
+// The letter upper-cased: ASCII by string.to_upper, and the Latin-1 small
+// letters à..þ (UTF-8 C3 A0..C3 BE, not ÷) by their capitals C3 80..C3 9E.
+_upper(letter: string) -> string {
+    if string.length(letter) == 2 && _byte(letter, 0) == 0xC3 {
+        b = _byte(letter, 1)
+        if b >= 0xA0 && b <= 0xBE && b != 0xB7 {
+            i = (b - 0xA0) * 2
+            return string.substring(LATIN1_CAPITALS, i, i + 2)
+        }
+        return letter
+    }
+    return string.to_upper(letter)
+}
+
+initials(name_or_email: string) -> string {
+    s = string.trim(name_or_email)
+    at = string.index_of(s, "@")
+    if at >= 0 { s = string.substring(s, 0, at) }
+    n = string.length(s)
+
+    // The first letter of each word that has one; keep the first and the last.
+    first = ""
+    last = ""
+    words = 0
+    i = 0
+    while i < n {
+        while i < n && _is_sep(_byte(s, i)) == 1 { i++ }
+        start = i
+        while i < n && _is_sep(_byte(s, i)) == 0 { i++ }
+        // the word is s[start, i): its first letter or digit, if any
+        letter = ""
+        j = start
+        while j < i && letter == "" {
+            if _is_alnum(_byte(s, j)) == 1 { letter = _char_at(s, n, j) }
+            j++
+        }
+        if letter != "" {
+            if words == 0 { first = letter }
+            last = letter
+            words++
+        }
+    }
+    if words == 0 { return "?" }
+    if words == 1 { return _upper(first) }
+    return "${_upper(first)}${_upper(last)}"
+}
+
+// FNV-1a (32-bit) over the trimmed, lower-cased seed, then one of the
+// palette's eight colours: the same hash TokitoUI uses, so a person is the
+// same colour in both toolkits.
+avatar_color(seed: string) -> int {
+    s = string.to_lower(string.trim(seed))
+    n = string.length(s)
+    h = 2166136261
+    for (i = 0; i < n; i++) {
+        h = h ^ _byte(s, i)
+        h = (h * 16777619) & 4294967295
+    }
+    return avatar_palette(h % AVATAR_PALETTE_SIZE)
+}

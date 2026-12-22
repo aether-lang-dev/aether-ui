@@ -40,6 +40,9 @@ The in-block words and their handle forms are tabled in
 | A results grid that fills its region and takes a new result of any size | `examples/gridfill_demo`: `datagrid(0, 0, 0, 0, 0) { … }` (0 shown rows and columns: as many as fit), `datagrid_set_rows`, `datagrid_set_cols` |
 | A grid's row double-click | `examples/dblclick_demo` |
 | A multi-line editor with key handling | `examples/textarea_demo`: `text_editor(…) { onkey() callback … }`; `apps/maerkdown` for a whole editor |
+| A pager under a long list: which page numbers and gaps to show | `import ui.pagination`: `pagination_len(page, total, 1, 1)` and `pagination_at(…, i)` (0 is a gap, "…"); `ui/pagination.ae` has the loop |
+| Two letters and a stable colour for a person with no picture | `import ui.avatar`: `initials("Ada Lovelace")` is "AL", `avatar_color(email)` a packed 0xRRGGBB that is the same on every launch |
+| Calendar arithmetic: a month grid, the same day next month, ISO weeks | `import ui.civildate`: a date is an int (days since 1970-01-01), so `d + 1`, `b - a` and `<` work; `date_add_months` clamps 31 Jan to the end of February |
 
 ## Doing work, and talking to the user
 
