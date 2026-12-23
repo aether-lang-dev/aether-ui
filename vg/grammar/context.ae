@@ -28,7 +28,7 @@
 
 exports (
     // Construction
-    new_context, mapping_new, ctx_adopt_defs, ctx_swap_nodes,
+    new_context, mapping_new, ctx_adopt_defs, ctx_swap_nodes, ctx_path_store, ctx_set_path_store,
 
     // Mapping accessors
     mapping_canvas_width, mapping_canvas_height,
@@ -137,6 +137,7 @@ struct AevgContext {
     transform_stack: ptr    // std.list of *Affine ptrs
     when_stack: ptr         // std.list of `fn` predicates (closures)
     binding_regions: ptr    // std.list of *BindingRegion ptrs (bind.ae)
+    path_store: ptr         // paths kept between paints (flatpath.ae), or null
 }
 
 // Construct a context with empty registries and a single identity
@@ -154,6 +155,7 @@ new_context(mapping_handle: @keep ptr) -> ptr {
     c.transform_stack = list.new()
     c.when_stack = list.new()
     c.binding_regions = list.new()
+    c.path_store = null
 
     // Seed the transform stack with identity (matches TS:
     // transformStack: Transform2D[] = [AffineMatrix.identity()]).
@@ -170,6 +172,9 @@ new_context(mapping_handle: @keep ptr) -> ptr {
 
     return c
 }
+
+ctx_path_store(c: ptr) -> ptr { x = c as *AevgContext; return x.path_store }
+ctx_set_path_store(c: ptr, s: @keep ptr) { x = c as *AevgContext; x.path_store = s }
 
 ctx_mapping(c: ptr) -> ptr { x = c as *AevgContext; return x.mapping }
 
@@ -193,6 +198,8 @@ ctx_adopt_defs(dst: ptr, src: ptr) {
     d.clip_paths = s.clip_paths
     d.nodes_by_id = s.nodes_by_id
     d.css_rules = s.css_rules
+    // Paths kept are found by their transform as well, so they go along too.
+    if d.path_store == null { d.path_store = s.path_store }
 }
 ctx_tracked_elements(c: ptr) -> ptr { x = c as *AevgContext; return x.tracked_elements }
 

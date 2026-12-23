@@ -20,7 +20,7 @@
 // trampoline stays env-aware.
 
 exports (
-    backend_make, backend_self, backend_set_image,
+    backend_make, backend_self, backend_set_image, backend_set_flat, backend_takes_flat,
     OP_CIRCLE, OP_RECT, OP_LINE, OP_PATH, OP_TEXT, OP_RASTER, OP_TAPPABLE,
     dispatch_circle, dispatch_rectangle, dispatch_line,
     dispatch_path, dispatch_text, dispatch_raster, dispatch_tappable_raster,
@@ -48,6 +48,8 @@ struct Dispatch {
                    //   because the op-switch one takes opts only, and pixels
                    //   are raw memory, not a string in a map (the OP_RASTER
                    //   path base64-encodes; a page's 256 KB per frame cannot).
+    flat: int      // 1: dispatch_path gives "flat", a *FlatPath (flatpath.ae),
+                   //   in place of the "points" text
 }
 
 // Construct a dispatch table. `be` is the concrete backend's handle;
@@ -57,6 +59,7 @@ backend_make(be: @keep ptr, cb: @keep fn) -> ptr {
     d.be = be
     d.cb = cb
     d.img_cb = null
+    d.flat = 0
     return d
 }
 
@@ -67,6 +70,19 @@ backend_make(be: @keep ptr, cb: @keep fn) -> ptr {
 backend_set_image(p: ptr, cb: @keep fn) {
     d = p as *Dispatch
     d.img_cb = cb
+}
+
+// backend_set_flat(d) — this backend reads a path's points as numbers: opts
+// "flat", valid during the call only. Without it a path carries the "points"
+// text, which costs a number's formatting and parsing for every point.
+backend_set_flat(p: ptr) {
+    d = p as *Dispatch
+    d.flat = 1
+}
+backend_takes_flat(p: ptr) -> int {
+    if p == null { return 0 }
+    d = p as *Dispatch
+    return d.flat
 }
 
 backend_self(p: ptr) -> ptr {

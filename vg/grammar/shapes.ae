@@ -51,7 +51,7 @@ import vg.grammar.utils
 import vg.grammar.element
 import vg.geom.transform
 import vg.backend.dispatch
-import vg.svg.normalizer
+import vg.grammar.flatpath
 import std.strbuilder
 import vg.raster.render_as_raster
 import vg.raster.rasterize
@@ -737,80 +737,12 @@ shape_path(ctx: ptr, backend: ptr, attrs: ptr) -> ptr {
     style = style.resolve_style(ctx, attrs, "path",
                                         attr_str_or(attrs, "class", ""))
 
-    // Normalise the path string; consumers see only M/L/C/Z.
-    cmds = normalizer.normalize_path_to_list(d)
-
-    // Flatten to a canvas-space polyline. Each M/L contributes one
-    // mapped point; each C is sampled into PATH_CUBIC_STEPS line
-    // segments (canvas-space). Z marks a sub-path close. The result is
-    // emitted as a compact "points" opt: a space-separated list of
-    // "x,y" tokens, with sub-paths separated by the token "Z". The
-    // backend adapter strokes/fills it directly — no further mapping.
-    //
-    // Bounds are accumulated over the *mapped* points (the old code
-    // computed bounds in SVG space, which was wrong for any non-
-    // identity viewBox; hit-testing now matches the drawn pixels).
-    points = strbuilder.new(128)
-    has_pt = 0
-    mnx = 0.0; mny = 0.0; mxx = 0.0; mxy = 0.0
-    // Current pen position in SVG space (for cubic sampling start).
-    cur_x = 0.0; cur_y = 0.0
-    n_cmds = list_size(cmds)
-    Z_code = 90
-    M_code = 77
-    C_code = 67
-    i = 0
-    while i < n_cmds {
-        item, _ = list.get(cmds, i)
-        cty = normalizer.cmd_type(item)
-        args = normalizer.cmd_args(item)
-
-        if cty == Z_code {
-            sb_token(points, "Z")
-        } else {
-            if cty == C_code {
-                // Cubic: sample from (cur_x,cur_y) through the two
-                // control points to the endpoint. Each sample is
-                // mapped to canvas space.
-                cp1x = floatarr_get_unchecked(args, 0)
-                cp1y = floatarr_get_unchecked(args, 1)
-                cp2x = floatarr_get_unchecked(args, 2)
-                cp2y = floatarr_get_unchecked(args, 3)
-                ex   = floatarr_get_unchecked(args, 4)
-                ey   = floatarr_get_unchecked(args, 5)
-                steps = PATH_CUBIC_STEPS
-                // DERIVED, never a second literal: t must reach exactly 1.0
-                // at s == steps, or the curve is extrapolated past its end.
-                steps_f = steps * 1.0
-                s = 1
-                while s <= steps {
-                    t = s / steps_f
-                    bx = cubic_at(cur_x, cp1x, cp2x, ex, t)
-                    by = cubic_at(cur_y, cp1y, cp2y, ey, t)
-                    mp_x, mp_y = rendering.map_xy(ctx, bx, by)
-                    px = mp_x; py = mp_y
-                    has_pt, mnx, mny, mxx, mxy =
-                        emit_pt(points, px, py, has_pt, mnx, mny, mxx, mxy)
-                    s = s + 1
-                }
-                cur_x = ex; cur_y = ey
-            } else {
-                // M or L: one point. M emits a pen-up marker first so
-                // the adapter starts a new sub-path (move_to) rather
-                // than drawing a line from the previous sub-path.
-                ax = floatarr_get_unchecked(args, 0)
-                ay = floatarr_get_unchecked(args, 1)
-                mp_x, mp_y = rendering.map_xy(ctx, ax, ay)
-                px = mp_x; py = mp_y
-                if cty == M_code { sb_token(points, "M") }
-                has_pt, mnx, mny, mxx, mxy =
-                    emit_pt(points, px, py, has_pt, mnx, mny, mxx, mxy)
-                cur_x = ax; cur_y = ay
-            }
-        }
-        i = i + 1
-    }
-    normalizer.commands_free(cmds)
+    // The mapped points and their bounds (in canvas space, so hit-testing
+    // matches the drawn pixels), from the last paint when nothing changed.
+    flat = flatpath.path_flat(ctx, d)
+    has_pt = flatpath.flat_has_points(flat)
+    mnx = flatpath.flat_min_x(flat); mny = flatpath.flat_min_y(flat)
+    mxx = flatpath.flat_max_x(flat); mxy = flatpath.flat_max_y(flat)
 
     fill_color = utils.resolve_fill_color(style)
     stroke_color = utils.resolve_stroke_color(style)
@@ -835,7 +767,13 @@ shape_path(ctx: ptr, backend: ptr, attrs: ptr) -> ptr {
 
     opts = map.new()
     opt_set_s(opts, "d", d)                          // raw, for reference
-    opt_set_s(opts, "points", strbuilder.finish(points))  // mapped polyline
+    // The mapped polyline: as numbers to a backend that takes them, else as
+    // the text encoding.
+    if dispatch.backend_takes_flat(backend) == 1 {
+        _ = map.put(opts, "flat", flat)
+    } else {
+        opt_set_s(opts, "points", flatpath.flat_points_string(flat))
+    }
     opt_set_f(opts, "strokeWidth", sw)
     emit_stroke_caps(opts, style)
     // Gradient fill takes precedence over a solid fill color; gradient
@@ -852,6 +790,7 @@ shape_path(ctx: ptr, backend: ptr, attrs: ptr) -> ptr {
     }
 
     underlying = dispatch.dispatch_path(backend, opts)
+    flatpath.path_flat_done(flat)
 
     maybe_pop_transform(ctx, did_push)
 
@@ -869,113 +808,10 @@ shape_path(ctx: ptr, backend: ptr, attrs: ptr) -> ptr {
 // shape_path dispatches ("M x,y x,y ... Z ..."). For outlines that are not
 // shapes of their own: the live clip-path's clip region.
 mapped_points(ctx: ptr, d: string) -> string {
-    cmds = normalizer.normalize_path_to_list(d)
-    points = strbuilder.new(128)
-    has_pt = 0
-    mnx = 0.0; mny = 0.0; mxx = 0.0; mxy = 0.0
-    cur_x = 0.0; cur_y = 0.0
-    n_cmds = list_size(cmds)
-    steps_f = PATH_CUBIC_STEPS * 1.0
-    i = 0
-    while i < n_cmds {
-        item, _ = list.get(cmds, i)
-        cty = normalizer.cmd_type(item)
-        args = normalizer.cmd_args(item)
-        if cty == 90 {
-            sb_token(points, "Z")
-        } else {
-            if cty == 67 {
-                cp1x = floatarr_get_unchecked(args, 0)
-                cp1y = floatarr_get_unchecked(args, 1)
-                cp2x = floatarr_get_unchecked(args, 2)
-                cp2y = floatarr_get_unchecked(args, 3)
-                ex   = floatarr_get_unchecked(args, 4)
-                ey   = floatarr_get_unchecked(args, 5)
-                s = 1
-                while s <= PATH_CUBIC_STEPS {
-                    t = s / steps_f
-                    mp_x, mp_y = rendering.map_xy(ctx, cubic_at(cur_x, cp1x, cp2x, ex, t),
-                                             cubic_at(cur_y, cp1y, cp2y, ey, t))
-                    has_pt, mnx, mny, mxx, mxy =
-                        emit_pt(points, mp_x, mp_y, has_pt, mnx, mny, mxx, mxy)
-                    s = s + 1
-                }
-                cur_x = ex; cur_y = ey
-            } else {
-                ax = floatarr_get_unchecked(args, 0)
-                ay = floatarr_get_unchecked(args, 1)
-                mp_x, mp_y = rendering.map_xy(ctx, ax, ay)
-                if cty == 77 { sb_token(points, "M") }
-                has_pt, mnx, mny, mxx, mxy =
-                    emit_pt(points, mp_x, mp_y, has_pt, mnx, mny, mxx, mxy)
-                cur_x = ax; cur_y = ay
-            }
-        }
-        i = i + 1
-    }
-    normalizer.commands_free(cmds)
-    return strbuilder.finish(points)
-}
-
-// ─── path flattening helpers ─────────────────────────────────────
-
-// Number of line segments per cubic Bézier. 16 is plenty for typical
-// on-screen paths; matches the density most SVG renderers use at
-// moderate zoom.
-//
-// THESE TWO MUST AGREE. The sampling loop runs s = 1..PATH_CUBIC_STEPS and
-// evaluates the curve at t = s / steps_f, so t only reaches 1.0 (the curve's
-// endpoint) when steps_f == PATH_CUBIC_STEPS. They used to be independent
-// literals, and raising just the first — the one whose name says "steps" —
-// sent t to PATH_CUBIC_STEPS/16.0 instead of 1.0. At 64 that is t = 4.0:
-// cubic_at extrapolates far beyond the curve, points fly off the shape, and a
-// gradient-filled path floods the canvas. Measured on
-// vg/test/svg/gradient_flood_repro.svg against librsvg:
-//
-//     steps=16, steps_f=16   MAE  0.12   correct
-//     steps=64, steps_f=16   MAE 36.47   flooded
-//     steps=64, steps_f=64   MAE  0.00   pixel-perfect
-//
-// So the flattening density is genuinely tunable and 16 was never the
-// constraint — the desync was. Derive the float from the int so the pair
-// cannot drift again.
-const PATH_CUBIC_STEPS: int = 16
-
-// One axis of a cubic Bézier at parameter t (de Casteljau, expanded).
-cubic_at(p0: float, p1: float, p2: float, p3: float, t: float) -> float {
-    u = 1.0 - t
-    uu = u * u
-    tt = t * t
-    return uu * u * p0 + 3.0 * uu * t * p1 + 3.0 * u * tt * p2 + tt * t * p3
-}
-
-// Append a control token ("M" or "Z"), space-prefixed. The leading
-// space yields an empty first split-token, which the adapter ignores.
-sb_token(sb: ptr, tok: string) {
-    _ = strbuilder.append(sb, " ")
-    _ = strbuilder.append(sb, tok)
-}
-
-// Append one canvas-space point token " x,y" to the polyline builder
-// and fold it into the running bounds. Returns the updated
-// (has_pt, mnx, mny, mxx, mxy) tuple.
-emit_pt(sb: ptr, px: float, py: float,
-        has_pt: int,
-        mnx: float, mny: float, mxx: float, mxy: float)
-        -> (int, float, float, float, float) {
-    _ = strbuilder.append(sb, " ")
-    _ = strbuilder.append(sb, string.from_float(px))
-    _ = strbuilder.append(sb, ",")
-    _ = strbuilder.append(sb, string.from_float(py))
-    if has_pt == 0 {
-        mnx = px; mny = py; mxx = px; mxy = py
-    } else {
-        if px < mnx { mnx = px }
-        if py < mny { mny = py }
-        if px > mxx { mxx = px }
-        if py > mxy { mxy = py }
-    }
-    return 1, mnx, mny, mxx, mxy
+    flat = flatpath.path_flat(ctx, d)
+    out = flatpath.flat_points_string(flat)
+    flatpath.path_flat_done(flat)
+    return out
 }
 
 // std.list / std.floatarr externs we need (the qualified imports

@@ -576,6 +576,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **AeVG: a path drawn again unchanged is not worked out again.** Every
+  paint parsed, sampled and mapped every path afresh, and sent its points to
+  the canvas as text that was parsed back. A scene now keeps the points of
+  what it draws, within a bound of a few tens of megabytes, and hands them
+  over as numbers. In the Moi port Daybreak, animating, a frame went from 77%
+  of the main thread to 27%. Nothing to change in an app; a backend of one's
+  own still gets the "points" text unless it asks for numbers
+  (`dispatch.backend_set_flat`).
 - **AeVG: `defs()` at every paint no longer leaks.** The markup it parses is
   freed, and an id registered again frees the definition it replaces; both
   were kept, about 10 KB a call. So were a `url(#...)` lookup's id, a gradient

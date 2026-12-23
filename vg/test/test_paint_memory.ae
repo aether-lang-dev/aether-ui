@@ -95,4 +95,11 @@ main() {
     before = rss_kb()
     for (i = 0; i < 1000; i++) { frame(scene) }
     check("frames of a scene", before)
+
+    // As on a screen: the backend takes a path's points as numbers.
+    dispatch.backend_set_flat(be)
+    for (i = 0; i < 100; i++) { frame(scene) }
+    before = rss_kb()
+    for (i = 0; i < 1000; i++) { frame(scene) }
+    check("frames drawn from numbers", before)
 }

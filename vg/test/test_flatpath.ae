@@ -1,0 +1,97 @@
+// vg/test/test_flatpath.ae: a path kept between paints is the path, always.
+//
+// flatpath.ae gives back last paint's points when neither the path data nor
+// the transform changed. This draws the same things through a context that
+// keeps paths and one that does not, and wants the same points of both; then
+// checks that what is kept stays within its bound.
+
+import vg.grammar.flatpath
+import vg.grammar.context
+import vg.grammar.rendering
+import vg.geom.transform
+import std.string
+
+extern exit(code: int)
+
+fail(why: string) {
+    println("  FAIL: ${why}")
+    exit(1)
+}
+
+mk_ctx() -> ptr {
+    return context.new_context(context.mapping_new(0.0, 0.0, 100.0, 50.0, 200.0, 100.0, 2.0, 3.0, 4.0,
+                               transform.affine_scale(2.0, 2.0)))
+}
+
+points(ctx: ptr, d: string, tf: string) -> string {
+    if string.length(tf) > 0 { rendering.push_transform_str(ctx, tf) }
+    f = flatpath.path_flat(ctx, d)
+    out = "${flatpath.flat_has_points(f)} ${flatpath.flat_min_x(f)} ${flatpath.flat_min_y(f)} ${flatpath.flat_max_x(f)} ${flatpath.flat_max_y(f)}:${flatpath.flat_points_string(f)}"
+    flatpath.path_flat_done(f)
+    if string.length(tf) > 0 { rendering.pop_transform(ctx) }
+    return out
+}
+
+// Whether the second ask gave the same points back, not points worked out
+// again.
+is_kept(ctx: ptr, d: string) -> int {
+    a = flatpath.path_flat(ctx, d)
+    flatpath.path_flat_done(a)
+    b = flatpath.path_flat(ctx, d)
+    same = a == b
+    flatpath.path_flat_done(b)
+    if same { return 1 }
+    return 0
+}
+
+main() {
+    println("=== test_flatpath ===")
+    plain = mk_ctx()
+    keeps = mk_ctx()
+    flatpath.ctx_keep_paths(keeps)
+
+    // The view box maps as before: scale 2.
+    if points(plain, "M1 2 L3 4 Z", "") != "1 2 4 6 8: M 2,4 6,8 Z" {
+        fail("a triangle's points: ${points(plain, "M1 2 L3 4 Z", "")}")
+    }
+
+    // Twice over, so the second round is answered from what is kept.
+    for (round = 0; round < 2; round++) {
+        for d in ["M0 0 L9 9 q1 5 2 0 Z M3 3 h4 v5 z", "M 10 10 A 5 3 20 1 0 20 20", "M0 0", "", "M1 1 C 2 3 4 5 6 7"] {
+            for tf in ["", "rotate(20 5 5)", "translate(3 4) scale(2 0.5)", "matrix(1 0.2 0.3 1 5 6)", ""] {
+                want = points(plain, d, tf)
+                got = points(keeps, d, tf)
+                if want != got { fail("'${d}' under '${tf}': ${got}, wanted ${want}") }
+            }
+        }
+    }
+    println("  PASS: kept and fresh points are the same")
+
+    if is_kept(keeps, "M5 5 L6 6") != 1 { fail("a path asked for twice was worked out twice") }
+    if flatpath.paths_kept(plain) != 0 { fail("a context nobody asked to keep paths keeps them") }
+    println("  PASS: a path asked for twice is worked out once")
+
+    // One shape turning: a new transform every frame, the same data.
+    before = flatpath.paths_kept_bytes(keeps)
+    for (i = 0; i < 2000; i++) { _ = points(keeps, "M0 0 C 1 2 3 4 5 6 Z", "rotate(${i * 0.1})") }
+    grew = flatpath.paths_kept_bytes(keeps) - before
+    if grew > 16 * 1024 { fail("a turning shape keeps ${grew} bytes") }
+    println("  PASS: a turning shape keeps its last few angles")
+
+    // New data every frame, with one path drawn in all of them.
+    tail = ""
+    for (i = 0; i < 100; i++) { tail = "${tail} C 1 2 3 4 ${i} 6" }
+    most = 0
+    for (i = 0; i < 2000; i++) {
+        _f = flatpath.path_flat(keeps, "M${i} 0${tail}")
+        flatpath.path_flat_done(_f)
+        if is_kept(keeps, "M7 7 L8 8") != 1 { fail("the path every frame draws was let go") }
+        held = flatpath.paths_kept_bytes(keeps)
+        if held > most { most = held }
+    }
+    if most > 3 * flatpath.KEEP_BYTES { fail("${most} bytes were kept") }
+    if most < flatpath.KEEP_BYTES { fail("only ${most} bytes were kept: the bound was not reached") }
+    println("  PASS: what is kept is bounded (${most / 1048576} MB at most)")
+    if points(plain, "M7 7 L8 8", "") != points(keeps, "M7 7 L8 8", "") { fail("a path kept through many generations changed") }
+    println("=== test_flatpath passed ===")
+}

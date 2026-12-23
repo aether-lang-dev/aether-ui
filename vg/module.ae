@@ -88,6 +88,7 @@ import std.list
 import std.floatarr
 import vg.grammar.context
 import vg.grammar.shapes
+import vg.grammar.flatpath
 import vg.grammar.element
 import vg.grammar.events
 import vg.grammar.rendering
@@ -1587,6 +1588,7 @@ vg_flush(scene: ptr) {
     if s.deferred == 0 { return }
     if s.pending == null { return }
     ctx = s.ctx
+    flatpath.ctx_keep_paths(ctx)        // a scene is painted again and again
     be = s.backend
     es = s.event_state
     n = list.size(s.pending)

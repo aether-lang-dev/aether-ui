@@ -1,0 +1,350 @@
+// vg/grammar/flatpath.ae — SVG path data worked out to canvas points, and
+// kept while it is drawn again unchanged.
+//
+// Working a path out means parsing its data, turning arcs and quadratics
+// into cubics, sampling those, and mapping every point through the current
+// transform and the view box. An animated scene repaints all of its shapes
+// for the few that move, and a run of outlined text is thousands of points,
+// so the same work was done again at every frame for paths that were the
+// same as the frame before.
+//
+// The points are numbers, in pairs: x, y, or (FLAT_MARK, 0) before a point
+// that starts a sub-path and (FLAT_MARK, 1) where one closes.
+//
+// The store belongs to a context, and only one that ctx_keep_paths was asked
+// for (a scene flushed again and again; not a one-off SVG render). It is
+// bounded: two generations of KEEP_BYTES each. A path used from the older
+// one moves to the younger; when the younger is full the older is freed and
+// they change places. So what every frame draws stays, and what one frame
+// drew goes. Paths are found by their data, then by the six numbers of the
+// transform, compared exactly: nothing is ever drawn from a near match.
+
+exports (
+    path_flat, path_flat_done, ctx_keep_paths, paths_kept, paths_kept_bytes,
+    flat_data, flat_count, flat_has_points, flat_min_x, flat_min_y, flat_max_x, flat_max_y,
+    flat_points_string, FLAT_MARK, KEEP_BYTES
+)
+
+import std.string
+import std.map
+import std.list
+import std.floatarr
+import std.strbuilder
+import vg.grammar.context
+import vg.grammar.rendering
+import vg.geom.transform
+import vg.svg.normalizer
+
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+extern string_array_size(arr: ptr) -> int
+extern string_array_get(arr: ptr, i: int) -> string
+
+const FLAT_MARK: float = 1.0e300
+
+// What one generation holds before they change places.
+const KEEP_BYTES: int = 8388608
+
+// The same data under several transforms: one shape drawn in several places.
+// Past this many the one used longest ago goes, so a shape that turns does
+// not keep every angle it was drawn at.
+const KEEP_TRANSFORMS: int = 16
+
+// Number of line segments per cubic Bézier. 16 is plenty for typical
+// on-screen paths; matches the density most SVG renderers use at moderate
+// zoom. The sampling divides by this same number: t must reach exactly 1.0
+// at the last step, or the curve is extrapolated past its end and a
+// gradient-filled path floods the canvas (vg/test/svg/gradient_flood_repro.svg).
+const PATH_CUBIC_STEPS: int = 16
+
+struct FlatPath {
+    data: ptr       // floatarr
+    n: int          // pairs in it
+    has_pt: int
+    mnx: float
+    mny: float
+    mxx: float
+    mxy: float
+    a: float        // the transform it was mapped through
+    b: float
+    c: float
+    d: float
+    e: float
+    f: float
+    kept: int       // 1 = the store's; 0 = the caller's, freed by path_flat_done
+    next: ptr       // the same path data under another transform
+}
+
+struct PathStore {
+    young: ptr      // std.map path data → *FlatPath chain
+    old: ptr
+    young_bytes: int
+    old_bytes: int
+}
+
+flat_data(p: ptr) -> ptr { v = p as *FlatPath; return v.data }
+flat_count(p: ptr) -> int { v = p as *FlatPath; return v.n }
+flat_has_points(p: ptr) -> int { v = p as *FlatPath; return v.has_pt }
+flat_min_x(p: ptr) -> float { v = p as *FlatPath; return v.mnx }
+flat_min_y(p: ptr) -> float { v = p as *FlatPath; return v.mny }
+flat_max_x(p: ptr) -> float { v = p as *FlatPath; return v.mxx }
+flat_max_y(p: ptr) -> float { v = p as *FlatPath; return v.mxy }
+
+// ctx_keep_paths(ctx) — keep this context's paths from now on.
+ctx_keep_paths(ctx: ptr) {
+    if context.ctx_path_store(ctx) != null { return }
+    s = malloc(sizeof(PathStore)) as *PathStore
+    s.young = map.new()
+    s.old = map.new()
+    s.young_bytes = 0
+    s.old_bytes = 0
+    context.ctx_set_path_store(ctx, s)
+}
+
+// How many different path data are kept, and the bytes they take.
+paths_kept(ctx: ptr) -> int {
+    h = context.ctx_path_store(ctx)
+    if h == null { return 0 }
+    s = h as *PathStore
+    return map.size(s.young) + map.size(s.old)
+}
+paths_kept_bytes(ctx: ptr) -> int {
+    h = context.ctx_path_store(ctx)
+    if h == null { return 0 }
+    s = h as *PathStore
+    return s.young_bytes + s.old_bytes
+}
+
+// path_flat(ctx, d) — the points of path data `d` under the context's current
+// transform. Hand it back with path_flat_done; until then nothing else may be
+// asked of this context's paths.
+path_flat(ctx: ptr, d: string) -> ptr {
+    ma, mb, mc, md, me, mf = _mapping(ctx)
+    h = context.ctx_path_store(ctx)
+    if h == null { return _work_out(d, ma, mb, mc, md, me, mf) }
+    s = h as *PathStore
+    if s.young_bytes > KEEP_BYTES {
+        _generation_free(s.old)
+        s.old = s.young
+        s.old_bytes = s.young_bytes
+        s.young = map.new()
+        s.young_bytes = 0
+    }
+
+    head, _ = map.get(s.young, d)
+    if head == null {
+        head, _ = map.get(s.old, d)
+        if head != null {
+            size = _chain_bytes(head, d)
+            map.remove(s.old, d)
+            s.old_bytes = s.old_bytes - size
+            _ = map.put(s.young, d, head)
+            s.young_bytes = s.young_bytes + size
+        }
+    }
+    prev = null
+    at = head
+    count = 0
+    while at != null {
+        p = at as *FlatPath
+        if p.a == ma && p.b == mb && p.c == mc && p.d == md && p.e == me && p.f == mf {
+            if prev != null {                    // most recently used first
+                before = prev as *FlatPath
+                before.next = p.next
+                p.next = head
+                _ = map.put(s.young, d, at)
+            }
+            return at
+        }
+        count = count + 1
+        if count == KEEP_TRANSFORMS {            // the last: its place is taken
+            before = prev as *FlatPath
+            before.next = null
+            s.young_bytes = s.young_bytes - _flat_bytes(at)
+            _flat_free(at)
+            break
+        }
+        prev = at
+        at = p.next
+    }
+
+    made = _work_out(d, ma, mb, mc, md, me, mf)
+    add = _flat_bytes(made)
+    if head == null { add = add + string.length(d) }
+    if add > KEEP_BYTES / 4 { return made }      // too big to be worth keeping
+    m = made as *FlatPath
+    m.kept = 1
+    m.next = head
+    _ = map.put(s.young, d, made)
+    s.young_bytes = s.young_bytes + add
+    return made
+}
+
+path_flat_done(p: ptr) {
+    v = p as *FlatPath
+    if v.kept == 0 { _flat_free(p) }
+}
+
+_generation_free(m: ptr) {
+    ks = map.keys_raw(m)
+    if ks != null {
+        for (i = 0; i < string_array_size(ks); i++) {
+            at, _ = map.get(m, string_array_get(ks, i))
+            while at != null {
+                p = at as *FlatPath
+                after = p.next
+                _flat_free(at)
+                at = after
+            }
+        }
+        map.keys_free(ks)
+    }
+    map.free(m)
+}
+
+_flat_free(h: ptr) {
+    p = h as *FlatPath
+    floatarr.free(p.data)
+    free(h)
+}
+
+_flat_bytes(h: ptr) -> int {
+    p = h as *FlatPath
+    return p.n * 16 + sizeof(FlatPath)
+}
+
+_chain_bytes(head: ptr, d: string) -> int {
+    total = string.length(d)
+    at = head
+    while at != null {
+        total = total + _flat_bytes(at)
+        p = at as *FlatPath
+        at = p.next
+    }
+    return total
+}
+
+// The current transform and the view box's as one: what map_xy does.
+_mapping(ctx: ptr) -> (float, float, float, float, float, float) {
+    ct = rendering.current_transform(ctx)
+    vb = context.mapping_transform(context.ctx_mapping(ctx))
+    ca = transform.affine_a(ct); cb = transform.affine_b(ct)
+    cc = transform.affine_c(ct); cd = transform.affine_d(ct)
+    ce = transform.affine_e(ct); cf = transform.affine_f(ct)
+    va = transform.affine_a(vb); vb_ = transform.affine_b(vb)
+    vc = transform.affine_c(vb); vd = transform.affine_d(vb)
+    return va * ca + vc * cb, vb_ * ca + vd * cb,
+        va * cc + vc * cd, vb_ * cc + vd * cd,
+        va * ce + vc * cf + transform.affine_e(vb),
+        vb_ * ce + vd * cf + transform.affine_f(vb)
+}
+
+// One axis of a cubic Bézier at parameter t (de Casteljau, expanded).
+_cubic_at(p0: float, p1: float, p2: float, p3: float, t: float) -> float {
+    u = 1.0 - t
+    uu = u * u
+    tt = t * t
+    return uu * u * p0 + 3.0 * uu * t * p1 + 3.0 * u * tt * p2 + tt * t * p3
+}
+
+_work_out(d: string, ma: float, mb: float, mc: float, md: float, me: float, mf: float) -> ptr {
+    cmds = normalizer.normalize_path_to_list(d)      // only M, L, C and Z
+    n_cmds = list.size(cmds)
+    pairs = 0
+    for (i = 0; i < n_cmds; i++) {
+        item, _ = list.get(cmds, i)
+        cty = normalizer.cmd_type(item)
+        if cty == 67 { pairs = pairs + PATH_CUBIC_STEPS }
+        else if cty == 77 { pairs = pairs + 2 }
+        else { pairs = pairs + 1 }
+    }
+    room = pairs * 2
+    if room == 0 { room = 2 }
+    data, _ = floatarr.new(room)
+
+    v = malloc(sizeof(FlatPath)) as *FlatPath
+    v.data = data
+    v.n = pairs
+    v.a = ma; v.b = mb; v.c = mc; v.d = md; v.e = me; v.f = mf
+    v.kept = 0
+    v.next = null
+
+    has_pt = 0
+    mnx = 0.0; mny = 0.0; mxx = 0.0; mxy = 0.0
+    cur_x = 0.0; cur_y = 0.0                         // the pen, before mapping
+    at = 0
+    for (i = 0; i < n_cmds; i++) {
+        item, _ = list.get(cmds, i)
+        cty = normalizer.cmd_type(item)
+        args = normalizer.cmd_args(item)
+        if cty == 90 {
+            floatarr.set_unchecked(data, at, FLAT_MARK)
+            floatarr.set_unchecked(data, at + 1, 1.0)
+            at = at + 2
+            continue
+        }
+        steps = 1
+        x1 = 0.0; y1 = 0.0; x2 = 0.0; y2 = 0.0
+        ex = 0.0; ey = 0.0
+        if cty == 67 {
+            steps = PATH_CUBIC_STEPS
+            x1 = floatarr.get_unchecked(args, 0); y1 = floatarr.get_unchecked(args, 1)
+            x2 = floatarr.get_unchecked(args, 2); y2 = floatarr.get_unchecked(args, 3)
+            ex = floatarr.get_unchecked(args, 4); ey = floatarr.get_unchecked(args, 5)
+        } else {
+            ex = floatarr.get_unchecked(args, 0); ey = floatarr.get_unchecked(args, 1)
+            if cty == 77 {
+                floatarr.set_unchecked(data, at, FLAT_MARK)
+                floatarr.set_unchecked(data, at + 1, 0.0)
+                at = at + 2
+            }
+        }
+        for (s = 1; s <= steps; s++) {
+            ux = ex; uy = ey
+            if cty == 67 {
+                t = s / (steps * 1.0)
+                ux = _cubic_at(cur_x, x1, x2, ex, t)
+                uy = _cubic_at(cur_y, y1, y2, ey, t)
+            }
+            px = ma * ux + mc * uy + me
+            py = mb * ux + md * uy + mf
+            floatarr.set_unchecked(data, at, px)
+            floatarr.set_unchecked(data, at + 1, py)
+            at = at + 2
+            if has_pt == 0 {
+                mnx = px; mny = py; mxx = px; mxy = py
+                has_pt = 1
+            } else {
+                if px < mnx { mnx = px }
+                if py < mny { mny = py }
+                if px > mxx { mxx = px }
+                if py > mxy { mxy = py }
+            }
+        }
+        cur_x = ex; cur_y = ey
+    }
+    normalizer.commands_free(cmds)
+    v.has_pt = has_pt
+    v.mnx = mnx; v.mny = mny; v.mxx = mxx; v.mxy = mxy
+    return v
+}
+
+// The points as the text the recording and pixel backends read:
+// " M x,y x,y ... Z ...".
+flat_points_string(h: ptr) -> string {
+    p = h as *FlatPath
+    sb = strbuilder.new(128)
+    for (i = 0; i < p.n; i++) {
+        x = floatarr.get_unchecked(p.data, 2 * i)
+        y = floatarr.get_unchecked(p.data, 2 * i + 1)
+        if x == FLAT_MARK {
+            _ = strbuilder.append(sb, if y == 1.0 { " Z" } else { " M" })
+        } else {
+            _ = strbuilder.append(sb, " ")
+            _ = strbuilder.append(sb, string.from_float(x))
+            _ = strbuilder.append(sb, ",")
+            _ = strbuilder.append(sb, string.from_float(y))
+        }
+    }
+    return strbuilder.finish(sb)
+}
