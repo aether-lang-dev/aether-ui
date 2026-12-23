@@ -1,0 +1,233 @@
+// ui/formrules.ae — which fields of a form are wrong, and what to say.
+//
+// Ported from moi's `moi-forms` (src/moi-forms.sls, MIT, Copyright (c) 2026
+// Mohammadreza Hajianpour; ui/LICENSE-moi). Pure: it imports no widget and
+// links no backend, so the same rules serve a form of native fields, a drawn
+// one, and a test with no window.
+//
+// A check is made, each field's rules are put to it in the order the form
+// shows them, and it is then asked what went wrong:
+//
+//   f = form_check()
+//   check_required(f, "name", name, "Enter a name")
+//   check_max_length(f, "name", name, 40, "At most 40 characters")
+//   check_that(f, "age", form_blank(age) == 1 || is_number(age), "A number")
+//   if form_valid(f) == 1 { save() } else {
+//       ui_set_s(name_error, form_error(f, "name"))    // "" when it is right
+//       ui_set_s(age_error, form_error(f, "age"))
+//   }
+//   form_check_free(f)
+//
+// The rules are moi's:
+//   - a field has ONE message, that of its first rule to fail. Later rules
+//     of the same field are not reported, so "Enter a name" is not joined by
+//     a complaint about the length of nothing;
+//   - the fields that are wrong come back in the order they were first
+//     checked, which is the order to show them and to focus the first;
+//   - required means something other than white space;
+//   - a length is counted in characters (code points), not bytes.
+//
+// An optional field is one whose rule lets a blank through: say so in the
+// rule, `form_blank(v) == 1 || …`. A maximum length needs no such care,
+// since nothing is never too long.
+
+exports (
+    form_check, form_check_free,
+    check_required, check_max_length, check_that,
+    form_valid, form_error, form_error_count, form_error_key_at, form_error_at,
+    form_trim, form_blank, form_length, form_dirty
+)
+
+import std.string
+
+// One row for each field a check has met: which check, the field's key, and
+// its message ("" while every rule so far has passed).
+var _next: int = 1
+var _row_form: int[] = []
+var _row_key: string[] = []
+var _row_msg: string[] = []
+
+// form_check() — a new check, with nothing wrong yet.
+form_check() -> int {
+    id = _next
+    _next = _next + 1
+    return id
+}
+
+// form_check_free(f) — forget a check. Its handle means nothing afterwards.
+form_check_free(f: int) {
+    forms = make([]int, 0)
+    keys = make([]string, 0)
+    msgs = make([]string, 0)
+    for (i = 0; i < _row_form.len; i++) {
+        if _row_form[i] != f {
+            forms.push(_row_form[i])
+            keys.push(_row_key[i])
+            msgs.push(_row_msg[i])
+        }
+    }
+    _row_form = forms
+    _row_key = keys
+    _row_msg = msgs
+}
+
+_row(f: int, key: string) -> int {
+    for (i = 0; i < _row_form.len; i++) {
+        if _row_form[i] == f && _row_key[i] == key { return i }
+    }
+    _row_form.push(f)
+    _row_key.push(key)
+    _row_msg.push("")
+    return _row_form.len - 1
+}
+
+// check_that(f, key, ok, text) — a rule of the caller's own: when `ok`
+// is 0 and no earlier rule of this field has failed, the field's message is
+// `text`. Every other rule is this one with its own test.
+check_that(f: int, key: string, ok: int, text: string) {
+    i = _row(f, key)
+    if ok == 0 && _row_msg[i] == "" { _row_msg[i] = text }
+}
+
+// check_required(f, key, value, text) — fails when value is empty or
+// only white space.
+check_required(f: int, key: string, value: string, text: string) {
+    ok = 1
+    if form_blank(value) == 1 { ok = 0 }
+    check_that(f, key, ok, text)
+}
+
+// check_max_length(f, key, value, n, text) — fails when value has more
+// than n characters. White space counts: it is the value as typed.
+check_max_length(f: int, key: string, value: string, n: int, text: string) {
+    ok = 1
+    if form_length(value) > n { ok = 0 }
+    check_that(f, key, ok, text)
+}
+
+// form_error(f, key) — the field's message, or "" when it is right or was
+// never checked.
+form_error(f: int, key: string) -> string {
+    for (i = 0; i < _row_form.len; i++) {
+        if _row_form[i] == f && _row_key[i] == key { return _row_msg[i] }
+    }
+    return ""
+}
+
+// form_error_count(f) — how many fields are wrong.
+form_error_count(f: int) -> int {
+    n = 0
+    for (i = 0; i < _row_form.len; i++) {
+        if _row_form[i] == f && _row_msg[i] != "" { n = n + 1 }
+    }
+    return n
+}
+
+// form_valid(f) — 1 when no field is wrong.
+form_valid(f: int) -> int {
+    if form_error_count(f) == 0 { return 1 }
+    return 0
+}
+
+_wrong_at(f: int, at: int) -> int {
+    n = 0
+    for (i = 0; i < _row_form.len; i++) {
+        if _row_form[i] == f && _row_msg[i] != "" {
+            if n == at { return i }
+            n = n + 1
+        }
+    }
+    return -1
+}
+
+// form_error_key_at(f, i), form_error_at(f, i) — the i-th field that is
+// wrong (from 0), in the order the fields were first checked, and its
+// message. "" past the end.
+form_error_key_at(f: int, at: int) -> string {
+    i = _wrong_at(f, at)
+    if i < 0 { return "" }
+    return _row_key[i]
+}
+
+form_error_at(f: int, at: int) -> string {
+    i = _wrong_at(f, at)
+    if i < 0 { return "" }
+    return _row_msg[i]
+}
+
+_byte(s: string, i: int) -> int { return string.char_at(s, i) & 255 }
+
+// How many bytes of white space begin at byte i: 0 when what is there is
+// not white space. The white space is Unicode's White_Space.
+_space_at(s: string, i: int, n: int) -> int {
+    b = _byte(s, i)
+    if b == 32 || (b >= 9 && b <= 13) { return 1 }
+    if b == 194 && i + 1 < n {
+        c = _byte(s, i + 1)
+        if c == 133 || c == 160 { return 2 }                 // U+0085, U+00A0
+    }
+    if i + 2 < n {
+        c = _byte(s, i + 1)
+        d = _byte(s, i + 2)
+        if b == 225 && c == 154 && d == 128 { return 3 }     // U+1680
+        if b == 226 && c == 128 && d >= 128 && d <= 138 { return 3 }   // U+2000..200A
+        if b == 226 && c == 128 && (d == 168 || d == 169 || d == 175) { return 3 }   // U+2028, 2029, 202F
+        if b == 226 && c == 129 && d == 159 { return 3 }     // U+205F
+        if b == 227 && c == 128 && d == 128 { return 3 }     // U+3000
+    }
+    return 0
+}
+
+// Where the character that ends just before byte j begins.
+_before(s: string, j: int) -> int {
+    i = j - 1
+    while i > 0 && (_byte(s, i) & 192) == 128 { i = i - 1 }
+    return i
+}
+
+// form_trim(value) — without the white space at its ends.
+form_trim(value: string) -> string {
+    n = string.length(value)
+    i = 0
+    while i < n {
+        w = _space_at(value, i, n)
+        if w == 0 { break }
+        i = i + w
+    }
+    j = n
+    while j > i {
+        k = _before(value, j)
+        if _space_at(value, k, n) != j - k { break }
+        j = k
+    }
+    return string.substring(value, i, j)
+}
+
+// form_blank(value) — 1 when it is empty or only white space.
+form_blank(value: string) -> int {
+    n = string.length(value)
+    i = 0
+    while i < n {
+        w = _space_at(value, i, n)
+        if w == 0 { return 0 }
+        i = i + w
+    }
+    return 1
+}
+
+// form_length(value) — its length in characters (code points).
+form_length(value: string) -> int {
+    n = string.length(value)
+    count = 0
+    for (i = 0; i < n; i++) {
+        if (_byte(value, i) & 192) != 128 { count = count + 1 }
+    }
+    return count
+}
+
+// form_dirty(original, current) — 1 when the value is not what it was, so
+// there is something to save or to warn about leaving.
+form_dirty(original: string, current: string) -> int {
+    if original == current { return 0 }
+    return 1
+}

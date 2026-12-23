@@ -1,0 +1,132 @@
+// tests/pure_helpers/test_formrules.ae — ui.formrules.
+//
+// Pure Aether: links libaether only. The cases are moi-forms' own
+// (tests/check.ss: white space, an optional rule, the order of the fields
+// that are wrong, dirty, a form with nothing wrong) and those its rules
+// imply: one message a field, the first rule to fail; characters counted,
+// not bytes; Unicode's white space.
+
+import ui.formrules
+
+extern exit(code: int)
+
+var failed: int = 0
+var passed: int = 0
+
+eq_str(label: string, got: string, want: string) {
+    if got == want { passed++ } else {
+        failed++
+        println("  FAIL: ${label}: got '${got}' want '${want}'")
+    }
+}
+
+eq_int(label: string, got: int, want: int) {
+    if got == want { passed++ } else {
+        failed++
+        println("  FAIL: ${label}: got ${got} want ${want}")
+    }
+}
+
+main() {
+    // moi-forms: (validate "    " required short) is 'empty.
+    f = formrules.form_check()
+    formrules.check_required(f, "a", "    ", "empty")
+    formrules.check_max_length(f, "a", "    ", 3, "long")
+    eq_str("the first rule to fail is the one reported", formrules.form_error(f, "a"), "empty")
+    eq_int("one field wrong", formrules.form_error_count(f), 1)
+    eq_int("not valid", formrules.form_valid(f), 0)
+    formrules.form_check_free(f)
+
+    // The other order: too long is met first.
+    f = formrules.form_check()
+    formrules.check_max_length(f, "a", "    ", 3, "long")
+    formrules.check_required(f, "a", "    ", "empty")
+    eq_str("order of rules decides", formrules.form_error(f, "a"), "long")
+    formrules.form_check_free(f)
+
+    // moi-forms: (validate "    " (optional short)) is #f. An optional rule
+    // lets a blank through.
+    f = formrules.form_check()
+    v = "    "
+    ok = 0
+    if formrules.form_blank(v) == 1 || formrules.form_length(v) <= 3 { ok = 1 }
+    formrules.check_that(f, "a", ok, "long")
+    eq_str("optional lets a blank through", formrules.form_error(f, "a"), "")
+    eq_int("valid", formrules.form_valid(f), 1)
+    formrules.form_check_free(f)
+
+    // moi-forms: (errors (list (list 'a "abc" short) (list 'b "" required)))
+    // is ((b . empty)).
+    f = formrules.form_check()
+    formrules.check_max_length(f, "a", "abc", 3, "long")
+    formrules.check_required(f, "b", "", "empty")
+    eq_int("only b is wrong", formrules.form_error_count(f), 1)
+    eq_str("its key", formrules.form_error_key_at(f, 0), "b")
+    eq_str("its message", formrules.form_error_at(f, 0), "empty")
+    eq_str("a is right", formrules.form_error(f, "a"), "")
+    eq_str("past the end, key", formrules.form_error_key_at(f, 1), "")
+    eq_str("past the end, message", formrules.form_error_at(f, 1), "")
+    eq_str("a field never checked", formrules.form_error(f, "zzz"), "")
+    formrules.form_check_free(f)
+
+    // The fields that are wrong come back in the order they were first
+    // checked, whatever order their rules failed in.
+    f = formrules.form_check()
+    formrules.check_required(f, "name", "Ada", "name?")
+    formrules.check_required(f, "email", "", "email?")
+    formrules.check_required(f, "city", "", "city?")
+    formrules.check_max_length(f, "name", "Ada", 2, "name too long")
+    eq_int("three wrong", formrules.form_error_count(f), 3)
+    eq_str("first is name", formrules.form_error_key_at(f, 0), "name")
+    eq_str("name's message", formrules.form_error_at(f, 0), "name too long")
+    eq_str("second is email", formrules.form_error_key_at(f, 1), "email")
+    eq_str("third is city", formrules.form_error_key_at(f, 2), "city")
+
+    // Two checks at once do not see each other, and freeing one leaves the
+    // other.
+    g = formrules.form_check()
+    formrules.check_required(g, "name", "", "g's name?")
+    eq_str("f's own", formrules.form_error(f, "name"), "name too long")
+    eq_str("g's own", formrules.form_error(g, "name"), "g's name?")
+    formrules.form_check_free(f)
+    eq_int("f is forgotten", formrules.form_error_count(f), 0)
+    eq_str("g is not", formrules.form_error(g, "name"), "g's name?")
+    formrules.form_check_free(g)
+
+    // moi-forms: (submit '() valid invalid) is valid.
+    f = formrules.form_check()
+    eq_int("nothing checked is valid", formrules.form_valid(f), 1)
+    formrules.form_check_free(f)
+
+    // moi-forms: (trim "  نام  ") is "نام".
+    eq_str("trim", formrules.form_trim("  نام  "), "نام")
+    eq_str("trim, nothing to do", formrules.form_trim("a b"), "a b")
+    eq_str("trim, all white", formrules.form_trim(" \t\n "), "")
+    eq_str("trim, empty", formrules.form_trim(""), "")
+    eq_str("trim, a no-break space and an ideographic one", formrules.form_trim("\u{00A0}x\u{3000}"), "x")
+    eq_str("trim, thin spaces", formrules.form_trim("\u{2009}\u{200A}né\u{2028}"), "né")
+    eq_str("trim keeps what only looks like it", formrules.form_trim("\u{200B}x"), "\u{200B}x")
+    eq_str("trim keeps a last character of several bytes", formrules.form_trim(" é "), "é")
+
+    eq_int("blank, empty", formrules.form_blank(""), 1)
+    eq_int("blank, spaces", formrules.form_blank("  \u{00A0}\t"), 1)
+    eq_int("not blank", formrules.form_blank("  x "), 0)
+
+    // Characters, not bytes.
+    eq_int("length, ascii", formrules.form_length("abc"), 3)
+    eq_int("length, three letters of two bytes", formrules.form_length("نام"), 3)
+    eq_int("length, empty", formrules.form_length(""), 0)
+    f = formrules.form_check()
+    formrules.check_max_length(f, "n", "نام", 3, "long")
+    eq_str("three characters fit in three", formrules.form_error(f, "n"), "")
+    formrules.check_max_length(f, "n", "نامه", 3, "long")
+    eq_str("four do not", formrules.form_error(f, "n"), "long")
+    formrules.form_check_free(f)
+
+    // moi-forms: (dirty? "a" "aa").
+    eq_int("dirty", formrules.form_dirty("a", "aa"), 1)
+    eq_int("not dirty", formrules.form_dirty("a", "a"), 0)
+
+    println("formrules: ${passed} passed, ${failed} failed")
+    if failed > 0 { exit(1) }
+}
