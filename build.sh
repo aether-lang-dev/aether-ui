@@ -115,6 +115,9 @@ UI_SOURCES="$("$SCRIPT_DIR/tools/ui-flags" --sources)" || exit 1
 UI_CFLAGS="$("$SCRIPT_DIR/tools/ui-flags" --cflags)" || exit 1
 UI_LIBS="$("$SCRIPT_DIR/tools/ui-flags" --libs)" || exit 1
 
+# How the C is optimised: AETHER_UI_OPT, words for the C compiler, "-O2" say
+# for an app that does real work of its own. Left out it is -O0, the quickest
+# to build (Windows builds at -O2).
 OS="$(uname -s)"
 case "$OS" in
     Darwin)
@@ -124,7 +127,7 @@ case "$OS" in
         # -lpcre2-8 at link time; plain -laether doesn't pull it in (same as the
         # Linux branch — falling_blocks / rubiks_cube hit this on the Mac).
         AETHER_LIBS="$(ae_libs)"
-        clang -O0 -g $UI_CFLAGS \
+        clang ${AETHER_UI_OPT:--O0} -g $UI_CFLAGS \
             $AETHER_INCLUDES $EXTRA_INCLUDES \
             "$C_FILE" $UI_SOURCES \
             -L"$AETHER_LIB_PATH" -laether \
@@ -153,7 +156,7 @@ case "$OS" in
         # std.regex-using modules (e.g. the AeVG port's rasterize/parser)
         # need -lpcre2-8 at link time; plain -laether doesn't pull it in.
         AETHER_LIBS="$(ae_libs)"
-        "$CC_BIN" -O0 -g -pipe \
+        "$CC_BIN" ${AETHER_UI_OPT:--O0} -g -pipe \
             $UI_CFLAGS \
             $AETHER_INCLUDES $EXTRA_INCLUDES \
             "$C_FILE" $UI_SOURCES \
@@ -178,7 +181,7 @@ case "$OS" in
         # video_frame never linked on Windows. Contrib libraries go back to
         # the default search (import library first, else the archive).
         AETHER_LIBS="$(ae_libs)"
-        gcc -O2 -g -pipe \
+        gcc ${AETHER_UI_OPT:--O2} -g -pipe \
             $AETHER_INCLUDES $EXTRA_INCLUDES \
             $UI_CFLAGS "$C_FILE" $UI_SOURCES \
             -L"$AETHER_LIB_PATH" -laether \

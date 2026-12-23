@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`AETHER_UI_OPT` for `build.sh`**: how the C is optimised, `AETHER_UI_OPT=-O2
+  ./build.sh app.ae` for an app that does real work of its own. Unset, macOS,
+  Linux and FreeBSD build at `-O0` as before, and Windows at `-O2`.
 - **`ui.markdown`: a Markdown document as a page to read.** `markdown(src,
   folder)` in any container: headings, lists in lists, quotes, code, tables,
   links and local pictures, laid out again when its width changes. Links go to
