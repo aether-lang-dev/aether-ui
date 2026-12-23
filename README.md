@@ -63,6 +63,14 @@ source; the summary:
   algorithms), are ports of TokitoUI's `layout/pagination.rs`,
   `actions/avatar.rs` and `overlays/date.rs`, same licence and file. Their
   tests take the expected values from TokitoUI's own tests.
+- **Motion tracks, form rules, keyed background work, and a colour
+  scheme derived and checked for contrast** (`ui/motion.ae`,
+  `ui/formrules.ae`, `ui/contrast.ae`, and `background_keyed`,
+  `scheme_derive` and `scheme_contrast_issues` in `ui/module.ae`) are ports
+  of, or follow the rules of, moi's `motion.sls`, `moi-forms`, `async.sls`
+  and `theme.sls` (github.com/moi-meta/moi, MIT, Copyright (c) 2026
+  Mohammadreza Hajianpour; `ui/LICENSE-moi`). The motion and contrast tests
+  take their expected values from moi's own code, run in its Scheme.
 - **The toolbar's keyboard rules, keycaps, quiet surfaces and the inline
   notice** (`toolbar`, `kbd`, `quiet_surfaces`, and a recipe in
   `docs/guide/by-task.md`) follow TokitoUI's `layout/toolbar.rs`,

@@ -18,6 +18,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Maerkdown: backslash escapes and coloured highlights.** `\++` is two plus
   signs, `=={red}words==` a red highlight (seven colours). Saving no longer
   loses a marker that closes nothing (`C++` became `C`) or one inside code.
+- **Four things moi has, in ui.** moi (github.com/moi-meta/moi, MIT) is a
+  self-drawn toolkit on Chez Scheme; ten of its apps were ported to Aether,
+  and these are what the ports had to write for themselves.
+  - **`ui.motion`: a value on its way that can be sent elsewhere without a
+    jolt.** A `Track` is a number, its speed and its goal; `spring(hz,
+    damping)` and `tween(seconds, easing)` say how it gets there;
+    `track_retarget` sends it somewhere new from where it is, a spring
+    keeping the speed it has; `track_advance(t, dt)` says where it is `dt`
+    later. A track is worked out from where it set out, so late and skipped
+    frames cost nothing. `marquee_offset` slides a line too long for its
+    box. Pure, for anything that draws for itself.
+  - **`ui.formrules`: which fields of a form are wrong, and what to say.**
+    `check_required`, `check_max_length` and `check_that` put a field's
+    rules to a check; `form_error(f, key)` is the field's one message, that
+    of its first rule to fail, and `form_error_key_at` gives the fields that
+    are wrong in the order they were checked. Pure: native fields, drawn
+    ones and a test with no window use the same rules.
+  - **`background_keyed(key, owner, work, done, dropped)`: only the latest
+    answer is shown.** Work started under a key cancels the work already in
+    flight under it, so a search that looks up at each keystroke never
+    paints an old answer over a new one. `background_keyed_cancel(key)`
+    stops it with nothing in its place. On `background_for`, whose owner
+    and cancel rules it keeps.
+  - **`scheme_derive` and `scheme_contrast_issues`.** `scheme_derive(base)`
+    is a colour scheme with every role of another, to be changed with
+    `role()`: a light theme said as the dark one with some of it said
+    again. `scheme_contrast_issues(sc)` counts the pairs `scheme_sheet`
+    draws that cannot be read (4.5 for text, 3 for an edge) and
+    `scheme_contrast_issue(sc, i)` names each: "accent on surface: 2.87,
+    needs 4.5". `ui.contrast` has the arithmetic, `contrast_ratio(a, b)`,
+    for colours that are not in a scheme.
+  Gated by `tests/pure_helpers/test_motion` (its figures are moi's own, run
+  in its Scheme), `test_formrules`, `test_contrast`, `tests/background_keyed`
+  and `tests/scheme_contrast`.
 - **AeVG: `clip_rect(x, y, w, h)`** clips a shape, or everything in a `g()`,
   to a rectangle, with no `<clipPath>` to register and name.
 - **Where a widget is: `widget_rect` and `widget_shown_rect`.** A widget's

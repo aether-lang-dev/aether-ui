@@ -44,12 +44,17 @@ The in-block words and their handle forms are tabled in
 | A pager under a long list: which page numbers and gaps to show | `import ui.pagination`: `pagination_len(page, total, 1, 1)` and `pagination_at(…, i)` (0 is a gap, "…"); `ui/pagination.ae` has the loop |
 | Two letters and a stable colour for a person with no picture | `import ui.avatar`: `initials("Ada Lovelace")` is "AL", `avatar_color(email)` a packed 0xRRGGBB that is the same on every launch |
 | Calendar arithmetic: a month grid, the same day next month, ISO weeks | `import ui.civildate`: a date is an int (days since 1970-01-01), so `d + 1`, `b - a` and `<` work; `date_add_months` clamps 31 Jan to the end of February |
+| A value that moves to a goal and can be sent elsewhere on its way: a drawn thing that springs, slides or is flung | `import ui.motion`: `t = track_retarget(t, goal, spring(3.0, 0.75))` when the goal changes, `t = track_advance(t, dt)` each frame, draw `t.x`; `ui/motion.ae` has the loop |
+| Which fields of a form are wrong, in order, with one message each | `import ui.formrules`: `f = form_check()`, `check_required(f, "name", v, "Enter a name")`, then `form_error(f, "name")` ("" when right) and `form_valid(f)` |
+| Whether a theme's text and edges can be read, light and dark | `scheme_contrast_issues(sc)` is 0 when they can, and `scheme_contrast_issue(sc, i)` names each pair that cannot; `import ui.contrast` for `contrast_ratio(a, b)` of any two colours |
+| A light theme that is the dark one with some colours changed | `day = scheme_derive(night)`, then `role(day, "surface", …)`; `tests/scheme_contrast` does it |
 
 ## Doing work, and talking to the user
 
 | To | Look at |
 |---|---|
 | Work off the UI thread, the result back on it | `apps/LisMusic`, `lis_net.ae`: `worker.run(|| { … }, |r| { … })`; the done closure runs on the UI thread |
+| A lookup at each keystroke, where only the latest answer may be shown | `background_keyed("search", results, work, done, dropped)`: starting work under a key cancels the work in flight under it; `tests/background_keyed` |
 | Open and save dialogs, answerable from a test | `examples/prompt_demo`: `open_file`, and the driver's queued answers |
 | Keyboard shortcuts, chords, shortcuts in a scope | `examples/shortcut_demo` |
 | A context menu | `examples/context_menu` |

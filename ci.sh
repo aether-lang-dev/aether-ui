@@ -521,12 +521,12 @@ for t in "${CHART_TESTS[@]}"; do
 done
 
 # ui's pure helpers (toolkit-envy T7: ui.pagination, ui.avatar,
-# ui.civildate; and ui.mdtext, F2.5): modules that import no widget, so their
-# tests link libaether alone. That they link with no backend is itself part
-# of the test.
-PURE_HELPER_TESTS=(test_pagination test_avatar test_civildate test_mdtext)
+# ui.civildate; ui.mdtext, F2.5; from moi: ui.motion, ui.formrules,
+# ui.contrast): modules that import no widget, so their tests link libaether
+# alone. That they link with no backend is itself part of the test.
+PURE_HELPER_TESTS=(test_pagination test_avatar test_civildate test_mdtext test_motion test_formrules test_contrast)
 echo
-echo "=== Phase 0: ui pure helpers (pagination, avatar, civildate, mdtext) ==="
+echo "=== Phase 0: ui pure helpers (pagination, avatar, civildate, mdtext, motion, formrules, contrast) ==="
 for t in "${PURE_HELPER_TESTS[@]}"; do
     src="tests/pure_helpers/${t}.ae"; cfile="build/ph_${t}.c"; bin="build/ph_${t}"
     if ! aetherc --lib "$ROOT" "$src" "$cfile" > "/tmp/ci_ph_${t}.log" 2>&1; then
@@ -762,7 +762,7 @@ echo "=== Phase 1c3: headless UI-logic tests (tests/<name>/) ==="
 #
 # Built by the .all.ae fan-out (it scans tests/**/.build.ae), so a compile
 # failure has already been reported by Phase 1. This phase RUNS them.
-UI_TESTS=(derived_views selection_survives tree_selection list_invariants platform_claims sort_keeps_model headless_canvas string_ownership undo_stack undo_group style_release ctxmenu_rebuild no_echo roundtrip keymap docs_snippets min_size state_batch background_for style_churn reorderable palette_score place)
+UI_TESTS=(derived_views selection_survives tree_selection list_invariants platform_claims sort_keeps_model headless_canvas string_ownership undo_stack undo_group style_release ctxmenu_rebuild no_echo roundtrip keymap docs_snippets min_size state_batch background_for background_keyed scheme_contrast style_churn reorderable palette_score place)
 UT_BIN() { echo "$ROOT/target/build/tests/$1/bin/$1"; }
 for ut in "${UI_TESTS[@]}"; do
     bin="$(UT_BIN "$ut")"
