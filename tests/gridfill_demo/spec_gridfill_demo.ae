@@ -76,10 +76,31 @@ click(label: string) {
     uidriver.click_widget(uidriver.widget_id_by_text(label))
 }
 
+// Has the grid reached the far edges of its region (less a row, a column and
+// a scrollbar)?
+reaches() -> bool {
+    rg = region()
+    _n, bottom, right = cells()
+    return bottom > f(rg, "y") + f(rg, "h") - 24 - 30 && right > f(rg, "x") + f(rg, "w") - 96 - 30
+}
+
+// Waits, 3 seconds at most, for `n` cells to show: UIKit lays the rows out a
+// moment after a click, and a read before that finds some of them.
+shows(n: int) -> int {
+    got, _b, _r = cells()
+    for (i = 0; i < 60 && got != n; i++) {
+        sleep(50)
+        got, _b, _r = cells()
+    }
+    return got
+}
+
 // The grid fills its region: its last row and column end inside it, at
 // most a row (column) and a scrollbar short of its far edges, and the
 // query box starts below it.
 fills(where: string) {
+    // The same wait: one that never fills still fails below.
+    for (i = 0; i < 60 && !reaches(); i++) { sleep(50) }
     rg = region()
     n, bottom, right = cells()
     rb = f(rg, "y") + f(rg, "h")
@@ -161,12 +182,12 @@ main() {
         }
         spec.it("a small result shows just its cells") callback {
             click("small")
-            n, _b, _r = cells()
+            n = shows(6)
             spec.assert_true(n == 6, "3 x 2 cells (${n})")
         }
         spec.it("and none shows none") callback {
             click("none")
-            n, _b, _r = cells()
+            n = shows(0)
             spec.assert_true(n == 0, "no cells (${n})")
         }
     }
