@@ -1582,6 +1582,12 @@ static const CGFloat AEUI_SB_THICK = 14;
     self.accessibilityTraits = UIAccessibilityTraitAdjustable;
     [self setContentHuggingPriority:UILayoutPriorityRequired
                             forAxis:vertical ? UILayoutConstraintAxisHorizontal : UILayoutConstraintAxisVertical];
+    // Nor is it squeezed thinner when the screen is too short for what the
+    // page holds: at the default resistance it was the first thing to give, so
+    // on a phone a datagrid's horizontal scrollbar went to 0 points, and
+    // datagrid_fit_height, reading that, made the grid 314 high for 300.
+    [self setContentCompressionResistancePriority:UILayoutPriorityRequired
+                                          forAxis:vertical ? UILayoutConstraintAxisHorizontal : UILayoutConstraintAxisVertical];
     // Along its run it takes what its row (column) has: below the stack's
     // slack (AEUI_SLACK_HUG), which is how a UIKit stack here expands.
     [self setContentHuggingPriority:1
@@ -6677,6 +6683,11 @@ void aether_ui_split_set_position_impl(int handle, int px) {
     if (sv.arrangedSubviews.count < 1) return;
     UIView* first = sv.arrangedSubviews[0];
     NSNumber* vert = objc_getAssociatedObject(v, &kSplitVertical);
+    // It stops at the first pane's own minimum, as the other backends' dividers
+    // do: this constraint is required and the minimum is not, so a smaller
+    // position would win over it (and be reported).
+    int floor_px = aeui_floor_of(first, (vert && vert.boolValue) ? &kAeMinHeightKey : &kAeMinWidthKey);
+    if (px < floor_px) px = floor_px;
     NSLayoutConstraint* c = objc_getAssociatedObject(v, &kSplitConstraint);
     if (c) c.active = NO;
     c = (vert && vert.boolValue)

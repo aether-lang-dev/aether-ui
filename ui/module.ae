@@ -8911,6 +8911,9 @@ datagrid_fit_height(gp: @keep ptr, px: int) -> ptr {
     bar = DATAGRID_SCROLLBAR_ROOM
     if get_height(g.root) > 0 {
         bar = get_height(g.hsl)
+        // Squeezed to nothing by a page its screen cannot hold: not its
+        // height, and taken for it the grid came out taller than px.
+        if bar <= 0 { bar = DATAGRID_SCROLLBAR_ROOM }
         if g.hdr_off == 0 { hdr = get_height(g.hdr_row) }
     } else {
         if g.hdr_off == 0 { hdr = g.hdr_h }

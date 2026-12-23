@@ -17,7 +17,9 @@ show(g: @keep ptr, rows: int, cols: int) {
 main() {
     window("grid fill demo", 1424, 768) {
         hstack(0) {
-            vstack(0) { width(72); text("rail") }
+            // The columns beside the grid are narrow enough for two of its
+            // own to show on a phone, where the iOS lane runs the spec.
+            vstack(0) { width(30); text("rail") }
             sp = splitview("h") {
                 weight(1)
                 vstack(0) { text("tables") }
@@ -37,8 +39,8 @@ main() {
                     }
                 }
             }
-            split_set_position(sp, 200)
-            vstack(0) { width(400); text("detail") }
+            split_set_position(sp, 60)
+            vstack(0) { width(60); text("detail") }
         }
         if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
     }

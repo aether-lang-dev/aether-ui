@@ -85,7 +85,14 @@ main() {
             n, _b, _r = cells()
             spec.assert_true(n == 0, "no cells (${n})")
             spec.assert_true(f(region(), "h") > 300, "the region is tall (${f(region(), "h")})")
-            spec.assert_true(f(region(), "w") > 500, "the region is wide (${f(region(), "w")})")
+            // Its room is what the split view's pane has: to the detail
+            // column's left edge, however wide the window came up (a visible
+            // window is no wider than its screen, and CI's is narrower than
+            // the 1424 points this one asks for).
+            dt = f(uidriver.widget_id_by_text("detail"), "parent")
+            rr = f(region(), "x") + f(region(), "w")
+            spec.assert_true(f(region(), "w") > 0 && rr >= f(dt, "x") - 1 && rr <= f(dt, "x"),
+                "the region reaches the detail column (${rr} of ${f(dt, "x")})")
         }
         spec.it("a big result fills it") callback {
             click("big")

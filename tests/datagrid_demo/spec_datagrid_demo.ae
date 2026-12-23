@@ -220,6 +220,19 @@ below(w: int, top: int) -> int {
     return uidriver.widget_int_field_by_id(w, "y") - uidriver.widget_int_field_by_id(top, "y") - uidriver.widget_int_field_by_id(top, "h")
 }
 
+// below(), once it has read the same three times 100 ms apart (3 s at most).
+below_settled(w: int, top: int) -> int {
+    d = below(w, top)
+    same = 0
+    for (i = 0; i < 30 && same < 2; i++) {
+        sleep(100)
+        n = below(w, top)
+        if n == d { same = same + 1 } else { same = 0 }
+        d = n
+    }
+    return d
+}
+
 boxed() -> string {
     v, _jerr = json.parse(uidriver.get_body("/widgets"))
     if v == null { return "" }
@@ -1289,12 +1302,11 @@ main() {
     spec.describe(fw, "the column headers") {
         spec.it("datagrid_show_header hides the header row and shows it again") callback {
             // The rows' top (the scrollbar's) below the caption over the
-            // grid: on a phone the demo is taller than the screen, and the
-            // views Auto Layout squeezed take back some of what the header
-            // gives up, so the screen position alone moves only part of it.
+            // grid, once the rows the last case made taller and put back are
+            // laid out: read before that it was up to 20 x 12 px too far down.
             v = nth_of("scrollbar", 0)
             cap = uidriver.widget_id_by_text("100,000 rows x 50 columns")
-            d0 = below(v, cap)
+            d0 = below_settled(v, cap)
             press("Headers")
             i = 0
             while i < 30 && d0 - below(v, cap) < 20 { sleep(100); i = i + 1 }
