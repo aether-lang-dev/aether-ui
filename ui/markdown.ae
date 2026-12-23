@@ -1,0 +1,631 @@
+// ui/markdown.ae — a Markdown document as a widget, to be read.
+//
+//   m = markdown(src, folder)                // in any container
+//   markdown_on_link(m) callback |to: string| { follow(to) }
+//   markdown_set(m, other, folder)           // show another in its place
+//
+// It scrolls, fills what it is put in, and is laid out again when its width
+// changes. `folder` is where the pictures it names are, or "" to show none.
+// A link is only a word of another colour until markdown_on_link is called;
+// what is called gets the address just as it is written, so that the app
+// decides what may be opened: a document can say "javascript:" or "file:".
+//
+// Nothing is fetched, and HTML's tags are dropped and its words kept (see
+// ui.mdtext). A picture anywhere but beside the document is its words.
+//
+// There is no label with two kinds of word in it yet. So lines are broken
+// here, by the toolkit's own measure of each word, and a line is a row of
+// labels, one for each run. A block that is all of a kind is one label that
+// wraps itself. A long document is drawn a few screens at a time, with a
+// button for more: every widget added has the whole page worked out again.
+//
+// Not there: selecting the words, going to a "#heading" in the same page,
+// footnotes, and colours in code.
+
+exports (
+    Markdown, MarkdownInks, markdown, markdown_set, markdown_on_link,
+    markdown_inks, markdown_widget, markdown_free
+)
+
+import std.string
+import std.fs
+import ui
+import ui (Widget, vstack, hstack, zstack, scrollview, text, text_wrapped, btn)
+import ui.mdtext
+
+const BODY = 13.0
+const RULER = "mmmm"
+const LEFT = 8
+const STEP = 20            // how far in a list is
+const FIRST = 120          // rows drawn at first
+const MORE = 300           // and for each asking after
+
+// Its colours. Those it starts with suit the system, light or dark.
+struct MarkdownInks {
+    faint: int             // 0xrrggbb, all of them
+    link: int
+    code: int              // what is behind code
+    head: int              // and behind a table's heading
+    line: int              // rules, and the bar beside a quote
+}
+
+struct Markdown {
+    doc: *mdtext.MdDoc
+    inks: MarkdownInks
+    beside: string         // where its pictures are, or "" to show none
+    on_link: fn
+    holder: Widget         // all of it
+    fonts: Widget          // out of sight, with the probes in it
+    ruler: Widget          // a label nobody sees, laid out with the rest
+    pad: int               // what a label adds to its words' width, -1 unknown
+    page: Widget
+    width: int             // what it was last laid out for
+    rows: int
+    next: int              // the block to be drawn next
+    was: int               // and the kind of the one before it
+    probes: Widget[]       // a label in each font there is, to measure by
+}
+
+_colours() -> MarkdownInks {
+    if ui.is_dark_mode() == 1 {
+        return MarkdownInks { faint: 0x9aa1a9, link: 0x7fb0ff, code: 0x2e3237, head: 0x2f3439, line: 0x4a4f56 }
+    }
+    return MarkdownInks { faint: 0x5f666d, link: 0x2a6bd9, code: 0xe9ecf0, head: 0xe6e8ed, line: 0xccd1db }
+}
+
+// Show `src`, whose pictures are in `beside`.
+markdown(_ctx: ptr, src: string, beside: string) -> *Markdown {
+    v = heap.new(Markdown)
+    v.doc = mdtext.md_read(src)
+    v.inks = _colours()
+    v.beside = string.concat(beside, "")
+    v.on_link = null
+    v.width = 0
+    v.rows = 0
+    v.next = 0
+    v.was = -1
+    v.probes = make([]Widget, FONTS * SIZES)
+    h = vstack(_ctx, 0) { }
+    ui.style_weight(h, 1)
+    v.holder = h
+    v.fonts = vstack(h as int, 0) { }
+    ui.set_hidden(v.fonts, 1)
+    // In a row of its own, which leaves it as wide as it wants to be.
+    rr = hstack(h as int, 0) { }
+    _rh = ui.style_height(rr, 1)
+    v.ruler = text(rr as int, RULER)
+    _rs = ui.style_font_size(v.ruler, BODY)
+    _ro = ui.style_opacity(v.ruler, 0.0)
+    v.pad = -1
+    // The page's labels are as wide as they were made, and on a Mac that
+    // holds the box to being as wide. In a zstack, at a size it is told,
+    // what scrolls them cannot. Elsewhere it is the size that would hold it.
+    at = h
+    if on_mac() == 1 {
+        at = zstack(h as int) { }
+        ui.style_weight(at, 1)
+    }
+    s = scrollview(at as int) { }
+    if on_mac() == 1 { _z = ui.zstack_place(s, 0, 0) } else { ui.style_weight(s, 1) }
+    p = vstack(s as int, 0) { }
+    _i = ui.edge_insets(p, 0.0, 0.0, 0.0, LEFT as float)
+    v.page = p
+    // It has no room yet: it is drawn when it is given some.
+    ui.on_layout(h) callback |w: int, tall: int| { fit(v, s, w, tall) }
+    _x, _y, wide, high = ui.widget_rect(h)
+    if wide > 0 && high > 0 { fit(v, s, wide, high) }
+    return v
+}
+
+// Show another document in its place, from the top.
+markdown_set(v: *Markdown, src: string, beside: string) {
+    if v.page == ui.NO_WIDGET { return }
+    if v.doc != null { mdtext.md_free(v.doc) }
+    v.doc = mdtext.md_read(src)
+    string.free(v.beside)
+    v.beside = string.concat(beside, "")
+    again(v)
+}
+
+// What to call with a link's address, as it is written, when it is pressed.
+markdown_on_link(v: *Markdown, on_link: @keep fn) { v.on_link = on_link; again(v) }
+
+markdown_inks(v: *Markdown, inks: MarkdownInks) { v.inks = inks; again(v) }
+
+// All of it, to hide or to give a size.
+markdown_widget(v: *Markdown) -> Widget { return v.holder }
+
+// Let go of the document. Its widgets go when what they are in is cleared,
+// before this or after. A few words of the struct itself stay, for a layout
+// or a press that was already on its way to find nothing in.
+markdown_free(v: *Markdown) {
+    if v.doc != null { mdtext.md_free(v.doc) }
+    v.doc = null
+    v.on_link = null
+    v.page = ui.NO_WIDGET
+}
+
+again(v: *Markdown) {
+    wide = v.width
+    v.width = 0
+    lay_out(v, wide)
+}
+
+fit(v: *Markdown, s: Widget, wide: int, tall: int) {
+    if v.page == ui.NO_WIDGET || wide < 1 || tall < 1 { return }
+    if on_mac() == 1 {
+        _w = ui.style_width(s, wide)
+        _h = ui.style_height(s, tall)
+    }
+    if v.pad < 0 && gauge(v) == 0 {
+        // What is in it is given its room just after it is.
+        _t = ui.timer_once(10, || {
+            if v.page == ui.NO_WIDGET { return }
+            if v.pad < 0 && gauge(v) == 0 { v.pad = 0 }
+            _x, _y, now, _h2 = ui.widget_rect(v.holder)
+            lay_out(v, now)
+        })
+        return
+    }
+    lay_out(v, wide)
+}
+
+// A label may be wider than its words: on a Mac by four points or by none,
+// and which is not the same from one system, or build, to another. So it is
+// asked of a label that has been laid out. 0 while there is none.
+gauge(v: *Markdown) -> int {
+    _x, _y, wide, _h = ui.widget_rect(v.ruler)
+    if wide < 1 { return 0 }
+    v.pad = wide - ui.text_measure(v.ruler, RULER)
+    if v.pad < 0 || v.pad > 12 { v.pad = 0 }
+    return 1
+}
+
+on_mac() -> int { return string.equals(ui.backend_name(), "macos") }
+
+part255(rgb: int, by: int) -> float { return ((rgb / by) % 256) as float / 255.0 }
+
+ink(w: Widget, rgb: int) { _c = ui.style_text_color(w, part255(rgb, 65536), part255(rgb, 256), part255(rgb, 1)) }
+ground(w: Widget, rgb: int) { _c = ui.style_bg_color(w, part255(rgb, 65536), part255(rgb, 256), part255(rgb, 1), 1.0) }
+
+// ── Fonts ────────────────────────────────────────────────────────────
+
+head_size(level: int) -> float {
+    if level == 1 { return 22.0 }
+    if level == 2 { return 18.0 }
+    if level == 3 { return 15.0 }
+    return BODY
+}
+
+wear(w: Widget, style: int, size: float) {
+    _s = ui.style_font_size(w, size)
+    if (style & mdtext.MONO) != 0 { _f = ui.style_font_family(w, "monospace") }
+    if (style & mdtext.BOLD) != 0 { _b = ui.style_font_bold(w) }
+    if (style & mdtext.ITALIC) != 0 { _i = ui.style_italic(w, 1) }
+}
+
+const FONTS = 8            // BOLD, ITALIC and MONO, each or not
+const SIZES = 5
+
+size_slot(size: float) -> int {
+    if size > 21.0 { return 4 }
+    if size > 17.0 { return 3 }
+    if size > 14.0 { return 2 }
+    if size > 12.5 { return 1 }
+    return 0
+}
+
+wide_of(v: *Markdown, words: string, style: int, size: float) -> int {
+    font = style % FONTS
+    at = size_slot(size) * FONTS + font
+    if v.probes[at] == ui.NO_WIDGET {
+        v.probes[at] = text(v.fonts as int, "x")
+        wear(v.probes[at], font, size)
+    }
+    return ui.text_measure(v.probes[at], words)
+}
+
+// ── The page ─────────────────────────────────────────────────────────
+
+lay_out(v: *Markdown, wide: int) {
+    if v.doc == null || wide < 40 || wide == v.width { return }
+    v.width = wide
+    v.rows = 0
+    v.next = 0
+    v.was = -1
+    ui.clear_children(v.page)
+    more(v, FIRST)
+}
+
+// The next of it, and a way to what is after that. The toolkit works out the
+// whole page again for whatever is added to it, so a long document costs far
+// more than its length, and few who open one want its end.
+more(v: *Markdown, rows: int) {
+    // The scroll bar takes a little of it.
+    room = v.width - LEFT * 2 - 12
+    until = v.rows + rows
+    while v.next < mdtext.md_count(v.doc) && v.rows < until {
+        b = mdtext.md_block(v.doc, v.next)
+        gap(v.page, space_before(b, v.was))
+        block(v, b, room)
+        v.was = b.kind
+        v.next = v.next + 1
+    }
+    gap(v.page, 12)
+    if v.next >= mdtext.md_count(v.doc) { return }
+    w = hstack(v.page as int, 0) { }
+    _b = btn(w as int, "Show more") callback {
+        ui.set_hidden(w, 1)
+        more(v, MORE)
+    }
+}
+
+gap(box: Widget, tall: int) {
+    if tall <= 0 { return }
+    g = hstack(box as int, 0) { }
+    _h = ui.style_height(g, tall)
+}
+
+space_before(b: *mdtext.MdBlock, was: int) -> int {
+    if was < 0 { return 4 }
+    if b.kind == mdtext.ROW { return 0 }
+    if b.kind == mdtext.HEAD { return 14 }
+    if string.length(b.mark) > 0 { return 3 }
+    return 8
+}
+
+block(v: *Markdown, b: *mdtext.MdBlock, room: int) {
+    // Most are neither in a list nor quoted, and go straight on the page:
+    // fewer boxes in boxes is what keeps a long one quick.
+    if b.depth == 0 && b.quote == 0 && b.kind != mdtext.CODE { fill(v, v.page, b, room); return }
+    in_by = b.depth * STEP
+    row = hstack(v.page as int, 0) { }
+    for (q = 0; q < b.quote; q++) {
+        bar = vstack(row as int, 0) { }
+        _w = ui.style_width(bar, 3)
+        ground(bar, v.inks.line)
+        ui.fill_height(bar)
+        space(row, 8)
+        in_by = in_by + 11
+    }
+    if b.depth > 0 {
+        // What marks an item stands to the left of its first line.
+        if b.depth > 1 { space(row, (b.depth - 1) * STEP) }
+        m = vstack(row as int, 0) { }
+        _w2 = ui.style_width(m, STEP)
+        ui.fill_height(m)
+        t = text(m as int, b.mark)
+        wear(t, 0, BODY)
+    }
+    room = room - in_by
+    if room < 60 { room = 60 }
+    body = vstack(row as int, 0) { }
+    _w3 = ui.style_width(body, room)
+    fill(v, body, b, room)
+}
+
+fill(v: *Markdown, body: Widget, b: *mdtext.MdBlock, room: int) {
+    if b.kind == mdtext.RULE {
+        r = hstack(body as int, 0) { }
+        _h = ui.style_height(r, 1)
+        _w4 = ui.style_width(r, room)
+        ground(r, v.inks.line)
+        v.rows = v.rows + 1
+        return
+    }
+    if b.kind == mdtext.CODE { code(v, body, b.text, room); return }
+    if b.kind == mdtext.ROW || b.kind == mdtext.HEADROW { table_row(v, body, b, room); return }
+    if b.kind == mdtext.HEAD {
+        words(v, body, b.runs, room, head_size(b.level), mdtext.BOLD, 0)
+        if b.level < 3 {
+            gap(body, 3)
+            r = hstack(body as int, 0) { }
+            _h2 = ui.style_height(r, 1)
+            _w5 = ui.style_width(r, room)
+            ground(r, v.inks.line)
+        }
+        return
+    }
+    words(v, body, b.runs, room, BODY, 0, b.quote)
+}
+
+space(row: Widget, wide: int) {
+    s = hstack(row as int, 0) { }
+    _w = ui.style_width(s, wide)
+}
+
+// Code keeps its lines, and one too long for the room is cut where it ends.
+code(v: *Markdown, body: Widget, src: string, room: int) {
+    size = 12.0
+    one = wide_of(v, "mmmmmmmmmm", mdtext.MONO, size)
+    fits = 20
+    if one > 0 { fits = (room - 16 - v.pad) * 10 / one }
+    if fits < 8 { fits = 8 }
+    lines = string.string_split(src, "\n")
+    out = ""
+    for (i = 0; i < string.string_array_size(lines); i++) {
+        s = string.string_array_get(lines, i)
+        if i > 0 { out = "${out}\n" }
+        while string.length(s) > fits {
+            k = whole(s, fits)
+            out = "${out}${string.substring(s, 0, k)}\n"
+            s = string.substring(s, k, string.length(s))
+            v.rows = v.rows + 1
+        }
+        out = "${out}${s}"
+        v.rows = v.rows + 1
+    }
+    string.string_array_free(lines)
+    ground(body, v.inks.code)
+    gap(body, 6)
+    r = hstack(body as int, 0) { }
+    space(r, 8)
+    t = text_wrapped(r as int, out, room - 16)
+    wear(t, mdtext.MONO, size)
+    gap(body, 6)
+}
+
+// `k`, or a little less if that is in the middle of a character.
+whole(s: string, k: int) -> int {
+    n = k
+    while n > 1 && (string.char_at(s, n) & 192) == 128 { n = n - 1 }
+    return n
+}
+
+// ── Tables ───────────────────────────────────────────────────────────
+
+table_row(v: *Markdown, body: Widget, b: *mdtext.MdBlock, room: int) {
+    cols = columns(v, b, room)
+    row = hstack(body as int, 0) { }
+    if b.kind == mdtext.HEADROW { ground(row, v.inks.head) }
+    for (k = 0; k < mdtext.md_cells(b); k++) {
+        c = vstack(row as int, 0) { }
+        _w = ui.style_width(c, cols[k])
+        gap(c, 3)
+        words(v, c, mdtext.md_cell(b, k), cols[k] - 10, BODY, 0, 0)
+        gap(c, 3)
+    }
+    line = hstack(body as int, 0) { }
+    _h = ui.style_height(line, 1)
+    _w2 = ui.style_width(line, room)
+    ground(line, v.inks.line)
+}
+
+// How wide each column is: what its widest cell wants, or a fair share of
+// the room when that is more than there is. Every row of a table asks, and
+// the table is found again from the row: there are few, and they are short.
+columns(v: *Markdown, b: *mdtext.MdBlock, room: int) -> int[] {
+    n = mdtext.md_cells(b)
+    out = make([]int, n)
+    if n == 0 { return out }
+    at = -1
+    head = -1
+    for (i = 0; i < mdtext.md_count(v.doc) && at < 0; i++) {
+        o = mdtext.md_block(v.doc, i)
+        if o.kind == mdtext.HEADROW { head = i }
+        if o == b { at = i }
+    }
+    for (i = head; i < mdtext.md_count(v.doc); i++) {
+        o = mdtext.md_block(v.doc, i)
+        if i > head && o.kind != mdtext.ROW { break }
+        for (k = 0; k < n && k < mdtext.md_cells(o); k++) {
+            w = wide_of(v, mdtext.md_plain(mdtext.md_cell(o, k)), mdtext.BOLD, BODY) + 18
+            if w > out[k] { out[k] = w }
+        }
+    }
+    all = 0
+    for (k = 0; k < n; k++) { all = all + out[k] }
+    if all <= room { return out }
+    // The narrow ones keep what they ask for, and the wide share the rest.
+    fair = room / n
+    left = room
+    wide = 0
+    for (k = 0; k < n; k++) {
+        if out[k] <= fair { left = left - out[k] } else { wide = wide + out[k] }
+    }
+    for (k = 0; k < n; k++) {
+        if out[k] > fair { out[k] = out[k] * left / wide }
+    }
+    return out
+}
+
+// ── Words ────────────────────────────────────────────────────────────
+
+// What there is of a run on one line, as it is gathered.
+struct MdLine {
+    row: Widget            // or NO_WIDGET, before there is anything in it
+    x: int
+    held: string           // words of the run not yet put in the row
+    of: *mdtext.MdRun
+}
+
+words(v: *Markdown, body: Widget, runs: ptr, room: int, size: float, also: int, quote: int) {
+    n = mdtext.md_runs(runs)
+    if n == 0 { _e = text(body as int, ""); v.rows = v.rows + 1; return }
+    if n == 1 && mdtext.md_run(runs, 0).style < mdtext.LINK && (mdtext.md_run(runs, 0).style & mdtext.MONO) == 0 {
+        // All of a kind: the toolkit can break it.
+        r = mdtext.md_run(runs, 0)
+        t = text_wrapped(body as int, r.text, room)
+        dress(v, t, r, size, also, quote)
+        v.rows = v.rows + 1
+        return
+    }
+    l = heap.new(MdLine)
+    l.row = ui.NO_WIDGET
+    l.x = 0
+    l.held = ""
+    l.of = null
+    for (i = 0; i < n; i++) {
+        r = mdtext.md_run(runs, i)
+        if r.style >= mdtext.BREAK { flush(v, l, size, also, quote); end_line(l); continue }
+        if (r.style & mdtext.PICTURE) != 0 && picture(v, body, l, r, room, size, also, quote) == 1 { continue }
+        flush(v, l, size, also, quote)
+        l.of = r
+        len = string.length(r.text)
+        from = 0
+        while from < len {
+            // One word, and the space that is before it.
+            to = from
+            while to < len && string.char_at(r.text, to) == 32 { to = to + 1 }
+            while to < len && string.char_at(r.text, to) != 32 { to = to + 1 }
+            word = string.substring(r.text, from, to)
+            // With nothing between them, what follows in the next run goes
+            // where this goes.
+            tail = 0
+            if to == len { tail = glued(v, runs, i + 1, size, also) }
+            place(v, body, l, word, tail, room, size, also, quote)
+            from = to
+        }
+    }
+    flush(v, l, size, also, quote)
+    heap.free(l)
+}
+
+// How wide what follows is, up to the first space.
+glued(v: *Markdown, runs: ptr, i: int, size: float, also: int) -> int {
+    if i >= mdtext.md_runs(runs) { return 0 }
+    r = mdtext.md_run(runs, i)
+    if r.style >= mdtext.PICTURE { return 0 }
+    at = string.index_of(r.text, " ")
+    if at == 0 { return 0 }
+    if at < 0 { at = string.length(r.text) }
+    return wide_of(v, string.substring(r.text, 0, at), r.style | also, size)
+}
+
+place(v: *Markdown, body: Widget, l: *MdLine, word: string, tail: int, room: int, size: float, also: int, quote: int) {
+    w = wide_of(v, word, l.of.style | also, size)
+    if l.x > 0 && l.x + w + tail > room - v.pad {
+        flush(v, l, size, also, quote)
+        end_line(l)
+    }
+    if l.x == 0 {
+        while string.starts_with(word, " ") == 1 { word = string.substring(word, 1, string.length(word)) }
+        w = wide_of(v, word, l.of.style | also, size)
+        // Longer than a whole line: an address, mostly.
+        while w > room - v.pad && string.length(word) > 1 {
+            k = whole(word, fitting(v, word, l.of.style | also, size, room - v.pad))
+            begin(v, body, l)
+            l.held = string.substring(word, 0, k)
+            flush(v, l, size, also, quote)
+            end_line(l)
+            word = string.substring(word, k, string.length(word))
+            w = wide_of(v, word, l.of.style | also, size)
+        }
+    }
+    if string.length(word) == 0 { return }
+    begin(v, body, l)
+    l.held = "${l.held}${word}"
+    l.x = l.x + w
+}
+
+// How much of a word there is room for: at least one of it.
+fitting(v: *Markdown, word: string, style: int, size: float, room: int) -> int {
+    low = 1
+    high = string.length(word) - 1
+    while low < high {
+        mid = (low + high + 1) / 2
+        if wide_of(v, string.substring(word, 0, whole(word, mid)), style, size) <= room { low = mid } else { high = mid - 1 }
+    }
+    return low
+}
+
+begin(v: *Markdown, body: Widget, l: *MdLine) {
+    if l.row != ui.NO_WIDGET { return }
+    l.row = hstack(body as int, 0 - v.pad) { }
+    v.rows = v.rows + 1
+}
+
+end_line(l: *MdLine) {
+    l.row = ui.NO_WIDGET
+    l.x = 0
+}
+
+// Put what has been gathered of a run into the row, as one label.
+flush(v: *Markdown, l: *MdLine, size: float, also: int, quote: int) {
+    if string.length(l.held) == 0 || l.row == ui.NO_WIDGET { l.held = ""; return }
+    t = text(l.row as int, l.held)
+    dress(v, t, l.of, size, also, quote)
+    l.held = ""
+}
+
+dress(v: *Markdown, t: Widget, r: *mdtext.MdRun, size: float, also: int, quote: int) {
+    wear(t, r.style | also, size)
+    if quote > 0 { ink(t, v.inks.faint) }
+    if (r.style & mdtext.MONO) != 0 { ground(t, v.inks.code) }
+    strike = 0
+    if (r.style & mdtext.STRUCK) != 0 { strike = 1 }
+    to = ""
+    if (r.style & (mdtext.LINK | mdtext.PICTURE)) != 0 {
+        to = r.to
+        if string.length(r.go) > 0 { to = r.go }
+    }
+    // A place further down this same page: there is no going to one yet.
+    if string.starts_with(to, "#") == 1 { to = "" }
+    if string.length(to) == 0 {
+        if strike == 1 { _d = ui.style_text_decoration(t, 0, 1) }
+        return
+    }
+    ink(t, v.inks.link)
+    _d2 = ui.style_text_decoration(t, 1, strike)
+    // Where it really goes, whatever its words say.
+    _t = ui.style_tooltip(t, to)
+    if v.on_link == null { return }
+    goes = string.concat(to, "")
+    _c = ui.on_click(t) callback { if v.on_link != null { call(v.on_link, goes) } }
+}
+
+// ── Pictures ─────────────────────────────────────────────────────────
+
+// Show one, on a line of its own. 0 when it is not here to be shown, and
+// its words go with the rest.
+picture(v: *Markdown, body: Widget, l: *MdLine, r: *mdtext.MdRun, room: int, size: float, also: int, quote: int) -> int {
+    if string.length(v.beside) == 0 || string.contains(r.to, ":") == 1 { return 0 }
+    if string.starts_with(r.to, "/") == 1 { return 0 }
+    path = "${v.beside}/${r.to}"
+    k, _s, _m, err = fs.file_stat(path)
+    if string.length(err) != 0 || k != 1 { return 0 }
+    flush(v, l, size, also, quote)
+    end_line(l)
+    im = ui.image(body as int, path)
+    ui.image_fill(im, "contain")
+    w, h = png_size(path)
+    if w == 0 { w = room; h = 200 }
+    if w > room { h = h * room / w; w = room }
+    if h > 400 { w = w * 400 / h; h = 400 }
+    if w < 1 { w = 1 }
+    if h < 1 { h = 1 }
+    ui.image_size(im, w, h)
+    _t = ui.style_tooltip(im, r.text)
+    if string.length(r.go) > 0 && v.on_link != null {
+        goes = string.concat(r.go, "")
+        _c = ui.on_click(im) callback { if v.on_link != null { call(v.on_link, goes) } }
+    }
+    v.rows = v.rows + 1
+    return 1
+}
+
+// A PNG says how big it is near its start. 0, 0 for what is not one, or says
+// something no picture is.
+png_size(path: string) -> (int, int) {
+    f, oerr = fs.open(path, "rb")
+    if string.length(oerr) != 0 || f == null { return 0, 0 }
+    data, _n, err = fs.pread(f, 24, 0)
+    _c = fs.close(f)
+    if string.length(err) != 0 || string.length(data) < 24 { return 0, 0 }
+    if string.equals(string.substring(data, 1, 4), "PNG") == 0 { return 0, 0 }
+    w = four(data, 16)
+    h = four(data, 20)
+    if w < 1 || h < 1 || w > 30000 || h > 30000 { return 0, 0 }
+    return w, h
+}
+
+four(s: string, at: int) -> int {
+    out = 0
+    for (i = at; i < at + 4; i++) {
+        b = string.char_at(s, i)
+        if b < 0 { b = b + 256 }
+        if i == at && b > 0 { return 0 }
+        out = out * 256 + b
+    }
+    return out
+}

@@ -1,0 +1,49 @@
+// markdown_demo: a Markdown document read in a pane, with ui.markdown.
+//
+// The divider makes the page wider or narrower, and its lines are broken
+// again to suit. Pressing a link says where it goes: what may be opened is
+// the app's to decide, and this one opens nothing.
+import std.fs
+import ui
+import ui (
+    window, vstack, hstack, splitview, text, btn, weight, min_width,
+    set_text, enable_test_server
+)
+import ui.markdown (markdown, markdown_on_link, markdown_set)
+
+extern os_getenv(name: string) -> string
+
+const HERE = "examples/markdown_demo"   // it is run from the top of the repo
+
+many() -> string {
+    out = "# A long one\n\n"
+    for (i = 0; i < 400; i++) { out = "${out}Paragraph ${i}, with *some* of it leaning.\n\n" }
+    return "${out}The very end\n"
+}
+
+main() {
+    page, err = fs.read("${HERE}/page.md")
+    if err != "" { page = "# No page\n\n${err}\n" }
+    window("markdown", 760, 620) {
+        vstack(6) {
+            said = text("press a link")
+            splitview("h") {
+                weight(1)
+                vstack(6) {
+                    min_width(120)
+                    text("drag the divider")
+                }
+                vstack(6) {
+                    min_width(160)
+                    m = markdown(page, HERE)
+                    markdown_on_link(m) callback |to: string| { set_text(said, "to ${to}") }
+                    hstack(6) {
+                        btn("The short one") callback { markdown_set(m, page, HERE) }
+                        btn("The long one") callback { markdown_set(m, many(), "") }
+                    }
+                }
+            }
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}

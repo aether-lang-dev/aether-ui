@@ -99,6 +99,7 @@ SUITES=(
   "fileicon|examples/fileicon_demo|fileicon_demo/spec_fileicon_demo|"
   "scrollbg|examples/scrollbg_demo|scrollbg_demo/spec_scrollbg_demo|"
   "dropon|examples/dropon_demo|dropon_demo/spec_dropon_demo|"
+  "markdown|examples/markdown_demo|markdown_demo/spec_markdown_demo|"
   "scrollwide|examples/scrollwide_demo|scrollwide_demo/spec_scrollwide_demo|"
   "pinsize|examples/pinsize_demo|pinsize_demo/spec_pinsize_demo|"
   "cssbatch|examples/cssbatch_demo|cssbatch_demo/spec_cssbatch_demo|"

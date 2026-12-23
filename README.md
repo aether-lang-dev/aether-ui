@@ -68,6 +68,11 @@ source; the summary:
 - **The number field's contract** (`numberfield`: typed text is the field's
   own until committed) follows TokitoUI's `number_input`; the design only,
   no code was taken.
+- **`ui/mdtext.ae` and `ui/markdown.ae` are not a port.** They were written
+  for Grove, a file explorer in Aether, and are under this repository's
+  licence. They share no code with Maerkdown's `mdown.ae`, and read none of
+  the extended syntax it takes from Kotaindah55's plugin (above). What they
+  read is ordinary Markdown, with GitHub's tables, tick boxes and `~~`.
 
 ## Quick start
 
@@ -881,6 +886,7 @@ To find the example that already does what you are writing, start from
 | [`examples/vg_image_demo`](examples/vg_image_demo) | vg.image: a program's RGBA buffer, a decoded PNG, fit modes, opacity and transform in a scene |
 | [`examples/scrollbg_demo`](examples/scrollbg_demo) | small content inside a scroll area, and theming it |
 | [`examples/dropon_demo`](examples/dropon_demo) | a grid's row dragged onto a target: `on_drag`, `widget_rect`, `widget_shown_rect` |
+| [`examples/markdown_demo`](examples/markdown_demo) | ui.markdown: a Markdown document as a page to read, its links handed to the app |
 | [`examples/scrollwide_demo`](examples/scrollwide_demo) | a row wider than the window in a scroll area: clipped, and no row decides the page's width |
 | [`examples/pinsize_demo`](examples/pinsize_demo) | a stated width is the width given: text fields narrower than the platform's minimum, a canvas pinned below its creation size |
 | [`examples/cssbatch_demo`](examples/cssbatch_demo) | 500 labels restyled from one handler: one load per sheet touched, not one per rule (GTK4, counted by `GET /style_loads`) |

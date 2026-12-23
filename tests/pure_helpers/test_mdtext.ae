@@ -1,0 +1,123 @@
+// tests/pure_helpers/test_mdtext.ae — ui.mdtext, the reader ui.markdown draws
+// from. Links libaether only. The last case is about time as well: a file is
+// read promptly whatever is in it.
+
+import std.spec
+import std.string
+import std.time
+import ui.mdtext
+
+// A document in short: a block to a line, its runs between brackets with a
+// letter for each thing that is said of them.
+runs(l: ptr) -> string {
+    out = ""
+    for (i = 0; i < mdtext.md_runs(l); i++) {
+        r = mdtext.md_run(l, i)
+        s = ""
+        if (r.style & mdtext.BOLD) != 0 { s = "${s}b" }
+        if (r.style & mdtext.ITALIC) != 0 { s = "${s}i" }
+        if (r.style & mdtext.MONO) != 0 { s = "${s}c" }
+        if (r.style & mdtext.STRUCK) != 0 { s = "${s}s" }
+        link = r.to
+        if (r.style & mdtext.PICTURE) != 0 { link = r.go }
+        if (r.style & mdtext.LINK) != 0 { s = "${s}<${link}>" }
+        if (r.style & mdtext.PICTURE) != 0 { s = "${s}!<${r.to}>" }
+        if (r.style & mdtext.BREAK) != 0 { out = "${out}/"; continue }
+        if string.length(s) == 0 { out = "${out}${r.text}" } else { out = "${out}{${s} ${r.text}}" }
+    }
+    return out
+}
+
+short(src: string) -> string {
+    d = mdtext.md_read(src)
+    out = ""
+    for (i = 0; i < mdtext.md_count(d); i++) {
+        b = mdtext.md_block(d, i)
+        if i > 0 { out = "${out}\n" }
+        for (q = 0; q < b.quote; q++) { out = "${out}>" }
+        for (q = 0; q < b.depth; q++) { out = "${out}." }
+        out = "${out}${b.mark}"
+        if b.kind == mdtext.HEAD { out = "${out}#${b.level} " }
+        if b.kind == mdtext.CODE { out = "${out}code[${b.text}]" }
+        if b.kind == mdtext.RULE { out = "${out}---" }
+        if b.kind == mdtext.HEADROW { out = "${out}T" }
+        for (k = 0; k < mdtext.md_cells(b); k++) { out = "${out}|${runs(mdtext.md_cell(b, k))}" }
+        out = "${out}${runs(b.runs)}"
+    }
+    mdtext.md_free(d)
+    return out
+}
+
+is(src: string, want: string, why: string) { spec.assert_str_eq(short(src), want, why) }
+
+main() {
+    fw = spec.init()
+    spec.describe(fw, "blocks") {
+        spec.it("headings, both kinds") callback {
+            is("# One\n### Three ###\n#not", "#1 One\n#3 Three\n#not", "with hashes")
+            is("Top\n===\nNext\n---\n\n---", "#1 Top\n#2 Next\n---", "underlined, and a rule")
+        }
+        spec.it("paragraphs run on, and break where they say") callback {
+            is("a\nb\n\nc  \nd\\\ne", "a b\nc/d/e", "lines")
+            is("a\r\nb\r\n", "a b", "from Windows")
+        }
+        spec.it("lists, in lists, with numbers and boxes") callback {
+            is("- a\n- b\n  - c\n\n    more\n- d", ".•a\n.•b\n..•c\n..more\n.•d", "nested")
+            is("3. a\n4. b", ".3.a\n.4.b", "numbered from where it says")
+            is("- [ ] a\n- [x] b", ".☐a\n.☑b", "to be ticked")
+            is("a\n1986. was a year", "a 1986. was a year", "not every number is one")
+            is("- a\nb\n\nc", ".•a b\nc", "an item goes on, and ends")
+        }
+        spec.it("quotes and code") callback {
+            is("> a\n> > b\nc", ">a\n>>b c", "a quote in a quote")
+            is("```sh\nx  *y*\n\n    z\n```\nafter", "code[x  *y*\n\n    z]\nafter", "fenced")
+            is("    x\n\n      y\n\nz", "code[x\n\n  y]\nz", "set in")
+            is("- a\n\n  ```\n  x\n  ```", ".•a\n.code[x]", "in an item")
+            is("```\nnever shut", "code[never shut]", "left open")
+            is("---\ntitle: x\n---\n# A", "code[title: x]\n#1 A", "what other programs put at the top")
+        }
+        spec.it("tables") callback {
+            is("| a | b |\n|:--|--:|\n| 1 | `x\\|y` |\n| 2 |\n\nz", "T|{b a}|{b b}\n|1|{c x\\|y}\n|2|\nz", "with a row cut short")
+            is("a | b\nc", "a | b c", "a bar is not one")
+        }
+        spec.it("leaves the HTML out and the words in") callback {
+            is("<!-- not\nthis -->\n<p align=\"center\">Hi<br>there</p>", "Hi/there", "tags")
+            is("<div>\n</div>\n\na < b", "a < b", "nothing but tags is nothing")
+            is("<script>alert(1)</script>", "alert(1)", "and none is obeyed")
+        }
+    }
+    spec.describe(fw, "words") {
+        spec.it("stressed and not") callback {
+            is("*a* **b** ***c*** __d__ _e_ ~~f~~", "{i a} {b b} {bi c} {b d} {i e} {s f}", "each kind")
+            is("**a *b* c** and *d **e***", "{b a }{bi b}{b  c} and {i d }{bi e}", "one in another")
+            is("***a** b*", "{bi a}{i  b}", "one round two")
+            is("2 * 3 * 4 snake_case_name a*", "2 * 3 * 4 snake_case_name a*", "marks that are only marks")
+            is("\\*a\\* &amp; &lt;b&gt; &no;", "*a* & <b> &no;", "said to be only marks")
+        }
+        spec.it("code keeps what is in it") callback {
+            is("`*a*` ``b`c`` `d", "{c *a*} {c b`c} `d", "whatever it looks like")
+            is("**a `**` b**", "{b a }{bc **}{b  b}", "even in the middle of a stress")
+        }
+        spec.it("links and pictures") callback {
+            is("[a *b*](x.md \"T\") [c][r] [r] [no]\n\n[r]: http://r.org 'R'", "{<x.md> a }{i<x.md> b} {<http://r.org> c} {<http://r.org> r} [no]", "of each kind")
+            is("<http://a.b> <me@x.org> see https://x.org/a_(b). (http://y.z)", "{<http://a.b> http://a.b} {<mailto:me@x.org> me@x.org} see {<https://x.org/a_(b)> https://x.org/a_(b)}. ({<http://y.z> http://y.z})", "addresses by themselves")
+            is("![pic *a*](p.png) ![](q.png)", "{!<p.png> pic a} {!<q.png> picture}", "pictures")
+            is("[![b](b.svg)](http://c.i)", "{<http://c.i>!<b.svg> b}", "a picture that is a link")
+        }
+    }
+    spec.describe(fw, "a file that means harm") {
+        spec.it("is read whatever is in it, and soon") callback {
+            nasty = ["*a ", "[", "![", "`", "> ", "- ", "**a *b ", "<a", "|-", "_a", "[a](", "~~a ", "&#", "\\"]
+            for (i = 0; i < nasty.len; i++) {
+                s = nasty[i]
+                while string.length(s) < 65536 { s = "${s}${s}" }
+                was = time.now_ms()
+                d = mdtext.md_read(s)
+                mdtext.md_free(d)
+                took = (time.now_ms() - was) as int
+                spec.assert_true(took < 1500, "${nasty[i]} took ${took} ms")
+            }
+        }
+    }
+    return spec.run_summary(fw)
+}

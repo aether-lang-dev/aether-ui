@@ -1,0 +1,110 @@
+// spec_markdown_demo.ae: ui.markdown. The page without its marks, a table and
+// a picture, links handed to the app and not opened, lines broken again when
+// the page is given more room or less, and a long one drawn as asked for.
+//
+// Run via ci.sh, or by hand, from the top of the repo:
+//   AETHER_UI_TEST_PORT=9222 ./target/build/examples/markdown_demo/bin/markdown_demo &
+//   UI_SPEC=markdown_demo/spec_markdown_demo tests/run_spec.sh
+import std.spec
+import std.string
+import std.os
+import std.json
+import uidriver
+
+count(t: string) -> int { return uidriver.count_occurrences(uidriver.get_body("/widgets"), t) }
+
+shows(t: string) -> int {
+    for (i = 0; i < 30; i++) {
+        if uidriver.widget_id_of("text", t) != 0 { return 1 }
+        sleep(100)
+    }
+    return 0
+}
+
+says(t: string) -> int { return uidriver.wait_body_contains("/widgets", t, 20) }
+
+press(kind: string, t: string) {
+    uidriver.click_widget(uidriver.widget_id_of(kind, t))
+    sleep(400)
+}
+
+// A number said of the first widget of a kind whose text starts so.
+find(kind: string, starts: string, field: string) -> int {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    out = 0
+    for (i = 0; i < json.json_array_size(v) && out == 0; i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "type"), kind) == 0 { continue }
+        if string.starts_with(uidriver.field_str(w, "text"), starts) == 1 { out = uidriver.field_int(w, field) }
+    }
+    json.json_free(v)
+    return out
+}
+
+divide(px: int) {
+    uidriver.post_ok("/widget/${find("splitview", "", "id")}/split_position?px=${px}", "move the divider")
+    sleep(700)
+}
+
+specs() {
+    fw = spec.init()
+    uidriver.wait_server()
+    spec.describe(fw, "a Markdown document") {
+        spec.it("is a page, and none of its marks are to be seen") callback {
+            spec.assert_eq(shows("Reading a page"), 1, "its heading")
+            spec.assert_eq(shows("bold words"), 1, "the bold by itself")
+            spec.assert_eq(shows("•"), 1, "an item's mark")
+            spec.assert_eq(shows("What it does"), 1, "a table's heading")
+            spec.assert_eq(count("**"), 0, "no stars")
+            spec.assert_eq(count("<b>"), 0, "and no tags")
+        }
+        spec.it("keeps the space between words of two kinds, and adds none") callback {
+            // On some Macs a label is four points wider than its words,
+            // whatever they are; a comma is four wide, so its label tells.
+            // Elsewhere a label is as wide as they are.
+            more = 0
+            if string.equals(os.platform(), "darwin") == 1 && find("text", ",", "w") > 6 { more = 4 }
+            apart = find("text", "bold words", "x") - find("text", "Plain words, ", "x")
+            spec.assert_eq(apart, find("text", "Plain words, ", "w") - more, "one starts where the other ends")
+        }
+        spec.it("shows a picture beside it, and fetches none") callback {
+            spec.assert_eq(find("image", "", "w"), 4, "at its own size")
+            spec.assert_eq(shows("far"), 1, "one from elsewhere is its words")
+        }
+        spec.it("hands a link to the app as it is written, and opens nothing") callback {
+            press("text", "the web")
+            spec.assert_eq(says("to https://example.org/x"), 1, "a web page")
+            press("text", "a trick")
+            spec.assert_eq(says("to javascript:alert"), 1, "a trick")
+            spec.assert_eq(string.contains(uidriver.opened_urls(), "example"), 0, "neither opened")
+        }
+        spec.it("is broken into lines again when it has more room, or less") callback {
+            divide(160)
+            wide = find("text", "Quoted, and", "w")
+            divide(520)
+            narrow = find("text", "Quoted, and", "w")
+            divide(160)
+            again = find("text", "Quoted, and", "w")
+            spec.assert_true(narrow > 0 && wide > narrow + 200, "${wide} wide, then ${narrow}")
+            spec.assert_true(again > narrow + 200, "then ${again}")
+            spec.assert_eq(shows("bold words"), 1, "with everything still there")
+        }
+        spec.it("draws as much of a long one as is asked for") callback {
+            press("button", "The long one")
+            sleep(500)
+            spec.assert_eq(shows("A long one"), 1, "in the place of the other")
+            spec.assert_eq(count("Reading a page"), 0, "which is gone")
+            spec.assert_eq(count("The very end"), 0, "not all of it")
+            for (i = 0; i < 6 && count("The very end") == 0; i++) {
+                press("button", "Show more")
+                sleep(600)
+            }
+            spec.assert_eq(shows("The very end"), 1, "until it is asked for")
+            press("button", "The short one")
+            spec.assert_eq(shows("Reading a page"), 1, "and back")
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+main() { return specs() }

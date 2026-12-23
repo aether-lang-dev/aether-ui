@@ -757,6 +757,26 @@ maerkdown's parser. A *display* widget is not the text tier, so it does not
 trip Round 2's "Deliberately NOT" rule; editable rich text is the text tier
 (Swing §9) and stays parked until a second consumer, as decided above.
 
+**The Markdown half is in, on labels (2026-12-23).** Grove, a file explorer,
+wanted a Markdown preview, and its reader and view are now `ui.mdtext` and
+`ui.markdown` (`examples/markdown_demo`). `markdown(src, folder)` is pure
+Aether over the widgets there are: a line of mixed styles is a row of labels,
+broken by `text_measure`. So it cannot be selected across, and each label
+costs a layout, which is why a long document is drawn a part at a time.
+
+It does not use maerkdown's parser, as was proposed here. That one is an
+editor's: one line is one block, words are its unit, and what it reads must
+be written back byte for byte. Reading other people's files wants the rest of
+Markdown (paragraphs over several lines, links, tables, quotes, lists in
+lists) and nothing written back. The two have no job in common to share.
+
+**Still open: `richtext(segments)`**, natively. `mdtext`'s runs are those
+segments already, so when it lands `ui.markdown` gives each paragraph to one
+label, drops its line breaking, and gains selection. The `text_format(h,
+"markdown")` of the QML round (below) would then be the short form for a
+label with a little Markdown in it. It is no substitute for a page with
+tables, pictures and code, and `ui.markdown` does not rule it out.
+
 ### F2.6 Animation breadth — consider, not yet
 
 **Theirs.** Flutter animates anything: implicit `AnimatedX` widgets, tweens,

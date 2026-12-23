@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`ui.markdown`: a Markdown document as a page to read.** `markdown(src,
+  folder)` in any container: headings, lists in lists, quotes, code, tables,
+  links and local pictures, laid out again when its width changes. Links go to
+  `markdown_on_link` as written, for the app to judge; nothing is fetched and
+  HTML tags are dropped. `ui.mdtext` is the reader by itself, with no widget.
+  From Grove. `examples/markdown_demo` and its spec show it.
 - **AeVG: `clip_rect(x, y, w, h)`** clips a shape, or everything in a `g()`,
   to a rectangle, with no `<clipPath>` to register and name.
 - **Where a widget is: `widget_rect` and `widget_shown_rect`.** A widget's
