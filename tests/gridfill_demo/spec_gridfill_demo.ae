@@ -54,6 +54,22 @@ cells() -> (int, int, int) {
     return n, bottom, right
 }
 
+// The thinner side of the thinnest scrollbar: 0 when one is squeezed away.
+thinnest_bar() -> int {
+    v, _jerr = json.parse(uidriver.get_body("/widgets"))
+    if v == null { return -1 }
+    thin = 1000
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "type"), "scrollbar") == 1 {
+            if uidriver.field_int(w, "w") < thin { thin = uidriver.field_int(w, "w") }
+            if uidriver.field_int(w, "h") < thin { thin = uidriver.field_int(w, "h") }
+        }
+    }
+    json.json_free(v)
+    return thin
+}
+
 query_box() -> int { return f(uidriver.widget_id_by_text("query box"), "parent") }
 
 click(label: string) {
@@ -73,6 +89,9 @@ fills(where: string) {
     spec.assert_true(bottom > rb - 24 - 30, "${where}: and fills it down (${bottom} of ${rb})")
     spec.assert_true(right <= rr + 1, "${where}: the last column ends inside it (${right} of ${rr})")
     spec.assert_true(right > rr - 96 - 30, "${where}: and fills it across (${right} of ${rr})")
+    // On UIKit the one beside the cells was 0 wide.
+    bar = thinnest_bar()
+    spec.assert_true(bar >= 4 && bar < 1000, "${where}: both scrollbars show (${bar})")
     spec.assert_true(f(query_box(), "y") >= rb - 1, "${where}: the query box is below the grid (${f(query_box(), "y")}, ${rb})")
 }
 

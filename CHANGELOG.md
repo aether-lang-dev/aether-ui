@@ -576,6 +576,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **iOS: a grid that fills its region shows its vertical scrollbar.** It was
+  squeezed to nothing once the grid had rows.
 - **`datagrid_set_height(g, 0)` on a grid that fills its region** gives it
   back the rows that fit. It showed every row it had built, one or more past
   its room, with the scrollbar cut off. `datagrid_demo` now fills its window

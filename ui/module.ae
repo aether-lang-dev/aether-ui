@@ -8397,7 +8397,7 @@ datagrid(_ctx: ptr, rows: int, cols: int, vis_rows: int, vis_cols: int, frozen: 
         gh = gp as *DataGrid
         _datagrid_scroll_index(gh, -1, (v + 0.5) as int)
     }
-    _hw2 = style_width(g.hsl, (fz + vc) * g.col_w)
+    _hw2 = set_width(g.hsl, (fz + vc) * g.col_w)
     on_key(root) callback |k: string, m: int| {
         _datagrid_key(gp, k, m)
     }
@@ -9954,7 +9954,9 @@ _datagrid_size(g: *DataGrid) {
         }
         j = j + 1
     }
-    _sw2 = style_width(g.hsl, total)
+    // set_width, not style_width: UIKit holds the grid to a style_width here,
+    // and the vertical scrollbar beside the cells is squeezed to nothing.
+    _sw2 = set_width(g.hsl, total)
     // The zstack the body sits in (and the floats over) is its size, not the
     // room it is given: a zstack takes all there is.
     if g.bodybox != 0 { _bbw = set_width(g.bodybox, total) }
