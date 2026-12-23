@@ -1,0 +1,171 @@
+// tests/pure_helpers/test_motion.ae — ui.motion.
+//
+// Pure Aether: links libaether only. Every figure here is what moi's own
+// motion.sls gives, run in its Chez Scheme 10.4.1 at moi df43267, for the
+// same tracks advanced by the same uneven frames: a spring under, at and
+// over critical damping, each easing of a tween, a spring and a tween
+// turned round while on their way, a fling, and the marquee. So a change to
+// the arithmetic that moves a value by a ten-thousandth is caught.
+
+import ui.motion
+import ui.motion (Track, Curve)
+
+extern exit(code: int)
+
+var failed: int = 0
+var passed: int = 0
+
+near(label: string, got: float, want: float) {
+    d = got - want
+    if d < 0.0 { d = -d }
+    if d <= 0.0001 { passed++ } else {
+        failed++
+        println("  FAIL: ${label}: got ${got} want ${want}")
+    }
+}
+
+eq_int(label: string, got: int, want: int) {
+    if got == want { passed++ } else {
+        failed++
+        println("  FAIL: ${label}: got ${got} want ${want}")
+    }
+}
+
+// The frames every track is advanced by, in seconds: even, late and skipped.
+const FRAMES[] = [0.016, 0.016, 0.033, 0.016, 0.1, 0.05, 0.2, 0.3, 0.5, 1.0, 2.0]
+
+// A track at each frame against where moi has it, how fast, and whether it
+// is still moving.
+follow(label: string, start: Track, xs: float[], vs: float[], moving: int[]) {
+    t = start
+    for (i = 0; i < xs.len; i++) {
+        near("${label} x at ${i}", t.x, xs[i])
+        near("${label} v at ${i}", t.v, vs[i])
+        eq_int("${label} moving at ${i}", motion.track_moving(t), moving[i])
+        if i < 11 { t = motion.track_advance(t, FRAMES[i]) }
+    }
+}
+
+main() {
+    follow("spring", motion.track_retarget(motion.track_at(0.0), 100.0, motion.spring(3.0, 0.75)),
+        [0.000000, 3.904350, 13.365832, 39.726983, 52.522931, 98.110568, 102.568202, 100.063418, 100.001967, 100.000000, 100.000000, 100.000000],
+        [0.000000, 450.404683, 704.204276, 823.780022, 767.829483, 170.683713, 28.125492, -5.079367, 0.028325, 0.000000, 0.000000, 0.000000],
+        [1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0])
+    follow("critical", motion.track_retarget(motion.track_at(10.0), -40.0, motion.spring(2.0, 1.0)),
+        [10.000000, 9.115132, 6.893885, 0.136791, -3.540850, -23.161312, -29.293043, -38.574206, -39.947816, -39.999842, -40.000000, -40.000000],
+        [0.000000, -103.321244, -169.004994, -226.759368, -231.108976, -146.980536, -100.073240, -15.124540, -0.591385, -0.001860, 0.000000, 0.000000],
+        [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0])
+    follow("over", motion.track_retarget(motion.track_at(0.0), 1.0, motion.spring(1.5, 2.5)),
+        [0.000000, 0.008963, 0.028976, 0.082364, 0.109625, 0.267666, 0.336254, 0.552137, 0.751767, 0.907164, 0.987015, 0.999746],
+        [0.000000, 0.994361, 1.446348, 1.700559, 1.700692, 1.439995, 1.305573, 0.880976, 0.488291, 0.182615, 0.025542, 0.000500],
+        [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1])
+    follow("linear", motion.track_retarget(motion.track_at(0.0), 10.0, motion.tween(0.5, "linear")),
+        [0.000000, 0.320000, 0.640000, 1.300000, 1.620000, 3.620000, 4.620000, 8.620000, 10.000000, 10.000000, 10.000000, 10.000000],
+        [0.000000, 20.000000, 20.000000, 20.000000, 20.000000, 20.000000, 20.000000, 20.000000, 0.000000, 0.000000, 0.000000, 0.000000],
+        [1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0])
+    follow("easein", motion.track_retarget(motion.track_at(5.0), 15.0, motion.tween(0.4, "ease-in")),
+        [5.000000, 5.016000, 5.064000, 5.264062, 5.410062, 7.047562, 8.335062, 15.000000, 15.000000, 15.000000, 15.000000, 15.000000],
+        [0.000000, 2.000000, 4.000000, 8.125000, 10.125000, 22.625000, 28.875000, 0.000000, 0.000000, 0.000000, 0.000000, 0.000000],
+        [1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0])
+    follow("easeout", motion.track_retarget(motion.track_at(5.0), -5.0, motion.tween(0.4, "ease-out")),
+        [5.000000, 4.216000, 3.464000, 2.014063, 1.360062, -2.002437, -3.214937, -5.000000, -5.000000, -5.000000, -5.000000, -5.000000],
+        [0.000000, -48.000000, -46.000000, -41.875000, -39.875000, -27.375000, -21.125000, 0.000000, 0.000000, 0.000000, 0.000000, 0.000000],
+        [1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0])
+    follow("inout", motion.track_retarget(motion.track_at(0.0), 1.0, motion.tween(0.24, "ease-in-out")),
+        [0.000000, 0.012741, 0.048593, 0.180320, 0.264832, 0.848411, 0.995887, 1.000000, 1.000000, 1.000000, 1.000000, 1.000000],
+        [0.000000, 1.555556, 2.888889, 4.937066, 5.589844, 4.634983, 0.902344, 0.000000, 0.000000, 0.000000, 0.000000, 0.000000],
+        [1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0])
+
+    // Turned round on its way. A spring keeps the speed it has; a tween has
+    // none to keep and sets out from where the value is.
+    mid = motion.track_retarget(motion.track_at(0.0), 100.0, motion.spring(3.0, 0.75))
+    mid = motion.track_advance(motion.track_advance(mid, 0.05), 0.05)
+    near("mid x", mid.x, 66.110526)
+    near("mid v", mid.v, 657.105167)
+    follow("back", motion.track_retarget(mid, 0.0, motion.spring(3.0, 0.75)),
+        [66.110526, 71.859159, 70.297912, 55.081859, 45.587637, 4.405751, -1.177697, -0.135864, -0.000777, 0.000000, 0.000000, 0.000000],
+        [657.105167, 98.164511, -264.509380, -579.309098, -597.145770, -189.676170, -50.176732, 5.597316, -0.046465, 0.000000, 0.000000, 0.000000],
+        [1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0])
+    follow("backtween", motion.track_retarget(mid, 0.0, motion.tween(0.3, "linear")),
+        [66.110526, 62.584632, 59.058737, 51.786579, 48.260684, 26.223842, 15.205421, 0.000000, 0.000000, 0.000000, 0.000000, 0.000000],
+        [0.000000, -220.368421, -220.368421, -220.368421, -220.368421, -220.368421, -220.368421, 0.000000, 0.000000, 0.000000, 0.000000, 0.000000],
+        [1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0])
+
+    // The goal and curve it already has: nothing changes, so a view can ask
+    // at every build.
+    same = motion.track_retarget(mid, 100.0, motion.spring(3.0, 0.75))
+    near("same x", same.x, 66.110526)
+    near("same v", same.v, 657.105167)
+    near("same elapsed", same.elapsed, mid.elapsed)
+    eq_int("same moving", motion.track_moving(same), 1)
+
+    // No curve: there at once.
+    gone = motion.track_retarget(mid, 7.0, motion.curve_none())
+    near("none x", gone.x, 7.000000)
+    near("none v", gone.v, 0.000000)
+    eq_int("none moving", motion.track_moving(gone), 0)
+
+    // Let go of at a speed of its own.
+    follow("fling", motion.track_retarget_at_speed(mid, 50.0, motion.spring(3.4, 0.52), -800.0),
+        [66.110526, 54.715553, 46.270358, 37.613326, 36.826350, 48.602159, 51.707870, 49.715067, 49.996367, 50.000000, 50.000000, 50.000000],
+        [-800.000000, -621.123172, -435.280298, -107.974689, 3.919183, 103.923404, 23.640835, 0.771518, -0.152937, 0.000000, 0.000000, 0.000000],
+        [1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0])
+
+    // A tween of no duration, and a goal it is at already, arrive at once.
+    zero = motion.track_retarget(motion.track_at(3.0), 9.0, motion.tween(0.0, "ease-in-out"))
+    near("zero x", zero.x, 9.000000)
+    eq_int("zero moving", motion.track_moving(zero), 0)
+    there = motion.track_retarget(motion.track_at(3.0), 3.0, motion.tween(0.2, "ease-in-out"))
+    near("there x", there.x, 3.000000)
+    eq_int("there moving", motion.track_moving(there), 0)
+
+    // At its goal but given a kick, a spring goes out and comes back.
+    kick = motion.track_retarget_at_speed(motion.track_at(3.0), 3.0, motion.spring(3.0, 0.75), 40.0)
+    near("kick x at 0", kick.x, 3.000000)
+    near("kick v at 0", kick.v, 40.000000)
+    eq_int("kick moving at 0", motion.track_moving(kick), 1)
+    kick = motion.track_advance(kick, 0.1)
+    near("kick x at 1", kick.x, 3.739763)
+    near("kick v at 1", kick.v, -7.360518)
+    eq_int("kick moving at 1", motion.track_moving(kick), 1)
+    kick = motion.track_advance(kick, 0.1)
+    near("kick x at 2", kick.x, 3.114576)
+    near("kick v at 2", kick.v, -3.506591)
+    eq_int("kick moving at 2", motion.track_moving(kick), 1)
+
+    // However the time is cut into frames, a track is in the same place.
+    whole = motion.track_advance(motion.track_retarget(motion.track_at(0.0), 100.0, motion.spring(3.0, 0.75)), 0.3)
+    cut = motion.track_retarget(motion.track_at(0.0), 100.0, motion.spring(3.0, 0.75))
+    for (i = 0; i < 30; i++) { cut = motion.track_advance(cut, 0.01) }
+    near("frames do not matter, x", cut.x, whole.x)
+    near("frames do not matter, v", cut.v, whole.v)
+
+    // Out of range is held in range, and an unknown easing is ease-in-out.
+    near("hz held", motion.spring(5000.0, 0.75).rate, motion.spring(1000.0, 0.75).rate)
+    near("damping held", motion.spring(3.0, 0.0).damping, 0.001)
+    eq_int("unknown easing", motion.tween(1.0, "bounce").kind, motion.tween(1.0, "ease-in-out").kind)
+    still = motion.track_advance(motion.track_at(4.0), 1.0)
+    near("at rest stays", still.x, 4.0)
+    eq_int("at rest is not moving", motion.track_moving(still), 0)
+    near("finish", motion.track_finish(mid).x, 100.0)
+
+    // The marquee, with moi's own speed and hold.
+    near("marquee 0 at 1", motion.marquee_offset(0.0, 1.0, 43.0, 1.45), 0.000000)
+    near("marquee 30 at 0", motion.marquee_offset(30.0, 0.0, 43.0, 1.45), 0.000000)
+    near("marquee 30 at 1.5", motion.marquee_offset(30.0, 1.5, 43.0, 1.45), 0.126050)
+    near("marquee 30 at 2", motion.marquee_offset(30.0, 2.0, 43.0, 1.45), 13.235294)
+    near("marquee 30 at 2.6", motion.marquee_offset(30.0, 2.6, 43.0, 1.45), 29.873950)
+    near("marquee 30 at 3", motion.marquee_offset(30.0, 3.0, 43.0, 1.45), 30.000000)
+    near("marquee 30 at 6", motion.marquee_offset(30.0, 6.0, 43.0, 1.45), 0.000000)
+    near("marquee 200 at 0.5", motion.marquee_offset(200.0, 0.5, 43.0, 1.45), 0.000000)
+    near("marquee 200 at 2", motion.marquee_offset(200.0, 2.0, 43.0, 1.45), 16.125000)
+    near("marquee 200 at 4", motion.marquee_offset(200.0, 4.0, 43.0, 1.45), 102.125000)
+    near("marquee 200 at 6.2", motion.marquee_offset(200.0, 6.2, 43.0, 1.45), 196.124917)
+    near("marquee 200 at 13", motion.marquee_offset(200.0, 13.0, 43.0, 1.45), 0.000000)
+    near("marquee 5 at 2.1", motion.marquee_offset(5.0, 2.1, 43.0, 1.45), 2.794118)
+    near("marquee, its own speed and hold", motion.marquee_offset(120.0, 3.3, 60.0, 0.5), 120.000000)
+    near("marquee, nothing over", motion.marquee_offset(-3.0, 2.0, 43.0, 1.45), 0.0)
+
+    println("motion: ${passed} passed, ${failed} failed")
+    if failed > 0 { exit(1) }
+}

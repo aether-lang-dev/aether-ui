@@ -1,0 +1,209 @@
+// ui/motion.ae — a value on its way somewhere, which can be sent somewhere
+// else before it arrives without a jolt.
+//
+// Ported from moi's `motion.sls` (scheme/moi/motion.sls, MIT, Copyright (c)
+// 2026 Mohammadreza Hajianpour; ui/LICENSE-moi). Pure arithmetic: it imports
+// no widget and links no backend, so anything that draws for itself (a vg
+// scene, a canvas, a style set each frame) can ask it where a value is now.
+//
+// A Track is one number in motion: where it is, how fast it is going, and
+// where it is going. A Curve says how it gets there: a spring (frequency in
+// Hz and a damping ratio; 1 is critically damped, below 1 overshoots) or a
+// tween (a duration in seconds and an easing).
+//
+//   t = track_at(0.0)                                // at rest at 0
+//   t = track_retarget(t, 100.0, spring(3.0, 0.75))  // on its way to 100
+//   on_frame() callback |now: float| {
+//       t = track_advance(t, dt)                     // dt: seconds since last
+//       draw(t.x)
+//       if track_moving(t) == 0 { stop }
+//   }
+//
+// What is worth having over a CSS transition is the retarget: sent to a new
+// goal while still moving, a spring keeps the speed it has, so a thing
+// thrown one way and called back turns round instead of stopping dead and
+// setting off again. A tween has no speed to keep and starts from where the
+// value is.
+//
+// A track is advanced from where it set out, not from its last sample, so a
+// frame that is late or skipped costs nothing and no error builds up: after
+// the same total time a track is in the same place however the time was cut
+// into frames.
+
+exports (
+    Curve, Track,
+    spring, tween, curve_none,
+    track_at, track_retarget, track_retarget_at_speed, track_advance,
+    track_finish, track_moving,
+    marquee_offset
+)
+
+import std.math
+
+// kind: 0 none, 1 spring, 2 linear, 3 ease-in, 4 ease-out, 5 ease-in-out.
+// rate: a spring's angular frequency (2*pi*Hz); a tween's seconds.
+struct Curve { kind: int, rate: float, damping: float }
+
+// x: where it is. v: its speed, per second. goal: where it is going.
+// origin, speed: where and how fast it set out. elapsed: how long ago.
+struct Track { x: float, v: float, goal: float, origin: float, speed: float, elapsed: float, curve: Curve }
+
+_abs(x: float) -> float { if x < 0.0 { return -x } return x }
+_max(a: float, b: float) -> float { if a > b { return a } return b }
+_min(a: float, b: float) -> float { if a < b { return a } return b }
+
+// No curve: a track given this goes to its goal at once.
+curve_none() -> Curve { return Curve { kind: 0, rate: 0.0, damping: 0.0 } }
+
+// spring(hz, damping) — moi's default is spring(3.0, 0.75). hz is held to
+// 0.001..1000 and damping to 0.001..100; anything outside is clamped.
+spring(hz: float, damping: float) -> Curve {
+    h = _min(1000.0, _max(0.001, hz))
+    d = _min(100.0, _max(0.001, damping))
+    return Curve { kind: 1, rate: 2.0 * 3.141592653589793 * h, damping: d }
+}
+
+// tween(seconds, easing) — easing is "linear", "ease-in", "ease-out" or
+// "ease-in-out"; any other word is ease-in-out. A duration of 0 or less
+// arrives at once.
+tween(seconds: float, easing: string) -> Curve {
+    k = 5
+    if easing == "linear" { k = 2 }
+    if easing == "ease-in" { k = 3 }
+    if easing == "ease-out" { k = 4 }
+    return Curve { kind: k, rate: _max(0.0, seconds), damping: 0.0 }
+}
+
+// A track at rest at x.
+track_at(x: float) -> Track {
+    return Track { x: x, v: 0.0, goal: x, origin: x, speed: 0.0, elapsed: 0.0, curve: curve_none() }
+}
+
+// 1 while it is on its way, 0 once it is at rest.
+track_moving(t: Track) -> int {
+    if t.curve.kind != 0 { return 1 }
+    return 0
+}
+
+// At its goal, at rest.
+track_finish(t: Track) -> Track {
+    if t.curve.kind == 0 { return t }
+    return track_at(t.goal)
+}
+
+_same_curve(a: Curve, b: Curve) -> bool {
+    return a.kind != 0 && a.kind == b.kind && a.rate == b.rate && a.damping == b.damping
+}
+
+_set_out(t: Track, goal: float, curve: Curve, v: float, given: bool) -> Track {
+    if curve.kind == 0 { return track_at(goal) }
+    if !given && goal == t.goal && _same_curve(t.curve, curve) { return t }
+    if curve.rate == 0.0 { return track_at(goal) }
+    if goal == t.x && (v == 0.0 || curve.kind != 1) { return track_at(goal) }
+    v0 = 0.0
+    if curve.kind == 1 { v0 = v }
+    return Track { x: t.x, v: v0, goal: goal, origin: t.x, speed: v0, elapsed: 0.0, curve: curve }
+}
+
+// track_retarget(t, goal, curve) — send it to a new goal from where it is
+// now. A spring carries on at the speed it has. Asking for the goal and the
+// curve it already has changes nothing, so this can be called every time a
+// view is built.
+track_retarget(t: Track, goal: float, curve: Curve) -> Track {
+    return _set_out(t, goal, curve, t.v, false)
+}
+
+// track_retarget_at_speed(t, goal, curve, speed) — the same, setting out at
+// a speed that is given: what a finger let go of a thing at, for a fling.
+track_retarget_at_speed(t: Track, goal: float, curve: Curve, speed: float) -> Track {
+    return _set_out(t, goal, curve, speed, true)
+}
+
+_sample(t: Track, x: float, v: float, time: float) -> Track {
+    return Track { x: x, v: v, goal: t.goal, origin: t.origin, speed: t.speed, elapsed: time, curve: t.curve }
+}
+
+_interpolate(t: Track, time: float) -> Track {
+    duration = t.curve.rate
+    if time >= duration { return track_finish(t) }
+    u = time / duration
+    r = 1.0 - u
+    progress = u * u * (3.0 - 2.0 * u)
+    slope = 6.0 * u * r
+    if t.curve.kind == 2 { progress = u; slope = 1.0 }
+    if t.curve.kind == 3 { progress = u * u; slope = 2.0 * u }
+    if t.curve.kind == 4 { progress = u * (2.0 - u); slope = 2.0 * r }
+    far = t.goal - t.origin
+    return _sample(t, t.origin + progress * far, slope * far / duration, time)
+}
+
+// The damped oscillator worked out from where it set out. The overdamped
+// case is two decaying roots.
+_oscillate(t: Track, time: float) -> Track {
+    w = t.curve.rate
+    d = t.curve.damping
+    x = t.origin - t.goal
+    v = t.speed
+    a = w * d
+    b = w * math.sqrt(_abs(1.0 - d * d))
+    slow = a
+    if d > 1.0 { slow = w * w / (a + b) }
+    if slow * time > 750.0 { return track_finish(t) }
+    c = 0.0
+    s = 0.0
+    if d < 1.0 {
+        e = math.exp(-a * time)
+        c = e * math.cos(b * time)
+        s = e * (math.sin(b * time) / b)
+    } else if d > 1.0 {
+        p = math.exp(-slow * time)
+        q = math.exp(-(a + b) * time)
+        c = 0.5 * (p + q)
+        s = (p - q) / (2.0 * b)
+    } else {
+        c = math.exp(-a * time)
+        s = time * c
+    }
+    off = x * c + (v + a * x) * s
+    speed = v * c - (a * v + w * w * x) * s
+    if _abs(off) < 0.0001 && _abs(speed) < 0.001 { return track_finish(t) }
+    return _sample(t, t.goal + off, speed, time)
+}
+
+// track_advance(t, seconds) — where it is `seconds` later. A track at rest,
+// and an interval of 0 or less, give the track back unchanged.
+track_advance(t: Track, seconds: float) -> Track {
+    if t.curve.kind == 0 || seconds <= 0.0 { return t }
+    time = t.elapsed + seconds
+    if t.curve.kind == 1 { return _oscillate(t, time) }
+    return _interpolate(t, time)
+}
+
+// marquee_offset(overflow, seconds, speed, hold) — how far a line too long
+// for its box has slid, `seconds` after it was first shown: a rest of `hold`
+// seconds, a ramp up to `speed` units a second, a ramp down, a rest at the
+// far end, and the same back. moi's own figures are speed 43 and hold 1.45.
+// `overflow` is how much longer the line is than its box; 0 or less is 0.
+// A short line still takes at least 1.2 seconds to cross.
+marquee_offset(overflow: float, seconds: float, speed: float, hold: float) -> float {
+    if overflow <= 0.0 || speed <= 0.0 { return 0.0 }
+    pause = _max(0.0, hold)
+    time = _max(0.0, seconds)
+    ramp = 0.35
+    travel = _max(1.2, ramp + overflow / speed)
+    half = pause + travel
+    cycle = 2.0 * half
+    phase = time - cycle * math.floor(time / cycle)
+    back = phase >= half
+    t = phase - pause
+    if back { t = t - half }
+    t = _max(0.0, t)
+    remaining = travel - t
+    span = travel - ramp
+    distance = t - 0.5 * ramp
+    if t < ramp { distance = t * t / (2.0 * ramp) }
+    else if remaining < ramp { distance = span - remaining * remaining / (2.0 * ramp) }
+    x = overflow * _min(1.0, _max(0.0, distance / span))
+    if back { return overflow - x }
+    return x
+}
