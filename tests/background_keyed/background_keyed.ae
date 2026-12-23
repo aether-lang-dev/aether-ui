@@ -1,0 +1,171 @@
+// background_keyed: background work that a later request under the same key
+// supersedes (moi's `perform`: the same key cancels, a stale result is
+// dropped).
+//
+// A search field starts a lookup at each keystroke. The lookups finish in
+// whatever order they like, and with plain background_for the slowest paints
+// last, over the right answer. background_keyed(key, owner, work, done,
+// dropped) cancels the job already in flight under the key, so of all the
+// work started under one key only the latest reaches `done`.
+//
+// Headless, completions wait on std.worker's drain queue, so worker.wait()
+// is where `done`/`dropped` run: three jobs can be started before any of
+// them delivers, which is the race itself, made to happen every time.
+//
+// Falsify: drop the background_cancel in background_keyed and "only the
+// latest reached done" fails with three; key the table on nothing (always
+// index 0) and "another key is left alone" fails.
+
+import ui
+import ui (NO_WIDGET, root_vstack, vstack, text, clear_children,
+    background_keyed, background_keyed_cancel, background_keyed_job,
+    background_cancelled)
+import std.worker
+
+extern exit(code: int)
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+
+struct Res { v: int }
+
+var bad = 0
+var done_runs = 0
+var dropped_runs = 0
+var done_sum = 0
+var last_done = 0
+var saw_cancel = 0
+
+check(label: string, got: int, want: int) {
+    if got != want { println("  MISMATCH: ${label} got=${got} want=${want}")  bad = bad + 1 }
+}
+
+new_res(v: int) -> ptr {
+    r = malloc(sizeof(Res)) as *Res
+    r.v = v
+    return r as ptr
+}
+
+on_done(result: ptr) {
+    r = result as *Res
+    done_runs = done_runs + 1
+    done_sum = done_sum + r.v
+    last_done = r.v
+    free(result)
+}
+
+on_dropped(result: ptr) {
+    dropped_runs = dropped_runs + 1
+    free(result)
+}
+
+start(key: string, owner: ui.Widget, v: int) -> int {
+    return background_keyed(key, owner, |job: int| { return new_res(v) },
+                            |res: ptr| { on_done(res) },
+                            |res: ptr| { on_dropped(res) })
+}
+
+main() {
+    holder = NO_WIDGET
+    alive = NO_WIDGET
+    doomed = NO_WIDGET
+    _r = root_vstack(4) {
+        alive = text("still here")
+        holder = vstack(4) {
+            doomed = text("about to go")
+        }
+    }
+
+    check("a key never used has no job", background_keyed_job("search"), 0)
+    background_keyed_cancel("search")       // and cancelling it is a no-op
+
+    // --- one job under a key: done runs ---------------------------------
+    j1 = start("search", alive, 1)
+    check("queued (id > 0)", j1 > 0, 1)
+    check("the key's job is that one", background_keyed_job("search"), j1)
+    _w1 = worker.wait()
+    check("a lone job reaches done", done_runs, 1)
+    check("with its result", last_done, 1)
+    check("nothing dropped", dropped_runs, 0)
+
+    // --- three under one key before any delivers: only the latest -------
+    j2 = start("search", alive, 10)
+    j3 = start("search", alive, 20)
+    j4 = start("search", alive, 40)
+    check("fresh ids", j2 > j1 && j3 > j2 && j4 > j3, 1)
+    check("the key's job is the latest", background_keyed_job("search"), j4)
+    _w2 = worker.wait()
+    check("only the latest reached done", done_runs, 2)
+    check("and it was the latest's result", last_done, 40)
+    check("the two before it were dropped", dropped_runs, 2)
+    check("no stale result was added in", done_sum, 41)
+
+    // --- another key is left alone --------------------------------------
+    j5 = start("search", alive, 100)
+    j6 = start("preview", alive, 200)
+    check("each key has its own job", background_keyed_job("preview"), j6)
+    check("search's is still its own", background_keyed_job("search"), j5)
+    _w3 = worker.wait()
+    check("both keys' jobs reached done", done_runs, 4)
+    check("neither was dropped", dropped_runs, 2)
+    check("both results arrived", done_sum, 341)
+
+    // --- a finished job under the key does not hurt the next ------------
+    _j7 = start("search", alive, 1000)
+    _w4 = worker.wait()
+    check("the next after a finished one reaches done", done_runs, 5)
+    check("with its own result", last_done, 1000)
+
+    // --- cancel by key: work sees the flag, and its result is dropped ----
+    j8 = background_keyed("search", alive, |job: int| {
+        n = 0
+        while n < 500 {
+            if background_cancelled(job) == 1 {
+                saw_cancel = 1
+                return new_res(7)
+            }
+            sleep(10)
+            n = n + 1
+        }
+        return new_res(7)
+    }, |res: ptr| { on_done(res) }, |res: ptr| { on_dropped(res) })
+    check("the cancellable job was queued", j8 > 0, 1)
+    background_keyed_cancel("search")
+    _w5 = worker.wait()
+    check("work observed the cancel", saw_cancel, 1)
+    check("a job cancelled by key is dropped", dropped_runs, 3)
+    check("and does not reach done", done_runs, 5)
+
+    // --- superseding makes the earlier work see the flag too ------------
+    saw_cancel = 0
+    j9 = background_keyed("search", alive, |job: int| {
+        n = 0
+        while n < 500 {
+            if background_cancelled(job) == 1 {
+                saw_cancel = 1
+                return new_res(8)
+            }
+            sleep(10)
+            n = n + 1
+        }
+        return new_res(8)
+    }, |res: ptr| { on_done(res) }, |res: ptr| { on_dropped(res) })
+    j10 = start("search", alive, 5000)
+    check("superseded and superseder are different jobs", j10 > j9, 1)
+    _w6 = worker.wait()
+    check("the superseded work stopped early", saw_cancel, 1)
+    check("the superseder reached done", last_done, 5000)
+    check("the superseded was dropped", dropped_runs, 4)
+    check("done ran once more only", done_runs, 6)
+
+    // --- the owner rule is background_for's still ------------------------
+    j11 = start("orphan", doomed, 9)
+    check("queued for an owner about to go", j11 > 0, 1)
+    clear_children(holder)
+    _w7 = worker.wait()
+    check("owner gone -> dropped", dropped_runs, 5)
+    check("owner gone -> not done", done_runs, 6)
+
+    if bad > 0 { println("background_keyed: ${bad} mismatch(es)")  exit(1) }
+    println("background_keyed: of the work under one key, only the latest is delivered")
+    exit(0)
+}

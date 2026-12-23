@@ -152,6 +152,7 @@ exports (
     on_native_view_realize, on_native_view_resize, on_native_view_pixels,
     background, background_detached, on_ui_thread,
     background_for, background_cancel, background_cancelled,
+    background_keyed, background_keyed_cancel, background_keyed_job,
     gpuview_create, gpuview_widget, gpuview_size, gpuview_available,
     gpuview_on_realize, gpuview_on_render, gpuview_on_resize,
     gpuview_request_render, gpuview_read_pixel, canvas_begin_path, canvas_move_to, canvas_line_to,
@@ -815,6 +816,75 @@ background_cancel(job: int) {
 // flight, else 0. Safe to call from `work`, on the pool thread.
 background_cancelled(job: int) -> int {
     return aether_ui_bg_job_cancelled(job)
+}
+
+// background_keyed(key, owner, work, done, dropped): background_for, for
+// work that a later request makes pointless. Work started under a key that
+// already has work in flight CANCELS that earlier job, and of all the work
+// ever started under one key only the latest can reach `done`. The rule is
+// moi's `perform` (scheme/moi/async.sls, MIT, Copyright (c) 2026
+// Mohammadreza Hajianpour; ui/LICENSE-moi): the same key cancels, and a
+// result that comes back stale is dropped.
+//
+// It is what a search field wants. Each keystroke starts a lookup under
+// "search"; the lookups for "a", "ad" and "ada" may finish in any order, and
+// without a key the slowest paints last, over the right answer.
+//
+//     on_change() callback |q: string| {
+//         _job = background_keyed("search", results, |job: int| {
+//             return lookup(q, job)          // polls background_cancelled(job)
+//         }, |r: ptr| { show(results, r)  free(r) },
+//            |r: ptr| { free(r) })           // superseded, cancelled or orphaned
+//     }
+//
+// Everything else is background_for's: `work` takes the job id and may poll
+// background_cancelled(job) to stop early; exactly one of `done` and
+// `dropped` runs, once, on the UI thread; a dead `owner` drops; owner <= 0
+// is no owner. Returns the job id (> 0), or 0 if the work could not be
+// queued, in which case the earlier job under the key is left running.
+//
+// Keys are the app's own words and are compared exactly. A key costs one
+// table entry for as long as the program runs, so use a fixed word for each
+// kind of work ("search", "preview"), not one made from the request.
+var _keyed_keys: string[] = []
+var _keyed_jobs: int[] = []
+
+_keyed_at(key: string) -> int {
+    for (i = 0; i < _keyed_keys.len; i++) {
+        if _keyed_keys[i] == key { return i }
+    }
+    return -1
+}
+
+background_keyed(key: string, owner: Widget, work: @keep fn, done: @keep fn, dropped: @keep fn) -> int {
+    job = background_for(owner, work, done, dropped)
+    if job == 0 { return 0 }
+    i = _keyed_at(key)
+    if i < 0 {
+        _keyed_keys.push(key)
+        _keyed_jobs.push(job)
+        return job
+    }
+    // A no-op if that job has already delivered.
+    background_cancel(_keyed_jobs[i])
+    _keyed_jobs[i] = job
+    return job
+}
+
+// background_keyed_cancel(key): cancel whatever is in flight under the key,
+// with nothing to take its place: its result goes to `dropped`. A no-op for
+// a key with no work in flight or never used.
+background_keyed_cancel(key: string) {
+    i = _keyed_at(key)
+    if i >= 0 { background_cancel(_keyed_jobs[i]) }
+}
+
+// background_keyed_job(key): the id of the latest job started under the
+// key, whether or not it has finished; 0 for a key never used.
+background_keyed_job(key: string) -> int {
+    i = _keyed_at(key)
+    if i < 0 { return 0 }
+    return _keyed_jobs[i]
 }
 
 // Fire-and-forget: `work` runs off the UI thread and its result is dropped.
