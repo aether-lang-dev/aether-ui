@@ -6,7 +6,7 @@
 // tool's results grid. Driven by tests/gridfill_demo.
 import ui (window, vstack, hstack, text, btn, splitview, split_set_position,
     weight, width, height, datagrid, cells, headers, datagrid_set_rows,
-    datagrid_set_cols, enable_test_server)
+    datagrid_set_cols, datagrid_set_height, enable_test_server)
 import std.os (os_getenv)
 
 show(g: @keep ptr, rows: int, cols: int) {
@@ -35,6 +35,11 @@ main() {
                             btn("big") callback { show(grid, 100000, 40) }
                             btn("small") callback { show(grid, 3, 2) }
                             btn("none") callback { show(grid, 0, 0) }
+                        }
+                        // Its rows 100 high, then back to filling.
+                        hstack(4) {
+                            btn("low") callback { datagrid_set_height(grid, 100) }
+                            btn("full") callback { datagrid_set_height(grid, 0) }
                         }
                     }
                 }

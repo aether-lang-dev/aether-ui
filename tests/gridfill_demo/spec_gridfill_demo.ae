@@ -117,7 +117,28 @@ main() {
                 spec.assert_true(f(rg, "h") < 400, "the region is small (${f(rg, "h")})")
                 fills("shrunk")
             }
-            _r2 = uidriver.resize_window(1424, 768)
+            small = f(rg, "h")
+            if uidriver.resize_window(1424, 768) == 1 {
+                _w = uidriver.wait_int_field_change(rg, "h", small, 30)
+            }
+        }
+        // Height 0 once showed every row the grid had built, a row more than
+        // fits, and cut its scrollbar off.
+        spec.it("given a height, then 0, it fills its region as before") callback {
+            n0, b0, _r0 = cells()
+            click("low")
+            n1, _b1, _r1 = cells()
+            spec.assert_true(n1 < n0, "fewer cells at 100 high (${n1} < ${n0})")
+            click("full")
+            // UIKit lays the rows out a moment after the click.
+            n2, b2, _r2 = cells()
+            for (i = 0; i < 20 && b2 != b0; i++) {
+                sleep(50)
+                n2, b2, _r2 = cells()
+            }
+            spec.assert_eq(n2, n0, "as many cells as before")
+            spec.assert_eq(b2, b0, "ending where they did")
+            fills("full again")
         }
         spec.it("a small result shows just its cells") callback {
             click("small")

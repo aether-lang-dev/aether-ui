@@ -8932,15 +8932,21 @@ datagrid_frozen_cols(gp: ptr) -> int {
 // datagrid_set_height(g, px): the grid shows the rows that fit in px (the
 // first scrolling one however tall), at most the vis_rows it was made with,
 // so a page can let it grow into room it is given and shrink back; 0 is all
-// of them. datagrid_height(g): that height now.
+// of them, or for a filling grid as many as fit its region.
+// datagrid_height(g): that height now.
 datagrid_set_height(gp: @keep ptr, px: int) -> ptr {
     g = gp as *DataGrid
     h = px
     if h < 0 { h = 0 }
     if h > 0 && h < g.row_h { h = g.row_h }
+    if g.edit_field != 0 { _datagrid_edit_finish(g, 1) }
+    // All of a filling grid's rows are those its region has room for.
+    if h == 0 && g.fill == 1 && g.fit_h > 0 {
+        _datagrid_fit(g, g.fit_w, g.fit_h)
+        return gp
+    }
     g.height_px = h
     _vh = style_height(g.vsl, _datagrid_full_h(g))
-    if g.edit_field != 0 { _datagrid_edit_finish(g, 1) }
     _d = datagrid_scroll_to(gp, g.first_row, g.first_col)
     return gp
 }

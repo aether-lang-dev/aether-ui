@@ -576,6 +576,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`datagrid_set_height(g, 0)` on a grid that fills its region** gives it
+  back the rows that fit. It showed every row it had built, one or more past
+  its room, with the scrollbar cut off. `datagrid_demo` now fills its window
+  when opened by hand.
 - **AeVG: a path drawn again unchanged is not worked out again.** Every
   paint parsed, sampled and mapped every path afresh, and sent its points to
   the canvas as text that was parsed back. A scene now keeps the points of

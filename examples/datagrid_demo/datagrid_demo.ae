@@ -1,7 +1,9 @@
 // datagrid_demo — a virtualised grid (docs/design/data-grid.md, phases 1-4):
-// 100,000 rows x 50 columns from a function, 20 rows x 6 scrolling columns
-// shown, one frozen column of row numbers, a header of column letters. Only
-// the shown cells exist as widgets; the scrollbars scroll it. Clicks and keys
+// 100,000 rows x 50 columns from a function, one frozen column of row numbers,
+// a header of column letters. The grid fills the window; under the test driver
+// it shows 20 rows x 6 scrolling columns instead, which the spec counts
+// (DATAGRID_FILL=1 fills the window there too). Only the shown cells exist as
+// widgets; the scrollbars scroll it. Clicks and keys
 // select; the selection and Return are shown under the grid, and so are
 // column resizes and moves (drag a header's right edge, or the header).
 // Cells are editable (F2, a double click or typing); edits are kept in a map
@@ -12,7 +14,7 @@
 //   UI_SPEC=datagrid_demo/spec_datagrid_demo tests/run_spec.sh
 
 import ui
-import ui (window, vstack, scrollview, weight, text, textfield_bound, btn, datagrid, datagrid_refresh,
+import ui (window, vstack, scrollview, weight, height, text, textfield_bound, btn, datagrid, datagrid_refresh,
     ui_state_i, ui_get_i, ui_set_i, cells, headers, column_width, on_cell_click,
     edit_text, cell_style, cell_tooltip, on_cell_edit_change, datagrid_edit_insert, datagrid_edit, datagrid_show_header, datagrid_header_shown, datagrid_cell_picture, datagrid_set_row_heights, datagrid_row_heights, datagrid_set_view_only, datagrid_view_only, datagrid_on_edit_cancel, datagrid_selection_glide, datagrid_glide_ms, shortcut,
     on_cell_activate, on_col_resize, on_col_move, on_header_click, on_cell_edit,
@@ -84,14 +86,23 @@ main() {
     typing = ui_state_s("")
     reenter = ui_state_i(0)
     flclicks = ui_state_i(0)
+    // 0 rows and columns shown: as many as fit the window. The spec's are 36
+    // wide, so seven columns (and one widened by a drag) still fit an
+    // iPhone's screen, where the iOS simulator runs it.
+    vis_rows = 0
+    vis_cols = 0
+    col_w = 96
+    under_test = os_getenv("AETHER_UI_TEST_PORT") != null && os_getenv("DATAGRID_FILL") == null
+    if under_test {
+        vis_rows = 20
+        vis_cols = 6
+        col_w = 36
+    }
     window("datagrid", 1000, 640) {
         vstack(4) {
             text("100,000 rows x 50 columns")
-            g = datagrid(100000, 50, 20, 6, 1) {
-                // 36 wide, so seven columns (and one widened by a drag)
-                // still fit an iPhone's screen, where the iOS simulator
-                // runs the spec.
-                column_width(36)
+            g = datagrid(100000, 50, vis_rows, vis_cols, 1) {
+                column_width(col_w)
                 cells() callback |r: int, c: int| {
                     if c == 0 { return string.from_int(r + 1) }
                     if c == 6 && r == 3 { return "a long note that wraps" }
@@ -191,7 +202,7 @@ main() {
             // they are taller than a phone's screen, and UIKit squeezes what
             // does not fit (the grid's scrollbar among it).
             scrollview() {
-                weight(1)
+                if under_test { weight(1) } else { height(150) }
                 vstack(4) {
                     // A field outside the grid: focus moving to it commits an open
                     // editor (a field, since a button takes no focus on iOS).
