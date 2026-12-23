@@ -585,6 +585,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **macOS: Shift, function-key and arrow shortcuts work from the keyboard.**
+  Shift was dropped from a printable key's shortcut, so Cmd+Shift+Z ran
+  undo, not redo, and Cmd+Shift+P did not open a command palette; F1 to F12,
+  arrows, Home, End and Page Up/Down matched no shortcut at all. Found by
+  Grove.
 - **iOS: a grid that fills its region shows its vertical scrollbar.** It was
   squeezed to nothing once the grid had rows.
 - **`datagrid_set_height(g, 0)` on a grid that fills its region** gives it

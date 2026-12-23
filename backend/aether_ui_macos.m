@@ -1747,35 +1747,6 @@ static int shortcut_fire(const char* canonical) {
     return 0;
 }
 
-// Map a live NSEvent key-down to the canonical combo string.
-static void event_to_combo(NSEvent* ev, char* out, int outsize) {
-    NSEventModifierFlags f = [ev modifierFlags];
-    int mods = 0;
-    if (f & NSEventModifierFlagControl)  mods |= AEUI_MOD_CTRL;
-    if (f & NSEventModifierFlagOption)   mods |= AEUI_MOD_ALT;
-    if (f & NSEventModifierFlagShift)    mods |= AEUI_MOD_SHIFT;
-    if (f & NSEventModifierFlagCommand)  mods |= AEUI_MOD_CMD;
-
-    // charactersIgnoringModifiers gives the unmodified key ("b" for Ctrl+B).
-    NSString* chars = [ev charactersIgnoringModifiers];
-    const char* key = (chars && [chars length]) ? [chars UTF8String] : "";
-    char named[16];
-    // Named keys the DSL spells out; their unicode forms are unprintable.
-    switch ([ev keyCode]) {
-        case 48:  snprintf(named, sizeof(named), "tab");    key = named; break;
-        case 53:  snprintf(named, sizeof(named), "escape"); key = named; break;
-        case 51:  snprintf(named, sizeof(named), "backspace"); key = named; break;
-        case 117: snprintf(named, sizeof(named), "delete"); key = named; break;
-        case 36:  snprintf(named, sizeof(named), "return"); key = named; break;
-        case 49:  snprintf(named, sizeof(named), "space");  key = named; break;
-        default: break;
-    }
-    // Shift is folded into the character for printable keys ("B" not Shift+b),
-    // so only keep it as a modifier for the named keys above.
-    if (key != named) mods &= ~AEUI_MOD_SHIFT;
-    combo_canonical(mods, key, out, outsize);
-}
-
 // ── Chorded shortcuts (two-key sequences, "Ctrl+K Ctrl+S") ──────────
 // Emacs/VSCode style: a prefix combo arms a pending state; the next combo,
 // within ~1.5s, completes the chord. Mirrors the GTK4 state machine, keyed off
@@ -1826,6 +1797,70 @@ static int chord_feed(const char* canonical) {
         }
     }
     return 0;
+}
+
+static void aeui_key_name_for_event(NSEvent* ev, char* out, int outsize);
+
+// Is anything registered for `canonical`, as a shortcut or half of a chord?
+static int combo_bound(const char* canonical) {
+    for (int i = 0; i < shortcut_count; i++)
+        if (strcmp(shortcuts[i].combo, canonical) == 0) return 1;
+    for (int i = 0; i < chord_count; i++)
+        if (strcmp(chords[i].prefix, canonical) == 0
+            || strcmp(chords[i].second, canonical) == 0) return 1;
+    return 0;
+}
+
+// Map a live NSEvent key-down to the canonical combo string.
+//
+// Shift stays in a letter's combo: Cmd+Shift+Z is not Cmd+Z. It used to be
+// dropped from every printable key, so redo ran undo and no letter's Shift
+// shortcut could be typed. A symbol is a different character with Shift, and
+// may be registered either way ("Ctrl+?" or "Ctrl+Shift+/"), so the spellings
+// of what was pressed are tried in turn and the first one registered is it;
+// with none, the first, exactly what was pressed.
+static void event_to_combo(NSEvent* ev, char* out, int outsize) {
+    NSEventModifierFlags f = [ev modifierFlags];
+    int mods = 0;
+    if (f & NSEventModifierFlagControl)  mods |= AEUI_MOD_CTRL;
+    if (f & NSEventModifierFlagOption)   mods |= AEUI_MOD_ALT;
+    if (f & NSEventModifierFlagShift)    mods |= AEUI_MOD_SHIFT;
+    if (f & NSEventModifierFlagCommand)  mods |= AEUI_MOD_CMD;
+
+    // The key's name as the DSL has it ("F5", "Left", "Tab", "comma"), and
+    // for a printable key the character too ("b" for Ctrl+B).
+    char name[64];
+    aeui_key_name_for_event(ev, name, sizeof(name));
+    NSString* chars = [ev charactersIgnoringModifiers];
+    unichar ch = [chars length] == 1 ? [chars characterAtIndex:0] : 0;
+    if (ch <= 0x20 || ch >= 0x7F) {
+        combo_canonical(mods, name, out, outsize);
+        return;
+    }
+    char key[2] = { (char)ch, '\0' };
+    combo_canonical(mods, key, out, outsize);
+    if (combo_bound(out)) return;
+
+    char tried[64];
+    int bare = mods & ~AEUI_MOD_SHIFT;
+    int letter = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
+    #define AEUI_TRY(m, k) do { \
+        combo_canonical((m), (k), tried, sizeof(tried)); \
+        if (combo_bound(tried)) { snprintf(out, outsize, "%s", tried); return; } \
+    } while (0)
+    AEUI_TRY(mods, name);
+    if (mods & AEUI_MOD_SHIFT) {
+        // A symbol, its Shift folded into the character; or a letter with
+        // no other modifier, where a shortcut on "g" takes a typed G.
+        if (!letter || bare == 0) {
+            AEUI_TRY(bare, key);
+            AEUI_TRY(bare, name);
+        }
+        // Shift and the key's own unshifted character.
+        NSString* base = [ev charactersByApplyingModifiers:0];
+        if ([base length] == 1) AEUI_TRY(mods, [base UTF8String]);
+    }
+    #undef AEUI_TRY
 }
 
 // The single resolved-combo entry point: chord layer first (a prefix arms, a
@@ -11677,7 +11712,10 @@ static NSEvent* aeui_driver_key_event(NSEventType type, const char* kname, int k
         {"End", 119, NSEndFunctionKey}, {"Page_Up", 116, NSPageUpFunctionKey}, {"Page_Down", 121, NSPageDownFunctionKey},
         {"Left", 123, NSLeftArrowFunctionKey}, {"Right", 124, NSRightArrowFunctionKey},
         {"Down", 125, NSDownArrowFunctionKey}, {"Up", 126, NSUpArrowFunctionKey},
-        {"F2", 120, NSF2FunctionKey}, {"F4", 118, NSF4FunctionKey}, {"F6", 97, NSF6FunctionKey},
+        {"F1", 122, NSF1FunctionKey}, {"F2", 120, NSF2FunctionKey}, {"F3", 99, NSF3FunctionKey},
+        {"F4", 118, NSF4FunctionKey}, {"F5", 96, NSF5FunctionKey}, {"F6", 97, NSF6FunctionKey},
+        {"F7", 98, NSF7FunctionKey}, {"F8", 100, NSF8FunctionKey}, {"F9", 101, NSF9FunctionKey},
+        {"F10", 109, NSF10FunctionKey}, {"F11", 103, NSF11FunctionKey}, {"F12", 111, NSF12FunctionKey},
     };
     unsigned short code = 0;
     NSString* ch = nil;
@@ -11704,6 +11742,10 @@ static NSEvent* aeui_driver_key_event(NSEventType type, const char* kname, int k
         static const char ansi[] = "asdfhgzxcv\0bqweryt123465=97-80]ou[ip\0lj'k;\\,/nm.";
         if ([ch length] == 1) {
             char c = (char)tolower([ch characterAtIndex:0]);
+            // A shifted symbol is typed with its own key: "?" with "/".
+            static const char shifted[] = "!@#$%^&*()_+{}|:\"<>?", unshifted[] = "1234567890-=[]\\;',./";
+            const char* sh = c ? strchr(shifted, c) : NULL;
+            if (sh) c = unshifted[sh - shifted];
             for (unsigned short k = 0; k < sizeof(ansi) - 1; k++) if (ansi[k] == c && c) { code = k; break; }
         }
         if ([ch length] == 1 && (kmods & 1)) ch = [ch uppercaseString];

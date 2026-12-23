@@ -5,7 +5,7 @@
 // The driver fires keys via POST /window/key?combo=... and reads a status
 // label to see which handlers ran.
 import ui
-import ui (window, vstack, text, btn, shortcut_when, shortcut_chord,
+import ui (window, vstack, text, btn, shortcut, shortcut_when, shortcut_chord,
     ui_state_b, ui_get_b, ui_set_b, enable_test_server)
 import std.os (os_getenv)
 import std.string
@@ -45,6 +45,13 @@ main() {
             shortcut_chord("Primary+J", "Primary+B") callback {
                 ui.set_text(status, "status: primary chord")
             }
+
+            // One letter with and without Shift is two shortcuts (undo and
+            // redo are Primary+Z and Primary+Shift+Z); and keys with names.
+            shortcut("Primary+U") callback { ui.set_text(status, "status: plain U") }
+            shortcut("Primary+Shift+U") callback { ui.set_text(status, "status: shifted U") }
+            shortcut("F5") callback { ui.set_text(status, "status: F5") }
+            shortcut("Alt+Left") callback { ui.set_text(status, "status: Alt+Left") }
         }
         if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
     }

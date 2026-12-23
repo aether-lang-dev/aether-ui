@@ -15,6 +15,14 @@ status() -> string {
     return "idle"
 }
 
+// Press `combo` as a real key event; the status then says `want`.
+pressed(combo: string, want: string) {
+    body = uidriver.post_body("/window/key?combo=${combo}&real=1")
+    spec.assert_contains(body, "\"fired\":true", "${combo} was taken")
+    ok = uidriver.wait_body_contains("/widgets", "\"text\":\"status: ${want}\"", 10)
+    spec.assert_true(ok == 1, "${combo} ran \"${want}\"")
+}
+
 main() {
     fw = spec.init()
     uidriver.wait_server()
@@ -51,6 +59,20 @@ main() {
             uidriver.window_key("Primary+B")
             ok = uidriver.wait_body_contains("/widgets", "status: primary chord", 20)
             spec.assert_true(ok, "Primary+J Primary+B fired the chord")
+        }
+
+        // Keys as a person presses them, not combos handed to the matcher.
+        // On AppKit Shift was dropped from a letter's combo, so Cmd+Shift+U
+        // ran Cmd+U (and redo ran undo), and function and arrow keys matched
+        // no shortcut; the driver's plain route missed all of it.
+        spec.it("a real key press with Shift is its own shortcut") callback {
+            pressed("Primary+U", "plain U")
+            pressed("Primary+Shift+U", "shifted U")
+            pressed("Primary+U", "plain U")
+        }
+        spec.it("a real function key and a real arrow with Alt fire theirs") callback {
+            pressed("F5", "F5")
+            pressed("Alt+Left", "Alt+Left")
         }
     }
     return spec.run_summary(fw)
