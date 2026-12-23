@@ -512,6 +512,7 @@ static void w32_drain_graveyard(void);
 static HWND w32_primary_app_hwnd(void);
 static void w32_split_paint_sash(HWND hwnd, const Widget* w, HDC hdc, COLORREF ground);
 static RECT w32_split_band(HWND hwnd, const Widget* w);
+static int w32_split_both_shown(HWND hwnd);
 static HFONT w32_ui_font(HWND hwnd);
 static HBRUSH w32_ground_brush(COLORREF c);
 static int  w32_canvas_natural(const Widget* w, int* out_w, int* out_h);
@@ -1721,6 +1722,19 @@ static void stack_do_layout(HWND stack_hwnd) {
             pos = primary - AEUI_SPLIT_DIV - min_b;
         if (pos < 0) pos = 0;
         sw->split_eff = pos;
+        // Hidden children are not in this list. A pane by itself has the
+        // whole of it, divider included, as on GTK4 and AppKit; split_eff
+        // still says where the divider is when the other comes back.
+        if (nchildren == 1) {
+            if (avail_w < 0) avail_w = 0;
+            if (avail_h < 0) avail_h = 0;
+            SetWindowPos(children[0], NULL, sl->padding_left, sl->padding_top,
+                         avail_w, avail_h,
+                         SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
+            if (!w32_layout_stale(h, gen)) w32_note_layout(children[0], avail_w, avail_h);
+            free(children);
+            return;
+        }
         for (int i = 0; i < nchildren; i++) {
             int x, y, cw, chh;
             if (orientation == 1) {   // stacked (divider moves in y)
@@ -2346,7 +2360,7 @@ static LRESULT CALLBACK stack_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             // Splitview divider drag: press within the divider band captures.
             int h2 = handle_for_hwnd(hwnd);
             Widget* w2 = widget_at(h2);
-            if (w2 && w2->kind == WK_SPLITVIEW) {
+            if (w2 && w2->kind == WK_SPLITVIEW && w32_split_both_shown(hwnd)) {
                 int mx = GET_X_LPARAM(lp), my = GET_Y_LPARAM(lp);
                 int p = (w2->stack.orientation == 1) ? my : mx;
                 if (p >= w2->split_eff && p <= w2->split_eff + AEUI_SPLIT_DIV) {
@@ -2386,7 +2400,8 @@ static LRESULT CALLBACK stack_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             }
             int h3 = handle_for_hwnd(hwnd);
             Widget* w3 = widget_at(h3);
-            if (w3 && w3->kind == WK_SPLITVIEW && GetCapture() == hwnd) {
+            if (w3 && w3->kind == WK_SPLITVIEW && GetCapture() == hwnd
+                && w32_split_both_shown(hwnd)) {
                 int mx = GET_X_LPARAM(lp), my = GET_Y_LPARAM(lp);
                 int p = (w3->stack.orientation == 1) ? my : mx;
                 RECT was = w32_split_band(hwnd, w3);
@@ -2531,7 +2546,8 @@ static LRESULT CALLBACK stack_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
                     }
                 }
                 // The split view's sash, in the band between its panes.
-                if (w && w->kind == WK_SPLITVIEW) w32_split_paint_sash(hwnd, w, hdc, bg);
+                if (w && w->kind == WK_SPLITVIEW && w32_split_both_shown(hwnd))
+                    w32_split_paint_sash(hwnd, w, hdc, bg);
                 return 1;
             }
         }
@@ -2544,7 +2560,8 @@ static LRESULT CALLBACK stack_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             // Over the sash (or dragging it): the resize cursor, so the
             // band reads as something to take hold of.
             Widget* w = widget_at(handle_for_hwnd(hwnd));
-            if (w && w->kind == WK_SPLITVIEW && (HWND)wp == hwnd) {
+            if (w && w->kind == WK_SPLITVIEW && (HWND)wp == hwnd
+                && w32_split_both_shown(hwnd)) {
                 POINT pt;
                 GetCursorPos(&pt);
                 ScreenToClient(hwnd, &pt);
@@ -2806,6 +2823,15 @@ static void w32_split_paint_sash(HWND hwnd, const Widget* w, HDC hdc, COLORREF g
         line.left = w->stack.padding_left + at; line.right = line.left + 1;
     }
     FillRect(hdc, &line, w32_ground_brush(w32_rule_color(ground)));
+}
+
+// Is there a divider at all? Not beside a hidden pane: the other lies over
+// where it was, and a label there passes its press on to the split view.
+static int w32_split_both_shown(HWND hwnd) {
+    int n = 0;
+    for (HWND c = GetWindow(hwnd, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT))
+        if (w32_own_visible(c)) n++;
+    return n >= 2;
 }
 
 // The band, in client coordinates: where the sash is grabbed.

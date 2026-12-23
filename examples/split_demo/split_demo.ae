@@ -25,12 +25,14 @@ main() {
             status = text("position: ?")
             geo = text("geometry: ?")
             divider()
+            lbox = NO_WIDGET
+            rbox = NO_WIDGET
             sv = splitview("h") {
-                vstack(4) {
+                lbox = vstack(4) {
                     _l1 = text("left pane")
                     _l2 = text("alpha")
                 }
-                vstack(4) {
+                rbox = vstack(4) {
                     _r1 = text("right pane")
                     _r2 = text("omega")
                     // Sized, then told to fill: at least 120 wide, and the
@@ -69,6 +71,19 @@ main() {
             }
             _c = btn("Center") callback {
                 split_set_position(sv, 320)
+            }
+            // A hidden pane gives all of its room to the other.
+            _hl = btn("Left only") callback {
+                ui.set_hidden(lbox, 0)
+                ui.set_hidden(rbox, 1)
+            }
+            _hr = btn("Right only") callback {
+                ui.set_hidden(rbox, 0)
+                ui.set_hidden(lbox, 1)
+            }
+            _hb = btn("Both panes") callback {
+                ui.set_hidden(lbox, 0)
+                ui.set_hidden(rbox, 0)
             }
         }
         // The standard window gutter -- and the parity guard for #185: the
