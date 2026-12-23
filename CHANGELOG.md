@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **AeVG: `clip_rect(x, y, w, h)`** clips a shape, or everything in a `g()`,
+  to a rectangle, with no `<clipPath>` to register and name.
 - **Where a widget is: `widget_rect` and `widget_shown_rect`.** A widget's
   place in its window, and the part of it that shows once scroll views and
   the window have cut it, on all five backends. With `on_drag` they say what
@@ -574,6 +576,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **AeVG: `defs()` at every paint no longer leaks.** The markup it parses is
+  freed, and an id registered again frees the definition it replaces; both
+  were kept, about 10 KB a call. So were a `url(#...)` lookup's id, a gradient
+  stop's colour and a stroke's mapped width. Definitions still survive
+  `scene_clear`, so a scene redrawn from a model should use the same ids each
+  time, or `clip_rect`.
 - **Repainting a path, a text or a transform no longer leaks.** AeVG parsed,
   normalised and mapped a path at every paint and freed none of it: about
   40 KB a frame for one path of 200 lines, so an animated scene grew by tens

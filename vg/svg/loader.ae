@@ -549,10 +549,20 @@ load_svg_default(backend: ptr, svg_string: string) -> ptr {
 // no <defs>, so the gradient registry would be empty and url() fills fall back
 // to black. Parsing the original SVG's defs here populates ctx.gradients so
 // the refs resolve (index_nodes first, for gradient xlink:href inheritance).
+//
+// The definitions keep copies of what they need, so the tree is freed here:
+// an app may call this at every paint. While it is walked its nodes sit in an
+// id index of their own; a gradient that hrefs one registered by an EARLIER
+// call takes that gradient's stops (defs.parse_gradient).
 register_defs_into(ctx: ptr, svg_string: string) {
     root = parser.parse_svg(svg_string)
+    index = map.new()
+    before = context.ctx_swap_nodes(ctx, index)
     index_nodes(ctx, root)
     register_defs_walk(ctx, root)
+    _ = context.ctx_swap_nodes(ctx, before)
+    map.free(index)
+    parser.node_free(root)
 }
 
 register_defs_walk(ctx: ptr, node_h: ptr) {

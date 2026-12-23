@@ -106,6 +106,42 @@ main() {
     assert_eq_str("clip: a polygon <clipPath> is an outline too",
                   string.substring(record.backend_opt_get(bk2, 5, "points"), 0, 1), "M")
 
+    // ── 2b. clip_rect cuts what a <clipPath> of one rect does ─────────
+    bk2b = record.backend_new()
+    s2b = mk_scene(bk2b)
+    r2b = vg.vg_root(s2b)
+    vg.defs(r2b, "<clipPath id='box'><rect x='10' y='20' width='30.5' height='40'/></clipPath>")
+    by_id = vg.g(r2b)
+    vg.clip_path(by_id, "box")
+    vg.fill(vg.rect(by_id, 0.0, 0.0, 100.0, 100.0), "#ff0000")
+    by_rect = vg.g(r2b)
+    vg.clip_rect(by_rect, 10.0, 20.0, 30.5, 40.0)
+    vg.fill(vg.rect(by_rect, 0.0, 0.0, 100.0, 100.0), "#ff0000")
+    on_shape = vg.rect(r2b, 0.0, 0.0, 100.0, 100.0)
+    vg.clip_path(on_shape, "nowhere")
+    vg.clip_rect(on_shape, 10.0, 20.0, 30.5, 40.0)
+    vg.vg_flush(s2b)
+    assert_eq_str("clip_rect: a layer and a clip each time", kinds(bk2b),
+        "group_begin clip rectangle group_end group_begin clip rectangle group_end group_begin clip rectangle group_end")
+    want = record.backend_opt_get(bk2b, 1, "points")
+    assert_eq_str("clip_rect: a group's outline is the clipPath's", record.backend_opt_get(bk2b, 5, "points"), want)
+    assert_eq_str("clip_rect: a shape's too, over an earlier clip_path", record.backend_opt_get(bk2b, 9, "points"), want)
+
+    // ── 2c. defs() over several calls: href, and an id used again ─────
+    bk2c = record.backend_new()
+    s2c = mk_scene(bk2c)
+    r2c = vg.vg_root(s2c)
+    vg.defs(r2c, "<linearGradient id='base'><stop offset='0' stop-color='#112233'/><stop offset='1' stop-color='#445566'/></linearGradient>")
+    vg.defs(r2c, "<linearGradient id='child' href='#base'/>")
+    vg.defs(r2c, "<linearGradient id='base'><stop offset='0' stop-color='#abcdef'/></linearGradient>")
+    vg.fill(vg.rect(r2c, 0.0, 0.0, 10.0, 10.0), "url(#child)")
+    vg.fill(vg.rect(r2c, 0.0, 0.0, 10.0, 10.0), "url(#base)")
+    vg.vg_flush(s2c)
+    assert_eq_int("defs: a gradient has the stops of one an earlier call registered",
+        string.contains(record.backend_opt_get(bk2c, 0, "gradStops"), "68,85,102"), 1)
+    assert_eq_int("defs: an id registered again is the new one",
+        string.contains(record.backend_opt_get(bk2c, 1, "gradStops"), "171,205,239"), 1)
+
     // ── 3. CSS: type < class < id < the shape's own fill ─────────────
     bk3 = record.backend_new()
     s3 = mk_scene(bk3)

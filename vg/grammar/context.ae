@@ -28,7 +28,7 @@
 
 exports (
     // Construction
-    new_context, mapping_new, ctx_adopt_defs,
+    new_context, mapping_new, ctx_adopt_defs, ctx_swap_nodes,
 
     // Mapping accessors
     mapping_canvas_width, mapping_canvas_height,
@@ -287,6 +287,16 @@ get_node(c: ptr, id: string) -> ptr {
     x = c as *AevgContext
     v, _ = map.get(x.nodes_by_id, id)
     return v
+}
+
+// ctx_swap_nodes(c, nodes) — put another id index in place, and return the
+// one it replaces. For a parse whose tree is freed when it ends: its nodes go
+// in an index of their own, so the context never points at a freed one.
+ctx_swap_nodes(c: ptr, nodes: @keep ptr) -> ptr {
+    x = c as *AevgContext
+    old = x.nodes_by_id
+    x.nodes_by_id = nodes
+    return old
 }
 
 has_node(c: ptr, id: string) -> int {

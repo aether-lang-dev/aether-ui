@@ -50,6 +50,7 @@ import std.regex
 import std.bytes
 import vg.raster.rasterize
 
+extern free(p: ptr)
 extern malloc(size: int) -> ptr
 
 // ─── parse_style_attr ────────────────────────────────────────────
@@ -196,12 +197,8 @@ extract_url_id(s: string) -> string {
     caps, ce = regex.captures(re, s)
     if ce != "" { regex.free(re); return "" }
     if caps == null { regex.free(re); return "" }
-    // Copy + retain before free (see parse_preserve_aspect_ratio):
-    // the captures-borrowed string is freed with captures_free, and
-    // the local string.copy result would be auto-released on
-    // function exit if not retained.
+    // Copied before captures_free, which takes the captured string with it.
     id = string.copy(regex.capture(caps, 1))
-    string_retain(id)
     regex.captures_free(caps)
     regex.free(re)
     return id
@@ -429,9 +426,11 @@ apply_opacity_to_color(color: string, opacity: float) -> string {
     r = rasterize.rgba_r(rgba)
     g = rasterize.rgba_g(rgba)
     b = rasterize.rgba_b(rgba)
+    free(rgba)
     // Build "rgba(R, G, B, OPACITY)" with string.format.
     args = std_list_for_format_color(r, g, b, opacity)
     out = string.format("rgba({}, {}, {}, {})", args)
+    list.free(args)
     return out
 }
 

@@ -277,6 +277,7 @@ _set_solid(b: *PxBackend, css: string) -> int {
     b.cg = rasterize.rgba_g(c) * 1.0
     b.cb = rasterize.rgba_b(c) * 1.0
     b.ca = rasterize.rgba_a(c) / 255.0
+    free(c)
     if b.ca <= 0.0 { return 0 }
     return 1
 }

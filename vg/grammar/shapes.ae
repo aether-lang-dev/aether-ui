@@ -61,6 +61,7 @@ import vg.grammar.defs
 import std.math
 
 extern malloc(size: int) -> ptr
+extern free(p: ptr)
 // Real text advance width (canvas px) for text-anchor centring. GTK4 gives
 // cairo metrics; headless recording tests link a 0-returning stub, so
 // centring is a no-op there (they assert opts, not pixels).
@@ -304,6 +305,7 @@ emit_gradient_for(ctx: ptr, style: ptr, opts: ptr, source_key: string, prefix: s
         _ = strbuilder.append(sb, string.from_int(rasterize.rgba_b(rgba)))
         _ = strbuilder.append(sb, ",")
         _ = strbuilder.append(sb, string.from_int(rasterize.rgba_a(rgba)))
+        free(rgba)
         si = si + 1
     }
     _ = map.put(opts, string.concat(prefix, "Stops"), strbuilder.finish(sb))
@@ -378,6 +380,7 @@ shape_circle(ctx: ptr, backend: ptr, attrs: ptr) -> ptr {
         smap = rendering.map_stroke_width(ctx, sw_raw)
         sw = rendering.stroke_width(smap)
         op = rendering.stroke_opacity_factor(smap)
+        free(smap)
         if op < 1.0 {
             stroke_color = utils.apply_opacity_to_color(stroke_color, op)
         }
@@ -500,6 +503,7 @@ shape_rectangle(ctx: ptr, backend: ptr, attrs: ptr) -> ptr {
         smap = rendering.map_stroke_width(ctx, sw_raw)
         sw = rendering.stroke_width(smap)
         op = rendering.stroke_opacity_factor(smap)
+        free(smap)
         if op < 1.0 {
             stroke_color = utils.apply_opacity_to_color(stroke_color, op)
         }
@@ -686,6 +690,7 @@ shape_line(ctx: ptr, backend: ptr, attrs: ptr) -> ptr {
         smap = rendering.map_stroke_width(ctx, sw_raw)
         sw = rendering.stroke_width(smap)
         op = rendering.stroke_opacity_factor(smap)
+        free(smap)
         if op < 1.0 {
             stroke_color = utils.apply_opacity_to_color(stroke_color, op)
         }
@@ -822,6 +827,7 @@ shape_path(ctx: ptr, backend: ptr, attrs: ptr) -> ptr {
         smap = rendering.map_stroke_width(ctx, sw_raw)
         sw = rendering.stroke_width(smap)
         op = rendering.stroke_opacity_factor(smap)
+        free(smap)
         if op < 1.0 && string.length(stroke_color) > 0 {
             stroke_color = utils.apply_opacity_to_color(stroke_color, op)
         }
@@ -1083,6 +1089,7 @@ shape_text(ctx: ptr, backend: ptr, node_h: ptr) -> ptr {
         tsmap = rendering.map_stroke_width(ctx, tsw_raw)
         text_sw = rendering.stroke_width(tsmap)
         tsop = rendering.stroke_opacity_factor(tsmap)
+        free(tsmap)
         if tsop < 1.0 {
             text_stroke = utils.apply_opacity_to_color(text_stroke, tsop)
         }

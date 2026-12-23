@@ -49,7 +49,7 @@ exports (
     text_polypath, text_polypath_in,
     fill, stroke, opacity, transform, linecap, linejoin,
     // Definitions and CSS for the scene; a shape's clip path, class and id.
-    defs, css, clip_path, css_class, css_id,
+    defs, css, clip_path, clip_rect, css_class, css_id,
     // Interaction modifiers (attach a handler to the shape's element).
     on_click, on_hover, on_double_click, on_right_click, cursor, tooltip, hit_outline,
     shadow, group_begin, group_end, behavior,
@@ -1161,7 +1161,10 @@ _group_set_clip(gp: ptr, ref: string) {
 // a <defs> (no <svg>/<defs> wrapper needed, though one is accepted). A shape
 // then refers to them by id: fill("url(#sky)"), clip_path("url(#c)").
 // Several calls accumulate; a gradient may href one registered before it.
-// They live on the scene's context and survive a resize (scene_set_ctx).
+// They live on the scene's context and survive a resize (scene_set_ctx) and a
+// scene_clear. An id registered again replaces the one before, so a scene
+// redrawn from a model should use the same ids each time, not fresh ones; to
+// clip to a rectangle, clip_rect needs no definition at all.
 defs(_ctx: ptr, markup: string) {
     scene = node_scene(_ctx)
     loader.register_defs_into(scene_ctx(scene), string.concat(string.concat("<svg><defs>", markup), "</defs></svg>"))
@@ -1301,6 +1304,20 @@ clip_path(_ctx: ptr, ref: string) {
     if string.starts_with(r, "url(") == 0 {
         r = string.concat(string.concat("url(#", r), ")")
     }
+    _set_clip(_ctx, r)
+}
+
+// clip_rect(x, y, w, h) — clip this shape, or everything a g() holds, to a
+// rectangle, with no <clipPath> to register and name. In the node's own user
+// space, as clip_path is, and in its place: the later of the two wins.
+clip_rect(_ctx: ptr, x: float, y: float, w: float, h: float) {
+    x2 = x + w
+    y2 = y + h
+    _set_clip(_ctx, "M ${x} ${y} L ${x2} ${y} L ${x2} ${y2} L ${x} ${y2} Z")
+}
+
+// `r`: "url(#id)", or an outline as path data, which starts with "M".
+_set_clip(_ctx: ptr, r: string) {
     el = node_payload(_ctx)
     if el != null {
         element.element_set_clip(el, r)
@@ -1464,6 +1481,8 @@ tween_fill(scene: ptr, el: @keep ptr, from: string, to: string, ms: long, ease: 
     tr = rasterize.parse_color_to_rgba(to)
     f_r = rasterize.rgba_r(fr); f_g = rasterize.rgba_g(fr); f_b = rasterize.rgba_b(fr)
     t_r = rasterize.rgba_r(tr); t_g = rasterize.rgba_g(tr); t_b = rasterize.rgba_b(tr)
+    free(fr)
+    free(tr)
     mgr = scene_animation_manager(scene)
     now = scene_last_now(scene)
     _h = animations.add_animation(mgr, el, ms, 0, 0, 0, now) callback |ae: ptr, t: float| {
@@ -1757,6 +1776,13 @@ _end_layer(be: ptr, alpha: float) {
 // browsers' answer to a dangling reference); an empty <clipPath> clips
 // everything away, as SVG says.
 _emit_clip(ctx: ptr, be: ptr, ref: string, has_bb: int, bx: float, by: float, bw: float, bh: float) {
+    if string.starts_with(ref, "M") == 1 {     // clip_rect: the outline itself
+        ob = map.new()
+        _ = map.put(ob, "points", string.trim(shapes.mapped_points(ctx, ref)))
+        _cr = dispatch.dispatch_clip(be, ob)
+        map.free(ob)
+        return
+    }
     cid = utils.extract_url_id(ref)
     if string.length(cid) == 0 { return }
     if context.has_clip_path(ctx, cid) == 0 { return }

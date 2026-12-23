@@ -63,7 +63,8 @@ import vg.geom.transform
 import std.math
 
 extern malloc(size: int) -> ptr
-extern string_retain(s: string)
+extern string_release(s: string)
+extern free(p: ptr)
 
 const GRADIENT_LINEAR: int = 0
 const GRADIENT_RADIAL: int = 1
@@ -78,7 +79,7 @@ struct GradientStop {
 mk_stop(offset: float, color: string) -> *GradientStop {
     s = malloc(sizeof(GradientStop)) as *GradientStop
     s.offset = offset
-    s.color = color
+    s.color = string.copy(color)
     return s
 }
 
@@ -140,6 +141,22 @@ mk_gradient_def() -> *GradientDef {
     g.ry = 0.5
     g.rot_deg = 0.0
     return g
+}
+
+// gradient_free(p): let go of a gradient nothing refers to any more.
+gradient_free(p: ptr) {
+    if p == null { return }
+    g = p as *GradientDef
+    for (i = 0; i < list.size(g.stops); i++) {
+        item, _ = list.get(g.stops, i)
+        st = item as *GradientStop
+        string_release(st.color)
+        free(item)
+    }
+    list.free(g.stops)
+    string_release(g.units)
+    string_release(g.spread_method)
+    free(p)
 }
 
 gradient_type(p: ptr) -> int           { g = p as *GradientDef; return g.type_code }
@@ -221,6 +238,16 @@ parse_stops(into: ptr, node: ptr) {
     }
 }
 
+// The stops of a gradient already registered, for one that hrefs it.
+copy_stops(into: ptr, from: ptr) {
+    if from == null { return }
+    g = from as *GradientDef
+    for (i = 0; i < list.size(g.stops); i++) {
+        item, _ = list.get(g.stops, i)
+        _ = list.add(into, mk_stop(stop_offset(item), stop_color(item)))
+    }
+}
+
 parse_one_stop(node: ptr) -> *GradientStop {
     // offset (default 0)
     offset_str = attr_or(node, "offset", "0")
@@ -253,7 +280,9 @@ parse_one_stop(node: ptr) -> *GradientStop {
         color = utils.apply_opacity_to_color(color, opacity)
     }
 
-    return mk_stop(offset, color)
+    made = mk_stop(offset, color)
+    map.free(style)
+    return made
 }
 
 // ─── parse_gradient ──────────────────────────────────────────────
@@ -287,6 +316,9 @@ parse_gradient(ctx: ptr, node: ptr) -> ptr {
             parent = context.get_node(ctx, href)
             if parent != null {
                 parse_stops(g.stops, parent)
+            } else {
+                // Registered by an earlier call, whose tree is gone.
+                copy_stops(g.stops, context.get_gradient(ctx, href))
             }
         }
     }
@@ -294,10 +326,10 @@ parse_gradient(ctx: ptr, node: ptr) -> ptr {
     // units & spreadMethod (pass-through strings; consumers default
     // when empty).
     if parser.node_has_attr(node, "gradientUnits") == 1 {
-        g.units = parser.node_attr(node, "gradientUnits")
+        g.units = string.copy(parser.node_attr(node, "gradientUnits"))
     }
     if parser.node_has_attr(node, "spreadMethod") == 1 {
-        g.spread_method = parser.node_attr(node, "spreadMethod")
+        g.spread_method = string.copy(parser.node_attr(node, "spreadMethod"))
     }
 
     // Coords + optional gradientTransform.
@@ -371,7 +403,11 @@ parse_gradient(ctx: ptr, node: ptr) -> ptr {
         }
     }
 
+    // The one this replaces, if any: definitions are looked up at each paint,
+    // so nothing holds it.
+    replaced = context.get_gradient(ctx, id)
     context.register_gradient(ctx, id, g)
+    gradient_free(replaced)
     return g
 }
 
@@ -469,15 +505,21 @@ parse_filter(ctx: ptr, node: ptr) -> ptr {
                 parse_std_deviation(std_dev, f)
                 f.has_blur = 1
                 // Match TS: take the first feGaussianBlur, break.
-                context.register_filter(ctx, id, f)
+                replace_filter(ctx, id, f)
                 return f
             }
         }
         i = i + 1
     }
 
-    context.register_filter(ctx, id, f)
+    replace_filter(ctx, id, f)
     return f
+}
+
+replace_filter(ctx: ptr, id: string, f: @keep ptr) {
+    replaced = context.get_filter(ctx, id)
+    context.register_filter(ctx, id, f)
+    if replaced != null { free(replaced) }
 }
 
 // ─── ClipPathDef ─────────────────────────────────────────────────
@@ -563,6 +605,22 @@ mk_clip_path_def() -> *ClipPathDef {
     return cp
 }
 
+// clip_path_free(p): let go of a clip path nothing refers to any more.
+clip_path_free(p: ptr) {
+    if p == null { return }
+    cp = p as *ClipPathDef
+    for (i = 0; i < list.size(cp.shapes); i++) {
+        item, _ = list.get(cp.shapes, i)
+        s = item as *ClipPathShape
+        string_release(s.d)
+        string_release(s.tf)
+        free(item)
+    }
+    list.free(cp.shapes)
+    string_release(cp.tf)
+    free(p)
+}
+
 clip_path_transform(p: ptr) -> string { cp = p as *ClipPathDef; return cp.tf }
 clip_path_obb(p: ptr) -> int          { cp = p as *ClipPathDef; return cp.obb }
 clip_path_evenodd(p: ptr) -> int      { cp = p as *ClipPathDef; return cp.evenodd }
@@ -570,9 +628,7 @@ clip_path_evenodd(p: ptr) -> int      { cp = p as *ClipPathDef; return cp.evenod
 // A string attribute kept past the parse (the parser's strings are not ours).
 attr_keep(node: ptr, name: string) -> string {
     if parser.node_has_attr(node, name) == 0 { return "" }
-    v = string.copy(parser.node_attr(node, name))
-    string_retain(v)
-    return v
+    return string.copy(parser.node_attr(node, name))
 }
 
 clip_path_shape_count(p: ptr) -> int {
@@ -644,9 +700,7 @@ parse_clip_path(ctx: ptr, node: ptr) -> ptr {
         if string.length(pd) > 0 {
             s = mk_clip_shape()
             s.kind = CLIP_SHAPE_PATH
-            dk = string.copy(pd)
-            string_retain(dk)
-            s.d = dk
+            s.d = string.copy(pd)
             s.tf = attr_keep(child, "transform")
             _ = list.add(cp.shapes, s)
         }
@@ -654,6 +708,8 @@ parse_clip_path(ctx: ptr, node: ptr) -> ptr {
         i = i + 1
     }
 
+    replaced = context.get_clip_path(ctx, id)
     context.register_clip_path(ctx, id, cp)
+    clip_path_free(replaced)
     return cp
 }

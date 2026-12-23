@@ -53,6 +53,7 @@ import vg.raster.blur
 import vg.geom.transform
 import vg.backend.dispatch
 
+extern free(p: ptr)
 extern malloc(size: int) -> ptr
 extern lrint(x: float) -> long
 
@@ -127,6 +128,7 @@ render_as_raster(ctx: ptr, backend: ptr,
     cg = rasterize.rgba_g(rgba)
     cb_ = rasterize.rgba_b(rgba)
     ca = rasterize.rgba_a(rgba)
+    free(rgba)
     eff_a = 1.0
     if style != null {
         eff_a = utils.effective_alpha(style)
@@ -328,6 +330,7 @@ render_shadow_path(ctx: ptr, backend: ptr, kind: int,
         scg = rasterize.rgba_g(rgba)
         scb = rasterize.rgba_b(rgba)
         sca = rasterize.rgba_a(rgba)
+        free(rgba)
 
         if kind == 0 {
             pr = px_w / 2.0
