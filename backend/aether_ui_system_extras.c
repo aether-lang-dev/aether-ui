@@ -1588,6 +1588,12 @@ static volatile int g_mod_override = -1;
 void aether_ui_modifiers_override_set(int mods) { g_mod_override = mods; }
 int aether_ui_modifiers_override(void) { return g_mod_override; }
 
+/* The scroll being delivered (see the header), read inside its callback. */
+static volatile int g_scroll_points = 0, g_scroll_natural = 0;
+void aeui_scroll_note(int points, int natural) { g_scroll_points = points; g_scroll_natural = natural; }
+int aether_ui_scroll_in_points_impl(void) { return g_scroll_points; }
+int aether_ui_scroll_natural_impl(void) { return g_scroll_natural; }
+
 // ---------------------------------------------------------------------------
 // A key a handler used (key_claim): a window key handler that acts on a key
 // claims it, and the backend's key path then consumes the event, so the

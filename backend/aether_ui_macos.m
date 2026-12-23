@@ -8600,9 +8600,12 @@ int aether_ui_canvas_render_range_rgba_impl(int canvas_id, int start, int end,
         ax = [event deltaX];
         ay = [event deltaY];
     }
-    if ([event isDirectionInvertedFromDevice]) { ax = -ax; ay = -ay; }
+    int natural = [event isDirectionInvertedFromDevice] ? 1 : 0;
+    if (natural) { ax = -ax; ay = -ay; }
+    aeui_scroll_note([event hasPreciseScrollingDeltas] ? 1 : 0, natural);
     ((void(*)(void*, double, double))cs->on_scroll->fn)(cs->on_scroll->env,
                                                        -ax, -ay);
+    aeui_scroll_note(0, 0);
 }
 
 - (BOOL)acceptsFirstResponder { return YES; }

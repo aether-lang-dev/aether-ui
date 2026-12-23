@@ -1816,6 +1816,19 @@ static void handle_request_inner(AeuiReply* out,
         // that cannot calls the closure.
         const char* rq = extract_query_param(path, "real");
         aether_ui_driver_real_events_now = rq && atoi(rq) ? 1 : 0;
+        // ?mods=N (1 shift, 2 ctrl, 4 alt, 8 super/command), as /widget's
+        // click has it: the modifier keys the handler reads (modifiers()),
+        // for this event only.
+        const char* mq = extract_query_param(path, "mods");
+        if (mq) aether_ui_modifiers_override_set(atoi(mq));
+        // ?points=1 and ?natural=1 on /scroll: what scroll_in_points() and
+        // scroll_natural() answer the handler.
+        if (ctx.action == AETHER_DRV_CANVAS_SCROLL) {
+            const char* pq = extract_query_param(path, "points");
+            int points = pq && atoi(pq) ? 1 : 0;
+            const char* nq = extract_query_param(path, "natural");
+            aeui_scroll_note(points, nq && atoi(nq) ? 1 : 0);
+        }
         // A right click's menu (a vg shape's, a canvas's) is recorded, not
         // shown, as a widget's secondary click's is: AppKit's and Win32's
         // popups would hold this reply in their own modal loop.
@@ -1827,6 +1840,8 @@ static void handle_request_inner(AeuiReply* out,
         }
         h->dispatch_action(&ctx);
         aether_ui_driver_real_events_now = 0;
+        if (mq) aether_ui_modifiers_override_set(-1);
+        if (ctx.action == AETHER_DRV_CANVAS_SCROLL) aeui_scroll_note(0, 0);
         if (right) aether_ui_secondary_from_driver = 0;
         if (ctx.result == 3) {
             char err[96];

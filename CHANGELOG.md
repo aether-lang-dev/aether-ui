@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **What a scroll is measured in: `scroll_in_points()` and
+  `scroll_natural()`.** Asked inside a `canvas_on_scroll` callback, they say
+  whether its delta is a trackpad's, in points, or a wheel's, in steps, and
+  whether the user scrolls "naturally", so an app that moves a page by a
+  scroll moves it as far and the way the platform's own views do. AppKit and
+  GTK 4.8 tell points from steps; elsewhere a delta is in steps, as it was.
+  The driver's `/canvas/{id}/scroll` takes `points=1` and `natural=1`, and
+  every `/canvas/{id}` event takes `mods=N`, as a widget's click does, so a
+  spec can press Ctrl+Z on a canvas.
+
 - **Every golden is checked in light and in dark.** The golden gallery's
   spec runs its check in light, switches the app to dark through the
   driver's `POST /appearance`, and checks again. The four fixed scenes must

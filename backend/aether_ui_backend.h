@@ -1304,6 +1304,11 @@ void aether_ui_window_on_key_impl(void* boxed_closure);
  * still the current one, so a widget can tell a plain click from a
  * cmd-click without every click callback growing an argument. */
 int aether_ui_modifiers_impl(void);
+/* Of the scroll being delivered to canvas_on_scroll: 1 if its delta is in
+ * points (a trackpad), 0 if in wheel steps; and 1 if the user scrolls
+ * "naturally", what is under the fingers going with them. */
+int aether_ui_scroll_in_points_impl(void);
+int aether_ui_scroll_natural_impl(void);
 // Files dropped onto the window, the most common drag-and-drop case by far
 // and the one an editor or file manager cannot do without. The closure gets
 // the paths NEWLINE-SEPARATED in one string: the DSL splits that into a list,

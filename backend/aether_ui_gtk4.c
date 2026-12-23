@@ -9983,10 +9983,21 @@ void aether_ui_canvas_gesture_probe_impl(int canvas_id, void* boxed_closure) {
 // wants direction, and a caller that only needs a step can sign it itself.
 static gboolean on_canvas_scroll(GtkEventControllerScroll* c, double dx,
                                  double dy, gpointer data) {
-    (void)c;
     AeClosure* cl = (AeClosure*)data;
+    int points = 0;
+    /* GTK 4.8 says whether a delta is of the surface, a touchpad's, or of a
+       wheel. Before it every delta was in wheel steps. */
+#if GTK_CHECK_VERSION(4, 8, 0)
+    points = gtk_event_controller_scroll_get_unit(c) == GDK_SCROLL_UNIT_SURFACE;
+#else
+    (void)c;
+#endif
+    /* GTK is given the delta already turned the way the user scrolls, and
+       passes it on so: there is nothing to turn back (natural is 0). */
+    aeui_scroll_note(points, 0);
     if (cl && cl->fn)
         ((void(*)(void*, double, double))cl->fn)(cl->env, dx, dy);
+    aeui_scroll_note(0, 0);
     return TRUE;
 }
 

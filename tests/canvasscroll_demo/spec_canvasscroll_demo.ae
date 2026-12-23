@@ -32,6 +32,17 @@ counts() -> string {
     return string.string_substring(rest, 0, j)
 }
 
+moves() -> string {
+    b = uidriver.get_body("/widgets")
+    key = "\"text\":\"moves "
+    i = string.string_index_of(b, key)
+    if i < 0 { return "" }
+    rest = string.string_substring(b, i + string.length(key), string.length(b))
+    j = string.string_index_of(rest, "\"")
+    if j < 0 { return "" }
+    return string.string_substring(rest, 0, j)
+}
+
 main() {
     fw = spec.init()
     uidriver.wait_server()
@@ -64,6 +75,29 @@ main() {
         spec.it("magnitude is passed through, not reduced to a step") callback {
             uidriver.post_ok("/canvas/1/scroll?dx=0&dy=-3", "a bigger scroll")
             spec.assert_str_eq(counts(), "2 out: 1", "a single event, whatever its size")
+        }
+
+        // What the scroll is measured in and which way the user has it, as
+        // the handler reads them, for the one event and not the next.
+        spec.it("a wheel's step moves by more than a trackpad's point") callback {
+            uidriver.post_ok("/canvas/1/scroll?dx=0&dy=-3", "three steps of a wheel, away")
+            spec.assert_str_eq(moves(), "48, keys 0", "steps, sixteen each")
+            uidriver.post_ok("/canvas/1/scroll?dx=0&dy=-3&points=1", "three points of a trackpad")
+            spec.assert_str_eq(moves(), "3, keys 0", "points, as they are")
+        }
+
+        spec.it("natural scrolling goes the way of the fingers") callback {
+            uidriver.post_ok("/canvas/1/scroll?dx=0&dy=-3&points=1&natural=1", "away, naturally")
+            spec.assert_str_eq(moves(), "-3, keys 0", "the other way")
+            uidriver.post_ok("/canvas/1/scroll?dx=0&dy=-3", "a wheel again")
+            spec.assert_str_eq(moves(), "48, keys 0", "nothing left over from the last")
+        }
+
+        spec.it("a canvas event carries the modifier keys it is given") callback {
+            uidriver.post_ok("/canvas/1/scroll?dx=0&dy=-1&mods=3", "with shift and ctrl")
+            spec.assert_str_eq(moves(), "16, keys 3", "shift and ctrl")
+            uidriver.post_ok("/canvas/1/scroll?dx=0&dy=-1", "with none")
+            spec.assert_str_eq(moves(), "16, keys 0", "let go after")
         }
     }
     return spec.run_summary(fw)

@@ -26,11 +26,13 @@ main() {
     zoom_in = 0
     zoom_out = 0
     label = NO_WIDGET
+    moved = NO_WIDGET
     cv = 0
 
     main_root = root_vstack(10) {
         text("Canvas scroll demo")
         label = text("in: 0 out: 0")
+        moved = text("moves 0, keys 0")
         cv = canvas_create(240, 120)
     }
 
@@ -42,6 +44,12 @@ main() {
             zoom_out = zoom_out + 1
         }
         ui.set_text(label, "in: ${zoom_in} out: ${zoom_out}")
+        // what a page would move by: points as they are, a step as 16, the
+        // way the user scrolls
+        by = 0.0 - dy
+        if ui.scroll_natural() { by = dy }
+        if !ui.scroll_in_points() { by = by * 16.0 }
+        ui.set_text(moved, "moves ${by as int}, keys ${ui.modifiers()}")
     }
 
     app = ui.app_create("Canvas scroll demo", 320, 240)
