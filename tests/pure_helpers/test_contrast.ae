@@ -1,0 +1,61 @@
+// tests/pure_helpers/test_contrast.ae — ui.contrast.
+//
+// Pure Aether: links libaether only. The ratios are what moi's own
+// contrast-ratio gives (theme.sls, run in its Chez Scheme 10.4.1 at moi
+// df43267), for black and white, WCAG's well-known pair either side of 4.5
+// (#777 fails on white, #767676 passes), colours of moi's night and day
+// themes, saturated primaries, and near-equal greys.
+
+import ui.contrast
+
+extern exit(code: int)
+
+var failed: int = 0
+var passed: int = 0
+
+near(label: string, got: float, want: float) {
+    d = got - want
+    if d < 0.0 { d = -d }
+    if d <= 0.00001 { passed++ } else {
+        failed++
+        println("  FAIL: ${label}: got ${got} want ${want}")
+    }
+}
+
+eq_int(label: string, got: int, want: int) {
+    if got == want { passed++ } else {
+        failed++
+        println("  FAIL: ${label}: got ${got} want ${want}")
+    }
+}
+
+main() {
+    near("black on white", contrast.contrast_ratio(0x000000, 0xFFFFFF), 21.0)
+    near("white on black, the same", contrast.contrast_ratio(0xFFFFFF, 0x000000), 21.0)
+    near("#777 on white", contrast.contrast_ratio(0x777777, 0xFFFFFF), 4.478089)
+    near("#767676 on white", contrast.contrast_ratio(0x767676, 0xFFFFFF), 4.542225)
+    near("moi night, text on background", contrast.contrast_ratio(0x111B25, 0xEFF8F6), 16.091710)
+    near("moi night, accent on background", contrast.contrast_ratio(0x9BF1C9, 0x111B25), 13.102756)
+    near("moi day, accent on background", contrast.contrast_ratio(0x00634E, 0xF2F7F5), 6.701195)
+    near("red on green", contrast.contrast_ratio(0xFF0000, 0x00FF00), 2.913938)
+    near("blue on black", contrast.contrast_ratio(0x0000FF, 0x000000), 2.444000)
+    near("a colour on itself", contrast.contrast_ratio(0x123456, 0x123456), 1.0)
+    near("moi night, outline on surface", contrast.contrast_ratio(0x99B3C5, 0x1E2E3C), 6.358140)
+    near("moi day, danger on white", contrast.contrast_ratio(0xA02641, 0xFFFFFF), 7.372838)
+    near("nearly black on black", contrast.contrast_ratio(0x0A0A0A, 0x000000), 1.060705)
+    near("two greys one apart", contrast.contrast_ratio(0x808080, 0x7F7F7F), 1.013842)
+
+    near("luminance of black", contrast.relative_luminance(0x000000), 0.0)
+    near("luminance of white", contrast.relative_luminance(0xFFFFFF), 1.0)
+    near("luminance of red", contrast.relative_luminance(0xFF0000), 0.2126)
+    near("luminance of green", contrast.relative_luminance(0x00FF00), 0.7152)
+    near("luminance of blue", contrast.relative_luminance(0x0000FF), 0.0722)
+
+    eq_int("#777 on white is not AA text", contrast.contrast_ok(0x777777, 0xFFFFFF, 4.5), 0)
+    eq_int("#767676 on white is", contrast.contrast_ok(0x767676, 0xFFFFFF, 4.5), 1)
+    eq_int("#777 on white will do for an edge", contrast.contrast_ok(0x777777, 0xFFFFFF, 3.0), 1)
+    eq_int("exactly the minimum passes", contrast.contrast_ok(0x000000, 0xFFFFFF, 21.0), 1)
+
+    println("contrast: ${passed} passed, ${failed} failed")
+    if failed > 0 { exit(1) }
+}

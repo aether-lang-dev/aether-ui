@@ -1,0 +1,116 @@
+// scheme_derive and scheme_contrast_issues: a second colour scheme said as
+// the first with some of it changed, and a scheme asked which of its pairs
+// cannot be read (moi's `derive` and `contrast-issues`).
+//
+// No window and no sheet: both read and write roles only. The colours are
+// moi's night and day themes mapped onto ui's roles, neither of which has
+// anything wrong with it, and day half made, with night's pale colours on
+// its pale surface. The ratios named are what moi's own contrast-ratio
+// gives for those colours (1.892, 1.226, 2.019, 3.452, 4.478).
+//
+// Falsify: make scheme_derive hand back its base and "the base keeps its
+// own" fails; drop the outline pair's own minimum (use 4.5) and "an edge
+// needs 3, not 4.5" fails; round the ratio and "cut, not rounded" fails.
+
+import ui
+import ui (root_vstack, color_scheme, role, role_of, free_scheme,
+    scheme_derive, scheme_contrast_issues, scheme_contrast_issue)
+
+extern exit(code: int)
+
+var bad = 0
+
+check(label: string, got: int, want: int) {
+    if got != want { println("  MISMATCH: ${label} got=${got} want=${want}")  bad = bad + 1 }
+}
+
+check_s(label: string, got: string, want: string) {
+    if got != want { println("  MISMATCH: ${label} got='${got}' want='${want}'")  bad = bad + 1 }
+}
+
+main() {
+    _r = root_vstack(4) {
+    }
+
+    // moi's night theme, on ui's roles.
+    night = color_scheme()
+    role(night, "surface", 0x111B25)
+    role(night, "on_surface", 0xEFF8F6)
+    role(night, "primary", 0x9BF1C9)
+    role(night, "on_primary", 0x111B25)
+    role(night, "error", 0xFF98A0)
+    role(night, "on_error", 0x111B25)
+    role(night, "accent", 0x9BF1C9)
+    role(night, "outline", 0x99B3C5)
+    role(night, "brand", 0x123456)          // a role of the app's own
+    check("night has nothing wrong", scheme_contrast_issues(night), 0)
+    check_s("so no first issue", scheme_contrast_issue(night, 0), "")
+
+    // --- derive: every role, then some said again -----------------------
+    day = scheme_derive(night)
+    check("a derived scheme has the base's roles", role_of(day, "primary"), 0x9BF1C9)
+    check("the app's own too", role_of(day, "brand"), 0x123456)
+    check("and no others", role_of(day, "surface_edge"), -1)
+    role(day, "surface", 0xF2F7F5)
+    role(day, "on_surface", 0x102F30)
+    check("the derived has its change", role_of(day, "surface"), 0xF2F7F5)
+    check("the base keeps its own", role_of(night, "surface"), 0x111B25)
+    role(night, "brand", 0x654321)
+    check("a change to the base does not reach the derived", role_of(day, "brand"), 0x123456)
+
+    // day so far: night's pale accent, outline and error on a pale surface.
+    check("three of night's colours cannot be read on a pale surface", scheme_contrast_issues(day), 3)
+    check_s("danger text first", scheme_contrast_issue(day, 0), "error on surface: 1.89, needs 4.5")
+    check_s("then accent text", scheme_contrast_issue(day, 1), "accent on surface: 1.22, needs 4.5")
+    check_s("then the outline", scheme_contrast_issue(day, 2), "outline on surface: 2.01, needs 3.0")
+    check_s("and no fourth", scheme_contrast_issue(day, 3), "")
+    check_s("nor one before the first", scheme_contrast_issue(day, -1), "")
+
+    // moi's day colours for the rest, and day is right too.
+    role(day, "primary", 0x00634E)
+    role(day, "on_primary", 0xFFFFFF)
+    role(day, "error", 0xA02641)
+    role(day, "on_error", 0xFFFFFF)
+    role(day, "accent", 0x00634E)
+    role(day, "outline", 0x53746E)
+    check("day has nothing wrong", scheme_contrast_issues(day), 0)
+
+    // --- an edge needs 3, not 4.5 ---------------------------------------
+    // #8A8A8A on white is 3.45: too faint for text, enough for a border.
+    edge = color_scheme()
+    role(edge, "surface", 0xFFFFFF)
+    role(edge, "outline", 0x8A8A8A)
+    check("an edge needs 3, not 4.5", scheme_contrast_issues(edge), 0)
+    role(edge, "accent", 0x8A8A8A)
+    check("the same grey as text does not do", scheme_contrast_issues(edge), 1)
+    check_s("and is named", scheme_contrast_issue(edge, 0), "accent on surface: 3.45, needs 4.5")
+
+    // --- cut, not rounded -----------------------------------------------
+    // #777 on white is 4.478: it fails, and must not read as 4.5.
+    role(edge, "accent", 0x777777)
+    check_s("cut, not rounded", scheme_contrast_issue(edge, 0), "accent on surface: 4.47, needs 4.5")
+    // #767676 on white is 4.54 and passes.
+    role(edge, "accent", 0x767676)
+    check("just enough passes", scheme_contrast_issues(edge), 0)
+
+    // --- a pair with a role unset is not drawn, and not counted ----------
+    part = color_scheme()
+    role(part, "on_primary", 0x000000)      // no primary: no button colours
+    role(part, "surface", 0x000000)
+    check("half a pair is no issue", scheme_contrast_issues(part), 0)
+    role(part, "primary", 0x000000)
+    check("the whole pair is", scheme_contrast_issues(part), 1)
+    check_s("black on black", scheme_contrast_issue(part, 0), "on_primary on primary: 1.00, needs 4.5")
+
+    // --- nothing to derive from ------------------------------------------
+    empty = scheme_derive(null)
+    check("a null base gives an empty scheme", role_of(empty, "surface"), -1)
+    check("with nothing wrong", scheme_contrast_issues(empty), 0)
+    check("a null scheme has nothing wrong either", scheme_contrast_issues(null), 0)
+
+    check("freed", free_scheme(night) + free_scheme(day) + free_scheme(edge) + free_scheme(part) + free_scheme(empty), 5)
+
+    if bad > 0 { println("scheme_contrast: ${bad} mismatch(es)")  exit(1) }
+    println("scheme_contrast: a derived scheme is its own, and the pairs that cannot be read are named")
+    exit(0)
+}

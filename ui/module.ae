@@ -83,6 +83,7 @@ exports (
     scheme, primary, on_primary, surface, on_surface, error_role,
     on_error, accent, outline, custom,
     color_scheme, role, role_of, scheme_sheet, scheme_into, quiet_surfaces,
+    scheme_derive, scheme_contrast_issues, scheme_contrast_issue,
     scheme_for_mode, use_scheme_pair,
     use_styles, current_styles, use_styles_pair, on_appearance_change,
     free_styles, free_scheme,
@@ -275,6 +276,7 @@ import std.longarr (longarr_new_raw, longarr_get_raw, longarr_set_raw)   // the 
 import std.fs      // load_styles (AeCS theme files)
 import std.worker  // background(): work off the UI thread, completion back on it
 import std.encoding (base64_decode)   // datagrid_cell_picture's pictures
+import ui.contrast (contrast_ratio)    // scheme_contrast_issues
 
 extern aether_mem_ptr_to_long(p: ptr) -> long   // ambient grid verbs tell a grid _ctx from a widget handle
 extern malloc(size: int) -> ptr   // EachGroup allocation (house pattern, vg/module.ae:84)
@@ -4159,6 +4161,118 @@ quiet_surfaces(scp: ptr) {
         if r * 299 + g * 587 + b * 114 < 128000 { dark = 1 }
     }
     if dark == 1 { role(scp, "surface_edge", 0x24262D) } else { role(scp, "surface_edge", 0xE2E6EC) }
+}
+
+// scheme_derive(base) — a new scheme with every role of `base`, the app's
+// own included, to be changed with role(). moi's `derive` (scheme/moi/
+// theme.sls, MIT, Copyright (c) 2026 Mohammadreza Hajianpour;
+// ui/LICENSE-moi): a second theme is the first with some of it said again,
+// so what the two share is written once and stays shared.
+//
+//   night = color_scheme()
+//   role(night, "surface", 0x111B25)  role(night, "on_surface", 0xEFF8F6)  ...
+//   day = scheme_derive(night)
+//   role(day, "surface", 0xF2F7F5)    role(day, "on_surface", 0x102F30)
+//   use_scheme_pair(day, night)
+//
+// The copy is its own: a later role() on either leaves the other alone, and
+// each is given back with free_scheme. A null base gives an empty scheme.
+scheme_derive(base: ptr) -> ptr {
+    out = color_scheme()
+    if base == null { return out }
+    sc = base as *ColorScheme
+    n = list.size(sc.roles)
+    for (i = 0; i < n; i++) {
+        it, _e = list.get(sc.roles, i)
+        r = it as *RoleEntry
+        if r.has == 1 { role(out, r.name, r.hex) }
+    }
+    return out
+}
+
+// The pairs scheme_sheet draws one on the other, and the least each may
+// contrast by, in tenths: 4.5 for text, 3 for an edge (WCAG 2 AA).
+_contrast_fg(i: int) -> string {
+    if i == 0 { return "on_surface" }    // root's text
+    if i == 1 { return "on_primary" }    // a button's label
+    if i == 2 { return "on_error" }      // a danger button's label
+    if i == 3 { return "error" }         // danger text
+    if i == 4 { return "accent" }        // accent text
+    return "outline"                     // a field's border, a divider
+}
+
+_contrast_bg(i: int) -> string {
+    if i == 1 { return "primary" }
+    if i == 2 { return "error" }
+    return "surface"
+}
+
+_contrast_tenths(i: int) -> int {
+    if i == 5 { return 30 }
+    return 45
+}
+
+// The i-th pair that fails, as text, or "" when fewer fail; with want < 0,
+// "" always. The second value is how many fail in all.
+_contrast_walk(scp: ptr, want: int) -> (string, int) {
+    found = ""
+    n = 0
+    if scp == null { return found, n }
+    for (i = 0; i < 6; i++) {
+        fg_name = _contrast_fg(i)
+        bg_name = _contrast_bg(i)
+        tenths = _contrast_tenths(i)
+        fg = role_of(scp, fg_name)
+        bg = role_of(scp, bg_name)
+        if fg >= 0 && bg >= 0 {
+            ratio = contrast_ratio(fg, bg)
+            if ratio * 10.0 < (tenths as float) {
+                if n == want {
+                    // two places, rounded down: 4.49 must not read as 4.5
+                    hundredths = (ratio * 100.0) as int
+                    cents = hundredths % 100
+                    pad = ""
+                    if cents < 10 { pad = "0" }
+                    found = "${fg_name} on ${bg_name}: ${hundredths / 100}.${pad}${cents}, needs ${tenths / 10}.${tenths % 10}"
+                }
+                n = n + 1
+            }
+        }
+    }
+    return found, n
+}
+
+// scheme_contrast_issues(sc) — how many of the scheme's pairs cannot be
+// read: 0 is a scheme whose text and edges all show. moi's
+// `contrast-issues`, for the pairs scheme_sheet actually draws:
+//
+//   on_surface on surface    4.5    the backdrop's text
+//   on_primary on primary    4.5    a button's label
+//   on_error   on error      4.5    a danger button's label
+//   error      on surface    4.5    danger text
+//   accent     on surface    4.5    accent text
+//   outline    on surface    3      a field's border, a divider
+//
+// A pair with a role unset is not drawn and is not counted. It reads the
+// scheme and changes nothing, so it is a thing to assert in a test of the
+// app's theme, light and dark, or to log at startup:
+//
+//   for (i = 0; i < scheme_contrast_issues(day); i++) {
+//       println(scheme_contrast_issue(day, i))   // "accent on surface: 2.87, needs 4.5"
+//   }
+scheme_contrast_issues(scp: ptr) -> int {
+    _t, n = _contrast_walk(scp, -1)
+    return n
+}
+
+// scheme_contrast_issue(sc, i) — the i-th failing pair (from 0), in the
+// order of the table above, as "foreground on background: ratio, needs
+// minimum"; "" past the last. The ratio is cut to two places, not rounded,
+// so one that just fails never reads as the minimum.
+scheme_contrast_issue(scp: ptr, i: int) -> string {
+    if i < 0 { return "" }
+    t, _n = _contrast_walk(scp, i)
+    return t
 }
 
 // scheme_for_mode(light, dark) — the roles-level twin of styles_for_mode:

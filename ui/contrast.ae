@@ -1,0 +1,50 @@
+// ui/contrast.ae — whether one colour can be read on another.
+//
+// Ported from moi's `theme.sls` (scheme/moi/theme.sls, contrast-ratio; MIT,
+// Copyright (c) 2026 Mohammadreza Hajianpour; ui/LICENSE-moi). The
+// arithmetic is WCAG 2's: relative luminance from sRGB, and the ratio of the
+// lighter to the darker with 0.05 added to each. Pure: it imports no widget
+// and links no backend.
+//
+// Colours are 0xRRGGBB, as everywhere in ui. The ratio runs from 1 (the
+// same colour) to 21 (black and white) and does not care which of the two
+// is the text.
+//
+//   if contrast_ratio(text, backdrop) < 4.5 { ... }     // too faint to read
+//   if contrast_ok(border, backdrop, 3.0) == 0 { ... }  // an edge that is lost
+//
+// The two figures worth remembering are WCAG's AA: 4.5 for text, and 3 for
+// what is not text but has to be seen (a field's border, a focus ring, a
+// control's own shape). `scheme_contrast_issues` in ui applies them to a
+// colour scheme's roles.
+
+exports (relative_luminance, contrast_ratio, contrast_ok)
+
+import std.math
+
+_linear(c: int) -> float {
+    s = (c as float) / 255.0
+    if s <= 0.04045 { return s / 12.92 }
+    return math.pow((s + 0.055) / 1.055, 2.4)
+}
+
+// relative_luminance(hex) — 0 for black to 1 for white.
+relative_luminance(hex: int) -> float {
+    return 0.2126 * _linear((hex >> 16) & 255) + 0.7152 * _linear((hex >> 8) & 255) + 0.0722 * _linear(hex & 255)
+}
+
+// contrast_ratio(a, b) — 1 to 21, the same either way round.
+contrast_ratio(a: int, b: int) -> float {
+    la = relative_luminance(a)
+    lb = relative_luminance(b)
+    hi = la
+    lo = lb
+    if lb > la { hi = lb; lo = la }
+    return (hi + 0.05) / (lo + 0.05)
+}
+
+// contrast_ok(a, b, minimum) — 1 when the ratio is at least `minimum`.
+contrast_ok(a: int, b: int, minimum: float) -> int {
+    if contrast_ratio(a, b) >= minimum { return 1 }
+    return 0
+}
