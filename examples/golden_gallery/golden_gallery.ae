@@ -2,7 +2,13 @@
 //
 // Four deterministic vg scenes — primitives, the geometric stroker, type
 // as paths, a fixed-pose vg3d cube — each on a size-PINNED canvas (unequal
-// canvas allocations once impersonated a renderer bug; never again).
+// canvas allocations once impersonated a renderer bug; never again). A
+// fifth, "themed", is drawn from a light or a dark colour scheme by the
+// mode the app is in (toolkit-envy T10): its goldens are per scheme
+// (tests/goldens/shared/themed-light.sig and -dark.sig) and shared by every
+// backend, since it is cell-aligned rectangles with no antialiased edge.
+// The spec checks all five in light and again in dark: the four fixed
+// scenes must not move with the mode, and the themed one must follow it.
 // "Check" reduces each canvas to a SIGNATURE — a 24x16 grid of per-cell
 // averaged RGB read through ui.canvas_read_pixel, i.e. through the same
 // replay path the platform paints with — and compares it against the
@@ -26,9 +32,11 @@
 import ui (
     window, vstack, hstack, text, btn, enable_test_server,
     canvas_read_pixel, canvas_widget, canvas_write_png, style_width, style_height,
-    backend_name, ui_state_s, ui_set_s, bind_text
+    backend_name, ui_state_s, ui_set_s, bind_text,
+    color_scheme, role, role_of, scheme_for_mode, is_dark_mode, on_appearance_change,
+    canvas_clear, canvas_redraw
 )
-import vg.live (vg, canvas_region, region_set_animated)
+import vg.live (vg, canvas_region, region_set_animated, vg_flush_live)
 import vg (
     view_box, rect, circle, path, fill, stroke, linecap, linejoin,
     vg_root, node_scene, scene_canvas, use_font, text_path
@@ -61,8 +69,16 @@ struct App {
     c_stroke: int
     c_type: int
     c_cube: int
+    c_themed: int
+    themed_scene: ptr
     st_verdict: int
 }
+
+// The two colour schemes the themed scene is drawn from (toolkit-envy T10:
+// every golden in both schemes). Module state because a canvas_region draw
+// callback captures nothing.
+var g_light: ptr = null
+var g_dark: ptr = null
 
 // ─── The signature: 24x16 cells, 4 samples each, averaged, hex ──────────────
 cell_hex(v: int) -> string {
@@ -203,9 +219,12 @@ extern string_substring(s: string, start: int, end: int) -> string @heap
 
 // Check (or bless, under GOLDEN_UPDATE=1) one canvas; returns its verdict.
 check_one(name: string, cid: int) -> string {
+    return check_at(name, "tests/goldens/${backend_name()}/${name}.sig", cid)
+}
+
+// check_one against a golden at a path of its own (the shared themed ones).
+check_at(name: string, gpath: string, cid: int) -> string {
     live = signature(cid)
-    dir = "tests/goldens/${backend_name()}"
-    gpath = "${dir}/${name}.sig"
     // Human artifact beside the gate, always.
     _png = canvas_write_png(cid, "target/golden_out/${name}.png", GG_W, GG_H)
     if os_getenv("GOLDEN_UPDATE") != null {
@@ -221,23 +240,86 @@ check_one(name: string, cid: int) -> string {
     return "${name} PASS"
 }
 
+// The mode the app is drawing in now, as the themed golden's suffix and the
+// verdict's tag.
+mode_name() -> string {
+    if is_dark_mode() == 1 { return "dark" }
+    return "light"
+}
+
 run_check(app: *App) {
     v1 = check_one("prims", app.c_prims)
     v2 = check_one("stroke", app.c_stroke)
     v3 = check_one("type", app.c_type)
     v4 = check_one("cube", app.c_cube)
+    // The themed scene has a golden per scheme, the same on every backend:
+    // it is cell-aligned rectangles only, so no renderer's antialiasing
+    // reaches a sample.
+    tn = "themed-${mode_name()}"
+    v5 = check_at(tn, "tests/goldens/shared/${tn}.sig", app.c_themed)
     all = "DIVERGED"
     p1 = string.contains(v1, "PASS")
     p2 = string.contains(v2, "PASS")
     p3 = string.contains(v3, "PASS")
     p4 = string.contains(v4, "PASS")
-    if p1 == 1 && p2 == 1 && p3 == 1 && p4 == 1 { all = "ALL-GREEN" }
+    p5 = string.contains(v5, "PASS")
+    if p1 == 1 && p2 == 1 && p3 == 1 && p4 == 1 && p5 == 1 { all = "ALL-GREEN" }
     if os_getenv("GOLDEN_UPDATE") != null { all = "BLESSED" }
-    s = ui_set_s(app.st_verdict, "golden: ${v1} | ${v2} | ${v3} | ${v4} | ${all}")
+    s = ui_set_s(app.st_verdict, "golden (${mode_name()}): ${v1} | ${v2} | ${v3} | ${v4} | ${v5} | ${all}")
     if s < 0 { return }
 }
 
-// ─── The four scenes ────────────────────────────────────────────────────────
+// "#rrggbb" for a role of the scheme the app is drawing in.
+role_hex(name: string) -> string {
+    sc = scheme_for_mode(g_light, g_dark)
+    b = strbuilder.new(8)
+    _ = strbuilder.append(b, "#")
+    _h = strbuilder.append_hex(b, role_of(sc, name) as long, 6)
+    return strbuilder.finish(b)
+}
+
+// Draw the themed scene: a page, a card with an outline, a primary button
+// with its label, lines of text and an accent mark, all from the scheme's
+// roles. Every edge is on the signature's 10 px cell grid.
+draw_themed(rn: ptr) {
+    page = rect(rn, 0.0, 0.0, 240.0, 160.0)
+    fill(page, role_hex("surface"))
+    edge = rect(rn, 20.0, 20.0, 200.0, 120.0)
+    fill(edge, role_hex("outline"))
+    card = rect(rn, 30.0, 30.0, 180.0, 100.0)
+    fill(card, role_hex("card"))
+    l1 = rect(rn, 40.0, 40.0, 120.0, 10.0)
+    fill(l1, role_hex("on_surface"))
+    l2 = rect(rn, 40.0, 60.0, 90.0, 10.0)
+    fill(l2, role_hex("on_surface"))
+    mark = rect(rn, 170.0, 40.0, 30.0, 30.0)
+    fill(mark, role_hex("accent"))
+    button = rect(rn, 40.0, 90.0, 100.0, 30.0)
+    fill(button, role_hex("primary"))
+    label = rect(rn, 60.0, 100.0, 60.0, 10.0)
+    fill(label, role_hex("on_primary"))
+}
+
+make_schemes() {
+    g_light = color_scheme()
+    role(g_light, "surface", 0xF4F5F7)
+    role(g_light, "card", 0xFFFFFF)
+    role(g_light, "outline", 0xC7CDD7)
+    role(g_light, "on_surface", 0x1F2937)
+    role(g_light, "accent", 0xDB2777)
+    role(g_light, "primary", 0x2563EB)
+    role(g_light, "on_primary", 0xFFFFFF)
+    g_dark = color_scheme()
+    role(g_dark, "surface", 0x101114)
+    role(g_dark, "card", 0x1B1D22)
+    role(g_dark, "outline", 0x3A3F4A)
+    role(g_dark, "on_surface", 0xE5E7EB)
+    role(g_dark, "accent", 0xF472B6)
+    role(g_dark, "primary", 0x3B82F6)
+    role(g_dark, "on_primary", 0x0B1220)
+}
+
+// ─── The scenes ────────────────────────────────────────────────────────
 pin(cid: int) {
     _w = style_width(canvas_widget(cid), GG_W)
     _h = style_height(canvas_widget(cid), GG_H)
@@ -248,7 +330,16 @@ main() {
     verdict = ui_state_s("golden: unchecked")
     app.st_verdict = verdict
 
-    window("Golden gallery", 560, 480) {
+    make_schemes()
+    // The OS (or the driver's POST /appearance) flipped light and dark: draw
+    // the themed scene again from the other scheme.
+    on_appearance_change(|dark: int| {
+        canvas_clear(app.c_themed)
+        vg_flush_live(app.themed_scene, app.c_themed, 0.0)
+        canvas_redraw(app.c_themed)
+    })
+
+    window("Golden gallery", 560, 660) {
         vstack(8) {
             text("Deterministic scenes → per-cell signatures vs tests/goldens/<backend>/")
             hstack(10) {
@@ -326,6 +417,18 @@ main() {
                         }
                     region_set_animated(reg, 0)
                 }
+            }
+            hstack(10) {
+                vg(view_box(0, 0, 240, 160), GG_W, GG_H) {
+                    anchor5 = rect(0.0, 0.0, 0.0, 0.0)
+                    app.themed_scene = node_scene(anchor5)
+                    app.c_themed = scene_canvas(app.themed_scene)
+                    pin(app.c_themed)
+                    treg = canvas_region(vg_root(node_scene(anchor5)), 0.0, 0.0, 240.0, 160.0)
+                        callback |rn: ptr, t: float| { draw_themed(rn) }
+                    region_set_animated(treg, 0)
+                }
+                text("Themed: drawn from the light or the dark scheme")
             }
             btn("Check") callback { run_check(app) }
             t_v = text("golden: unchecked")

@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Every golden is checked in light and in dark.** The golden gallery's
+  spec runs its check in light, switches the app to dark through the
+  driver's `POST /appearance`, and checks again. The four fixed scenes must
+  match the same goldens in both modes; a new themed canvas, drawn from a
+  light and a dark colour scheme with `scheme_for_mode`, must match
+  `tests/goldens/shared/themed-light.sig` or `-dark.sig`. Those two are
+  shared by every backend, because the scene is rectangles on the
+  signature's cell grid with no antialiased edge. Blessed on AppKit; GTK
+  matches them unchanged. After TokitoUI's testing (MIT; toolkit-envy T10).
+
 - **A toolbar the keyboard reaches as one Tab stop: `toolbar`.**
   `toolbar("Format") { btn(…); btn(…) }` is a row of actions (and
   `toolbar_vertical` a column) that Tab enters on its active control and

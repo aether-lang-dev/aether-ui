@@ -2,7 +2,8 @@
 // AetherUIDriver.
 //
 // The gallery renders four deterministic vg scenes (primitives, the
-// geometric stroker, type-as-paths, a fixed-pose vg3d cube), reduces each
+// geometric stroker, type-as-paths, a fixed-pose vg3d cube) and a fifth
+// drawn from a light or a dark colour scheme, reduces each
 // canvas to a per-cell signature through the SAME replay path the
 // platform paints with, and compares against the checked-in golden at
 // tests/goldens/<backend>/. This spec drives the check and asserts the
@@ -23,6 +24,34 @@
 import std.spec
 import uidriver
 import std.string
+
+// Put the app in light (0) or dark (1), press Check, and assert all five
+// canvases matched their goldens for that mode.
+check_in(dark: int, mode: string) {
+    uidriver.post_ok("/appearance?dark=${dark}", "appearance ${mode}")
+    b = uidriver.widget_id_of("button", "Check")
+    spec.assert_gt(b, 0, "check button")
+    uidriver.click_widget(b)
+    ok = uidriver.wait_body_contains("/widgets", "golden (${mode}): ", 30)
+    spec.assert_true(ok, "the check ran in ${mode}")
+    v = verdict(uidriver.get_body("/widgets"))
+    spec.assert_false(string.contains(v, "NO-GOLDEN"),
+        "goldens exist for this backend (bless with GOLDEN_UPDATE=1)")
+    spec.assert_false(string.contains(v, "MALFORMED"), "goldens parse")
+    spec.assert_false(string.contains(v, "FAIL("), "no canvas diverged from its golden")
+    spec.assert_contains(v, "themed-${mode} PASS", "the themed scene matches its ${mode} golden")
+    spec.assert_contains(v, "ALL-GREEN", "all five canvases match their goldens in ${mode}")
+}
+
+// The verdict line out of /widgets, so a failure names the canvas and its
+// bad cells rather than printing every widget.
+verdict(body: string) -> string {
+    at = string.index_of(body, "golden (")
+    if at < 0 { return "" }
+    end = string.string_index_of_from(body, "\"", at)
+    if end < 0 { end = string.length(body) }
+    return string.substring(body, at, end)
+}
 
 main() {
     fw = spec.init()
@@ -50,25 +79,26 @@ main() {
         spec.it("each canvas is laid out at the size it was pinned to") callback {
             body = uidriver.get_body("/widgets")
             n240 = uidriver.count_occurrences(body, "\"w\":240,\"h\":160")
-            spec.assert_eq(n240, 4,
-                "all four canvases are 240x160 — a pin is not a suggestion")
+            spec.assert_eq(n240, 5,
+                "all five canvases are 240x160 — a pin is not a suggestion")
         }
 
-        spec.it("every canvas matches its blessed golden") callback {
-            b = uidriver.widget_id_of("button", "Check")
-            spec.assert_gt(b, 0, "check button")
-            uidriver.click_widget(b)
-            ok = uidriver.wait_body_contains("/widgets", "golden: ", 30)
-            spec.assert_true(ok, "check ran")
-            body = uidriver.get_body("/widgets")
-            spec.assert_false(string.contains(body, "NO-GOLDEN"),
-                "goldens exist for this backend (bless with GOLDEN_UPDATE=1)")
-            spec.assert_false(string.contains(body, "MALFORMED"),
-                "goldens parse")
-            spec.assert_false(string.contains(body, "FAIL("),
-                "no canvas diverged from its golden")
-            spec.assert_contains(body, "ALL-GREEN",
-                "all four canvases match their goldens")
+        // Every golden in both schemes (toolkit-envy T10). The driver's
+        // POST /appearance sets what is_dark_mode answers and fires
+        // on_appearance_change, as the OS flipping would. The four fixed
+        // scenes must match the SAME goldens in both modes (the OS scheme
+        // must not leak into a drawn canvas); the themed one must follow
+        // the mode, against tests/goldens/shared/themed-<mode>.sig.
+        spec.it("every canvas matches its blessed golden, in light") callback {
+            check_in(0, "light")
+        }
+
+        spec.it("every canvas matches its blessed golden again, in dark") callback {
+            check_in(1, "dark")
+        }
+
+        spec.it("back in light, the themed scene follows") callback {
+            check_in(0, "light")
         }
     }
     return spec.run_summary(fw)

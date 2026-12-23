@@ -1915,13 +1915,31 @@ can carry how focus arrived as well as where it is.
 
 `examples/toolbar_demo` and its spec cover all four.
 
-## T10. Testing — converged
+## T10. Testing — converged (both schemes landed)
 
 `testing.rs` renders each fixture in the dark and the light preset, compares
 with zero differing pixels, and advances egui's input time by a fixed step
 without sleeping. Ours: `tests/goldens` for pixels, `AETHER_UI_NO_ANIMATION`
 for determinism, and G6's manual clock as the open item. One idea to take:
 rendering every golden in both schemes, now that `scheme_for_mode` exists.
+
+**Landed.** The golden gallery's spec now checks every golden in light, then
+in dark (the driver's `POST /appearance` steers `is_dark_mode` and fires
+`on_appearance_change`), then in light again:
+
+- the four fixed scenes match the SAME goldens in both modes, which asserts
+  that the OS scheme does not leak into a drawn canvas;
+- a fifth canvas, "themed", is drawn from a light and a dark colour scheme
+  through `scheme_for_mode` and redrawn on an appearance change. Its goldens
+  are per scheme and shared by every backend
+  (`tests/goldens/shared/themed-light.sig`, `-dark.sig`): it is rectangles on
+  the signature's cell grid, so no renderer's antialiasing reaches a sample.
+  Blessed on AppKit, and GTK matches them as they are.
+
+Not taken: zero differing pixels. Our signature keeps its per-cell
+tolerance, because native renderers antialias differently and egui's do not.
+The dark check fails when the themed canvas is not redrawn on an appearance
+change (384 cells) and when one dark colour is the light one (6 cells).
 
 ## Declined
 
