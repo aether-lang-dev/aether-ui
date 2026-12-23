@@ -535,8 +535,11 @@ parse_svg(s: string) -> ptr {
     tokens = tokenize(stripped)
     root = build_tree(tokens)
     for (i = 0; i < list.size(tokens); i++) {
-        tk, _ = list.get(tokens, i)
-        free(tk)
+        item, _ = list.get(tokens, i)
+        tk = item as *Token
+        string_release(tk.tag)      // the tree holds references of its own
+        string_release(tk.text)
+        free(item)
     }
     list.free(tokens)
     if root == null { return mk_node("svg") }

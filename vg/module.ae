@@ -177,6 +177,11 @@ struct VgScene {
     present_cb: ptr // boxed closure: clear + flush + redraw the canvas.
                     //   Lets scene_refresh PRESENT its result without this
                     //   module knowing about ui canvases.
+    root: ptr       // the node vg_root gives, made once
+    recorded: ptr   // std.list of the *VgNode made for shapes and g()s since
+                    //   the last scene_clear, which frees them. Null when
+                    //   `nodes` has them.
+    groups: ptr     // std.list of *VgGroup, freed with the recording
 }
 
 // One deferred shape: enough to dispatch it after its style is known.
@@ -226,6 +231,37 @@ mk_node(scene: @keep ptr, payload: @keep ptr) -> ptr {
     s = scene as *VgScene
     if s.nodes != null { _ = list.add(s.nodes, n) }
     return n
+}
+
+// A node that lives as long as the recording it is in.
+_mk_recorded_node(scene: @keep ptr, payload: @keep ptr) -> ptr {
+    n = mk_node(scene, payload)
+    s = scene as *VgScene
+    if s.nodes == null {
+        if s.recorded == null { s.recorded = list.new() }
+        _ = list.add(s.recorded, n)
+    }
+    return n
+}
+
+// Free every item of a list of plain records, and empty it.
+_free_items(items: ptr) {
+    if items == null { return }
+    for (i = 0; i < list.size(items); i++) {
+        item, _ = list.get(items, i)
+        free(item)
+    }
+    list.clear(items)
+}
+
+_free_groups(s: *VgScene) {
+    if s.groups == null { return }
+    for (i = 0; i < list.size(s.groups); i++) {
+        item, _ = list.get(s.groups, i)
+        grp = item as *VgGroup
+        string_release(grp.clip)
+    }
+    _free_items(s.groups)
 }
 
 node_scene(p: ptr) -> ptr   { n = p as *VgNode; return n.scene }
@@ -312,6 +348,9 @@ scene_new(ctx: @keep ptr, backend: @keep ptr) -> ptr {
     s.live_regions = null
     s.refreshing = 0
     s.nodes = null
+    s.root = null
+    s.recorded = null
+    s.groups = null
     s.timer_id = 0
     s.arm_cb = null
     s.present_cb = null
@@ -386,7 +425,9 @@ scene_set_deferred(p: ptr, on: int) {
 }
 scene_is_deferred(p: ptr) -> int { s = p as *VgScene; return s.deferred }
 vg_root(scene: @keep ptr) -> ptr {
-    return mk_node(scene, null)
+    s = scene as *VgScene
+    if s.root == null { s.root = mk_node(scene, null) }
+    return s.root
 }
 
 // node_element(node) — the *AevgElement a shape node wraps (for tests /
@@ -969,9 +1010,7 @@ _text_path_words(_ctx: ptr, txt: string) {
         s = scene as *VgScene
         last, _e = list.get(s.pending, list.size(s.pending) - 1)
         p = last as *VgPending
-        cc = string.copy(txt)
-        string_retain(cc)
-        p.content = cc
+        p.content = string.copy(txt)
     }
 }
 
@@ -1099,8 +1138,11 @@ g(_ctx: ptr) -> ptr {
     // overlapping children do not show through each other), and
     // clip_path(ref) cuts them all along one outline. Both are applied at
     // flush, around the run of shapes recorded inside the block.
-    n = mk_node(scene, null) as *VgNode
+    n = _mk_recorded_node(scene, null) as *VgNode
     grp = malloc(sizeof(VgGroup)) as *VgGroup
+    s = scene as *VgScene
+    if s.groups == null { s.groups = list.new() }
+    _ = list.add(s.groups, grp)
     grp.parent = node_group(_ctx)
     grp.alpha = 1.0
     grp.alpha_set = 0
@@ -1111,9 +1153,7 @@ g(_ctx: ptr) -> ptr {
 
 _group_set_clip(gp: ptr, ref: string) {
     grp = gp as *VgGroup
-    cp = string.copy(ref)
-    string_retain(cp)
-    grp.clip = cp
+    grp.clip = string.copy(ref)
 }
 
 // defs(markup) — register SVG definitions on the scene: <linearGradient>,
@@ -1488,7 +1528,7 @@ record_shape(_ctx: ptr, scene: @keep ptr, kind: int, attrs: @keep ptr) -> ptr {
     p.tracked = 0
     p.group = node_group(_ctx)
     _ = list.add(s.pending, p)
-    n = mk_node(scene, el) as *VgNode
+    n = _mk_recorded_node(scene, el) as *VgNode
     n.group = p.group
     return n
 }
@@ -1508,17 +1548,13 @@ record_text(_ctx: ptr, scene: @keep ptr, x: float, y: float, size: float, anchor
     p.ty = y
     // Own a copy: the caller's string may be scope-freed before the flush
     // reads it, and scene_free_recording releases it symmetrically.
-    cc = string.copy(content)
-    string_retain(cc)
-    p.content = cc
+    p.content = string.copy(content)
     p.font_size = size
-    ac = string.copy(anchor)
-    string_retain(ac)
-    p.anchor = ac
+    p.anchor = string.copy(anchor)
     p.tracked = 0
     p.group = node_group(_ctx)
     _ = list.add(s.pending, p)
-    n = mk_node(scene, el) as *VgNode
+    n = _mk_recorded_node(scene, el) as *VgNode
     n.group = p.group
     return n
 }
@@ -1990,6 +2026,12 @@ scene_free_recording(scene: ptr) {
         list.free(s.nodes)
         s.nodes = null
     }
+    _free_groups(s)
+    if s.groups != null { list.free(s.groups) }
+    if s.recorded != null {
+        _free_items(s.recorded)
+        list.free(s.recorded)
+    }
     free(scene)
 }
 
@@ -2016,6 +2058,8 @@ scene_clear(scene: ptr) {
         }
         list.clear(s.pending)
     }
+    _free_groups(s)
+    _free_items(s.recorded)
     tr = context.ctx_tracked_elements(s.ctx)
     if tr != null { list.clear(tr) }
 }

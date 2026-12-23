@@ -4884,9 +4884,9 @@ void aether_ui_canvas_clear_impl(int canvas_id) {
     if (!cs) return;
     for (int i = 0; i < cs->count; i++) {
         CanvasCmd* c = &cs->cmds[i];
-        if (c->type == CANVAS_FILL_TEXT && c->text) {
-            free(c->text); c->text = NULL;
-        }
+        // Filled and stroked text both own their string and font stack.
+        free(c->text);        c->text = NULL;
+        free(c->font_family); c->font_family = NULL;
         if (c->type == CANVAS_DRAW_IMAGE && c->pixels) {
             /* CRITICAL: a borrowed buffer belongs to the caller. Freeing it
              * here frees memory we never allocated. */

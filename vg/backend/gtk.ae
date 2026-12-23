@@ -227,12 +227,14 @@ opt_i(opts: ptr, key: string, dflt: int) -> int {
     return parsed
 }
 
-// Returns a fresh unique ptr for AevgElement.underlying. The
-// immediate-mode canvas has no per-shape widget handle, so we just
-// hand back a unique heap cell (pointer identity is all the caller
-// needs for tracked-element bookkeeping).
+// What a dispatch gives for AevgElement.underlying. The immediate-mode
+// canvas has no per-shape widget handle, and nothing tells two of these
+// apart, so there is one cell for all: one a dispatch was a leak a shape, at
+// every repaint.
+var _shape_handle: ptr = null
 fresh_handle() -> ptr {
-    return malloc(8)
+    if _shape_handle == null { _shape_handle = malloc(8) }
+    return _shape_handle
 }
 
 // ─── Color parsing ──────────────────────────────────────────────

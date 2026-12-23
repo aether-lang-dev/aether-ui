@@ -639,10 +639,10 @@ element_set_hit_poly(p: ptr, pp: @keep ptr) {
 // binding refresh pass) and read by tests to verify the binding
 // values actually flowed in.
 //
-// Strings are heap-tracked via string.copy + string_retain — the
-// same idiom path_builder uses for its heap-string struct fields.
+// Storing a copied string in a field hands the field the only reference;
+// element_release gives it back. A string_retain on top of that is a
+// reference nobody returns, and was a leak at every repaint.
 
-extern string_retain(s: string)
 extern string_release(s: string)
 extern free(p: ptr)
 
@@ -698,9 +698,7 @@ element_text_moved(p: ptr) -> int { e = p as *AevgElement; return e.text_moved }
 
 element_set_fill(p: ptr, color: string) {
     e = p as *AevgElement
-    cp = string.copy(color)
-    string_retain(cp)
-    e.last_fill = cp
+    e.last_fill = string.copy(color)
 }
 
 element_last_fill(p: ptr) -> string {
@@ -718,9 +716,7 @@ element_last_fill(p: ptr) -> string {
 
 element_set_stroke(p: ptr, color: string, width: float) {
     e = p as *AevgElement
-    cp = string.copy(color)
-    string_retain(cp)
-    e.last_stroke_color = cp
+    e.last_stroke_color = string.copy(color)
     e.last_stroke_width = width
     e.last_stroke_set = 1
 }
@@ -762,9 +758,7 @@ element_has_opacity(p: ptr) -> int {
 // can carry an SVG transform the same way it carries fill/stroke.
 element_set_transform(p: ptr, t: string) {
     e = p as *AevgElement
-    cp = string.copy(t)
-    string_retain(cp)
-    e.last_transform = cp
+    e.last_transform = string.copy(t)
 }
 
 element_last_transform(p: ptr) -> string {
@@ -776,9 +770,7 @@ element_last_transform(p: ptr) -> string {
 // flush (apply_cached_style) so shape_path's emit_stroke_caps reaches cairo.
 element_set_linecap(p: ptr, v: string) {
     e = p as *AevgElement
-    cp = string.copy(v)
-    string_retain(cp)
-    e.last_linecap = cp
+    e.last_linecap = string.copy(v)
 }
 element_last_linecap(p: ptr) -> string {
     e = p as *AevgElement
@@ -786,9 +778,7 @@ element_last_linecap(p: ptr) -> string {
 }
 element_set_linejoin(p: ptr, v: string) {
     e = p as *AevgElement
-    cp = string.copy(v)
-    string_retain(cp)
-    e.last_linejoin = cp
+    e.last_linejoin = string.copy(v)
 }
 element_last_linejoin(p: ptr) -> string {
     e = p as *AevgElement
@@ -799,31 +789,23 @@ element_last_linejoin(p: ptr) -> string {
 // into the shape's attrs, so the shape factories' style cascade sees them.
 element_set_clip(p: ptr, v: string) {
     e = p as *AevgElement
-    cp = string.copy(v)
-    string_retain(cp)
-    e.last_clip = cp
+    e.last_clip = string.copy(v)
 }
 element_last_clip(p: ptr) -> string { e = p as *AevgElement; return e.last_clip }
 element_set_class(p: ptr, v: string) {
     e = p as *AevgElement
-    cp = string.copy(v)
-    string_retain(cp)
-    e.last_class = cp
+    e.last_class = string.copy(v)
 }
 element_last_class(p: ptr) -> string { e = p as *AevgElement; return e.last_class }
 element_set_id(p: ptr, v: string) {
     e = p as *AevgElement
-    cp = string.copy(v)
-    string_retain(cp)
-    e.last_id = cp
+    e.last_id = string.copy(v)
 }
 element_last_id(p: ptr) -> string { e = p as *AevgElement; return e.last_id }
 
 element_set_text(p: ptr, content: string) {
     e = p as *AevgElement
-    cp = string.copy(content)
-    string_retain(cp)
-    e.last_text = cp
+    e.last_text = string.copy(content)
 }
 
 element_last_text(p: ptr) -> string {
