@@ -10,7 +10,6 @@
 import std.spec
 import uidriver
 import std.string
-import std.os (platform)
 
 // The pane vstack CONTAINING the label `txt` (labels have the text; panes
 // are their parents).
@@ -159,7 +158,8 @@ main() {
         }
 
         spec.it("a pane whose fellow is hidden has the whole splitview") callback {
-            // Win32 kept the hidden pane's share, and the divider's, empty.
+            // Win32 kept the hidden pane's share, and the divider's, empty;
+            // AppKit did once a position was set, as Center has by now.
             lp = pane_of("left pane")
             rp = pane_of("right pane")
             sv = uidriver.widget_int_field_by_id(lp, "parent")
@@ -167,11 +167,7 @@ main() {
             at = uidriver.widget_int_field_by_id(sv, "x")
             press("Left only")
             lw = settles_at(lp, all_)
-            // Not on a Mac yet: a position that was set (Center, above) is
-            // held there beside a hidden second pane too (AeuiSplitHold).
-            if string.equals(platform(), "darwin") == 0 {
-                spec.assert_true(lw >= all_ - 1, "the left by itself (${lw} of ${all_})")
-            }
+            spec.assert_true(lw >= all_ - 1, "the left by itself (${lw} of ${all_})")
             press("Right only")
             rw = settles_at(rp, all_)
             spec.assert_true(rw >= all_ - 1, "the right by itself (${rw} of ${all_})")

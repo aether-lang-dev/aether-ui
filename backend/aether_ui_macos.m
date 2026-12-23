@@ -2720,6 +2720,11 @@ int aether_ui_vstack_create(int spacing) {
 // NSSplitView's vertical=YES means the DIVIDER is vertical (panes side by
 // side). The ABI follows GTK, so the flag is inverted on the way in.
 // ---------------------------------------------------------------------------
+static BOOL aeui_split_one_hidden(NSSplitView* sv) {
+    NSArray* panes = [sv subviews];
+    return [panes count] >= 2 && ([(NSView*)panes[0] isHidden] || [(NSView*)panes[1] isHidden]);
+}
+
 @interface AeuiSplitHold : NSObject <NSSplitViewDelegate>
 @property (nonatomic) CGFloat want;
 @property BOOL pending;  // asked for before the split view had room for it
@@ -2738,6 +2743,9 @@ int aether_ui_vstack_create(int spacing) {
     return total >= self.want + [sv dividerThickness] + 1;
 }
 - (void)apply:(NSSplitView*)sv {
+    // Beside a hidden pane there is no divider: holding it kept the hidden
+    // one's room empty. The position waits, and is put back with the pane.
+    if (aeui_split_one_hidden(sv)) { self.asks = 0; return; }
     if (![self room:sv]) { self.pending = YES; return; }
     self.pending = NO;
     // Only when the divider is elsewhere: setPosition: asks for a layout,
@@ -2765,6 +2773,7 @@ int aether_ui_vstack_create(int spacing) {
         self.settling = NO;
         NSSplitView* s2 = wsv;
         if (!s2 || [[s2 subviews] count] < 1 || ![self room:s2]) return;
+        if (aeui_split_one_hidden(s2)) return;
         if (fabs([self at:s2] - self.want) < 0.5) return;
         self.quiet = YES;
         [s2 setPosition:self.want ofDividerAtIndex:0];
@@ -2808,6 +2817,9 @@ int aether_ui_vstack_create(int spacing) {
     AeuiSplitHold* hold = objc_getAssociatedObject(self, "aeui_split_hold");
     NSArray* subs = [self subviews];
     if (!hold || [subs count] < 1) return;
+    // A press that a pane by itself let through is no drag: its width then
+    // is the whole split view's, not a place for the divider.
+    if (aeui_split_one_hidden(self)) return;
     NSRect f = [(NSView*)subs[0] frame];
     hold.want = [self isVertical] ? f.size.width : f.size.height;
     hold.pending = NO;
