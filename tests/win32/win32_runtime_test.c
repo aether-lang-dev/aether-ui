@@ -715,6 +715,123 @@ static void window_mapped_follows_the_os(void) {
     expect_eq((unsigned)aether_ui_window_mapped_impl(0), 0u, "mapped: no such window is not mapped");
 }
 
+// A scrollbar given its length is that long: it asks for no more, and neither
+// do the stacks round it. A grid ten rows high (240) in a window with room to
+// spare came out 256, its scrollbar with it.
+static void scrollbar_with_a_length_asks_for_no_more(void) {
+    int root = aether_ui_vstack_create(0);
+    int grid = aether_ui_vstack_create(0);
+    aether_ui_widget_add_child_ctx((void*)(intptr_t)root, grid);
+    int row = aether_ui_hstack_create(0);
+    aether_ui_widget_add_child_ctx((void*)(intptr_t)grid, row);
+    int bar = aether_ui_scrollbar_create(1, 0, 100, 10, 0, NULL);
+    aether_ui_widget_add_child_ctx((void*)(intptr_t)row, bar);
+    aether_ui_set_height_impl(bar, 240);
+    int free_row = aether_ui_hstack_create(0);
+    aether_ui_widget_add_child_ctx((void*)(intptr_t)root, free_row);
+    int free_bar = aether_ui_scrollbar_create(1, 0, 100, 10, 0, NULL);
+    aether_ui_widget_add_child_ctx((void*)(intptr_t)free_row, free_bar);
+    SetWindowPos((HWND)aether_ui_get_widget(root), NULL, 0, 0, 300, 600,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+    expect_eq((unsigned)aether_ui_get_height_impl(bar), 240u, "scrollbar: 240 long where the app says so");
+    expect_eq((unsigned)aether_ui_get_height_impl(free_bar), 360u, "scrollbar: one with no length takes the rest");
+}
+
+// GET /screenshot of a window that is not shown is drawn widget by widget:
+// from the bottom of the Z order up, not in the order the widgets were made.
+// A box floating over a column (red) stays over the row the column was given
+// after it (blue), as a datagrid_float does over a grid's later rows.
+__declspec(dllimport) int __stdcall GdipCreateBitmapFromStream(IStream* s, void** bmp);
+__declspec(dllimport) int __stdcall GdipBitmapGetPixel(void* bmp, int x, int y, unsigned* argb);
+__declspec(dllimport) int __stdcall GdipDisposeImage(void* img);
+
+typedef struct { int port; char* png; int len; } ShotGet;
+
+static DWORD WINAPI shot_thread(LPVOID p) {
+    ShotGet* g = (ShotGet*)p;
+    enum { CAP = 4 << 20 };
+    WSADATA wsa;
+    WSAStartup(MAKEWORD(2, 2), &wsa);
+    char* buf = (char*)malloc(CAP);
+    int n = 0, r;
+    SOCKET s = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof(a));
+    a.sin_family = AF_INET;
+    a.sin_port = htons((unsigned short)g->port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (buf && connect(s, (struct sockaddr*)&a, sizeof(a)) == 0) {
+        const char* req = "GET /screenshot HTTP/1.0\r\n\r\n";
+        send(s, req, (int)strlen(req), 0);
+        while (n < CAP && (r = recv(s, buf + n, CAP - n, 0)) > 0) n += r;
+    }
+    closesocket(s);
+    WSACleanup();
+    for (int i = 0; i + 4 <= n; i++) {
+        if (memcmp(buf + i, "\r\n\r\n", 4) != 0) continue;
+        g->len = n - i - 4;
+        g->png = (char*)malloc((size_t)g->len + 1);
+        if (g->png) memcpy(g->png, buf + i + 4, (size_t)g->len);
+        break;
+    }
+    free(buf);
+    aether_ui_app_quit_impl();
+    return 0;
+}
+
+static void capture_stacks_widgets_as_the_screen_does(void) {
+    int root = aether_ui_vstack_create(0);
+    int z = aether_ui_zstack_create();
+    aether_ui_widget_add_child_ctx((void*)(intptr_t)root, z);
+    int column = aether_ui_vstack_create(0);
+    aether_ui_widget_add_child_ctx((void*)(intptr_t)z, column);
+    int box = aether_ui_vstack_create(0);
+    aether_ui_widget_add_child_ctx((void*)(intptr_t)z, box);
+    aether_ui_set_width_impl(box, 40);
+    aether_ui_set_height_impl(box, 40);
+    aether_ui_set_bg_color(box, 1.0, 0.0, 0.0, 1.0);
+    aether_ui_zstack_place(box, 20, 20);
+    int late = aether_ui_vstack_create(0);
+    aether_ui_widget_add_child_ctx((void*)(intptr_t)column, late);
+    aether_ui_set_width_impl(late, 200);
+    aether_ui_set_height_impl(late, 150);
+    aether_ui_set_bg_color(late, 0.0, 0.0, 1.0, 1.0);
+
+    const char* ps = getenv("AETHER_UI_TEST_PORT");
+    ShotGet shot = { (ps && atoi(ps) > 0) ? atoi(ps) : 9437, NULL, 0 };   // the driver is up
+    _putenv("AETHER_UI_HEADLESS=1");
+    int app = aether_ui_app_create("capture", 300, 250);
+    aether_ui_app_set_body(app, root);
+    HANDLE t = CreateThread(NULL, 0, shot_thread, &shot, 0, NULL);
+    aether_ui_app_run_raw(app);   // until the picture is in
+    if (t) { WaitForSingleObject(t, 5000); CloseHandle(t); }
+
+    HWND bh = (HWND)aether_ui_get_widget(box);
+    RECT br;
+    GetWindowRect(bh, &br);
+    POINT at = { br.left, br.top };
+    ScreenToClient(GetAncestor(bh, GA_ROOT), &at);
+    unsigned inside = 0, beside = 0;
+    IStream* st = NULL;
+    void* bmp = NULL;
+    if (shot.png && CreateStreamOnHGlobal(NULL, TRUE, &st) == S_OK) {
+        ULONG wrote;
+        LARGE_INTEGER zero;
+        zero.QuadPart = 0;
+        st->lpVtbl->Write(st, shot.png, (ULONG)shot.len, &wrote);
+        st->lpVtbl->Seek(st, zero, STREAM_SEEK_SET, NULL);
+        if (GdipCreateBitmapFromStream(st, &bmp) == 0 && bmp) {
+            GdipBitmapGetPixel(bmp, at.x + 20, at.y + 20, &inside);
+            GdipBitmapGetPixel(bmp, at.x + 60, at.y + 20, &beside);
+            GdipDisposeImage(bmp);
+        }
+        st->lpVtbl->Release(st);
+    }
+    free(shot.png);
+    expect_eq(inside, RED, "capture: a box over a column stays over a row made after it");
+    expect_eq(beside, BLUE, "capture: and the row shows beside it");
+}
+
 int main(void) {
     // Unbuffered: under Wine a fault would otherwise discard everything this
     // has printed, which is exactly the run you most need the output from.
@@ -739,6 +856,8 @@ int main(void) {
     picker_set_selected_runs_the_callback_once();
     button_face_is_the_buttons_size_and_centred();
     window_mapped_follows_the_os();
+    scrollbar_with_a_length_asks_for_no_more();
+    capture_stacks_widgets_as_the_screen_does();   // last: it runs the app's loop
 
     if (failures) {
         printf("%d assertion(s) failed\n", failures);

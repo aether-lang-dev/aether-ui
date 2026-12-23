@@ -1312,7 +1312,12 @@ static int w32_subtree_greedy(Widget* w, int orientation) {
             return 1;
     }
     if (w->kind == WK_SPLITVIEW || w->kind == WK_SCROLLVIEW) return 1;
-    if (w->kind == WK_SCROLLBAR) return (orientation == 1) == (w->u.slider.vertical != 0);
+    // Along its run, unless the app chose its length: a grid's scrollbar is as
+    // long as its rows, and asking for more made a grid ten rows high share
+    // the window's spare height (datagrid_set_height: 256 for 240).
+    if (w->kind == WK_SCROLLBAR)
+        return (orientation == 1) == (w->u.slider.vertical != 0)
+            && (orientation == 1 ? w->pref_height : w->pref_width) <= 0;
     if (w->kind == WK_CANVAS || w->kind == WK_NATIVE_VIEW) return 1;
                                           // GTK4 canvases hexpand/vexpand
                                           // regardless of their initial dims
@@ -16837,6 +16842,47 @@ static int hook_widget_pressed(int handle) {
     return (SendMessageW(w->hwnd, BM_GETSTATE, 0, 0) & BST_PUSHED) ? 1 : 0;
 }
 
+// Draws the registered widgets under `parent` into `mem`, whose origin is
+// `root`'s client: the bottom of the Z order first, and each before what is in
+// it, so what is on top on the screen is on top here. They used to be drawn in
+// the order they were made, and a datagrid_float was lost under any row the
+// grid made after it. `clip` (screen coordinates) is what the parents leave
+// visible, as the screen clips a child window to them: a row scrolled out of a
+// scrollview is not in the capture either.
+static void w32_print_children(HDC mem, HWND root, HWND parent, RECT clip) {
+    HWND c = GetWindow(parent, GW_CHILD);
+    if (c) c = GetWindow(c, GW_HWNDLAST);
+    for (HWND above; c; c = above) {
+        above = GetWindow(c, GW_HWNDPREV);
+        RECT cr, vis;
+        if (!w32_own_visible(c) || !GetWindowRect(c, &cr) || !IntersectRect(&vis, &cr, &clip)) continue;
+        Widget* cw = widget_at(handle_for_hwnd(c));
+        if (cw && !cw->dead) {
+            POINT tl = { cr.left, cr.top };
+            ScreenToClient(root, &tl);
+            SaveDC(mem);
+            SetViewportOrgEx(mem, tl.x, tl.y, NULL);
+            IntersectClipRect(mem, vis.left - cr.left, vis.top - cr.top,
+                              vis.right - cr.left, vis.bottom - cr.top);
+            // WM_PRINT, not WM_PRINTCLIENT: the flags are WM_PRINT's, which
+            // DefWindowProc turns into the erase (a stack's ground, a
+            // spacer's), the frame (a field's edge) and then WM_PRINTCLIENT
+            // for the content. Sent as WM_PRINTCLIENT the flags meant
+            // nothing, and a capture of an unmapped window had no grounds
+            // and no rules.
+            SendMessageW(c, WM_PRINT, (WPARAM)mem,
+                         PRF_CLIENT | PRF_ERASEBKGND | PRF_NONCLIENT);
+            RestoreDC(mem, -1);
+        }
+        RECT inner;
+        POINT o = { 0, 0 };
+        GetClientRect(c, &inner);
+        ClientToScreen(c, &o);
+        OffsetRect(&inner, o.x, o.y);
+        if (IntersectRect(&inner, &inner, &clip)) w32_print_children(mem, root, c, inner);
+    }
+}
+
 static int hook_screenshot_png(unsigned char** out_data, size_t* out_len) {
     if (app_count == 0) return -1;
     // A layout still owed is a tree not yet placed, and a held stack is one
@@ -16950,49 +16996,14 @@ static int hook_screenshot_png(unsigned char** out_data, size_t* out_len) {
     //    bit and their ancestors' up to the app window (a widget on the
     //    hidden page of a tab view is not drawn), not by IsWindowVisible,
     //    which is false of everything under a top-level that is not shown
-    //    -- every widget, headless -- and drew nothing.
-    int mapped = printed && on_screen;
-    for (int wi = 1; wi <= widget_count && !mapped; wi++) {
-        Widget* cw = widget_at(wi);
-        if (!cw || cw->dead || !cw->hwnd || !IsWindow(cw->hwnd)) continue;
-        int shown = 1;
-        for (HWND a = cw->hwnd; a && a != hwnd; a = GetAncestor(a, GA_PARENT)) {
-            if (!w32_own_visible(a)) { shown = 0; break; }
-            if (!GetAncestor(a, GA_PARENT)) shown = 0;   // not under the app window
-        }
-        if (!shown) continue;
-        RECT cr;
-        if (!GetWindowRect(cw->hwnd, &cr)) continue;
-        POINT tl = { cr.left, cr.top };
-        ScreenToClient(hwnd, &tl);
-        int cwid = cr.right - cr.left, chgt = cr.bottom - cr.top;
-        if (cwid <= 0 || chgt <= 0) continue;
-        // Clipped to every ancestor's client, as the screen clips a child
-        // window: what a parent cuts off (a row scrolled out of a
-        // scrollview's viewport, the overflow of a container) is not in
-        // the capture either.
-        RECT vis = cr;
-        for (HWND a = GetAncestor(cw->hwnd, GA_PARENT); a && a != hwnd; a = GetAncestor(a, GA_PARENT)) {
-            RECT ar;
-            POINT ao = { 0, 0 };
-            GetClientRect(a, &ar);
-            ClientToScreen(a, &ao);
-            OffsetRect(&ar, ao.x, ao.y);
-            IntersectRect(&vis, &vis, &ar);
-        }
-        if (vis.right <= vis.left || vis.bottom <= vis.top) continue;
-        SaveDC(mem);
-        SetViewportOrgEx(mem, tl.x, tl.y, NULL);
-        IntersectClipRect(mem, vis.left - cr.left, vis.top - cr.top,
-                          vis.right - cr.left, vis.bottom - cr.top);
-        // WM_PRINT, not WM_PRINTCLIENT: the flags are WM_PRINT's, which
-        // DefWindowProc turns into the erase (a stack's ground, a spacer's),
-        // the frame (a field's edge) and then WM_PRINTCLIENT for the
-        // content. Sent as WM_PRINTCLIENT the flags meant nothing, and a
-        // capture of an unmapped window had no grounds and no rules.
-        SendMessageW(cw->hwnd, WM_PRINT, (WPARAM)mem,
-                     PRF_CLIENT | PRF_ERASEBKGND | PRF_NONCLIENT);
-        RestoreDC(mem, -1);
+    //    -- every widget, headless -- and drew nothing. Bottom to top, as
+    //    the screen stacks them (w32_print_children).
+    if (!(printed && on_screen)) {
+        RECT all = { 0, 0, w, h };
+        POINT o = { 0, 0 };
+        ClientToScreen(hwnd, &o);
+        OffsetRect(&all, o.x, o.y);
+        w32_print_children(mem, hwnd, hwnd, all);
     }
     SelectObject(mem, old);
 

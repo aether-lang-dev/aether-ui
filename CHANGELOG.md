@@ -622,6 +622,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Win32: a scrollbar given a length keeps it.** It asked for the window's
+  spare room as well, and so did the grid round it: `datagrid_set_height(g,
+  240)` came out 256.
+- **Win32: a screenshot of a window that is not shown stacks widgets as the
+  screen does.** They were drawn in the order they were made, so a
+  `datagrid_float` was lost under any row the grid made after it. Reported by
+  Grove.
 - **A shortcut means the same on every platform, or says why not.** Each
   backend read combos its own way: Win32 knew only `Primary` and one order of
   modifiers, GTK4 took `Option` for a key, and `Page Up`, `Backspace` or `[`
