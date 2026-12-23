@@ -19,6 +19,7 @@ import ui (
     textarea_line_of, textarea_line_start
 )
 import std.string
+import mdown
 
 exports (md_recolour, md_toggle_marker, md_set_line_kind, md_caret_text)
 
@@ -54,6 +55,24 @@ line_end(t: string, i: int) -> int {
 
 grey(ta: Widget, a: int, b: int) { _t = textarea_color(ta, a, b, 0.55, 0.55, 0.6) }
 
+// Is what is at i kept from being a marker, by a backslash before it?
+escaped(t: string, i: int) -> bool {
+    n = 0
+    while at(t, i - n - 1) == 92 { n = n + 1 }
+    return n % 2 == 1
+}
+
+// A highlight behind [a, b), in one of its colours.
+highlight(ta: Widget, a: int, b: int, c: int) {
+    if c == 1 { _m = textarea_mark(ta, a, b, 1.0, 0.3, 0.25, 0.4); return }
+    if c == 2 { _m = textarea_mark(ta, a, b, 1.0, 0.6, 0.15, 0.45); return }
+    if c == 4 { _m = textarea_mark(ta, a, b, 0.3, 0.8, 0.35, 0.4); return }
+    if c == 5 { _m = textarea_mark(ta, a, b, 0.3, 0.6, 1.0, 0.4); return }
+    if c == 6 { _m = textarea_mark(ta, a, b, 0.65, 0.4, 0.95, 0.4); return }
+    if c == 7 { _m = textarea_mark(ta, a, b, 1.0, 0.4, 0.75, 0.4); return }
+    _m2 = textarea_mark(ta, a, b, 1.0, 0.9, 0.2, 0.45)
+}
+
 // The inline styles of one line [a, e): each pair of markers that opens at a
 // word's start and closes at a word's end, its markers grey and what is
 // between them in the style's colour (or marked behind).
@@ -72,7 +91,7 @@ inline_runs(ta: Widget, t: string, a: int, e: int) {
                 j = i + n
                 close = -1
                 while j + n <= e && close < 0 {
-                    if starts_at(t, j, m) && j > i + n && !is_space(at(t, j - 1)) && (is_space(at(t, j + n)) || j + n == e || string.index_of(".,;:!?)", string.substring(t, j + n, j + n + 1)) >= 0) {
+                    if starts_at(t, j, m) && j > i + n && (string.equals(m, "`") == 1 || !escaped(t, j)) && !is_space(at(t, j - 1)) && (is_space(at(t, j + n)) || j + n == e || string.index_of(".,;:!?)", string.substring(t, j + n, j + n + 1)) >= 0) {
                         close = j
                     }
                     j = j + 1
@@ -85,7 +104,11 @@ inline_runs(ta: Widget, t: string, a: int, e: int) {
                     if string.equals(m, "++") == 1 { _c = textarea_color(ta, i + n, close, 0.2, 0.5, 0.85) }
                     if string.equals(m, "`") == 1 { _c = textarea_color(ta, i + n, close, 0.1, 0.55, 0.3) }
                     if string.equals(m, "^") == 1 || string.equals(m, "~") == 1 { _c = textarea_color(ta, i + n, close, 0.45, 0.45, 0.85) }
-                    if string.equals(m, "==") == 1 { _c = textarea_mark(ta, i + n, close, 1.0, 0.9, 0.2, 0.45) }
+                    if string.equals(m, "==") == 1 { 
+                        c, tag = mdown.md_colour_tag(t, i + n)
+                        if tag > 0 { grey(ta, i + n, i + n + tag) }
+                        highlight(ta, i + n + tag, close, c)
+                    }
                     if string.equals(m, "||") == 1 { _c = textarea_mark(ta, i + n, close, 0.5, 0.5, 0.5, 0.45) }
                     i = close + n
                     found = true
@@ -129,6 +152,25 @@ md_recolour(ta: Widget) {
 
 // ---- styles ----
 
+// How long what opens the style is, at `i`: a highlight's has its colour.
+open_len(t: string, i: int, m: string) -> int {
+    if !starts_at(t, i, m) { return 0 }
+    n = string.length(m)
+    if string.equals(m, "==") == 1 {
+        _c, tag = mdown.md_colour_tag(t, i + n)
+        n = n + tag
+    }
+    return n
+}
+
+// The same, for what opens it just before `a`.
+opened_before(t: string, a: int, m: string) -> int {
+    for (n = string.length(m); n <= 10; n++) {
+        if a - n >= 0 && open_len(t, a - n, m) == n { return n }
+    }
+    return 0
+}
+
 // The word at pos: [start, end) of the run of non-spaces it is in or ends.
 word_at(t: string, pos: int) -> (int, int) {
     s = pos
@@ -146,14 +188,16 @@ md_toggle_marker(ta: Widget, m: string) {
     n = string.length(m)
     a, b = textarea_selection(ta)
     if a == b { a, b = word_at(t, a) }
-    if starts_at(t, a - n, m) && starts_at(t, b, m) {
+    before = opened_before(t, a, m)
+    inside = open_len(t, a, m)
+    if before > 0 && starts_at(t, b, m) {
         _r = textarea_replace(ta, b, b + n, "")
-        _l = textarea_replace(ta, a - n, a, "")
-        _s = textarea_select(ta, a - n, b - n)
-    } else if b - a >= 2 * n && starts_at(t, a, m) && starts_at(t, b - n, m) {
+        _l = textarea_replace(ta, a - before, a, "")
+        _s = textarea_select(ta, a - before, b - before)
+    } else if inside > 0 && b - a >= inside + n && starts_at(t, b - n, m) {
         _r = textarea_replace(ta, b - n, b, "")
-        _l = textarea_replace(ta, a, a + n, "")
-        _s = textarea_select(ta, a, b - 2 * n)
+        _l = textarea_replace(ta, a, a + inside, "")
+        _s = textarea_select(ta, a, b - inside - n)
     } else {
         _r = textarea_replace(ta, b, b, m)
         _l = textarea_replace(ta, a, a, m)

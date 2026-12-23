@@ -166,7 +166,8 @@ flags_xor(a: int, b: int) -> int {
         if (a / bit) % 2 + (b / bit) % 2 == 1 { r = r + bit }
         bit = bit * 2
     }
-    return r
+    // A highlight's colour goes with the word.
+    return r + a / 256 * 256
 }
 
 // Commit the buffer into the model at the caret gap. The buffer is the
@@ -186,9 +187,8 @@ commit_word(ed: *Ed) {
     }
     if string.length(txt) > 0 {
         bp = mdown.md_doc_block(ed.doc, ed.cb)
-        cp = string.copy(txt)
-        string_retain(cp)
-        mdown.md_insert_word(bp, ed.cg, cp, fl)
+        mdown.md_word_set_flags(pw, fl)
+        mdown.md_copy_word(bp, ed.cg, pw)
         ed.cg = ed.cg + 1
     }
     free(pw)
@@ -224,10 +224,7 @@ split_block(ed: *Ed) {
     tail = mdown.md_insert_block(ed.doc, ed.cb + 1, nk)
     while mdown.md_block_words(bp) > ed.cg {
         wp = mdown.md_block_word(bp, ed.cg)
-        cp = string.copy(mdown.md_word_text(wp))
-        string_retain(cp)
-        mdown.md_insert_word(tail, mdown.md_block_words(tail), cp,
-                             mdown.md_word_flags(wp))
+        mdown.md_copy_word(tail, mdown.md_block_words(tail), wp)
         mdown.md_remove_word(bp, ed.cg)
     }
     ed.cb = ed.cb + 1
@@ -262,10 +259,7 @@ backspace(ed: *Ed) {
         junction = mdown.md_block_words(prev)
         while mdown.md_block_words(bp) > 0 {
             wp = mdown.md_block_word(bp, 0)
-            cp = string.copy(mdown.md_word_text(wp))
-            string_retain(cp)
-            mdown.md_insert_word(prev, mdown.md_block_words(prev), cp,
-                                 mdown.md_word_flags(wp))
+            mdown.md_copy_word(prev, mdown.md_block_words(prev), wp)
             mdown.md_remove_word(bp, 0)
         }
         mdown.md_remove_block(ed.doc, ed.cb)

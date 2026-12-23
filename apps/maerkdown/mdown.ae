@@ -23,6 +23,16 @@
 // folder.
 //   ++insert/underline++   ||spoiler||   ==highlight==
 //   ^superscript^          ~subscript~
+//   =={red}coloured highlight==: red orange yellow green blue purple pink
+//
+// Escapes: a backslash before a marker's character (* + | = ^ ~ `) makes it
+// that character and no marker, so \++ is two plus signs. Backslashes are
+// otherwise themselves: only a run of them that ends at such a character is
+// halved, and C:\dir and \\server are as they look. A word keeps how it was
+// written, so escapes that were in a file are still in it when it is saved,
+// and one is put in only where the text would otherwise read as a style.
+// `code` has no escapes: what is in it is as it is.
+//
 // One non-blank line = one block. Inside a fence each LINE becomes one
 // CODE block holding a single word (the whole line, spacing intact), so
 // fenced text round-trips byte-exact and never re-wraps.
@@ -40,7 +50,8 @@ exports(
     md_block_words, md_block_word, md_block_text,
     md_word_text, md_word_flags, md_word_set_flags, md_word_set_text,
     md_insert_word, md_remove_word, md_insert_block, md_remove_block,
-    md_parse, md_serialize, md_word_source, md_parse_word
+    md_parse, md_serialize, md_word_source, md_parse_word,
+    md_copy_word, md_mark_colour, md_colour_tag
 )
 
 extern malloc(size: int) -> ptr
@@ -66,9 +77,15 @@ const MD_SPOIL: int = 16
 const MD_MARK: int = 32
 const MD_SUP: int = 64
 const MD_SUB: int = 128
+// Above the flags, which of the highlight's colours a marked word has: 0 for
+// the plain one, else its place in colour_name.
+const COLOUR: int = 256
+const COLOURS: int = 8
 
 struct MdWord {
-    txt: string
+    txt: string     // what it says
+    raw: string     // the same as it is written, escapes and all, but
+                    // without what goes round it: see md_guard
     wf: int
 }
 
@@ -84,11 +101,50 @@ struct MdDoc {
 // ---- construction / destruction -------------------------------------------
 
 md_word_new(txt: string, wf: int) -> ptr {
+    if has(wf, MD_CODEW) == 1 { return word_of(txt, txt, wf) }
+    return word_of(txt, raw_of(txt), wf)
+}
+
+word_of(txt: string, raw: string, wf: int) -> ptr {
     w = malloc(sizeof(MdWord)) as *MdWord
-    string_retain(txt)
-    w.txt = txt
-    w.wf = wf
+    w.txt = string.concat(txt, "")
+    w.raw = string.concat(raw, "")
+    w.wf = tidy_flags(wf)
     return w as ptr
+}
+
+has(wf: int, bit: int) -> int { return (wf / bit) % 2 }
+
+// Only what is highlighted has a highlight's colour.
+tidy_flags(wf: int) -> int {
+    if has(wf, MD_MARK) == 0 { return wf % COLOUR }
+    return wf
+}
+
+// Which colour a word is highlighted in: 0 the plain one, 1 to 7 a named one.
+md_mark_colour(wf: int) -> int { return (wf / COLOUR) % COLOURS }
+
+colour_name(c: int) -> string {
+    if c == 1 { return "red" }
+    if c == 2 { return "orange" }
+    if c == 3 { return "yellow" }
+    if c == 4 { return "green" }
+    if c == 5 { return "blue" }
+    if c == 6 { return "purple" }
+    if c == 7 { return "pink" }
+    return ""
+}
+
+// The colour tag at `i`, "{red}": which colour, and how long the tag is.
+// 0, 0 for anything else, which is then words like any other.
+md_colour_tag(s: string, i: int) -> (int, int) {
+    if i < 0 || i >= string.length(s) || string.char_at(s, i) != 123 { return 0, 0 }
+    for (c = 1; c < COLOURS; c++) {
+        tag = "{${colour_name(c)}}"
+        n = string.length(tag)
+        if i + n <= string.length(s) && string.equals(string.substring(s, i, i + n), tag) == 1 { return c, n }
+    }
+    return 0, 0
 }
 
 md_block_new(kind: int) -> ptr {
@@ -175,13 +231,17 @@ md_word_flags(wp: ptr) -> int {
 
 md_word_set_flags(wp: ptr, wf: int) {
     w = wp as *MdWord
-    w.wf = wf
+    if has(w.wf, MD_CODEW) != has(wf, MD_CODEW) {
+        // Escapes mean nothing in code, and something out of it.
+        if has(wf, MD_CODEW) == 1 { w.raw = string.concat(w.txt, "") } else { w.raw = raw_of(w.txt) }
+    }
+    w.wf = tidy_flags(wf)
 }
 
 md_word_set_text(wp: ptr, txt: string) {
     w = wp as *MdWord
-    string_retain(txt)
-    w.txt = txt
+    w.txt = string.concat(txt, "")
+    if has(w.wf, MD_CODEW) == 1 { w.raw = string.concat(txt, "") } else { w.raw = raw_of(txt) }
 }
 
 // Plain text of a block, words joined by single spaces (labels, tests).
@@ -221,6 +281,16 @@ md_insert_word(bp: ptr, at: int, txt: string, wf: int) {
     list_insert_at(b.words, at, md_word_new(txt, wf))
 }
 
+// A copy of word `wp` put in at `at`, written as it is there.
+md_copy_word(bp: ptr, at: int, wp: ptr) {
+    b = bp as *MdBlock
+    w = wp as *MdWord
+    n = list.list_size(b.words)
+    if at < 0 { at = 0 }
+    if at > n { at = n }
+    list_insert_at(b.words, at, word_of(w.txt, w.raw, w.wf))
+}
+
 md_remove_word(bp: ptr, at: int) {
     b = bp as *MdBlock
     n = list.list_size(b.words)
@@ -255,141 +325,183 @@ md_remove_block(dp: ptr, at: int) {
 // ---- markdown → model ------------------------------------------------------
 
 // Inline scanner state for one block; markers toggle across word
-// boundaries, so "**a b** c" makes a and b bold, c plain. Kept as a struct
-// so the per-token helper can both read and update it.
+// boundaries, so "**a b** c" makes a and b bold, c plain.
 struct MdScan {
-    bold: int
-    ital: int
-    code: int
-    under: int
-    spoil: int
-    mark: int
-    sup: int
-    sub: int
+    on: int         // the flags that are open
+    colour: int     // and the highlight's colour, while it is
+}
+
+// The marker at `i`: its flag, and how long it is. Two-character ones first,
+// so that ** beats *, and a lone + | or = is only itself.
+marker_at(s: string, i: int) -> (int, int) {
+    n = string.length(s)
+    if i < 0 || i >= n { return 0, 0 }
+    c = string.char_at(s, i)
+    if i + 1 < n && string.char_at(s, i + 1) == c {
+        if c == 42 { return MD_BOLD, 2 }
+        if c == 43 { return MD_UNDER, 2 }
+        if c == 124 { return MD_SPOIL, 2 }
+        if c == 61 { return MD_MARK, 2 }
+    }
+    if c == 42 { return MD_ITALIC, 1 }
+    if c == 96 { return MD_CODEW, 1 }
+    if c == 94 { return MD_SUP, 1 }
+    if c == 126 { return MD_SUB, 1 }
+    return 0, 0
+}
+
+// Can a backslash make this character plain?
+escapable(c: int) -> int {
+    if c == 42 || c == 43 || c == 124 || c == 61 || c == 94 || c == 126 || c == 96 { return 1 }
+    return 0
+}
+
+// How many backslashes there are just before `i`.
+slashes(s: string, i: int) -> int {
+    n = 0
+    while i - n - 1 >= 0 && string.char_at(s, i - n - 1) == 92 { n = n + 1 }
+    return n
+}
+
+// The marker `t` ends with that closes something open: `on` has it and
+// `off`, what this word has closed already, has not. One that would close
+// nothing is words: the end of C++, say.
+closer(t: string, on: int, off: int) -> (int, int) {
+    n = string.length(t)
+    for (len = 2; len >= 1; len--) {
+        bit, long_ = marker_at(t, n - len)
+        if bit == 0 || long_ != len { continue }
+        if has(on, bit) == 0 || has(off, bit) == 1 { continue }
+        if bit != MD_CODEW && slashes(t, n - len) % 2 == 1 { continue }
+        return bit, len
+    }
+    return 0, 0
+}
+
+// What is written, as what it says.
+unescape(raw: string) -> string {
+    out = strbuilder.new(64)
+    n = string.length(raw)
+    i = 0
+    while i < n {
+        k = i
+        while k < n && string.char_at(raw, k) == 92 { k = k + 1 }
+        run = k - i
+        if run > 0 && k < n && escapable(string.char_at(raw, k)) == 1 { run = run / 2 }
+        for (q = 0; q < run; q++) { strbuilder.append(out, "\\") }
+        if k < n { strbuilder.append(out, string.substring(raw, k, k + 1)) }
+        i = k + 1
+    }
+    return strbuilder.finish(out)
+}
+
+// And back: backslashes before such a character are doubled, to stay
+// themselves. The character is left alone; md_guard sees to it if it must.
+raw_of(txt: string) -> string {
+    out = strbuilder.new(64)
+    n = string.length(txt)
+    i = 0
+    while i < n {
+        k = i
+        while k < n && string.char_at(txt, k) == 92 { k = k + 1 }
+        run = k - i
+        if run > 0 && k < n && escapable(string.char_at(txt, k)) == 1 { run = run * 2 }
+        for (q = 0; q < run; q++) { strbuilder.append(out, "\\") }
+        if k < n { strbuilder.append(out, string.substring(txt, k, k + 1)) }
+        i = k + 1
+    }
+    return strbuilder.finish(out)
+}
+
+put_slash(s: string, at: int) -> string {
+    return "${string.substring(s, 0, at)}\\${string.substring(s, at, string.length(s))}"
+}
+
+// A word as it is to be written among markers: `opens` go just before it and
+// `closes` just after, and `wf` are its flags. A backslash goes in wherever it
+// would be read as something else.
+md_guard(raw: string, wf: int, opens: int, closes: int) -> string {
+    s = string.concat(raw, "")
+    if has(wf, MD_CODEW) == 1 { return s }
+    bit, _n = marker_at(s, 0)
+    if bit != 0 { s = put_slash(s, 0) }
+    for (len = 2; len >= 1; len--) {
+        at = string.length(s) - len
+        end, long_ = marker_at(s, at)
+        if end != 0 && long_ == len && has(wf, end) == 1 && slashes(s, at) % 2 == 0 { s = put_slash(s, at) }
+    }
+    if closes != 0 {
+        // Its own last backslashes are not to escape what comes after.
+        k = slashes(s, string.length(s))
+        for (q = 0; q < k; q++) { s = "${s}\\" }
+    }
+    if has(opens, MD_MARK) == 1 && md_mark_colour(wf) == 0 && has(opens, MD_ITALIC) + has(opens, MD_SUP) + has(opens, MD_SUB) == 0 {
+        // "{red}" is words here, and not the colour.
+        k = 0
+        while k < string.length(s) && string.char_at(s, k) == 92 { k = k + 1 }
+        c, _t = md_colour_tag(s, k)
+        if c > 0 { s = put_slash(s, 0) }
+    }
+    return s
 }
 
 // Strip leading markers (toggling ON), then trailing markers (noting OFF),
-// then emit the word with the current flags. "**" is checked before "*" so
-// ***x*** reads as bold+italic. A token that is nothing but markers still
-// applies its toggles — it just emits no word.
-scan_token(sc: *MdScan, bp: ptr, tok: string) {
-    t = tok
-    going = 1
-    while going == 1 {
-        going = 0
-        // Two-character markers first (so ** beats * and ++/||/== are
-        // never read as stray punctuation), then the single-character set.
-        if string.starts_with(t, "**") == 1 {
-            sc.bold = 1
-            t = string_substring(t, 2, string.length(t))
-            going = 1
-        } else { if string.starts_with(t, "++") == 1 {
-            sc.under = 1
-            t = string_substring(t, 2, string.length(t))
-            going = 1
-        } else { if string.starts_with(t, "||") == 1 {
-            sc.spoil = 1
-            t = string_substring(t, 2, string.length(t))
-            going = 1
-        } else { if string.starts_with(t, "==") == 1 {
-            sc.mark = 1
-            t = string_substring(t, 2, string.length(t))
-            going = 1
-        } else {
-            if string.starts_with(t, "*") == 1 {
-                sc.ital = 1
-                t = string_substring(t, 1, string.length(t))
-                going = 1
+// then emit the word with the current flags. A token that is nothing but
+// markers still applies its toggles; it just emits no word. `first` is 1 for
+// a paragraph's first word, where \# and \- are no heading and no bullet.
+scan_token(sc: *MdScan, bp: ptr, tok: string, first: int) {
+    t = string.concat(tok, "")
+    while has(sc.on, MD_CODEW) == 0 {
+        bit, n = marker_at(t, 0)
+        if bit == 0 { break }
+        if has(sc.on, bit) == 0 { sc.on = sc.on + bit }
+        t = string.substring(t, n, string.length(t))
+        if bit == MD_MARK {
+            c, len = md_colour_tag(t, 0)
+            sc.colour = c
+            t = string.substring(t, len, string.length(t))
+            if c == 0 {
+                k = 0
+                while k < string.length(t) && string.char_at(t, k) == 92 { k = k + 1 }
+                c2, _l = md_colour_tag(t, k)
+                if k > 0 && c2 > 0 { t = string.substring(t, 1, string.length(t)) }
             }
-            if string.starts_with(t, "`") == 1 {
-                sc.code = 1
-                t = string_substring(t, 1, string.length(t))
-                going = 1
-            }
-            if string.starts_with(t, "^") == 1 {
-                sc.sup = 1
-                t = string_substring(t, 1, string.length(t))
-                going = 1
-            }
-            if string.starts_with(t, "~") == 1 {
-                sc.sub = 1
-                t = string_substring(t, 1, string.length(t))
-                going = 1
-            }
-        } } } }
+        }
     }
-    bold_off = 0
-    ital_off = 0
-    code_off = 0
-    under_off = 0
-    spoil_off = 0
-    mark_off = 0
-    sup_off = 0
-    sub_off = 0
-    going = 1
-    while going == 1 {
-        going = 0
-        if string.ends_with(t, "**") == 1 {
-            bold_off = 1
-            t = string_substring(t, 0, string.length(t) - 2)
-            going = 1
-        } else { if string.ends_with(t, "++") == 1 {
-            under_off = 1
-            t = string_substring(t, 0, string.length(t) - 2)
-            going = 1
-        } else { if string.ends_with(t, "||") == 1 {
-            spoil_off = 1
-            t = string_substring(t, 0, string.length(t) - 2)
-            going = 1
-        } else { if string.ends_with(t, "==") == 1 {
-            mark_off = 1
-            t = string_substring(t, 0, string.length(t) - 2)
-            going = 1
-        } else {
-            if string.ends_with(t, "*") == 1 {
-                ital_off = 1
-                t = string_substring(t, 0, string.length(t) - 1)
-                going = 1
-            }
-            if string.ends_with(t, "`") == 1 {
-                code_off = 1
-                t = string_substring(t, 0, string.length(t) - 1)
-                going = 1
-            }
-            if string.ends_with(t, "^") == 1 {
-                sup_off = 1
-                t = string_substring(t, 0, string.length(t) - 1)
-                going = 1
-            }
-            if string.ends_with(t, "~") == 1 {
-                sub_off = 1
-                t = string_substring(t, 0, string.length(t) - 1)
-                going = 1
-            }
-        } } } }
+    whole = string.concat(t, "")
+    off = 0
+    while 1 == 1 {
+        bit, n = closer(t, sc.on, off)
+        if bit == 0 { break }
+        off = off + bit
+        t = string.substring(t, 0, string.length(t) - n)
+        if bit == MD_CODEW { break }
+    }
+    if has(sc.on, MD_CODEW) == 1 && has(off, MD_CODEW) == 0 {
+        // Still in code: they are no markers.
+        t = string.concat(whole, "")
+        off = 0
     }
     if string.length(t) > 0 {
-        wf = 0
-        if sc.bold == 1 { wf = wf + MD_BOLD }
-        if sc.ital == 1 { wf = wf + MD_ITALIC }
-        if sc.code == 1 { wf = wf + MD_CODEW }
-        if sc.under == 1 { wf = wf + MD_UNDER }
-        if sc.spoil == 1 { wf = wf + MD_SPOIL }
-        if sc.mark == 1 { wf = wf + MD_MARK }
-        if sc.sup == 1 { wf = wf + MD_SUP }
-        if sc.sub == 1 { wf = wf + MD_SUB }
+        wf = sc.on
+        if has(wf, MD_MARK) == 1 { wf = wf + sc.colour * COLOUR }
+        txt = string.concat(t, "")
+        if has(wf, MD_CODEW) == 0 {
+            if off != 0 { t = string.substring(t, 0, string.length(t) - slashes(t, string.length(t)) / 2) }
+            if first == 1 && sc.on == 0 && off == 0 && string.starts_with(t, "\\") == 1 && block_mark(string.substring(t, 1, string.length(t))) == 1 {
+                t = string.substring(t, 1, string.length(t))
+            }
+            txt = unescape(t)
+        }
         b = bp as *MdBlock
-        string_retain(t)
-        _ = list.list_add_raw(b.words, md_word_new(t, wf))
+        _ = list.list_add_raw(b.words, word_of(txt, t, wf))
     }
-    if bold_off == 1 { sc.bold = 0 }
-    if ital_off == 1 { sc.ital = 0 }
-    if code_off == 1 { sc.code = 0 }
-    if under_off == 1 { sc.under = 0 }
-    if spoil_off == 1 { sc.spoil = 0 }
-    if mark_off == 1 { sc.mark = 0 }
-    if sup_off == 1 { sc.sup = 0 }
-    if sub_off == 1 { sc.sub = 0 }
+    sc.on = sc.on - off
+}
+
+// Is this what begins a heading or a bullet, when it begins a line?
+block_mark(s: string) -> int {
+    return string.equals(s, "#") + string.equals(s, "##") + string.equals(s, "###") + string.equals(s, "-")
 }
 
 // Split `line` on spaces and feed each non-empty token through the inline
@@ -398,16 +510,12 @@ parse_inline(dp: ptr, kind: int, line: string) {
     d = dp as *MdDoc
     bp = md_block_new(kind)
     sc = malloc(sizeof(MdScan)) as *MdScan
-    sc.bold = 0
-    sc.ital = 0
-    sc.code = 0
-    sc.under = 0
-    sc.spoil = 0
-    sc.mark = 0
-    sc.sup = 0
-    sc.sub = 0
+    sc.on = 0
+    sc.colour = 0
     parts = string.string_split(line, " ")
     n = string.string_array_size(parts)
+    first = 0
+    if kind == MD_PARA { first = 1 }
     i = 0
     while i < n {
         tok = string.string_array_get(parts, i)
@@ -417,7 +525,7 @@ parse_inline(dp: ptr, kind: int, line: string) {
         // release). The copy is ours; the retain stops our defer-free.
         cp = string.copy(tok)
         string_retain(cp)
-        if string.length(cp) > 0 { scan_token(sc, bp, cp) }
+        if string.length(cp) > 0 { scan_token(sc, bp, cp, first); first = 0 }
         i = i + 1
     }
     string.string_array_free(parts)
@@ -495,23 +603,10 @@ md_parse(src: string) -> ptr {
 md_word_source(wp: ptr) -> string {
     w = wp as *MdWord
     out = strbuilder.new(64)
-    if (w.wf / MD_BOLD) % 2 == 1 { strbuilder.append(out, "**") }
-    if (w.wf / MD_UNDER) % 2 == 1 { strbuilder.append(out, "++") }
-    if (w.wf / MD_SPOIL) % 2 == 1 { strbuilder.append(out, "||") }
-    if (w.wf / MD_MARK) % 2 == 1 { strbuilder.append(out, "==") }
-    if (w.wf / MD_ITALIC) % 2 == 1 { strbuilder.append(out, "*") }
-    if (w.wf / MD_SUP) % 2 == 1 { strbuilder.append(out, "^") }
-    if (w.wf / MD_SUB) % 2 == 1 { strbuilder.append(out, "~") }
-    if (w.wf / MD_CODEW) % 2 == 1 { strbuilder.append(out, "`") }
-    strbuilder.append(out, w.txt)
-    if (w.wf / MD_CODEW) % 2 == 1 { strbuilder.append(out, "`") }
-    if (w.wf / MD_SUB) % 2 == 1 { strbuilder.append(out, "~") }
-    if (w.wf / MD_SUP) % 2 == 1 { strbuilder.append(out, "^") }
-    if (w.wf / MD_ITALIC) % 2 == 1 { strbuilder.append(out, "*") }
-    if (w.wf / MD_MARK) % 2 == 1 { strbuilder.append(out, "==") }
-    if (w.wf / MD_SPOIL) % 2 == 1 { strbuilder.append(out, "||") }
-    if (w.wf / MD_UNDER) % 2 == 1 { strbuilder.append(out, "++") }
-    if (w.wf / MD_BOLD) % 2 == 1 { strbuilder.append(out, "**") }
+    bits = w.wf % COLOUR
+    marks_open(out, bits, w.wf)
+    strbuilder.append(out, md_guard(w.raw, w.wf, bits, bits))
+    marks_close(out, bits)
     return strbuilder.finish(out)
 }
 
@@ -523,24 +618,17 @@ md_word_source(wp: ptr) -> string {
 md_parse_word(tok: string) -> ptr {
     bp = md_block_new(MD_PARA)
     sc = malloc(sizeof(MdScan)) as *MdScan
-    sc.bold = 0
-    sc.ital = 0
-    sc.code = 0
-    sc.under = 0
-    sc.spoil = 0
-    sc.mark = 0
-    sc.sup = 0
-    sc.sub = 0
-    scan_token(sc, bp, tok)
+    sc.on = 0
+    sc.colour = 0
+    scan_token(sc, bp, tok, 0)
     free(sc as ptr)
     b = bp as *MdBlock
     out = md_word_new("", 0)
     if list.list_size(b.words) > 0 {
         w0 = list.list_get_raw(b.words, 0) as *MdWord
-        cp = string.copy(w0.txt)
-        string_retain(cp)
         o = out as *MdWord
-        o.txt = cp
+        o.txt = string.concat(w0.txt, "")
+        o.raw = string.concat(w0.raw, "")
         o.wf = w0.wf
     }
     md_block_free(bp)
@@ -549,58 +637,73 @@ md_parse_word(tok: string) -> ptr {
 
 // ---- model → markdown ------------------------------------------------------
 
-// Does word i of block b carry flag bit `bit`? Out-of-range reads 0, which
-// is exactly what run-merging wants at both ends of a block.
-wflag(bp: ptr, i: int, bit: int) -> int {
+// Word i's flags. Out-of-range reads 0, which is exactly what run-merging
+// wants at both ends of a block.
+flags_at(bp: ptr, i: int) -> int {
     b = bp as *MdBlock
     if i < 0 || i >= list.list_size(b.words) { return 0 }
     w = list.list_get_raw(b.words, i) as *MdWord
-    if (w.wf / bit) % 2 == 1 { return 1 }
-    return 0
+    return w.wf
 }
 
-// One marker's open/close around word i, comparing against the
-// neighbour: a marker opens on the first word of a styled run and closes
-// on the last.
-mark_open(out: ptr, bp: ptr, i: int, bit: int, m: string) {
-    if wflag(bp, i, bit) == 1 && wflag(bp, i - 1, bit) == 0 {
-        strbuilder.append(out, m)
+// The flags `a` has that do not run on into a neighbour with `b`. Another
+// colour is another highlight. Code runs on only if nothing else changes,
+// for no marker is seen inside it.
+apart(a: int, b: int) -> int {
+    out = 0
+    for (bit = 1; bit <= MD_SUB; bit = bit * 2) {
+        if has(a, bit) == 0 { continue }
+        ends = 1 - has(b, bit)
+        if bit == MD_MARK && md_mark_colour(a) != md_mark_colour(b) { ends = 1 }
+        if bit == MD_CODEW && a != b { ends = 1 }
+        if ends == 1 { out = out + bit }
     }
-}
-mark_close(out: ptr, bp: ptr, i: int, bit: int, m: string) {
-    if wflag(bp, i, bit) == 1 && wflag(bp, i + 1, bit) == 0 {
-        strbuilder.append(out, m)
-    }
+    return out
 }
 
-// Serialize one block's words with run-merged markers. Fixed nesting,
-// outermost→innermost: ** ++ || == * ^ ~ ` (closes in reverse), so
-// combined flags always nest consistently and round-trip.
+// Fixed nesting, outermost→innermost: ** ++ || == * ^ ~ ` (closes in
+// reverse), so combined flags always nest consistently and round-trip.
+marks_open(out: ptr, bits: int, wf: int) {
+    if has(bits, MD_BOLD) == 1 { strbuilder.append(out, "**") }
+    if has(bits, MD_UNDER) == 1 { strbuilder.append(out, "++") }
+    if has(bits, MD_SPOIL) == 1 { strbuilder.append(out, "||") }
+    if has(bits, MD_MARK) == 1 {
+        strbuilder.append(out, "==")
+        c = md_mark_colour(wf)
+        if c > 0 { strbuilder.append(out, "{${colour_name(c)}}") }
+    }
+    if has(bits, MD_ITALIC) == 1 { strbuilder.append(out, "*") }
+    if has(bits, MD_SUP) == 1 { strbuilder.append(out, "^") }
+    if has(bits, MD_SUB) == 1 { strbuilder.append(out, "~") }
+    if has(bits, MD_CODEW) == 1 { strbuilder.append(out, "`") }
+}
+
+marks_close(out: ptr, bits: int) {
+    if has(bits, MD_CODEW) == 1 { strbuilder.append(out, "`") }
+    if has(bits, MD_SUB) == 1 { strbuilder.append(out, "~") }
+    if has(bits, MD_SUP) == 1 { strbuilder.append(out, "^") }
+    if has(bits, MD_ITALIC) == 1 { strbuilder.append(out, "*") }
+    if has(bits, MD_MARK) == 1 { strbuilder.append(out, "==") }
+    if has(bits, MD_SPOIL) == 1 { strbuilder.append(out, "||") }
+    if has(bits, MD_UNDER) == 1 { strbuilder.append(out, "++") }
+    if has(bits, MD_BOLD) == 1 { strbuilder.append(out, "**") }
+}
+
+// Serialize one block's words with run-merged markers: one opens on the
+// first word of a styled run and closes on the last.
 serialize_words(out: ptr, bp: ptr) {
     b = bp as *MdBlock
     n = list.list_size(b.words)
-    i = 0
-    while i < n {
+    for (i = 0; i < n; i++) {
         if i > 0 { strbuilder.append(out, " ") }
         w = list.list_get_raw(b.words, i) as *MdWord
-        mark_open(out, bp, i, MD_BOLD, "**")
-        mark_open(out, bp, i, MD_UNDER, "++")
-        mark_open(out, bp, i, MD_SPOIL, "||")
-        mark_open(out, bp, i, MD_MARK, "==")
-        mark_open(out, bp, i, MD_ITALIC, "*")
-        mark_open(out, bp, i, MD_SUP, "^")
-        mark_open(out, bp, i, MD_SUB, "~")
-        mark_open(out, bp, i, MD_CODEW, "`")
-        strbuilder.append(out, w.txt)
-        mark_close(out, bp, i, MD_CODEW, "`")
-        mark_close(out, bp, i, MD_SUB, "~")
-        mark_close(out, bp, i, MD_SUP, "^")
-        mark_close(out, bp, i, MD_ITALIC, "*")
-        mark_close(out, bp, i, MD_MARK, "==")
-        mark_close(out, bp, i, MD_SPOIL, "||")
-        mark_close(out, bp, i, MD_UNDER, "++")
-        mark_close(out, bp, i, MD_BOLD, "**")
-        i = i + 1
+        if b.kind == MD_CODE { strbuilder.append(out, w.txt); continue }
+        opens = apart(w.wf, flags_at(bp, i - 1))
+        closes = apart(w.wf, flags_at(bp, i + 1))
+        marks_open(out, opens, w.wf)
+        if i == 0 && n > 1 && b.kind == MD_PARA && w.wf == 0 && block_mark(w.raw) == 1 { strbuilder.append(out, "\\") }
+        strbuilder.append(out, md_guard(w.raw, w.wf, opens, closes))
+        marks_close(out, closes)
     }
 }
 

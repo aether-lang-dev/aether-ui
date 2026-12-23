@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `markdown_on_link` as written, for the app to judge; nothing is fetched and
   HTML tags are dropped. `ui.mdtext` is the reader by itself, with no widget.
   From Grove. `examples/markdown_demo` and its spec show it.
+- **Maerkdown: backslash escapes and coloured highlights.** `\++` is two plus
+  signs, `=={red}words==` a red highlight (seven colours). Saving no longer
+  loses a marker that closes nothing (`C++` became `C`) or one inside code.
 - **AeVG: `clip_rect(x, y, w, h)`** clips a shape, or everything in a `g()`,
   to a rectangle, with no `<clipPath>` to register and name.
 - **Where a widget is: `widget_rect` and `widget_shown_rect`.** A widget's

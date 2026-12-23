@@ -44,8 +44,17 @@ Extended (from the [Extended Markdown Syntax](https://github.com/kotaindah55/ext
 plugin for Obsidian — see NOTICE): `++insertion++` underline,
 `||spoiler||`, `==highlight==`, `^superscript^`, `~subscript~`.
 
+A highlight can be coloured: `=={red}words==`, with red, orange, yellow,
+green, blue, purple or pink. Any other name is left as words.
+
+A backslash makes a marker's character plain: `\++`, `\==`, `\*`. Escapes
+that are in a file stay as they were written, and one is added on saving only
+where the text would otherwise read as a style. Backslashes anywhere else are
+themselves (`C:\dir`), and there are no escapes in code.
+
 Markers are word-grained: a delimiter pair wraps whole words, so
-mid-word forms stay literal.
+mid-word forms stay literal. A closing marker with nothing open is only
+words, so `C++` is C++.
 
 ## Keys
 

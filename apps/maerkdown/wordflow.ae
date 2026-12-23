@@ -348,6 +348,19 @@ wf_hit_gap(lop: ptr, doc: ptr, x: float, y: float) -> int {
 wf_gap_block(code: int) -> int { return code / 100000 }
 wf_gap_index(code: int) -> int { return code % 100000 }
 
+// A highlight's plate, by its colour (mdown's md_mark_colour). All of them
+// are light: the ink on them is the same dark one.
+wf_mark_fill(c: int) -> string {
+    if c == 1 { return "#f29a93" }
+    if c == 2 { return "#f3b270" }
+    if c == 3 { return "#f0e070" }
+    if c == 4 { return "#93d49a" }
+    if c == 5 { return "#93bff0" }
+    if c == 6 { return "#c3a8ee" }
+    if c == 7 { return "#f0a6cf" }
+    return "#e7c95c"
+}
+
 // ---- painting --------------------------------------------------------------
 
 // Word ink colours per block kind.
@@ -416,7 +429,7 @@ wf_render(rn: ptr, doc: ptr, lop: ptr, sel: int, buf: string) {
             }
             if (wfl / mdown.MD_MARK) % 2 == 1 {
                 mp = rect(rn, b.x - 2.0, b.y + 2.0, b.w + 4.0, b.h - 4.0)
-                fill(mp, "#e7c95c")
+                fill(mp, wf_mark_fill(mdown.md_mark_colour(wfl)))
             }
             if (wfl / mdown.MD_SPOIL) % 2 == 1 {
                 spp = rect(rn, b.x - 2.0, b.y + 2.0, b.w + 4.0, b.h - 4.0)

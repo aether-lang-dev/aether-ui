@@ -16,7 +16,16 @@ Obsidian:
     ^superscript^   raised
     ~subscript~     lowered
 
-That project is MIT licensed; its notice is reproduced verbatim in
+    =={red}text==   a highlight in a named colour
+    \++ \== ...    a delimiter escaped, and so only text
+
+The last two were taken up later, by way of Markdown Syntax Kit, the
+fork of that plugin maintained by soizo, whose docs/rule.md describes
+them (MIT, under the same copyright line):
+
+    https://github.com/Soizo/markdown-syntax-kit
+
+The original project is MIT licensed; its notice is reproduced verbatim in
 LICENSE-extended-markdown-syntax in this folder.
 
     Copyright (c) 2025 Kotaindah55 (Sheva ihza)

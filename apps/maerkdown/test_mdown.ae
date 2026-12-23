@@ -30,6 +30,43 @@ round_trip(label: string, src: string) {
     mdown.md_doc_free(d)
 }
 
+says(label: string, src: string, want: string) {
+    d = mdown.md_parse(src)
+    assert_eq_str(label, mdown.md_block_text(mdown.md_doc_block(d, 0)), want)
+    mdown.md_doc_free(d)
+}
+
+// Three words with `txt` between, in styles chosen by `f`: written and read
+// again, each has its text and its flags.
+holds(txt: string, f: int) -> int {
+    styles = [mdown.MD_BOLD, mdown.MD_ITALIC, mdown.MD_UNDER, mdown.MD_MARK, mdown.MD_CODEW, mdown.MD_BOLD + mdown.MD_ITALIC, mdown.MD_SUP, 0]
+    a = styles[f % 8]
+    c = a
+    if f >= 8 { a = 0 }
+    if f >= 16 { a = styles[f % 8]; c = 0 }
+    d = mdown.md_doc_new()
+    b = mdown.md_doc_block(d, 0)
+    mdown.md_insert_word(b, 0, "p", a)
+    mdown.md_insert_word(b, 1, txt, styles[f % 8])
+    mdown.md_insert_word(b, 2, "q", c)
+    src = mdown.md_serialize(d)
+    d2 = mdown.md_parse(src)
+    b2 = mdown.md_doc_block(d2, 0)
+    ok = mdown.md_block_words(b2) == 3
+    for (i = 0; i < 3 && ok; i++) {
+        w = mdown.md_block_word(b, i)
+        w2 = mdown.md_block_word(b2, i)
+        if string.equals(mdown.md_word_text(w), mdown.md_word_text(w2)) == 0 { ok = false }
+        if mdown.md_word_flags(w) != mdown.md_word_flags(w2) { ok = false }
+    }
+    mdown.md_doc_free(d)
+    mdown.md_doc_free(d2)
+    // In code there is no escape, so a ` at its end cannot be written.
+    if !ok && f % 8 == 4 && string.contains(txt, "`") == 1 { return 0 }
+    if !ok { println("  FAIL: '${txt}' (${f}) was written '${src}'"); exit(1) }
+    return 1
+}
+
 main() {
     println("=== test_mdown ===")
 
@@ -131,6 +168,51 @@ main() {
         "```\nfn main() {   spaced   }\n    indented line\n```")
     round_trip("fence between paras",
         "before\n\n```\ncode line\n```\n\nafter")
+
+    println("-- escapes")
+    says("escaped", "\\++ a\\*b \\*x\\* \\\\*y \\`t", "++ a*b *x* \\*y `t")
+    says("only before a marker", "C:\\dir \\\\server\\share \\n", "C:\\dir \\\\server\\share \\n")
+    says("not in code", "`a\\*b x\\` c", "a\\*b x\\ c")
+    round_trip("escapes stay as they were written", "\\++ and 2\\*3\\*4 \\==no\\== \\`t\\` \\^a \\~b \\||c")
+    round_trip("in a style", "**a\\** b** ++C\\++ c++ *d\\* e*")
+    round_trip("backslash before a marker's end", "**dir\\\\** x")
+    round_trip("a backslash is itself", "C:\\dir\\ \\\\server \\d+ \\{x\\}")
+    round_trip("no heading, no bullet", "\\# not one\n\n\\- nor this\n\n\\* or this")
+    round_trip("nothing open, nothing closed", "C++ and g++ 5* a==")
+    round_trip("code keeps its marks", "`x* **y a**` b `c++` **`d`**")
+
+    println("-- what is in a word is what comes back, whatever it is in")
+    bits = ["*", "**", "\\", "+", "++", "=", "==", "`", "~", "^", "||", "a", "{red}", "\\*", "#", "-"]
+    tried = 0
+    for (x = 0; x < bits.len; x++) {
+        for (y = 0; y < bits.len; y++) {
+            for (z = 0; z < bits.len; z++) {
+                for (f = 0; f < 24; f++) { tried = tried + holds("${bits[x]}${bits[y]}${bits[z]}", f) }
+            }
+        }
+    }
+    println("  PASS: ${tried} words in styles")
+
+    println("-- coloured highlights")
+    dc = mdown.md_parse("=={red}a b== =={green}c== ==d== =={mauve}e== ==\\{red}f==")
+    bc = mdown.md_doc_block(dc, 0)
+    assert_eq_str("tags are not words", mdown.md_block_text(bc), "a b c d {mauve}e {red}f")
+    want = [1, 1, 4, 0, 0, 0]
+    for (k = 0; k < 6; k++) {
+        wfk = mdown.md_word_flags(mdown.md_block_word(bc, k))
+        assert_eq_int("marked", (wfk / mdown.MD_MARK) % 2, 1)
+        assert_eq_int("its colour", mdown.md_mark_colour(wfk), want[k])
+    }
+    mdown.md_doc_free(dc)
+    round_trip("each colour", "=={red}a== =={orange}b== =={yellow}c== =={green}d== =={blue}e== =={purple}f== =={pink}g==")
+    round_trip("a run, and next to another", "x =={red}a b== =={blue}c== ==d== y")
+    round_trip("with other styles", "**=={blue}*a* b== c** =={red}`d`==")
+    round_trip("a name that is no colour", "=={mauve}a== and {red} alone")
+    round_trip("words that look like one", "==\\{red}a==")
+    pc = mdown.md_parse_word("=={pink}hi==")
+    assert_eq_str("word source", mdown.md_word_source(pc), "=={pink}hi==")
+    mdown.md_word_set_flags(pc, mdown.md_word_flags(pc) - mdown.MD_MARK)
+    assert_eq_str("no highlight, no colour", mdown.md_word_source(pc), "hi")
 
     println("-- parse is idempotent on non-canonical input")
     d5 = mdown.md_parse("hello   **there**\n\n\n\nworld")

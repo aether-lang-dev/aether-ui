@@ -33,7 +33,10 @@ source; the summary:
   [MIT](https://github.com/kotaindah55/extended-markdown-syntax/blob/main/LICENSE).
   The delimiters and their meanings come from that project's documented
   rules; no code was copied, and the parser is an independent
-  implementation over this editor's own document model.
+  implementation over this editor's own document model. Its escapes and
+  coloured highlights follow the rules of that plugin's fork,
+  [Markdown Syntax Kit](https://github.com/Soizo/markdown-syntax-kit),
+  maintained by soizo, MIT under the same copyright.
 - **Font Picker** (`apps/font_picker`) — a rule-for-rule port of
   [Javascript Font Picker](https://www.jsfontpicker.com/), MIT, portions
   Copyright (c) 2024-2025 Zygomatic.

@@ -116,6 +116,19 @@ main() {
             spec.assert_contains(q, "at: 8 color 4287401113", "the closing marker grey, 0xFF8C8C99")
         }
 
+        spec.it("Mark takes off a coloured highlight, colour and all") callback {
+            ta = editor()
+            uidriver.focus_widget(ta)
+            uidriver.post_ok("/widget/${ta}/set_text?v=%3D%3D%7Bred%7Dword%3D%3D", "a red highlight")
+            sleep(200)
+            spec.assert_str_eq(text_of(), "=={red}word==", "there to begin with")
+            press("Mark")
+            sleep(300)
+            spec.assert_str_eq(text_of(), "word", "only the word is left")
+            press("Mark")
+            sleep(300)
+            spec.assert_str_eq(text_of(), "==word==", "and a plain one put on")
+        }
         spec.it("Ctrl+B is the program's: it bolds, and types nothing") callback {
             fresh_word()
             type_key("Ctrl%2BB")
