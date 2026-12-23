@@ -2,9 +2,11 @@
 // set as the window is built (A), from the split view's on_layout (B), or
 // once the window has settled (C), the start pane keeps it as the window
 // resizes, the end pane taking the change; a position moved later holds the
-// same way; and one below the start pane's own minimum (D) stops at it.
+// same way; and one below the start pane's own minimum (D) stops at it. One
+// split view inside another (E) leaves the outer one's divider alone when it
+// hides a pane.
 // Driven by tests/splithold_demo.
-import ui(NO_WIDGET, window, vstack, text, splitview, split_set_position, on_layout,
+import ui(NO_WIDGET, window, vstack, text, btn, set_hidden, splitview, split_set_position, on_layout,
     timer_once, style_weight, set_min_width, hstack, style_width, style_height, enable_test_server)
 import std.os(os_getenv)
 
@@ -58,6 +60,38 @@ main() {
             }
             split_set_position(d, 160)
             style_weight(d, 1)
+
+            // E: a sidebar, then two lists, one of them hidden, and a preview
+            // that starts hidden and comes and goes. Its position is asked for
+            // as it is shown.
+            inner = NO_WIDGET
+            view = NO_WIDGET
+            e = splitview("h") {
+                vstack(4) { text("E-side") }
+                inner = splitview("h") {
+                    splitview("h") {
+                        vstack(4) { text("E-list") }
+                        other = vstack(4) { text("E-other") }
+                        set_hidden(other, 1)
+                    }
+                    view = vstack(4) { text("E-view") }
+                }
+            }
+            split_set_position(e, 220)
+            style_weight(inner, 1)
+            set_min_width(view, 200)
+            set_hidden(view, 1)
+            style_weight(e, 1)
+            hstack(4) {
+                _h = btn("Hide view") callback { set_hidden(view, 1) }
+                _s = btn("Show view") callback {
+                    set_hidden(view, 0)
+                    split_set_position(inner, 715)
+                    // GTK gives a pane that was hidden its room a moment
+                    // later, and puts the divider where it likes in doing it.
+                    timer_once(60) callback { split_set_position(inner, 715) }
+                }
+            }
         }
         if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
     }

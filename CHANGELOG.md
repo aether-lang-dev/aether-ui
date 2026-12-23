@@ -623,7 +623,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   kept the hidden one's share, and the divider's, empty. Found by Grove.
 - **macOS: so does a split view whose divider was put somewhere.** Once
   `split_set_position` had been called, the first pane stayed at that size
-  beside a hidden second one. The position comes back with the pane.
+  beside a hidden second one. The position comes back with the pane, and a
+  split view around this one keeps its own divider where it was. A position
+  asked for as a pane is shown, the window resized meanwhile, is kept too.
 - **macOS: Shift, function-key and arrow shortcuts work from the keyboard.**
   Shift was dropped from a printable key's shortcut, so Cmd+Shift+Z ran
   undo, not redo, and Cmd+Shift+P did not open a command palette; F1 to F12,

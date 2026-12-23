@@ -2725,6 +2725,20 @@ static BOOL aeui_split_one_hidden(NSSplitView* sv) {
     return [panes count] >= 2 && ([(NSView*)panes[0] isHidden] || [(NSView*)panes[1] isHidden]);
 }
 
+// How firmly the start pane keeps its size, a position having been set: above
+// a stack's leftover, so the end pane takes what the split view gains or
+// loses. One inside another holds a little less firmly than the one around
+// it: alike, a start pane whose fellow was hidden pulled the outer divider off
+// the position set there (220 went to 363).
+static void aeui_split_hold_start(NSSplitView* sv) {
+    if ([[sv subviews] count] < 2 || !objc_getAssociatedObject(sv, "aeui_split_hold")) return;
+    NSLayoutPriority p = 251;
+    for (NSView* v = [sv superview]; v && p > 200; v = [v superview])
+        if ([v isKindOfClass:[NSSplitView class]]) p -= 1;
+    if ([sv holdingPriorityForSubviewAtIndex:0] != p)
+        [sv setHoldingPriority:p forSubviewAtIndex:0];
+}
+
 @interface AeuiSplitHold : NSObject <NSSplitViewDelegate>
 @property (nonatomic) CGFloat want;
 @property BOOL pending;  // asked for before the split view had room for it
@@ -2797,6 +2811,11 @@ static BOOL aeui_split_one_hidden(NSSplitView* sv) {
 @interface AeuiSplitView : NSSplitView
 @end
 @implementation AeuiSplitView
+// Its position may have been set before it was put in the window.
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    aeui_split_hold_start(self);
+}
 - (void)aeuiHold {
     AeuiSplitHold* hold = objc_getAssociatedObject(self, "aeui_split_hold");
     if (hold && !hold.quiet) [hold apply:self];
@@ -3027,7 +3046,7 @@ void aether_ui_split_set_position_impl(int handle, int px) {
     // The start pane holds its size above a stack's leftover (the panes are
     // added at 149, below it, so a weighted split view can grow): the end
     // pane takes what the split view gains or loses, a sidebar's behaviour.
-    [sv setHoldingPriority:251 forSubviewAtIndex:0];
+    aeui_split_hold_start(sv);
     [hold apply:sv];
     [sv layoutSubtreeIfNeeded];
 }
