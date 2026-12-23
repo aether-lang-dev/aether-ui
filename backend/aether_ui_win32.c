@@ -3611,6 +3611,7 @@ static int w32_key_from_msg(WPARAM vk, char* combo, int combosize,
                             char* name, int namesize);
 static int aeui_win32_fire_shortcut(const char* combo);
 static int aeui_win32_fire_resolved(const char* combo);
+static int aeui_win32_fire_resolved(const char* combo);
 // Defined with the overlay layer: a typed Escape closes an overlay.
 static int w32_escape_overlays_in(HWND root);
 
@@ -3752,13 +3753,16 @@ void aether_ui_app_run_raw(int app_handle) {
             && TranslateAcceleratorW(e->hwnd, w32_haccel, &msg)) {
             continue;
         }
-        if (msg.message == WM_KEYDOWN) {
-            char w32_combo[64], w32_name[64];
+        // With Alt down (and for F10) Windows sends WM_SYSKEYDOWN: a shortcut
+        // on Alt+Left never heard it. One nothing takes goes on to Windows,
+        // so Alt+F4, Alt+Space and the menu's own letters are as they were.
+        if (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN) {
+            char w32_combo[AEUI_COMBO_MAX], w32_name[64];
             int w32_mods = w32_key_from_msg(msg.wParam, w32_combo,
                                             sizeof(w32_combo), w32_name,
                                             sizeof(w32_name));
             if (w32_mods >= 0) {
-                if (aeui_win32_fire_shortcut(w32_combo)) {
+                if (aeui_win32_fire_resolved(w32_combo)) {
                     continue;   // consumed: do not also type it
                 }
                 // Not bound: offer it to the any-key handler and let the key
@@ -4120,16 +4124,14 @@ static int w32_ctx_popup(Widget* w, int sx, int sy) {
     return 0;
 }
 
-// Shortcuts (item 9). Real via the driver's /window/key path (the same route
-// GTK4/macOS use for headless key delivery): registered combos are matched
-// verbatim (the app and the driver use identical combo strings, so no
-// GTK-style normalization is needed here). shortcut_when adds a predicate;
-// shortcut_chord adds a two-key state machine. A future real-keyboard path
+// Shortcuts (item 9). Combos are read and kept in aether_ui_combo.h's one
+// spelling, as on every backend. shortcut_when adds a predicate;
+// shortcut_chord adds a two-key state machine.
 // A real keypress reaches this registry through w32_key_from_msg, called from
-// the message loop before IsDialogMessageW: same combo strings the driver
-// route sends, so a keystroke and POST /window/key end in the same closure.
+// the message loop before IsDialogMessageW: the same spelling the driver
+// route ends in, so a keystroke and POST /window/key end in the same closure.
 typedef struct {
-    char* combo;             // as written ("Ctrl+E")
+    char* combo;             // canonical ("ctrl+e")
     AeClosure* closure;
     AeClosure* enabled;      // optional predicate |-> int; NULL = always
 } W32Shortcut;
@@ -4145,42 +4147,17 @@ static W32Chord* w32_chords = NULL;
 static int w32_chord_count = 0, w32_chord_cap = 0;
 static char* w32_chord_pending = NULL;   // armed prefix (owned)
 
-// "Primary" is the platform's command key (GTK's <Primary>): Command on
-// AppKit and UIKit, Control here. This backend stores combos as written and
-// compares them to the spelling a keypress produces ("Ctrl+Z"), so the token
-// is resolved at REGISTRATION: "Primary+Shift+Z" is stored as
-// "Ctrl+Shift+Z". Returns a malloc'd copy.
-static char* w32_resolve_primary(const char* combo) {
-    size_t n = strlen(combo);
-    char* out = (char*)malloc(n + 1);   // "Ctrl" is shorter than "Primary"
-    size_t o = 0;
-    const char* p = combo;
-    while (*p) {
-        const char* plus = strchr(p, '+');
-        size_t len = plus ? (size_t)(plus - p) : strlen(p);
-        if (plus && len == 7 && _strnicmp(p, "Primary", 7) == 0) {
-            memcpy(out + o, "Ctrl", 4); o += 4;
-        } else {
-            memcpy(out + o, p, len); o += len;
-        }
-        if (!plus) break;
-        out[o++] = '+';
-        p = plus + 1;
-    }
-    out[o] = '\0';
-    return out;
-}
-
 void aether_ui_shortcut_when_impl(const char* combo, void* boxed_closure,
                                   void* enabled_closure) {
-    if (!combo) return;
+    char canonical[AEUI_COMBO_MAX];
+    if (!aeui_combo_read("shortcut", combo, canonical, sizeof(canonical))) return;
     if (w32_shortcut_count >= w32_shortcut_cap) {
         w32_shortcut_cap = w32_shortcut_cap == 0 ? 16 : w32_shortcut_cap * 2;
         w32_shortcuts = (W32Shortcut*)realloc(w32_shortcuts,
                                               sizeof(W32Shortcut) * w32_shortcut_cap);
     }
     W32Shortcut* s = &w32_shortcuts[w32_shortcut_count++];
-    s->combo = w32_resolve_primary(combo);
+    s->combo = _strdup(canonical);
     s->closure = (AeClosure*)boxed_closure;
     s->enabled = (AeClosure*)enabled_closure;
 }
@@ -4531,46 +4508,26 @@ void aether_ui_shortcut_impl(const char* combo, void* boxed_closure) {
 void aether_ui_shortcut_chord_impl(const char* first_combo,
                                    const char* second_combo,
                                    void* boxed_closure) {
-    if (!first_combo || !second_combo) return;
+    char first[AEUI_COMBO_MAX], second[AEUI_COMBO_MAX];
+    if (!aeui_combo_read("shortcut_chord", first_combo, first, sizeof(first))
+        || !aeui_combo_read("shortcut_chord", second_combo, second, sizeof(second))) return;
     if (w32_chord_count >= w32_chord_cap) {
         w32_chord_cap = w32_chord_cap == 0 ? 8 : w32_chord_cap * 2;
         w32_chords = (W32Chord*)realloc(w32_chords, sizeof(W32Chord) * w32_chord_cap);
     }
     W32Chord* ch = &w32_chords[w32_chord_count++];
-    ch->first = w32_resolve_primary(first_combo);
-    ch->second = w32_resolve_primary(second_combo);
+    ch->first = _strdup(first);
+    ch->second = _strdup(second);
     ch->closure = (AeClosure*)boxed_closure;
 }
 
 // Feed a combo into the chord machine. Returns 1 if consumed (armed a prefix
 // or completed a chord).
-// Combo comparison is CASE-INSENSITIVE.
-//
-// This backend matches registered combos verbatim, which was fine while the
-// only producer was the driver route sending back exactly what the app
-// registered. A real keypress is a second producer, and it has to invent a
-// spelling: an app writes shortcut("Ctrl+Space") while the translation emits
-// "Ctrl+space" from the key-name table, and a strcmp would never fire.
-//
-// GTK4 and macOS both normalise before comparing (aeui_normalize_combo,
-// combo_normalize); this is the same idea at the comparison instead of at the
-// registration, so nothing already stored has to change form.
-static int w32_combo_eq(const char* a, const char* b) {
-    if (!a || !b) return 0;
-    for (; *a && *b; a++, b++) {
-        char ca = *a, cb = *b;
-        if (ca >= 'A' && ca <= 'Z') ca = (char)(ca + 32);
-        if (cb >= 'A' && cb <= 'Z') cb = (char)(cb + 32);
-        if (ca != cb) return 0;
-    }
-    return *a == '\0' && *b == '\0';
-}
-
 static int w32_chord_feed(const char* combo) {
     if (w32_chord_pending) {
         for (int i = 0; i < w32_chord_count; i++) {
-            if (w32_combo_eq(w32_chords[i].first, w32_chord_pending) &&
-                w32_combo_eq(w32_chords[i].second, combo)) {
+            if (strcmp(w32_chords[i].first, w32_chord_pending) == 0 &&
+                strcmp(w32_chords[i].second, combo) == 0) {
                 AeClosure* c = w32_chords[i].closure;
                 free(w32_chord_pending); w32_chord_pending = NULL;
                 invoke_closure(c);
@@ -4580,7 +4537,7 @@ static int w32_chord_feed(const char* combo) {
         free(w32_chord_pending); w32_chord_pending = NULL;  // cancel; fall through
     }
     for (int i = 0; i < w32_chord_count; i++) {
-        if (w32_combo_eq(w32_chords[i].first, combo)) {
+        if (strcmp(w32_chords[i].first, combo) == 0) {
             w32_chord_pending = _strdup(combo);
             return 1;
         }
@@ -4589,14 +4546,27 @@ static int w32_chord_feed(const char* combo) {
 }
 
 // Fire the shortcut(s) bound to `combo` (chords first). Returns 1 if handled.
-// A real keypress, translated to the combo string the registry stores and the
-// driver sends. Those two have always been "identical combo strings, matched
-// verbatim"; this makes the KEYBOARD produce the same spelling, which is the
-// piece that was missing (#47).
-//
-// Two outputs, because two things want the key: `combo` for the accelerator
-// registry ("Ctrl+R"), and `name` + mods for the any-key handler ("r", 2),
-// exactly as GTK4 and AppKit hand them over.
+// A real keypress, as the two things that want it have it: `combo` for the
+// accelerator registry (canonical, whichever of the ways an app may have
+// written this key is bound) and `name` + mods for the any-key handler
+// ("r", 2), exactly as GTK4 and AppKit hand them over.
+static int w32_combo_bound(const char* combo) {
+    for (int i = 0; i < w32_shortcut_count; i++)
+        if (strcmp(w32_shortcuts[i].combo, combo) == 0) return 1;
+    for (int i = 0; i < w32_chord_count; i++)
+        if (strcmp(w32_chords[i].first, combo) == 0 || strcmp(w32_chords[i].second, combo) == 0) return 1;
+    return 0;
+}
+
+// What key `vk` types on this layout, with the Shift, Ctrl and Alt of `ks`.
+static int w32_key_types(WPARAM vk, const BYTE* ks) {
+    WCHAR wc[4] = {0};
+    /* flag 4: leave the keyboard's dead-key state alone */
+    int got = ToUnicodeEx((UINT)vk, MapVirtualKeyW((UINT)vk, MAPVK_VK_TO_VSC), ks,
+                          wc, 4, 4, GetKeyboardLayout(0));
+    return got == 1 ? (int)wc[0] : 0;
+}
+
 static int w32_key_from_msg(WPARAM vk, char* combo, int combosize,
                             char* name, int namesize) {
     // Modifier keys alone are not a keypress: reporting them would fire an
@@ -4612,6 +4582,7 @@ static int w32_key_from_msg(WPARAM vk, char* combo, int combosize,
     // GTK4. An app comparing k == "BackSpace" has to see the same string
     // whichever backend delivered it.
     const char* n = NULL;
+    char base[16] = "";   // what the key types without Shift, "" for none
     switch (vk) {
         case VK_LEFT:   n = "Left";      break;
         case VK_RIGHT:  n = "Right";     break;
@@ -4623,6 +4594,7 @@ static int w32_key_from_msg(WPARAM vk, char* combo, int combosize,
         case VK_SPACE:  n = "space";     break;
         case VK_BACK:   n = "BackSpace"; break;
         case VK_DELETE: n = "Delete";    break;
+        case VK_INSERT: n = "Insert";    break;
         case VK_HOME:   n = "Home";      break;
         case VK_END:    n = "End";       break;
         case VK_PRIOR:  n = "Page_Up";   break;
@@ -4643,17 +4615,22 @@ static int w32_key_from_msg(WPARAM vk, char* combo, int combosize,
             GetKeyboardState(ks);
             ks[VK_CONTROL] = ks[VK_LCONTROL] = ks[VK_RCONTROL] = 0;
             ks[VK_MENU] = ks[VK_LMENU] = ks[VK_RMENU] = 0;
-            WCHAR wc[4] = {0};
-            /* flag 4: leave the keyboard's dead-key state alone */
-            int got = ToUnicodeEx((UINT)vk, MapVirtualKeyW((UINT)vk, MAPVK_VK_TO_VSC), ks,
-                                  wc, 4, 4, GetKeyboardLayout(0));
-            if (got == 1 && wc[0] < 0x80 && aeui_keyname_for_char((int)wc[0], name, namesize)) {
+            int typed = w32_key_types(vk, ks);
+            ks[VK_SHIFT] = ks[VK_LSHIFT] = ks[VK_RSHIFT] = 0;
+            int plain = w32_key_types(vk, ks);
+            if (plain > 0x20 && plain < 0x7F) snprintf(base, sizeof(base), "%c", (char)plain);
+            if (typed > 0 && typed < 0x80 && aeui_keyname_for_char(typed, name, namesize)) {
                 n = name;
             } else if ((vk >= '0' && vk <= '9') || (vk >= 'A' && vk <= 'Z')) {
+                // A Cyrillic keyboard's Ctrl+S, a French one's Ctrl+2.
                 snprintf(name, namesize, "%c", (char)((vk >= 'A' && vk <= 'Z') ? vk + 32 : vk));
                 n = name;
+            } else if (typed >= 0x80) {   // an accented letter is its character, as on AppKit
+                WCHAR one[2] = { (WCHAR)typed, 0 };
+                if (WideCharToMultiByte(CP_UTF8, 0, one, -1, name, namesize, NULL, NULL) <= 1) return -1;
+                n = name;
             } else {
-                return -1;  // types nothing ASCII: not a key worth reporting
+                return -1;  // types nothing: not a key worth reporting
             }
         }
     } else {
@@ -4665,35 +4642,28 @@ static int w32_key_from_msg(WPARAM vk, char* combo, int combosize,
     int alt   = (GetKeyState(VK_MENU)    & 0x8000) ? 1 : 0;
     int super = ((GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000) ? 1 : 0;
 
-    // The combo spells the KEY as the app writes it: shortcut("Ctrl+R"), so
-    // an upper-case letter here even though the any-key name is lower-case.
-    char keypart[32];
-    if ((vk >= 'A' && vk <= 'Z')) {
-        keypart[0] = (char)vk; keypart[1] = '\0';
-    } else {
-        snprintf(keypart, sizeof(keypart), "%s", name);
-    }
-    snprintf(combo, combosize, "%s%s%s%s%s",
-             ctrl ? "Ctrl+" : "", shift ? "Shift+" : "",
-             alt ? "Alt+" : "", super ? "Super+" : "", keypart);
-    return (ctrl ? 2 : 0) | (shift ? 1 : 0) | (alt ? 4 : 0) | (super ? 8 : 0);
+    int mods = (ctrl ? 2 : 0) | (shift ? 1 : 0) | (alt ? 4 : 0) | (super ? 8 : 0);
+    char ways[3][AEUI_COMBO_MAX];
+    int count = aeui_combo_spellings(mods, name, base[0] ? base : NULL, ways), w = 0;
+    while (w < count && !w32_combo_bound(ways[w])) w++;
+    snprintf(combo, combosize, "%.*s", AEUI_COMBO_MAX - 1, ways[w < count ? w : 0]);
+    return mods;
 }
 
+// The driver's combo, in any spelling an app may use. 0 for one no keyboard has.
 static int aeui_win32_fire_shortcut(const char* combo_in) {
-    // Registered combos have Primary resolved to Ctrl (w32_resolve_primary);
-    // a key named with it (the driver's "Primary+K", as the other backends
-    // take it) has to be resolved the same way or it matches nothing.
-    char* resolved = w32_resolve_primary(combo_in);
-    int fired = aeui_win32_fire_resolved(resolved);
-    free(resolved);
-    return fired;
+    char key[40], why[96], canonical[AEUI_COMBO_MAX];
+    int mods;
+    if (!aeui_combo_parse(combo_in, &mods, key, sizeof(key), why, sizeof(why))) return 0;
+    aeui_combo_join(mods, key, canonical, sizeof(canonical));
+    return aeui_win32_fire_resolved(canonical);
 }
 
 static int aeui_win32_fire_resolved(const char* combo) {
     if (w32_chord_feed(combo)) return 1;
     int fired = 0;
     for (int i = 0; i < w32_shortcut_count; i++) {
-        if (!w32_combo_eq(w32_shortcuts[i].combo, combo)) continue;
+        if (strcmp(w32_shortcuts[i].combo, combo) != 0) continue;
         W32Shortcut* s = &w32_shortcuts[i];
         if (s->enabled && s->enabled->fn) {
             if (!((int(*)(void*))s->enabled->fn)(s->enabled->env)) continue;
@@ -15724,7 +15694,7 @@ static int w32_drv_vk_for_name(const char* name, int* shift) {
     static const struct { const char* n; int vk; } named[] = {
         {"Left", VK_LEFT}, {"Right", VK_RIGHT}, {"Up", VK_UP}, {"Down", VK_DOWN},
         {"Return", VK_RETURN}, {"Escape", VK_ESCAPE}, {"Tab", VK_TAB},
-        {"space", VK_SPACE}, {"BackSpace", VK_BACK}, {"Delete", VK_DELETE},
+        {"space", VK_SPACE}, {"BackSpace", VK_BACK}, {"Delete", VK_DELETE}, {"Insert", VK_INSERT},
         {"Home", VK_HOME}, {"End", VK_END}, {"Page_Up", VK_PRIOR}, {"Page_Down", VK_NEXT},
     };
     *shift = 0;
@@ -16095,10 +16065,11 @@ static LRESULT CALLBACK driver_host_proc(HWND hwnd, UINT msg,
             GetKeyboardState(w32_drv_saved_keys);
             memcpy(ks, w32_drv_saved_keys, sizeof(ks));
             int vk = (int)(lp & 0xFFFF), shift = (int)((lp >> 16) & 1);
-            int ctrl = (int)((lp >> 17) & 1), alt = (int)((lp >> 18) & 1);
+            int ctrl = (int)((lp >> 17) & 1), alt = (int)((lp >> 18) & 1), super = (int)((lp >> 19) & 1);
             ks[VK_SHIFT] = ks[VK_LSHIFT] = shift ? 0x80 : 0;
             ks[VK_CONTROL] = ks[VK_LCONTROL] = ctrl ? 0x80 : 0;
             ks[VK_MENU] = ks[VK_LMENU] = alt ? 0x80 : 0;
+            ks[VK_LWIN] = super ? 0x80 : 0;
             ks[vk] = 0x80;
             SetKeyboardState(ks);
         } else {    /* after it: the keyboard as it was */
@@ -16157,28 +16128,20 @@ static LRESULT CALLBACK driver_host_proc(HWND hwnd, UINT msg,
                loop as a typed key does: the accelerators and window_on_key,
                the dialog manager, TranslateMessage's WM_CHAR, and the focused
                control's own window procedure (a textarea's key filter). */
-            const char* rest = ctx->sval;
-            int shift = 0, ctrl = 0, alt = 0;
-            for (;;) {
-                if      (strncmp(rest, "Ctrl+",  5) == 0) { ctrl = 1; rest += 5; }
-                else if (strncmp(rest, "Primary+", 8) == 0) { ctrl = 1; rest += 8; }
-                else if (strncmp(rest, "Shift+", 6) == 0) { shift = 1; rest += 6; }
-                else if (strncmp(rest, "Alt+",   4) == 0) { alt = 1; rest += 4; }
-                else break;
-            }
-            char kname[64];
-            snprintf(kname, sizeof(kname), "%s", rest);
-            // "K" in a combo is the K key, not a shifted one.
-            if (kname[0] >= 'A' && kname[0] <= 'Z' && kname[1] == '\0') kname[0] = (char)(kname[0] + 32);
-            int kshift = 0;
-            int vk = w32_drv_vk_for_name(kname, &kshift);
+            int kmods = 0, kshift = 0, vk = 0;
+            char kname[40], why[96];
+            if (aeui_combo_parse(ctx->sval, &kmods, kname, sizeof(kname), why, sizeof(why)))
+                vk = w32_drv_vk_for_name(kname, &kshift);
+            int shift = kmods & 1, ctrl = (kmods >> 1) & 1, alt = (kmods >> 2) & 1, super = (kmods >> 3) & 1;
             HWND target = GetFocus();
             if (!target && app_count > 0) target = apps[0].hwnd;
             ctx->retval = 0;
             if (vk && target) {
                 UINT sc = MapVirtualKeyW((UINT)vk, MAPVK_VK_TO_VSC);
-                LPARAM state = (LPARAM)(vk | ((shift || kshift) << 16) | (ctrl << 17) | (alt << 18));
-                UINT down = alt ? WM_SYSKEYDOWN : WM_KEYDOWN, up = alt ? WM_SYSKEYUP : WM_KEYUP;
+                LPARAM state = (LPARAM)(vk | ((shift || kshift) << 16) | (ctrl << 17) | (alt << 18) | (super << 19));
+                // A system key, as the keyboard sends them: Alt without Ctrl, and F10.
+                int sys = (alt && !ctrl) || (vk == VK_F10 && !ctrl);
+                UINT down = sys ? WM_SYSKEYDOWN : WM_KEYDOWN, up = sys ? WM_SYSKEYUP : WM_KEYUP;
                 PostMessageW(driver_host_hwnd, AE_WM_KEYSTATE, 1, state);
                 PostMessageW(target, down, (WPARAM)vk, (LPARAM)(1 | (sc << 16) | (alt ? 0x20000000u : 0)));
                 PostMessageW(target, up, (WPARAM)vk, (LPARAM)(1 | (sc << 16) | 0xC0000000u | (alt ? 0x20000000u : 0)));
@@ -16193,10 +16156,18 @@ static LRESULT CALLBACK driver_host_proc(HWND hwnd, UINT msg,
             // Tab / Shift+Tab move REAL focus; Escape dismisses an overlay;
             // any other combo fires a registered shortcut / chord (scoped
             // shortcuts honour their predicate).
+            int kmods = 0;
+            char kname[40], why[96];
+            if (!aeui_combo_parse(ctx->sval, &kmods, kname, sizeof(kname), why, sizeof(why))) {
+                ctx->retval = 0;   // no keyboard has it
+                ctx->result = 0;
+                ctx->done = 1;
+                return 0;
+            }
+            int is_escape = kmods == 0 && strcmp(kname, "Escape") == 0;
+            int is_tab = (kmods & ~1) == 0 && strcmp(kname, "Tab") == 0;
             ctx->retval = aether_ui_accel_fire(ctx->sval);   // a menu item's accelerator first
-            if (!ctx->retval && strcmp(ctx->sval, "Escape") != 0 &&
-                strcmp(ctx->sval, "Tab") != 0 &&
-                strcmp(ctx->sval, "Shift+Tab") != 0) {
+            if (!ctx->retval && !is_escape && !is_tab) {
                 ctx->retval = aeui_win32_fire_shortcut(ctx->sval);
                 if (!ctx->retval) {
                     /* Nothing bound wanted it: fall through to the any-key
@@ -16205,28 +16176,8 @@ static LRESULT CALLBACK driver_host_proc(HWND hwnd, UINT msg,
                        Without this the keyhandler suite was 0/6 on win32 —
                        the closure was stored and the real-key path fired
                        it, but the DRIVER route stopped at shortcut-miss.
-                       Mods bits mirror GTK4's split: Shift=1, Control=2,
-                       Alt=4, Super=8. */
-                    const char* rest = ctx->sval;
-                    int kmods = 0;
-                    for (;;) {
-                        if      (strncmp(rest, "Ctrl+",  5) == 0) { kmods |= 2; rest += 5; }
-                        else if (strncmp(rest, "Primary+", 8) == 0) { kmods |= 2; rest += 8; }
-                        else if (strncmp(rest, "Shift+", 6) == 0) { kmods |= 1; rest += 6; }
-                        else if (strncmp(rest, "Alt+",   4) == 0) { kmods |= 4; rest += 4; }
-                        else if (strncmp(rest, "Super+", 6) == 0) { kmods |= 8; rest += 6; }
-                        else break;
-                    }
-                    // Spell the key the way a REAL keystroke reaches the
-                    // handler (w32_key_from_msg): a letter is lower-case.
-                    // The combo says "Ctrl+K" because that is how an app
-                    // writes a shortcut, but on_key compares k == "k" -- and
-                    // was handed "K" from here alone, so a driven Ctrl+K never
-                    // matched what a typed one does.
-                    char kname[512];   // sval's own size: nothing here is cut short
-                    snprintf(kname, sizeof(kname), "%s", rest);
-                    if (kname[0] >= 'A' && kname[0] <= 'Z' && kname[1] == '\0')
-                        kname[0] = (char)(kname[0] + 32);
+                       The name is a real keystroke's: "Ctrl+K" is how an app
+                       writes a shortcut, and the handler hears "k". */
                     ctx->retval = aether_ui_window_key_deliver(kname, kmods);
                     // Then on to the focused control, as a real key goes on
                     // through IsDialogMessage: an arrow reaches a control
@@ -16235,12 +16186,12 @@ static LRESULT CALLBACK driver_host_proc(HWND hwnd, UINT msg,
                     // stopped at the window handler, so it could not drive
                     // anything a control does with the keyboard itself.
                     int vk = 0;
-                    if      (strcmp(rest, "Left")  == 0) vk = VK_LEFT;
-                    else if (strcmp(rest, "Right") == 0) vk = VK_RIGHT;
-                    else if (strcmp(rest, "Up")    == 0) vk = VK_UP;
-                    else if (strcmp(rest, "Down")  == 0) vk = VK_DOWN;
-                    else if (strcmp(rest, "Home")  == 0) vk = VK_HOME;
-                    else if (strcmp(rest, "End")   == 0) vk = VK_END;
+                    if      (strcmp(kname, "Left")  == 0) vk = VK_LEFT;
+                    else if (strcmp(kname, "Right") == 0) vk = VK_RIGHT;
+                    else if (strcmp(kname, "Up")    == 0) vk = VK_UP;
+                    else if (strcmp(kname, "Down")  == 0) vk = VK_DOWN;
+                    else if (strcmp(kname, "Home")  == 0) vk = VK_HOME;
+                    else if (strcmp(kname, "End")   == 0) vk = VK_END;
                     HWND f = GetFocus();
                     if (vk && kmods == 0 && f) {
                         if (vk != VK_HOME && vk != VK_END) w32_show_focus_cues();
@@ -16267,21 +16218,21 @@ static LRESULT CALLBACK driver_host_proc(HWND hwnd, UINT msg,
                 return 0;
             }
             aether_ui_key_claim_take();
-            aether_ui_window_key_deliver(ctx->sval[0] == 'S' ? "Tab" : ctx->sval,
-                                         ctx->sval[0] == 'S' ? 1 : 0);
-            int esc_claimed = aether_ui_key_claim_take();
-            if (strcmp(ctx->sval, "Escape") == 0) {
+            aether_ui_window_key_deliver(kname, kmods);
+            int claimed = aether_ui_key_claim_take();
+            if (is_escape) {
                 // Escape dismisses the topmost live overlay (the same
                 // wiring GTK/macOS give it); unhandled when none is open.
                 // A key handler that used it (key_claim) keeps the overlay:
                 // a field in it clears its query first (toolkit-envy T1).
-                ctx->retval = esc_claimed ? 1 : w32_escape_overlays();
+                ctx->retval = claimed ? 1 : w32_escape_overlays();
                 ctx->result = 0;
                 ctx->done = 1;
                 return 0;
             }
-            if (strcmp(ctx->sval, "Tab") == 0 ||
-                strcmp(ctx->sval, "Shift+Tab") == 0) {
+            if (claimed) {
+                ctx->retval = 1;   // a handler used the Tab: the focus stays
+            } else if (is_tab) {
                 // Driver Tab walks the widget REGISTRY, whose order IS build
                 // order — matching GTK and macOS (which does exactly this walk
                 // because AppKit's key-view loop depends on an OS setting).
@@ -16291,7 +16242,7 @@ static LRESULT CALLBACK driver_host_proc(HWND hwnd, UINT msg,
                 // do the same, or a spec -- and a screenshot -- could never
                 // see what a keyboard user sees.
                 w32_show_focus_cues();
-                int back = (ctx->sval[0] == 'S');
+                int back = kmods & 1;
                 int cur = handle_for_hwnd(GetFocus());
                 int n = widget_count;
                 int start = cur >= 1 ? cur : (back ? 1 : n);

@@ -74,6 +74,32 @@ main() {
             pressed("F5", "F5")
             pressed("Alt+Left", "Alt+Left")
         }
+
+        // Each platform had its own list of words: "Option" was a key on
+        // Linux and nothing on Windows, where Alt and F10 never fired at all
+        // (they arrive as system keys) and the modifiers had one order.
+        spec.it("every name for a modifier or a key is the same key") callback {
+            pressed("Alt+Right", "Option+Right")
+            pressed("Ctrl+Shift+Y", "Shift+Control+Y")
+            pressed("Super+G", "Super+G")
+            pressed("F10", "F10")
+            pressed("Ctrl+Page_Up", "Page Up")
+            pressed("Ctrl+BackSpace", "Backspace")
+            pressed("Ctrl+bracketleft", "bracket")
+        }
+        spec.it("a symbol typed with Shift fires however it was written") callback {
+            pressed("Ctrl+Shift+slash", "by its key")
+            pressed("Ctrl+Shift+period", "by itself")
+            pressed("Ctrl+Shift+1", "a digit")
+        }
+        spec.it("a combo no keyboard has is refused, not kept") callback {
+            for (i = 0; i < 2; i++) {
+                real = ""
+                if i == 1 { real = "&real=1" }
+                body = uidriver.post_body("/window/key?combo=Ctrl+Foo${real}")
+                spec.assert_contains(body, "\"fired\":false", "Ctrl+Foo fired nothing")
+            }
+        }
     }
     return spec.run_summary(fw)
 }

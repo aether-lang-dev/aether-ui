@@ -470,12 +470,21 @@ and what no number of registered shortcuts can express. The any-key handler
 fires only when no shortcut consumed the key, so accelerators keep priority,
 and it never swallows the key, so whatever has focus still receives it.
 
-A combo is modifiers and a key joined by `+`: `Ctrl`, `Shift`, `Alt`
-(`Option`), `Cmd` (`Super`, `Meta`), and **`Primary`**, the platform's own
-accelerator key in the sense of GTK's `<Primary>`: Command on macOS and iOS,
-Control on GTK4 and Win32. `Ctrl` always means the Control key itself. Write
+A combo is modifiers and a key joined by `+`: `Ctrl` (`Control`), `Shift`,
+`Alt` (`Option`), `Cmd` (`Command`, `Super`, `Meta`, `Win`), and
+**`Primary`** (`Mod`), the platform's own accelerator key in the sense of
+GTK's `<Primary>`: Command on macOS and iOS, Control elsewhere. Case and order
+do not matter, and every platform reads the same words. The key is a character
+(`S`, `/`, `[`), F1 to F35, or a name: `Left`, `Return`, `Escape`, `Tab`,
+`Space`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `Page Up`,
+`Page Down`, or GDK's for a symbol (`comma`). A symbol typed with Shift may be
+written either way, `Ctrl+?` or `Ctrl+Shift+/`. A combo that cannot be
+understood is refused with a line on stderr:
+`aether-ui: shortcut("Ctrl+Foo"): there is no key called "Foo", so no key will
+run it`. `Ctrl` always means the Control key itself. Write
 `Primary+S` for the keys a user expects under their platform's accelerator, and
-`Ctrl` only where Control is meant; `enable_undo_shortcuts()` registers
+`Ctrl` only where Control is meant (`Cmd+S` off a Mac is the Windows key and
+S, and says so once on stderr); `enable_undo_shortcuts()` registers
 `Primary+Z` and `Primary+Shift+Z`, so undo is ⌘Z on a Mac. Menus display
 `Primary` as the key it resolves to.
 

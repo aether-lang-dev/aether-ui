@@ -2777,12 +2777,15 @@ set_hidden(handle: Widget, hidden: int) -> Widget {
 // and Primary -- the PLATFORM's command key, as GTK's <Primary>: Command on
 // macOS and iOS, Control on GTK4 and Win32. Use Primary for the keys a user
 // expects under their platform's accelerator (Primary+Z undo, Primary+S
-// save); use Ctrl only where Control itself is meant. Register any time —
+// save); use Ctrl only where Control itself is meant. Every backend reads
+// these with backend/aether_ui_combo.h, in any case and order, and a combo it
+// cannot understand is refused with a line on stderr. Register any time —
 // pre-window registrations attach when the window appears. Driver:
 // POST /window/key?combo= fires the same closure (no fake input
 // events); GET /focus and POST /widget/{id}/focus round out the story.
 // Real keyboard delivery on all three: a GtkShortcutController on GTK4, an
-// NSEvent local key monitor on macOS, and a WM_KEYDOWN translation ahead of
+// NSEvent local key monitor on macOS, and a WM_KEYDOWN and WM_SYSKEYDOWN
+// (Alt and F10) translation ahead of
 // IsDialogMessageW on win32.
 shortcut(combo: string, cb: fn) {
     boxed = box_closure(cb)

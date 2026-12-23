@@ -1628,7 +1628,7 @@ static int aeui_ctx_menu_activate(int handle, int idx) {
 //
 // Normalization is the crux: the DSL accepts "Ctrl+R", GTK's "<Control>r",
 // and bare keys like "Tab". Both the live NSEvent path and the driver's
-// POST /window/key path funnel through combo_normalize(), so a spec that
+// POST /window/key path funnel through aether_ui_combo.h, so a spec that
 // posts "Ctrl+B" fires exactly the accelerator a human pressing it would.
 //
 // Ctrl maps to the literal Control key, NOT Command. Command would be the
@@ -1643,13 +1643,9 @@ static int aeui_ctx_menu_activate(int handle, int idx) {
 // map to Control, which made it a synonym of Ctrl and left no way to ask for
 // the platform's own accelerator key.
 // ---------------------------------------------------------------------------
-#define AEUI_MOD_CTRL  (1 << 0)
-#define AEUI_MOD_ALT   (1 << 1)
-#define AEUI_MOD_SHIFT (1 << 2)
-#define AEUI_MOD_CMD   (1 << 3)
-
+// aether_ui_combo.h reads the combos, as on every backend.
 typedef struct {
-    char       combo[64];   // canonical: "ctrl+shift+b"
+    char       combo[AEUI_COMBO_MAX];   // canonical: "ctrl+shift+b"
     AeClosure* closure;
     AeClosure* enabled;     // optional predicate |-> int (1=active); NULL = always
 } ShortcutEntry;
@@ -1658,74 +1654,6 @@ static ShortcutEntry* shortcuts = NULL;
 static int shortcut_count = 0;
 static int shortcut_capacity = 0;
 static id  shortcut_monitor = nil;
-
-// Render (mods, key) into the canonical form: modifiers in a fixed order,
-// key lowercased. Fixed order is what makes "Shift+Ctrl+B" and "Ctrl+Shift+B"
-// the same accelerator.
-static void combo_canonical(int mods, const char* key, char* out, int outsize) {
-    char lowered[32];
-    int i = 0;
-    for (; key && key[i] && i < (int)sizeof(lowered) - 1; i++) {
-        lowered[i] = (char)tolower((unsigned char)key[i]);
-    }
-    lowered[i] = '\0';
-    snprintf(out, outsize, "%s%s%s%s%s",
-             (mods & AEUI_MOD_CTRL)  ? "ctrl+"  : "",
-             (mods & AEUI_MOD_ALT)   ? "alt+"   : "",
-             (mods & AEUI_MOD_SHIFT) ? "shift+" : "",
-             (mods & AEUI_MOD_CMD)   ? "cmd+"   : "",
-             lowered);
-}
-
-// Parse "Ctrl+Shift+R" / "<Control><Shift>r" / "Tab" → canonical form.
-static void combo_normalize(const char* combo, char* out, int outsize) {
-    out[0] = '\0';
-    if (!combo || !*combo) return;
-
-    int mods = 0;
-    char key[32] = "";
-    char buf[128];
-    snprintf(buf, sizeof(buf), "%s", combo);
-
-    // GTK angle-bracket form: <Control><Shift>r
-    if (strchr(buf, '<')) {
-        const char* p = buf;
-        while (*p == '<') {
-            const char* close = strchr(p, '>');
-            if (!close) break;
-            size_t len = (size_t)(close - p - 1);
-            char name[32];
-            if (len >= sizeof(name)) len = sizeof(name) - 1;
-            memcpy(name, p + 1, len);
-            name[len] = '\0';
-            if (strcasecmp(name, "Control") == 0
-                || strcasecmp(name, "Ctrl") == 0)       mods |= AEUI_MOD_CTRL;
-            else if (strcasecmp(name, "Primary") == 0)  mods |= AEUI_MOD_CMD;
-            else if (strcasecmp(name, "Shift") == 0)     mods |= AEUI_MOD_SHIFT;
-            else if (strcasecmp(name, "Alt") == 0)       mods |= AEUI_MOD_ALT;
-            else if (strcasecmp(name, "Meta") == 0
-                     || strcasecmp(name, "Super") == 0)  mods |= AEUI_MOD_CMD;
-            p = close + 1;
-        }
-        snprintf(key, sizeof(key), "%s", p);
-    } else {
-        // Plus-separated form: Ctrl+Shift+R (a bare "Tab" has no '+' and
-        // falls through with mods == 0).
-        for (char* tok = strtok(buf, "+"); tok; tok = strtok(NULL, "+")) {
-            if (strcasecmp(tok, "Ctrl") == 0 || strcasecmp(tok, "Control") == 0)
-                                                         mods |= AEUI_MOD_CTRL;
-            else if (strcasecmp(tok, "Primary") == 0)    mods |= AEUI_MOD_CMD;
-            else if (strcasecmp(tok, "Shift") == 0)      mods |= AEUI_MOD_SHIFT;
-            else if (strcasecmp(tok, "Alt") == 0
-                     || strcasecmp(tok, "Option") == 0)  mods |= AEUI_MOD_ALT;
-            else if (strcasecmp(tok, "Cmd") == 0 || strcasecmp(tok, "Command") == 0
-                     || strcasecmp(tok, "Meta") == 0
-                     || strcasecmp(tok, "Super") == 0)   mods |= AEUI_MOD_CMD;
-            else snprintf(key, sizeof(key), "%s", tok);
-        }
-    }
-    combo_canonical(mods, key, out, outsize);
-}
 
 // Fire the accelerator registered for `combo`. Returns 1 if one fired.
 // Shared by the NSEvent monitor and the driver's /window/key route.
@@ -1752,13 +1680,13 @@ static int shortcut_fire(const char* canonical) {
 // within ~1.5s, completes the chord. Mirrors the GTK4 state machine, keyed off
 // the same canonical combo strings the rest of the shortcut layer uses.
 typedef struct {
-    char       prefix[64];   // canonical first combo
-    char       second[64];   // canonical second combo
+    char       prefix[AEUI_COMBO_MAX];   // canonical first combo
+    char       second[AEUI_COMBO_MAX];   // canonical second combo
     AeClosure* closure;
 } ChordEntry;
 static ChordEntry* chords = NULL;
 static int chord_count = 0, chord_capacity = 0;
-static char chord_pending[64] = "";   // armed prefix, "" = none
+static char chord_pending[AEUI_COMBO_MAX] = "";   // armed prefix, "" = none
 static double chord_armed_at = 0.0;   // CLOCK_MONOTONIC seconds when armed
 
 static double chord_mono_now(void) {
@@ -1822,45 +1750,33 @@ static int combo_bound(const char* canonical) {
 static void event_to_combo(NSEvent* ev, char* out, int outsize) {
     NSEventModifierFlags f = [ev modifierFlags];
     int mods = 0;
-    if (f & NSEventModifierFlagControl)  mods |= AEUI_MOD_CTRL;
-    if (f & NSEventModifierFlagOption)   mods |= AEUI_MOD_ALT;
-    if (f & NSEventModifierFlagShift)    mods |= AEUI_MOD_SHIFT;
-    if (f & NSEventModifierFlagCommand)  mods |= AEUI_MOD_CMD;
+    if (f & NSEventModifierFlagControl)  mods |= AEUI_COMBO_CTRL;
+    if (f & NSEventModifierFlagOption)   mods |= AEUI_COMBO_ALT;
+    if (f & NSEventModifierFlagShift)    mods |= AEUI_COMBO_SHIFT;
+    if (f & NSEventModifierFlagCommand)  mods |= AEUI_COMBO_CMD;
 
-    // The key's name as the DSL has it ("F5", "Left", "Tab", "comma"), and
-    // for a printable key the character too ("b" for Ctrl+B).
-    char name[64];
+    // The key's name as the DSL has it ("F5", "Left", "comma", "Z"), and for
+    // a key that types something what it types without Shift ("z", "/").
+    char name[64], base[64] = "";
     aeui_key_name_for_event(ev, name, sizeof(name));
     NSString* chars = [ev charactersIgnoringModifiers];
     unichar ch = [chars length] == 1 ? [chars characterAtIndex:0] : 0;
-    if (ch <= 0x20 || ch >= 0x7F) {
-        combo_canonical(mods, name, out, outsize);
-        return;
+    int printable = ch > 0x20 && ch < 0x7F;
+    if (printable) {
+        NSString* plain = [ev charactersByApplyingModifiers:0];
+        if ([plain length] == 1) snprintf(base, sizeof(base), "%s", [plain UTF8String]);
     }
-    char key[2] = { (char)ch, '\0' };
-    combo_canonical(mods, key, out, outsize);
-    if (combo_bound(out)) return;
-
-    char tried[64];
-    int bare = mods & ~AEUI_MOD_SHIFT;
-    int letter = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
-    #define AEUI_TRY(m, k) do { \
-        combo_canonical((m), (k), tried, sizeof(tried)); \
-        if (combo_bound(tried)) { snprintf(out, outsize, "%s", tried); return; } \
-    } while (0)
-    AEUI_TRY(mods, name);
-    if (mods & AEUI_MOD_SHIFT) {
-        // A symbol, its Shift folded into the character; or a letter with
-        // no other modifier, where a shortcut on "g" takes a typed G.
-        if (!letter || bare == 0) {
-            AEUI_TRY(bare, key);
-            AEUI_TRY(bare, name);
-        }
-        // Shift and the key's own unshifted character.
-        NSString* base = [ev charactersByApplyingModifiers:0];
-        if ([base length] == 1) AEUI_TRY(mods, [base UTF8String]);
+    char ways[3][AEUI_COMBO_MAX];
+    int n = aeui_combo_spellings(mods, name, base[0] ? base : NULL, ways);
+    snprintf(out, outsize, "%s", ways[0]);
+    for (int i = 0; i < n; i++)
+        if (combo_bound(ways[i])) { snprintf(out, outsize, "%s", ways[i]); return; }
+    // With no other modifier a shortcut on "g" takes a typed G too.
+    if (printable && mods == AEUI_COMBO_SHIFT) {
+        char bare[3][AEUI_COMBO_MAX];
+        aeui_combo_spellings(0, name, NULL, bare);
+        if (combo_bound(bare[0])) snprintf(out, outsize, "%s", bare[0]);
     }
-    #undef AEUI_TRY
 }
 
 // The single resolved-combo entry point: chord layer first (a prefix arms, a
@@ -1933,50 +1849,6 @@ int aether_ui_window_key_deliver(const char* key_name, int mods) {
     return window_key_closure_fire(key_name, mods);
 }
 
-// Split a canonical combo ("ctrl+shift+a") into its modifier bits and bare
-// key, so the driver path hands the closure the same two arguments a real
-// keypress does.
-static int aeui_combo_split(const char* canonical, char* name, int namesize) {
-    int mods = 0;
-    const char* p = canonical;
-    while (p && *p) {
-        const char* plus = strchr(p, '+');
-        if (!plus) break;
-        size_t n = (size_t)(plus - p);
-        if      (n == 5 && strncmp(p, "shift", 5) == 0) mods |= 1;
-        else if (n == 4 && strncmp(p, "ctrl",  4) == 0) mods |= 2;
-        else if (n == 3 && strncmp(p, "alt",   3) == 0) mods |= 4;
-        else if (n == 5 && strncmp(p, "super", 5) == 0) mods |= 8;
-        else if (n == 3 && strncmp(p, "cmd",   3) == 0) mods |= 8;
-        else break;   // not a modifier: the rest is the key name
-        p = plus + 1;
-    }
-    // CRITICAL: combo_normalize lower-cases, but the real key path spells
-    // names as aeui_key_name_for_event does ("BackSpace", "Page_Up"). If the
-    // driver delivered "backspace" while a keypress delivered "BackSpace",
-    // every spec would be testing a string the app never actually receives.
-    static const char* canon[] = {
-        "left","Left", "right","Right", "up","Up", "down","Down",
-        "return","Return", "escape","Escape", "tab","Tab", "space","space",
-        "backspace","BackSpace", "delete","Delete", "home","Home", "end","End",
-        "page_up","Page_Up", "page_down","Page_Down", NULL
-    };
-    for (int i = 0; canon[i]; i += 2) {
-        if (strcmp(p, canon[i]) == 0) {
-            snprintf(name, namesize, "%s", canon[i + 1]);
-            return mods;
-        }
-    }
-    // "f2" -> "F2", as a real function key is named.
-    if (p && p[0] == 'f' && p[1] >= '1' && p[1] <= '9'
-        && (p[2] == '\0' || (p[2] >= '0' && p[2] <= '9' && p[3] == '\0'))) {
-        snprintf(name, namesize, "F%s", p + 1);
-        return mods;
-    }
-    snprintf(name, namesize, "%s", p ? p : "");
-    return mods;
-}
-
 // Set when the monitor below consumes a key: the driver's headless key
 // delivery (aeui_driver_deliver_key) reads it to know the key was taken.
 static int aeui_key_monitor_consumed = 0;
@@ -1990,7 +1862,7 @@ static void ensure_shortcut_monitor(void) {
     if (shortcut_monitor) return;
     shortcut_monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
         handler:^NSEvent*(NSEvent* ev) {
-            char canonical[64];
+            char canonical[AEUI_COMBO_MAX];
             event_to_combo(ev, canonical, sizeof(canonical));
             if (shortcut_dispatch(canonical)) { aeui_key_monitor_consumed = 1; return nil; }  // consumed
             // No accelerator wanted it: offer it to the any-key handler, and
@@ -2033,15 +1905,15 @@ static void ensure_shortcut_monitor(void) {
 // (key propagates). NULL predicate = always active (plain ui.shortcut).
 void aether_ui_shortcut_when_impl(const char* combo, void* boxed_closure,
                                   void* enabled_closure) {
-    if (!combo || !*combo) return;
+    char canonical[AEUI_COMBO_MAX];
+    if (!aeui_combo_read("shortcut", combo, canonical, sizeof(canonical))) return;
     if (shortcut_count >= shortcut_capacity) {
         shortcut_capacity = shortcut_capacity == 0 ? 8 : shortcut_capacity * 2;
         shortcuts = (ShortcutEntry*)realloc(shortcuts,
                                             sizeof(ShortcutEntry) * shortcut_capacity);
         if (!shortcuts) { shortcut_count = 0; shortcut_capacity = 0; return; }
     }
-    combo_normalize(combo, shortcuts[shortcut_count].combo,
-                    sizeof(shortcuts[shortcut_count].combo));
+    snprintf(shortcuts[shortcut_count].combo, sizeof(shortcuts[shortcut_count].combo), "%s", canonical);
     shortcuts[shortcut_count].closure = (AeClosure*)boxed_closure;
     shortcuts[shortcut_count].enabled = (AeClosure*)enabled_closure;
     shortcut_count++;
@@ -2056,16 +1928,16 @@ void aether_ui_shortcut_impl(const char* combo, void* boxed_closure) {
 void aether_ui_shortcut_chord_impl(const char* first_combo,
                                    const char* second_combo,
                                    void* boxed_closure) {
-    if (!first_combo || !*first_combo || !second_combo || !*second_combo) return;
+    char first[AEUI_COMBO_MAX], second[AEUI_COMBO_MAX];
+    if (!aeui_combo_read("shortcut_chord", first_combo, first, sizeof(first))
+        || !aeui_combo_read("shortcut_chord", second_combo, second, sizeof(second))) return;
     if (chord_count >= chord_capacity) {
         chord_capacity = chord_capacity == 0 ? 8 : chord_capacity * 2;
         chords = (ChordEntry*)realloc(chords, sizeof(ChordEntry) * chord_capacity);
         if (!chords) { chord_count = 0; chord_capacity = 0; return; }
     }
-    combo_normalize(first_combo, chords[chord_count].prefix,
-                    sizeof(chords[chord_count].prefix));
-    combo_normalize(second_combo, chords[chord_count].second,
-                    sizeof(chords[chord_count].second));
+    snprintf(chords[chord_count].prefix, sizeof(chords[chord_count].prefix), "%s", first);
+    snprintf(chords[chord_count].second, sizeof(chords[chord_count].second), "%s", second);
     chords[chord_count].closure = (AeClosure*)boxed_closure;
     chord_count++;
     ensure_shortcut_monitor();
@@ -11776,7 +11648,11 @@ static NSEvent* aeui_driver_key_event(NSEventType type, const char* kname, int k
             // A shifted symbol is typed with its own key: "?" with "/".
             static const char shifted[] = "!@#$%^&*()_+{}|:\"<>?", unshifted[] = "1234567890-=[]\\;',./";
             const char* sh = c ? strchr(shifted, c) : NULL;
-            if (sh) c = unshifted[sh - shifted];
+            if (sh) { c = unshifted[sh - shifted]; kmods |= 1; }   // no other way to type it
+            else if (c && (kmods & 1) && (sh = strchr(unshifted, c))) {
+                unichar u = (unichar)shifted[sh - unshifted];      // Shift and "/" is "?"
+                ch = [NSString stringWithCharacters:&u length:1];
+            }
             for (unsigned short k = 0; k < sizeof(ansi) - 1; k++) if (ansi[k] == c && c) { code = k; break; }
         }
         if ([ch length] == 1 && (kmods & 1)) ch = [ch uppercaseString];
@@ -11945,12 +11821,13 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
                 // monitor, the first responder), as a person types it: the
                 // combo's key as its virtual key code and the characters
                 // AppKit gives it, its modifiers as the event's flags.
-                char canonical[64], kname[64];
-                combo_normalize(ctx->sval, canonical, sizeof(canonical));
-                int kmods = aeui_combo_split(canonical, kname, sizeof(kname));
-                // "Primary" (Command here), which the shortcut syntax does
-                // not name: the accelerator parse's bits are the same.
-                { char akey[32]; kmods |= aeui_accel_parse(ctx->sval, akey, sizeof(akey)); }
+                char kname[40], why[96];
+                int kmods;
+                if (!aeui_combo_parse(ctx->sval, &kmods, kname, sizeof(kname), why, sizeof(why))) {
+                    ctx->retval = 0;   // no keyboard has it
+                    ctx->result = 0;
+                    return;
+                }
                 for (int j = 0; j < 2; j++)
                     aeui_driver_deliver_key(aeui_driver_key_event(j ? NSEventTypeKeyUp : NSEventTypeKeyDown, kname, kmods, primary_window), primary_window);
                 ctx->retval = 1;
@@ -11958,14 +11835,18 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
                 return;
             }
             // Registered accelerators win first; only then the built-ins.
-            char canonical[64];
-            combo_normalize(ctx->sval, canonical, sizeof(canonical));
+            char canonical[AEUI_COMBO_MAX], kname[40], why[96];
+            int kmods;
+            if (!aeui_combo_parse(ctx->sval, &kmods, kname, sizeof(kname), why, sizeof(why))) {
+                ctx->retval = 0;   // no keyboard has it
+                ctx->result = 0;
+                return;
+            }
+            aeui_combo_join(kmods, kname, canonical, sizeof(canonical));
             ctx->retval = shortcut_dispatch(canonical) ? 1 : 0;
             int claimed = 0;
             if (!ctx->retval) {
                 // Same fall-through the real key monitor takes.
-                char kname[64];
-                int kmods = aeui_combo_split(canonical, kname, sizeof(kname));
                 aether_ui_key_claim_take();
                 ctx->retval = aether_ui_window_key_deliver(kname, kmods);
                 claimed = aether_ui_key_claim_take();
@@ -11974,13 +11855,13 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
             // (key_claim), as on GTK and Win32. Having a handler at all is
             // not using the key: before this, any window_on_key in the app
             // kept every overlay open against Escape.
-            if (!claimed && primary_window && strcmp(canonical, "escape") == 0) {
+            if (!claimed && primary_window && strcmp(canonical, "Escape") == 0) {
                 if (aeui_escape_overlays()) ctx->retval = 1;
             }
             if (!ctx->retval && primary_window) {
-                if (strcmp(canonical, "tab") == 0) {
+                if (strcmp(canonical, "Tab") == 0) {
                     ctx->retval = aeui_tab_move(0);
-                } else if (strcmp(canonical, "shift+tab") == 0) {
+                } else if (strcmp(canonical, "shift+Tab") == 0) {
                     ctx->retval = aeui_tab_move(1);
                 }
             }
@@ -12854,7 +12735,7 @@ void aether_ui_menu_add_item_accel(int menu_handle, const char* label,
     static const struct { const char* n; unichar c; } K[] = {
         {"return", '\r'}, {"tab", '\t'}, {"escape", 0x1b}, {"space", ' '}, {"backspace", 0x08},
         {"delete", NSDeleteFunctionKey}, {"home", NSHomeFunctionKey}, {"end", NSEndFunctionKey},
-        {"pageup", NSPageUpFunctionKey}, {"pagedown", NSPageDownFunctionKey},
+        {"insert", NSInsertFunctionKey}, {"pageup", NSPageUpFunctionKey}, {"pagedown", NSPageDownFunctionKey},
         {"left", NSLeftArrowFunctionKey}, {"right", NSRightArrowFunctionKey},
         {"up", NSUpArrowFunctionKey}, {"down", NSDownArrowFunctionKey}, {NULL, 0}
     };

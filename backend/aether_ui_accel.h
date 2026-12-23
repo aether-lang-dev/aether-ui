@@ -17,50 +17,25 @@
 #include <stdlib.h>
 #include <string.h>
 
-#ifndef AEUI_PRIMARY_IS_CMD
-#define AEUI_PRIMARY_IS_CMD 0
-#endif
+#include "aether_ui_combo.h"   /* what an accelerator may say, as shortcut's */
 
-enum { AEUI_ACC_SHIFT = 1, AEUI_ACC_CTRL = 2, AEUI_ACC_ALT = 4, AEUI_ACC_CMD = 8 };
+enum { AEUI_ACC_SHIFT = AEUI_COMBO_SHIFT, AEUI_ACC_CTRL = AEUI_COMBO_CTRL, AEUI_ACC_ALT = AEUI_COMBO_ALT, AEUI_ACC_CMD = AEUI_COMBO_CMD };
 
 /* Parse "Primary+Shift+S", "Ctrl+Alt+Delete", "F5": the modifiers
- * (AEUI_ACC_*) and the key, lower case ("s", "delete", "f5"). */
+ * (AEUI_ACC_*) and the key as the menus' own tables have it: a character
+ * ("s", ",", "+") or a name in lower case ("delete", "pageup", "f5"). The key
+ * is "" when the accelerator cannot be understood (aether_ui_combo.h). */
 static int aeui_accel_parse(const char* accel, char* key, size_t ks) {
-    int mods = 0;
+    int mods;
+    char name[40], why[96];
     key[0] = 0;
-    if (!accel) return 0;
-    char buf[96];
-    snprintf(buf, sizeof(buf), "%s", accel);
-    char* save = NULL;
-    char* parts[8];
-    int np = 0;
-    for (char* t = strtok_r(buf, "+", &save); t && np < 8; t = strtok_r(NULL, "+", &save)) parts[np++] = t;
-    /* "Ctrl++" (the plus key): a trailing empty part. */
-    size_t al = strlen(accel);
-    int plus_key = al >= 2 && accel[al - 1] == '+' && accel[al - 2] == '+';
-    for (int i = 0; i < np; i++) {
-        char low[32];
-        size_t k = 0;
-        for (const char* c = parts[i]; *c && k + 1 < sizeof(low); c++)
-            if (!isspace((unsigned char)*c)) low[k++] = (char)tolower((unsigned char)*c);
-        low[k] = 0;
-        int last = i == np - 1 && !plus_key;
-        if (!last) {
-            if (!strcmp(low, "shift")) mods |= AEUI_ACC_SHIFT;
-            else if (!strcmp(low, "ctrl") || !strcmp(low, "control")) mods |= AEUI_ACC_CTRL;
-            else if (!strcmp(low, "alt") || !strcmp(low, "option") || !strcmp(low, "opt")) mods |= AEUI_ACC_ALT;
-            else if (!strcmp(low, "cmd") || !strcmp(low, "command") || !strcmp(low, "meta")) mods |= AEUI_ACC_CMD;
-            else if (!strcmp(low, "primary") || !strcmp(low, "mod")) mods |= AEUI_PRIMARY_IS_CMD ? AEUI_ACC_CMD : AEUI_ACC_CTRL;
-            continue;
-        }
-        if (!strcmp(low, "esc")) snprintf(low, sizeof(low), "escape");
-        else if (!strcmp(low, "del")) snprintf(low, sizeof(low), "delete");
-        else if (!strcmp(low, "enter")) snprintf(low, sizeof(low), "return");
-        else if (!strcmp(low, "pgup") || !strcmp(low, "page_up")) snprintf(low, sizeof(low), "pageup");
-        else if (!strcmp(low, "pgdn") || !strcmp(low, "page_down")) snprintf(low, sizeof(low), "pagedown");
-        snprintf(key, ks, "%s", low);
+    if (!aeui_combo_parse(accel, &mods, name, sizeof(name), why, sizeof(why))) return 0;
+    if (strcmp(name, "space") != 0) {
+        char nm[32];
+        for (int c = 0x21; c < 0x7F; c++)
+            if (aeui_keyname_for_char(c, nm, sizeof(nm)) && strcmp(nm, name) == 0) { snprintf(key, ks, "%c", (char)c); return mods; }
     }
-    if (plus_key) snprintf(key, ks, "+");
+    aeui_combo_squash(name, key, ks);
     return mods;
 }
 
@@ -96,7 +71,8 @@ static int aeui_accel_count = 0, aeui_accel_cap = 0;
 /* Note an item's accelerator (the backend calls it from
  * aether_ui_menu_add_item_accel, its native binding made). */
 static void aeui_accel_note(int menu, const char* label, const char* accel, void* closure) {
-    if (!accel || !*accel) return;
+    char known[AEUI_COMBO_MAX];
+    if (!aeui_combo_read("menu_item_accel", accel, known, sizeof(known))) return;
     if (aeui_accel_count >= aeui_accel_cap) {
         int nc = aeui_accel_cap ? aeui_accel_cap * 2 : 32;
         AeuiAccel* n = (AeuiAccel*)realloc(aeui_accels, sizeof(AeuiAccel) * (size_t)nc);
@@ -121,6 +97,9 @@ static void aeui_accel_forget(int menu) {
 
 /* The driver's key: the item whose accelerator it is runs. 1 if one did. */
 int aether_ui_accel_fire(const char* combo) {
+    char key[32];
+    aeui_accel_parse(combo, key, sizeof(key));
+    if (!key[0]) return 0;
     char c[48];
     aeui_accel_canon(combo, c, sizeof(c));
     for (int i = aeui_accel_count - 1; i >= 0; i--) {

@@ -52,6 +52,22 @@ main() {
             shortcut("Primary+Shift+U") callback { ui.set_text(status, "status: shifted U") }
             shortcut("F5") callback { ui.set_text(status, "status: F5") }
             shortcut("Alt+Left") callback { ui.set_text(status, "status: Alt+Left") }
+
+            // Every platform reads the same words, in any case and order: a
+            // modifier by any of its names, a key by its name or character.
+            shortcut("Option+Right") callback { ui.set_text(status, "status: Option+Right") }
+            shortcut("Shift+Control+Y") callback { ui.set_text(status, "status: Shift+Control+Y") }
+            shortcut("Super+G") callback { ui.set_text(status, "status: Super+G") }
+            shortcut("F10") callback { ui.set_text(status, "status: F10") }
+            shortcut("Ctrl+Page Up") callback { ui.set_text(status, "status: Page Up") }
+            shortcut("Ctrl+Backspace") callback { ui.set_text(status, "status: Backspace") }
+            shortcut("Ctrl+[") callback { ui.set_text(status, "status: bracket") }
+            // A symbol typed with Shift, by the key it is on or by itself.
+            shortcut("Ctrl+Shift+/") callback { ui.set_text(status, "status: by its key") }
+            shortcut("Ctrl+Shift+1") callback { ui.set_text(status, "status: a digit") }
+            shortcut("Ctrl+>") callback { ui.set_text(status, "status: by itself") }
+            // No keyboard has this one: refused, with a line on stderr.
+            shortcut("Ctrl+Foo") callback { ui.set_text(status, "status: Foo") }
         }
         if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
     }

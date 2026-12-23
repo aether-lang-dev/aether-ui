@@ -619,6 +619,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A shortcut means the same on every platform, or says why not.** Each
+  backend read combos its own way: Win32 knew only `Primary` and one order of
+  modifiers, GTK4 took `Option` for a key, and `Page Up`, `Backspace` or `[`
+  worked in some places only; what was not understood was bound to a key no
+  keyboard has. All five now read `shortcut`, `shortcut_when`,
+  `shortcut_chord`, menu accelerators and the driver's `/window/key` with one
+  parser (`backend/aether_ui_combo.h`), and a combo it cannot understand is
+  refused with a line on stderr. `Cmd` off a Mac is still the Windows key, and
+  now says so once.
+- **Win32: shortcuts on Alt and on F10 fire.** Windows sends those as system
+  keys, which nothing listened for. Insert, too, and accented letters.
+- **GTK4: `Ctrl+Shift+/` and `Ctrl+Shift+1` fire when a person presses them.**
+  GTK hears `Ctrl+?` and `Ctrl+!`. The driver's `?real=1` now sends X key
+  events to any window it can, not only to a focused textarea, which is what
+  found it.
+- **iOS: two-key chords fire** (they were stored and never matched).
 - **Windows: a split view gives a hidden pane's room to the other pane.** It
   kept the hidden one's share, and the divider's, empty. Found by Grove.
 - **macOS: so does a split view whose divider was put somewhere.** Once

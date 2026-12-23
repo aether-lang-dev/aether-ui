@@ -256,6 +256,7 @@ typedef struct {
 #include "aether_ui_secondary.h"
 // Menu items' accelerators (menu_item_accel): Primary is Ctrl here.
 #define AEUI_PRIMARY_IS_CMD 0
+#define AEUI_COMBO_LOG(...) AEUI_LOGW(__VA_ARGS__)
 #include "aether_ui_accel.h"
 // Labels' typography beyond the font's (applied by aeui_typo_apply below).
 #include "aether_ui_typo.h"
@@ -6779,10 +6780,10 @@ static int aeui_ctx_fire(int handle, int index) {
 // chords, then shortcuts (which consume the key), then the any-key
 // handlers (which do not).
 // ===========================================================================
-#define KM_CTRL 1
-#define KM_ALT 2
-#define KM_SHIFT 4
-#define KM_CMD 8
+#define KM_CTRL AEUI_COMBO_CTRL
+#define KM_ALT AEUI_COMBO_ALT
+#define KM_SHIFT AEUI_COMBO_SHIFT
+#define KM_CMD AEUI_COMBO_CMD
 
 typedef struct { char combo[64]; AeClosure* closure; AeClosure* enabled; } AeuiShortcut;
 static AeuiShortcut* shortcuts = NULL;
@@ -6796,60 +6797,9 @@ static AeClosure** key_handlers = NULL;
 static int nkey_handlers = 0;
 
 static void combo_canonical(int mods, const char* key, char* out, int outsize) {
-    char low[32];
-    int i = 0;
-    for (; key && key[i] && i < (int)sizeof(low) - 1; i++) {
-        unsigned char ch = (unsigned char)key[i];
-        low[i] = (char)((ch >= 'A' && ch <= 'Z') ? ch + 32 : ch);
-    }
-    low[i] = 0;
-    snprintf(out, (size_t)outsize, "%s%s%s%s%s", (mods & KM_CTRL) ? "ctrl+" : "",
-             (mods & KM_ALT) ? "alt+" : "", (mods & KM_SHIFT) ? "shift+" : "",
-             (mods & KM_CMD) ? "cmd+" : "", low);
-}
-
-static int combo_mod(const char* name) {
-    if (!strcasecmp(name, "Ctrl") || !strcasecmp(name, "Control") || !strcasecmp(name, "Primary")) return KM_CTRL;
-    if (!strcasecmp(name, "Shift")) return KM_SHIFT;
-    if (!strcasecmp(name, "Alt") || !strcasecmp(name, "Option")) return KM_ALT;
-    if (!strcasecmp(name, "Cmd") || !strcasecmp(name, "Command") || !strcasecmp(name, "Meta") ||
-        !strcasecmp(name, "Super")) return KM_CMD;
-    return 0;
-}
-
-static void combo_normalize(const char* combo, char* out, int outsize) {
-    out[0] = 0;
-    if (!combo || !*combo) return;
-    int mods = 0;
-    char key[32] = "";
-    char buf[128];
-    snprintf(buf, sizeof(buf), "%s", combo);
-    if (strchr(buf, '<')) {
-        const char* p = buf;
-        while (*p == '<') {
-            const char* close = strchr(p, '>');
-            if (!close) break;
-            char name[32];
-            size_t n = (size_t)(close - p - 1);
-            if (n >= sizeof(name)) n = sizeof(name) - 1;
-            memcpy(name, p + 1, n);
-            name[n] = 0;
-            mods |= combo_mod(name);
-            p = close + 1;
-        }
-        snprintf(key, sizeof(key), "%s", p);
-    } else {
-        // "Ctrl++" names the plus key: a trailing empty token after '+'.
-        size_t L = strlen(buf);
-        int plus_key = L >= 2 && buf[L - 1] == '+' && buf[L - 2] == '+';
-        if (plus_key) buf[L - 1] = 0;
-        for (char* tok = strtok(buf, "+"); tok; tok = strtok(NULL, "+")) {
-            int m = combo_mod(tok);
-            if (m) mods |= m; else snprintf(key, sizeof(key), "%s", tok);
-        }
-        if (plus_key) snprintf(key, sizeof(key), "+");
-    }
-    combo_canonical(mods, key, out, outsize);
+    char ways[3][AEUI_COMBO_MAX];
+    aeui_combo_spellings(mods, key, NULL, ways);
+    snprintf(out, (size_t)outsize, "%s", ways[0]);
 }
 
 static double aeui_mono_now(void) {
@@ -6894,6 +6844,14 @@ static int chord_feed(const char* canonical) {
     return 0;
 }
 
+// Is anything registered for `canonical`, as a shortcut or half of a chord?
+static int combo_bound(const char* canonical) {
+    for (int i = 0; i < nshortcuts; i++) if (!strcmp(shortcuts[i].combo, canonical)) return 1;
+    for (int i = 0; i < nchords; i++)
+        if (!strcmp(chords[i].first, canonical) || !strcmp(chords[i].second, canonical)) return 1;
+    return 0;
+}
+
 static int shortcut_dispatch(const char* canonical) {
     if (!canonical || !*canonical) return 0;
     if (chord_feed(canonical)) return 1;
@@ -6901,11 +6859,12 @@ static int shortcut_dispatch(const char* canonical) {
 }
 
 void aether_ui_shortcut_when_impl(const char* combo, void* boxed_closure, void* enabled_closure) {
-    if (!combo || !boxed_closure) return;
+    char canonical[AEUI_COMBO_MAX];
+    if (!boxed_closure || !aeui_combo_read("shortcut", combo, canonical, sizeof(canonical))) return;
     AeuiShortcut* ns = (AeuiShortcut*)realloc(shortcuts, sizeof(AeuiShortcut) * (size_t)(nshortcuts + 1));
     if (!ns) return;
     shortcuts = ns;
-    combo_normalize(combo, shortcuts[nshortcuts].combo, (int)sizeof(shortcuts[0].combo));
+    snprintf(shortcuts[nshortcuts].combo, sizeof(shortcuts[0].combo), "%s", canonical);
     shortcuts[nshortcuts].closure = (AeClosure*)boxed_closure;
     shortcuts[nshortcuts].enabled = (AeClosure*)enabled_closure;
     nshortcuts++;
@@ -6914,12 +6873,14 @@ void aether_ui_shortcut_impl(const char* combo, void* boxed_closure) {
     aether_ui_shortcut_when_impl(combo, boxed_closure, NULL);
 }
 void aether_ui_shortcut_chord_impl(const char* first_combo, const char* second_combo, void* boxed_closure) {
-    if (!first_combo || !second_combo || !boxed_closure) return;
+    char first[AEUI_COMBO_MAX], second[AEUI_COMBO_MAX];
+    if (!boxed_closure || !aeui_combo_read("shortcut_chord", first_combo, first, sizeof(first)) ||
+        !aeui_combo_read("shortcut_chord", second_combo, second, sizeof(second))) return;
     AeuiChord* nc = (AeuiChord*)realloc(chords, sizeof(AeuiChord) * (size_t)(nchords + 1));
     if (!nc) return;
     chords = nc;
-    combo_normalize(first_combo, chords[nchords].first, (int)sizeof(chords[0].first));
-    combo_normalize(second_combo, chords[nchords].second, (int)sizeof(chords[0].second));
+    snprintf(chords[nchords].first, sizeof(chords[0].first), "%s", first);
+    snprintf(chords[nchords].second, sizeof(chords[0].second), "%s", second);
     chords[nchords].closure = (AeClosure*)boxed_closure;
     nchords++;
 }
@@ -6949,35 +6910,6 @@ int aether_ui_window_key_deliver(const char* key_name, int mods) {
 // The ABI's mods bits (1 shift, 2 ctrl, 4 alt, 8 super) from ours.
 static int aeui_abi_mods(int km) {
     return ((km & KM_SHIFT) ? 1 : 0) | ((km & KM_CTRL) ? 2 : 0) | ((km & KM_ALT) ? 4 : 0) | ((km & KM_CMD) ? 8 : 0);
-}
-
-// A canonical combo back into (key name, ABI mods), with the key spelled as
-// a real keypress spells it ("BackSpace", "Return", "Left"), so a spec drives
-// the same strings the app receives from a keyboard.
-static int aeui_combo_split(const char* canonical, char* name, int namesize) {
-    int km = 0;
-    const char* p = canonical;
-    for (;;) {
-        const char* plus = strchr(p, '+');
-        if (!plus || plus == p) break;
-        size_t n = (size_t)(plus - p);
-        int m = (n == 4 && !strncmp(p, "ctrl", 4)) ? KM_CTRL : (n == 3 && !strncmp(p, "alt", 3)) ? KM_ALT
-              : (n == 5 && !strncmp(p, "shift", 5)) ? KM_SHIFT : (n == 3 && !strncmp(p, "cmd", 3)) ? KM_CMD : 0;
-        if (!m) break;
-        km |= m;
-        p = plus + 1;
-    }
-    static const char* canon[] = {
-        "left", "Left", "right", "Right", "up", "Up", "down", "Down", "return", "Return",
-        "enter", "Return", "escape", "Escape", "esc", "Escape", "tab", "Tab", "space", "space",
-        "backspace", "BackSpace", "delete", "Delete", "home", "Home", "end", "End",
-        "page_up", "Page_Up", "page_down", "Page_Down", "insert", "Insert", NULL };
-    for (int i = 0; canon[i]; i += 2) {
-        if (!strcmp(p, canon[i])) { snprintf(name, (size_t)namesize, "%s", canon[i + 1]); return aeui_abi_mods(km); }
-    }
-    if (p[0] == 'f' && p[1] >= '1' && p[1] <= '9') { snprintf(name, (size_t)namesize, "F%s", p + 1); return aeui_abi_mods(km); }
-    snprintf(name, (size_t)namesize, "%s", p);
-    return aeui_abi_mods(km);
 }
 
 // Tab / Shift+Tab move focus through the focusable widgets, as a desktop
@@ -7081,8 +7013,16 @@ static jboolean JNICALL native_key(JNIEnv* env, jclass cls, jint code, jint meta
     char name[16], base[16];
     int km = 0;
     if (!aeui_key_describe(code, meta, unicode, name, base, &km)) return JNI_FALSE;
-    char canonical[64];
+    char canonical[AEUI_COMBO_MAX];
     combo_canonical(km, base, canonical, (int)sizeof(canonical));
+    // A symbol typed with Shift, however the app wrote it ("Ctrl+?" is what
+    // `canonical` says; "Ctrl+Shift+/" and "Ctrl+Shift+?" are the others).
+    char plain[8], ways[3][AEUI_COMBO_MAX];
+    if ((meta & 0x1) && aeui_combo_unshifted(name, plain, sizeof(plain))) {
+        int n = aeui_combo_spellings(km | KM_SHIFT, name, plain, ways);
+        for (int i = 0; i < n; i++)
+            if (combo_bound(ways[i])) { snprintf(canonical, sizeof(canonical), "%s", ways[i]); break; }
+    }
     int consumed = 0;
     if ((*env)->PushLocalFrame(env, 16) != 0) return JNI_FALSE;
     aeui_key_route(canonical, name, aeui_abi_mods(km), &consumed);
@@ -7164,9 +7104,9 @@ static int aeui_textarea_real_key(JNIEnv* env, const char* combo) {
     jobject f = g_activity ? JO(g_activity, M_Act_getCurrentFocus) : NULL;
     if (!f) return -1;
     if (!aeui_ta(aether_ui_handle_for_widget(f))) return -1;
-    char canonical[64], name[64];
-    combo_normalize(combo, canonical, (int)sizeof(canonical));
-    int mods = aeui_combo_split(canonical, name, (int)sizeof(name));
+    char name[40], why[96];
+    int mods;
+    if (!aeui_combo_parse(combo, &mods, name, sizeof(name), why, sizeof(why))) return -1;
     int code = aeui_key_code(name);
     if (!code) return -1;
     // KeyEvent's META_*_ON with its LEFT_ON, as a left-hand key sets them.
@@ -7182,9 +7122,13 @@ static int aeui_textarea_real_key(JNIEnv* env, const char* combo) {
 // The driver's /window/key?combo=: the same route, then the window's own
 // keys (Escape closes an overlay, Tab moves focus) when nothing took it.
 static int aeui_driver_key(JNIEnv* env, const char* combo) {
-    char canonical[64], name[64];
-    combo_normalize(combo, canonical, (int)sizeof(canonical));
-    int mods = aeui_combo_split(canonical, name, (int)sizeof(name));
+    char canonical[AEUI_COMBO_MAX], name[40], why[96];
+    int mods;
+    if (!aeui_combo_parse(combo, &mods, name, sizeof(name), why, sizeof(why))) return 0;   // no keyboard has it
+    char plain[8], ways[3][AEUI_COMBO_MAX];
+    int n = aeui_combo_spellings(mods, name, aeui_combo_unshifted(name, plain, sizeof(plain)), ways), w = 0;
+    while (w < n && !combo_bound(ways[w])) w++;
+    snprintf(canonical, sizeof(canonical), "%.*s", AEUI_COMBO_MAX - 1, ways[w < n ? w : 0]);
     int consumed = 0;
     int fired = aeui_key_route(canonical, name, mods, &consumed);
     if (!fired) {

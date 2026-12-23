@@ -27,6 +27,10 @@
 #include <dlfcn.h>        /* a real key for the driver: XTEST, loaded when asked for */
 #include <pango/pangocairo.h>   /* a textarea's line numbers */
 #include <epoxy/gl.h>   /* gpuview (#92): GTK4 already links epoxy for its own GL */
+/* What a shortcut may say. GDK's own names are keys here too ("KP_Add"). */
+#define AEUI_PRIMARY_IS_CMD 0
+#define AEUI_COMBO_KNOWS(name) (gdk_keyval_from_name(name) != GDK_KEY_VoidSymbol && gdk_keyval_from_name(name) != 0)
+#include "aether_ui_combo.h"
 
 #ifdef AEUI_HAVE_LIBNOTIFY
 #include <libnotify/notify.h>
@@ -6007,55 +6011,62 @@ static gboolean aeui_shortcut_activate(GtkWidget* widget, GVariant* args,
     return TRUE;
 }
 
-// "Ctrl+R" → "<Control>r". GTK's own syntax ("<Control>r") passes
-// through untouched. Named keys (Escape, Delete, F5…) keep their case.
-static char* aeui_normalize_combo(const char* combo) {
-    if (!combo) return strdup("");
-    if (combo[0] == '<') {
-        // GTK's own syntax passes through, except <Primary> becomes
-        // <Control> -- what GTK resolves it to here anyway -- so a driver
-        // "Ctrl+Z" and a "<Primary>z" registration compare equal.
-        const char* pr = strstr(combo, "<Primary>");
-        if (!pr) return strdup(combo);
-        size_t pre = (size_t)(pr - combo);
-        char* out = malloc(strlen(combo) + 1);   // same length as "<Primary>"
-        memcpy(out, combo, pre);
-        strcpy(out + pre, "<Control>");
-        strcat(out, pr + strlen("<Primary>"));
-        return out;
+// A combo (aether_ui_combo.h: "Ctrl+R", "Option+Left", "Cmd+[", GTK's own
+// "<Control>r") in GTK's trigger syntax, always the same for the same key:
+// "<Control>r". The driver's /window/key is matched by it too. NULL when the
+// combo cannot be understood; with a `verb`, having said why.
+static char* aeui_normalize_combo(const char* verb, const char* combo) {
+    int mods;
+    char key[40], why[96];
+    if (!combo || !*combo) return NULL;
+    if (!aeui_combo_parse(combo, &mods, key, sizeof(key), why, sizeof(why))) {
+        if (verb) aeui_combo_warn(verb, combo, why);
+        return NULL;
     }
-    char mods[128] = "";
-    char key[64] = "";
-    char tmp[192];
-    snprintf(tmp, sizeof(tmp), "%s", combo);
-    char* save = NULL;
-    for (char* tok = strtok_r(tmp, "+", &save); tok;
-         tok = strtok_r(NULL, "+", &save)) {
-        // Primary is the platform's command key (GTK's own <Primary>): on
-        // this backend that is Control. Spelled out as <Control> rather than
-        // passed through as <Primary> so the driver's /window/key, which
-        // compares normalized trigger strings, matches "Ctrl+Z" against a
-        // "Primary+Z" registration exactly as the keyboard does. It used to
-        // fall through as the KEY, so "Primary+Z" registered a bare "z".
-        if (!g_ascii_strcasecmp(tok, "Ctrl") || !g_ascii_strcasecmp(tok, "Control")
-            || !g_ascii_strcasecmp(tok, "Primary")) {
-            strcat(mods, "<Control>");
-        } else if (!g_ascii_strcasecmp(tok, "Shift")) {
-            strcat(mods, "<Shift>");
-        } else if (!g_ascii_strcasecmp(tok, "Alt")) {
-            strcat(mods, "<Alt>");
-        } else if (!g_ascii_strcasecmp(tok, "Super") ||
-                   !g_ascii_strcasecmp(tok, "Cmd") ||
-                   !g_ascii_strcasecmp(tok, "Meta")) {
-            strcat(mods, "<Super>");
-        } else {
-            snprintf(key, sizeof(key), "%s", tok);
-        }
+    const char* name = key;
+    if ((unsigned char)key[0] >= 0x80) {   // "é" is the key GTK calls "eacute"
+        const char* n = gdk_keyval_name(gdk_unicode_to_keyval(g_utf8_get_char(key)));
+        if (n) name = n;
     }
-    if (strlen(key) == 1 && key[0] >= 'A' && key[0] <= 'Z') key[0] += 32;
-    char out[256];
-    snprintf(out, sizeof(out), "%s%s", mods, key);
+    char out[128];
+    snprintf(out, sizeof(out), "%s%s%s%s%s", (mods & AEUI_COMBO_CTRL) ? "<Control>" : "",
+             (mods & AEUI_COMBO_SHIFT) ? "<Shift>" : "", (mods & AEUI_COMBO_ALT) ? "<Alt>" : "",
+             (mods & AEUI_COMBO_CMD) ? "<Super>" : "", name);
     return strdup(out);
+}
+
+// GTK takes Shift as used up when it is what typed the symbol, so
+// "<Control><Shift>slash" and "<Control><Shift>1" never matched a person's
+// key: it hears "<Control>question". That second way to say `trig`, by what
+// the key types with Shift on this keyboard, into `out`; 0 when Shift types
+// nothing else (Left) or only a capital.
+static int aeui_shifted_trigger(const char* trig, char* out, size_t n) {
+    const char* shift = strstr(trig, "<Shift>");
+    const char* key = strrchr(trig, '>');
+    GdkDisplay* d = gdk_display_get_default();
+    if (!shift || !key || !d) return 0;
+    guint kv = gdk_keyval_from_name(key + 1), typed = 0;
+    guint32 uc = gdk_keyval_to_unicode(kv);
+    if (uc <= 0x20 || uc == 0x7f || gdk_keyval_to_upper(kv) != gdk_keyval_to_lower(kv)) return 0;
+    GdkKeymapKey* keys = NULL;
+    int count = 0;
+    if (!gdk_display_map_keyval(d, kv, &keys, &count) || count < 1) return 0;
+    gdk_display_translate_key(d, keys[0].keycode, GDK_SHIFT_MASK, keys[0].group, &typed, NULL, NULL, NULL);
+    g_free(keys);
+    const char* name = typed ? gdk_keyval_name(typed) : NULL;
+    if (!name) return 0;
+    int mods_end = (int)(key + 1 - trig), before = (int)(shift - trig);
+    snprintf(out, n, "%.*s%.*s%s", before, trig, mods_end - before - 7, shift + 7, name);
+    return 1;
+}
+
+// A normalized trigger as GTK's, in both of those ways.
+static GtkShortcutTrigger* aeui_gtk_trigger(const char* trig) {
+    GtkShortcutTrigger* t = gtk_shortcut_trigger_parse_string(trig);
+    char other[128];
+    if (!t || !aeui_shifted_trigger(trig, other, sizeof(other))) return t;
+    GtkShortcutTrigger* u = gtk_shortcut_trigger_parse_string(other);
+    return u ? gtk_alternative_trigger_new(t, u) : t;
 }
 
 static void aeui_attach_shortcut(AeuiShortcut* s) {
@@ -6067,8 +6078,7 @@ static void aeui_attach_shortcut(AeuiShortcut* s) {
         gtk_widget_add_controller(GTK_WIDGET(primary_window),
                                   GTK_EVENT_CONTROLLER(aeui_shortcut_ctl));
     }
-    GtkShortcutTrigger* trig =
-        gtk_shortcut_trigger_parse_string(s->trigger_str);
+    GtkShortcutTrigger* trig = aeui_gtk_trigger(s->trigger_str);
     if (!trig) {
         fprintf(stderr, "[aeui-shortcut] unparseable combo '%s' ('%s')\n",
                 s->combo, s->trigger_str);
@@ -6319,7 +6329,7 @@ static gboolean aeui_chord_key_activate(GtkWidget* widget, GVariant* args,
 
 static void aeui_register_chord_key(const char* norm_trig) {
     if (!aeui_shortcut_ctl || !primary_window) return;  // attaches at activate
-    GtkShortcutTrigger* trig = gtk_shortcut_trigger_parse_string(norm_trig);
+    GtkShortcutTrigger* trig = aeui_gtk_trigger(norm_trig);
     if (!trig) return;
     gtk_shortcut_controller_add_shortcut(aeui_shortcut_ctl,
         gtk_shortcut_new(trig,
@@ -6330,13 +6340,16 @@ static void aeui_register_chord_key(const char* norm_trig) {
 void aether_ui_shortcut_chord_impl(const char* first_combo,
                                    const char* second_combo,
                                    void* boxed_closure) {
+    char* first = aeui_normalize_combo("shortcut_chord", first_combo);
+    char* second = aeui_normalize_combo("shortcut_chord", second_combo);
+    if (!first || !second) { free(first); free(second); return; }
     if (aeui_chord_count >= aeui_chord_capacity) {
         aeui_chord_capacity = aeui_chord_capacity == 0 ? 8 : aeui_chord_capacity * 2;
         aeui_chords = realloc(aeui_chords, sizeof(AeuiChord) * aeui_chord_capacity);
     }
     AeuiChord* ch = &aeui_chords[aeui_chord_count++];
-    ch->prefix_trig = aeui_normalize_combo(first_combo);
-    ch->second_trig = aeui_normalize_combo(second_combo);
+    ch->prefix_trig = first;
+    ch->second_trig = second;
     ch->closure = (AeClosure*)boxed_closure;
     // Register both combos as controller shortcuts so GTK actually delivers
     // the keys to us; their actions route into the chord state machine.
@@ -6349,6 +6362,8 @@ void aether_ui_shortcut_chord_impl(const char* first_combo,
 // inactive). NULL predicate = always active (plain ui.shortcut).
 void aether_ui_shortcut_when_impl(const char* combo, void* boxed_closure,
                                   void* enabled_closure) {
+    char* trigger = aeui_normalize_combo("shortcut", combo);
+    if (!trigger) return;
     if (aeui_shortcut_count >= aeui_shortcut_capacity) {
         aeui_shortcut_capacity = aeui_shortcut_capacity == 0
             ? 16 : aeui_shortcut_capacity * 2;
@@ -6357,7 +6372,7 @@ void aether_ui_shortcut_when_impl(const char* combo, void* boxed_closure,
     }
     AeuiShortcut* s = &aeui_shortcuts[aeui_shortcut_count++];
     s->combo = strdup(combo ? combo : "");
-    s->trigger_str = aeui_normalize_combo(combo);
+    s->trigger_str = trigger;
     s->closure = (AeClosure*)boxed_closure;
     s->enabled = (AeClosure*)enabled_closure;
     s->attached = 0;
@@ -6419,7 +6434,8 @@ static void aeui_attach_pending_shortcuts(void) {
 // Tab / Shift+Tab move focus through the real GTK focus chain. Escape
 // runs the overlay-dismiss path. Returns 1 if something handled it.
 int aeui_window_key_fire(const char* combo) {
-    char* want = aeui_normalize_combo(combo);
+    char* want = aeui_normalize_combo(NULL, combo);
+    if (!want) return 0;   // no keyboard has it
     // Chord layer first: a prefix key arms, a completion key fires the chord.
     // If the chord machine consumed it (armed or completed), we're done.
     if (aeui_chord_feed(want) == 1) { free(want); return 1; }
@@ -10982,6 +10998,8 @@ static int aeui_x11_real_key(GtkWidget* target, const char* key, int mods) {
     if (keysym == GDK_KEY_VoidSymbol || keysym == 0) return 0;
     unsigned int kc = keycode_of(dpy, keysym);
     if (!kc) return 0;
+    char plain[8];
+    if (aeui_combo_unshifted(key, plain, sizeof(plain))) mods |= 1;   // no other way to type "?"
     static const guint modsyms[4] = { GDK_KEY_Shift_L, GDK_KEY_Control_L, GDK_KEY_Alt_L, GDK_KEY_Super_L };
     unsigned int modkc[4] = { 0, 0, 0, 0 };
     for (int i = 0; i < 4; i++) {
@@ -10990,7 +11008,7 @@ static int aeui_x11_real_key(GtkWidget* target, const char* key, int mods) {
         if (!modkc[i]) return 0;
     }
     trap_push(d);
-    // the keys go where the X focus is: the window the textarea is in
+    // the keys go where the X focus is: the window `target` is in
     set_focus(dpy, xid_of(surface), 2 /* RevertToParent */, 0 /* CurrentTime */);
     for (int i = 0; i < 4; i++) if (modkc[i]) fake(dpy, modkc[i], 1, 0);
     fake(dpy, kc, 1, 0);
@@ -11002,7 +11020,8 @@ static int aeui_x11_real_key(GtkWidget* target, const char* key, int mods) {
 }
 
 static int aeui_textarea_real_key(AeuiTa* st, const char* combo) {
-    char* want = aeui_normalize_combo(combo);
+    char* want = aeui_normalize_combo(NULL, combo);
+    if (!want) return 0;
     char kname[64];
     int kmods = aeui_trigger_split(want, kname, sizeof(kname));
     free(want);
@@ -11066,6 +11085,20 @@ static gboolean test_action_idle_body(gpointer data) {
             AeuiTa* fst = aeui_ta_of(gtk_root_get_focus(GTK_ROOT(primary_window)));
             if (fst) {
                 ta->retval = aeui_textarea_real_key(fst, ta->sval);
+                ta->result = 0;
+                ta->done = 1;
+                return G_SOURCE_REMOVE;
+            }
+            // Anywhere else in the window too, where X lets a program type:
+            // GTK's own shortcut matching is then what is tested, not the
+            // comparison of strings below.
+            char* want = aeui_normalize_combo(NULL, ta->sval);
+            char kname[64];
+            int kmods = want ? aeui_trigger_split(want, kname, sizeof(kname)) : 0;
+            int sent = want && aeui_x11_real_key(GTK_WIDGET(primary_window), kname, kmods);
+            free(want);
+            if (sent) {
+                ta->retval = 1;
                 ta->result = 0;
                 ta->done = 1;
                 return G_SOURCE_REMOVE;
@@ -12830,7 +12863,6 @@ void aether_ui_menu_bar_attach(int app_handle, int bar_handle) {
 }
 
 // Menu items' accelerators (menu_item_accel): Primary is Ctrl here.
-#define AEUI_PRIMARY_IS_CMD 0
 #include "aether_ui_accel.h"
 
 // An item's accelerator on the app: GTK runs the action for the key and
@@ -12839,26 +12871,16 @@ static void aeui_menu_action_accel(GtkApplication* app, GtkMenuAction* a) {
     if (!app || !a->accel) return;
     char detailed[96];
     snprintf(detailed, sizeof(detailed), "app.%s", a->action_name);
-    const char* accels[] = { a->accel, NULL };
+    char other[128];
+    const char* accels[] = { a->accel, aeui_shifted_trigger(a->accel, other, sizeof(other)) ? other : NULL, NULL };
     gtk_application_set_accels_for_action(app, detailed, accels);
 }
 
 // "Primary+Shift+S" in GTK's accelerator syntax: "<Control><Shift>s".
 static void aeui_gtk_accel(const char* accel, char* out, size_t n) {
-    char key[32];
-    int mods = aeui_accel_parse(accel, key, sizeof(key));
-    static const struct { const char* a; const char* g; } K[] = {
-        {"return", "Return"}, {"tab", "Tab"}, {"escape", "Escape"}, {"space", "space"},
-        {"backspace", "BackSpace"}, {"delete", "Delete"}, {"home", "Home"}, {"end", "End"},
-        {"pageup", "Page_Up"}, {"pagedown", "Page_Down"}, {"left", "Left"}, {"right", "Right"},
-        {"up", "Up"}, {"down", "Down"}, {"+", "plus"}, {"-", "minus"}, {NULL, NULL}
-    };
-    char k[32];
-    snprintf(k, sizeof(k), "%s", key);
-    for (int i = 0; K[i].a; i++) if (!strcmp(key, K[i].a)) snprintf(k, sizeof(k), "%s", K[i].g);
-    if (key[0] == 'f' && key[1] >= '1' && key[1] <= '9') snprintf(k, sizeof(k), "F%s", key + 1);
-    snprintf(out, n, "%s%s%s%s%s", (mods & AEUI_ACC_CTRL) ? "<Control>" : "", (mods & AEUI_ACC_SHIFT) ? "<Shift>" : "",
-             (mods & AEUI_ACC_ALT) ? "<Alt>" : "", (mods & AEUI_ACC_CMD) ? "<Meta>" : "", k);
+    char* t = aeui_normalize_combo(NULL, accel);   // aeui_accel_note says why not
+    snprintf(out, n, "%s", t ? t : "");
+    free(t);
 }
 
 void aether_ui_menu_add_item_accel(int menu_handle, const char* label,
@@ -12868,8 +12890,10 @@ void aether_ui_menu_add_item_accel(int menu_handle, const char* label,
         char g[64];
         aeui_gtk_accel(accel, g, sizeof(g));
         GtkMenuAction* a = &gtk_menu_actions[gtk_menu_action_count - 1];
-        a->accel = strdup(g);
-        aeui_menu_action_accel((app_count > 0) ? apps[0].gtk_app : NULL, a);
+        if (g[0]) {
+            a->accel = strdup(g);
+            aeui_menu_action_accel((app_count > 0) ? apps[0].gtk_app : NULL, a);
+        }
     }
     aeui_accel_note(menu_handle, label, accel, boxed_closure);
 }

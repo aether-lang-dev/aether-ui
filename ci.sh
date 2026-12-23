@@ -425,6 +425,22 @@ else
 fi
 
 echo
+echo "=== Phase 0d: every shortcut spelling is read one way (tests/test_combo.c) ==="
+# backend/aether_ui_combo.h, which all five backends read a combo with. Built
+# twice: as Linux and Windows have Primary (Ctrl), and as macOS and iOS do.
+for cmd in 0 1; do
+    if "$HOST_CC" -Wall -Wextra -Werror -DAEUI_PRIMARY_IS_CMD=$cmd "$ROOT/tests/test_combo.c" \
+            -o "/tmp/ci_test_combo_$cmd" > /tmp/ci_test_combo.log 2>&1 \
+            && "/tmp/ci_test_combo_$cmd" >> /tmp/ci_test_combo.log 2>&1; then
+        echo "  OK   PRIMARY_IS_CMD=$cmd ($(tail -1 /tmp/ci_test_combo.log))"
+    else
+        echo "  FAIL test_combo, PRIMARY_IS_CMD=$cmd"
+        tail -20 /tmp/ci_test_combo.log | sed 's/^/       /'
+        FAIL=$((FAIL + 1))
+    fi
+done
+
+echo
 echo "=== Phase 0: AeVG unit tests (pure Aether) ==="
 for t in "${AEVG_TESTS[@]}"; do
     src="vg/test/${t}.ae"
@@ -1106,7 +1122,7 @@ else
     # virtualised grid, with a vslider: a rotated UISlider in a box),
     # a11y_demo (roles, names, and a11y_announce through UIAccessibility),
     # vg_chart_demo (vg/chart's charts on UIKit's vg scenes).
-    for SIM_EX in listbox_demo frametick_demo vg_image_demo vgpaint_demo spacercanvas_demo pixelated_demo submit_demo datagrid_demo a11y_demo vg_chart_demo scrollbar_demo secondary_demo typography_demo canvasinput_demo fillacross_demo fillnest_demo splitfill_demo splitcol_demo gridfill_demo splithold_demo; do
+    for SIM_EX in listbox_demo frametick_demo vg_image_demo vgpaint_demo spacercanvas_demo pixelated_demo submit_demo datagrid_demo a11y_demo vg_chart_demo scrollbar_demo secondary_demo typography_demo canvasinput_demo fillacross_demo fillnest_demo splitfill_demo splitcol_demo gridfill_demo splithold_demo shortcut_demo; do
         [ "$sim_fail" -eq 0 ] || break
         SIM_FRAME_SOURCE=""
         if [ "$SIM_EX" = frametick_demo ]; then SIM_FRAME_SOURCE=cadisplaylink; fi

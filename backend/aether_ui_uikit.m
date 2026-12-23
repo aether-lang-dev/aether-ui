@@ -6402,22 +6402,25 @@ void aether_ui_window_on_key_impl(void* boxed_closure) {
     g_window_key_closures[g_window_key_count++] = (AeClosure*)boxed_closure;
 }
 static int aeui_try_fire_shortcut(const char* combo);   // defined in the shortcut section
+static int aeui_shortcut_dispatch(const char* combo);
+static int aeui_combo_bound(const char* combo);
 
 int aether_ui_window_key_deliver(const char* key_name, int mods) {
-    // Registered shortcuts get first refusal (combo built as [Cmd+][Ctrl+][Alt+]
-    // [Shift+]Key, and the bare key too), then the window's any-key handler.
+    // Registered shortcuts get first refusal, in every way an app may have
+    // written the key (aether_ui_combo.h), then the window's any-key handler.
     int fired = 0;
     const char* k = key_name ? key_name : "";
-    if (mods) {
-        char combo[96]; combo[0] = '\0';
-        if (mods & 8) strncat(combo, "Cmd+",  sizeof(combo) - strlen(combo) - 1);
-        if (mods & 2) strncat(combo, "Ctrl+", sizeof(combo) - strlen(combo) - 1);
-        if (mods & 4) strncat(combo, "Alt+",  sizeof(combo) - strlen(combo) - 1);
-        if (mods & 1) strncat(combo, "Shift+",sizeof(combo) - strlen(combo) - 1);
-        strncat(combo, k, sizeof(combo) - strlen(combo) - 1);
-        fired = aeui_try_fire_shortcut(combo);
+    char ways[3][AEUI_COMBO_MAX], base[32];
+    int n_ways = aeui_combo_spellings(mods, k, aeui_combo_unshifted(k, base, sizeof(base)), ways);
+    int w = 0;
+    while (w < n_ways && !aeui_combo_bound(ways[w])) w++;
+    fired = aeui_shortcut_dispatch(ways[w < n_ways ? w : 0]);
+    // With Shift alone a shortcut on "g" takes a typed G too, as on AppKit
+    // (it used to fire under Ctrl and Cmd as well, as nowhere else).
+    if (!fired && mods == AEUI_COMBO_SHIFT && k[0] && !k[1]) {
+        aeui_combo_spellings(0, k, NULL, ways);
+        fired = aeui_try_fire_shortcut(ways[0]);
     }
-    if (!fired) fired = aeui_try_fire_shortcut(k);
     // A shortcut that took the key is the key's end, as on the desktops (a
     // shortcut consumes it there before any key handler hears it): the
     // grid's editor's Tab moved twice, its shortcut's and the key handler's.
@@ -7120,7 +7123,7 @@ void aether_ui_menu_add_item_accel(int menu_handle, const char* label,
         int mods = aeui_accel_parse(accel, key, sizeof(key));
         snprintf(combo, sizeof(combo), "%s%s%s%s%s", (mods & AEUI_ACC_CTRL) ? "Ctrl+" : "", (mods & AEUI_ACC_ALT) ? "Alt+" : "",
                  (mods & AEUI_ACC_SHIFT) ? "Shift+" : "", (mods & AEUI_ACC_CMD) ? "Cmd+" : "", key);
-        aether_ui_shortcut_impl(combo, boxed_closure);
+        if (key[0]) aether_ui_shortcut_impl(combo, boxed_closure);
     }
     aeui_accel_note(menu_handle, label, accel, boxed_closure);
 }
@@ -7740,41 +7743,22 @@ void aether_ui_toggle_set_group(int handle, int group_with) {
 typedef struct { char* combo; AeClosure* closure; AeClosure* enabled; } AeuiShortcut;
 static AeuiShortcut* shortcuts = NULL;
 static int shortcut_count = 0, shortcut_cap = 0;
+// Two-key chords (they were stored as one string no key could match).
+typedef struct { char first[AEUI_COMBO_MAX]; char second[AEUI_COMBO_MAX]; AeClosure* closure; } AeuiChord;
+static AeuiChord* chords = NULL;
+static int chord_count = 0;
+static char chord_pending[AEUI_COMBO_MAX] = "";   // the armed first key, "" for none
+static CFTimeInterval chord_armed_at = 0;
 
-// "Primary" is the platform's command key (GTK's <Primary>): Command here
-// and on AppKit, Control on GTK4 and Win32. Combos are matched verbatim
-// against the "[Cmd+][Ctrl+][Alt+][Shift+]Key" spelling window_key_deliver
-// builds, so the token is resolved at registration: "Primary+Z" is stored as
-// "Cmd+Z". Returns a malloc'd copy.
-static char* aeui_resolve_primary(const char* combo) {
-    size_t n = strlen(combo);
-    char* out = malloc(n + 1);          // "Cmd" is shorter than "Primary"
-    size_t o = 0;
-    const char* p = combo;
-    // Tokens split on '+' and on ' ' (a chord is stored "first second").
-    while (*p) {
-        size_t len = strcspn(p, "+ ");
-        const char* sep = p[len] ? p + len : NULL;
-        if (sep && *sep == '+' && len == 7 && strncasecmp(p, "Primary", 7) == 0) {
-            memcpy(out + o, "Cmd", 3); o += 3;
-        } else {
-            memcpy(out + o, p, len); o += len;
-        }
-        if (!sep) break;
-        out[o++] = *sep;
-        p = sep + 1;
-    }
-    out[o] = '\0';
-    return out;
-}
-
+// Combos are kept and matched in aether_ui_combo.h's one spelling.
 void aether_ui_shortcut_when_impl(const char* combo, void* boxed_closure, void* enabled_closure) {
-    if (!combo || !boxed_closure) return;
+    char canonical[AEUI_COMBO_MAX];
+    if (!boxed_closure || !aeui_combo_read("shortcut", combo, canonical, sizeof(canonical))) return;
     if (shortcut_count >= shortcut_cap) {
         shortcut_cap = shortcut_cap == 0 ? 16 : shortcut_cap * 2;
         shortcuts = realloc(shortcuts, sizeof(AeuiShortcut) * shortcut_cap);
     }
-    shortcuts[shortcut_count].combo = aeui_resolve_primary(combo);
+    shortcuts[shortcut_count].combo = strdup(canonical);
     shortcuts[shortcut_count].closure = (AeClosure*)boxed_closure;
     shortcuts[shortcut_count].enabled = (AeClosure*)enabled_closure;
     shortcut_count++;
@@ -7784,12 +7768,46 @@ void aether_ui_shortcut_impl(const char* combo, void* boxed_closure) {
 }
 void aether_ui_shortcut_chord_impl(const char* first_combo, const char* second_combo,
                                    void* boxed_closure) {
-    // Store the two-key chord as "first second"; the deliver path matches the
-    // whole string. (A real live chord tracker is a later pass.)
-    char buf[128];
-    snprintf(buf, sizeof(buf), "%s %s", first_combo ? first_combo : "",
-             second_combo ? second_combo : "");
-    aether_ui_shortcut_when_impl(buf, boxed_closure, NULL);
+    char first[AEUI_COMBO_MAX], second[AEUI_COMBO_MAX];
+    if (!boxed_closure || !aeui_combo_read("shortcut_chord", first_combo, first, sizeof(first))
+        || !aeui_combo_read("shortcut_chord", second_combo, second, sizeof(second))) return;
+    AeuiChord* more = realloc(chords, sizeof(AeuiChord) * (size_t)(chord_count + 1));
+    if (!more) return;
+    chords = more;
+    AeuiChord* c = &chords[chord_count++];
+    snprintf(c->first, sizeof(c->first), "%s", first);
+    snprintf(c->second, sizeof(c->second), "%s", second);
+    c->closure = (AeClosure*)boxed_closure;
+}
+
+// Is anything registered for `combo`, as a shortcut or half of a chord?
+static int aeui_combo_bound(const char* combo) {
+    for (int i = 0; i < shortcut_count; i++) if (strcmp(shortcuts[i].combo, combo) == 0) return 1;
+    for (int i = 0; i < chord_count; i++)
+        if (strcmp(chords[i].first, combo) == 0 || strcmp(chords[i].second, combo) == 0) return 1;
+    return 0;
+}
+
+// Chords first, as on the other backends: a first key arms, the second, within
+// 1.5 s, fires; any other lets go. Then the shortcuts.
+static int aeui_shortcut_dispatch(const char* combo) {
+    CFTimeInterval now = CACurrentMediaTime();
+    char armed[AEUI_COMBO_MAX];
+    snprintf(armed, sizeof(armed), "%s", now - chord_armed_at <= 1.5 ? chord_pending : "");
+    chord_pending[0] = '\0';
+    for (int i = 0; armed[0] && i < chord_count; i++) {
+        if (strcmp(chords[i].first, armed) != 0 || strcmp(chords[i].second, combo) != 0) continue;
+        AeClosure* c = chords[i].closure;
+        if (c && c->fn) ((void(*)(void*))c->fn)(c->env);
+        return 1;
+    }
+    for (int i = 0; i < chord_count; i++) {
+        if (strcmp(chords[i].first, combo) != 0) continue;
+        snprintf(chord_pending, sizeof(chord_pending), "%s", combo);
+        chord_armed_at = now;
+        return 1;
+    }
+    return aeui_try_fire_shortcut(combo);
 }
 
 // Fire a shortcut whose combo matches `combo` exactly, honouring its `enabled`
@@ -8314,34 +8332,6 @@ static int hook_canvas_paint_counters(int canvas_id, int* full_paints,
     return 0;
 }
 
-// "ctrl+shift+s" -> the key name and the modifier bits window_key_deliver
-// takes (1 shift, 2 ctrl, 4 alt, 8 cmd), the same spelling the specs use on
-// every backend.
-static int aeui_driver_split_combo(const char* combo, char* key, int keysz) {
-    int mods = 0;
-    key[0] = '\0';
-    const char* p = combo ? combo : "";
-    while (*p) {
-        const char* plus = strchr(p, '+');
-        size_t n = plus ? (size_t)(plus - p) : strlen(p);
-        if (plus && n > 0) {
-            if (strncasecmp(p, "shift", n) == 0 && n == 5) mods |= 1;
-            else if ((strncasecmp(p, "ctrl", n) == 0 && n == 4)
-                  || (strncasecmp(p, "control", n) == 0 && n == 7)) mods |= 2;
-            else if ((strncasecmp(p, "alt", n) == 0 && n == 3)
-                  || (strncasecmp(p, "option", n) == 0 && n == 6)) mods |= 4;
-            else if ((strncasecmp(p, "cmd", n) == 0 && n == 3)
-                  || (strncasecmp(p, "meta", n) == 0 && n == 4)
-                  || (strncasecmp(p, "super", n) == 0 && n == 5)) mods |= 8;
-            p = plus + 1;
-            continue;
-        }
-        snprintf(key, (size_t)keysz, "%.*s", (int)n, p);
-        break;
-    }
-    return mods;
-}
-
 // Every hover flag cleared and the resting colour restored, so a pointer
 // that left everything leaves nothing wearing its hover colour.
 static void aeui_driver_clear_hover(void) {
@@ -8405,8 +8395,13 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
             // A menu item's accelerator runs its item first (once: its key
             // is also in the shortcut table for a hardware keyboard).
             if (aether_ui_accel_fire(ctx->sval)) { ctx->retval = 1; ctx->result = 0; return; }
-            char key[64];
-            int mods = aeui_driver_split_combo(ctx->sval, key, sizeof(key));
+            char key[40], why[96];
+            int mods;
+            if (!aeui_combo_parse(ctx->sval, &mods, key, sizeof(key), why, sizeof(why))) {
+                ctx->retval = 0;   // no keyboard has it
+                ctx->result = 0;
+                return;
+            }
             // ?real=1 with a textarea focused: to it, as a press would go
             // (see aeui_textarea_real_key for how near that is on iOS).
             if (aether_ui_driver_real_events_now) {
