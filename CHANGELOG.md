@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Where a widget is: `widget_rect` and `widget_shown_rect`.** A widget's
+  place in its window, and the part of it that shows once scroll views and
+  the window have cut it, on all five backends. With `on_drag` they say what
+  a drag was let go over, which an app could not find out. `datagrid_cell_at`
+  says which cell a press on a grid's widget is in, so rows can be dragged.
+  `examples/dropon_demo` and its spec show all three. The driver's
+  `/widget/{id}/drag` takes `mods=N`, as its click does. Asked for by Grove.
+- **AppKit: a click that slips by a point is still a click** on a widget
+  inside one with `on_drag`. The drag used to begin at the first point of
+  movement and take the press with it; it begins at three.
+
 - **What a scroll is measured in: `scroll_in_points()` and
   `scroll_natural()`.** Asked inside a `canvas_on_scroll` callback, they say
   whether its delta is a trackpad's, in points, or a wheel's, in steps, and

@@ -8173,6 +8173,28 @@ static int hook_widget_rect(int handle, int* x, int* y, int* w, int* hgt) {
     return 0;
 }
 
+int aether_ui_widget_rect_impl(int handle, int part) {
+    UIView* v = (__bridge UIView*)aether_ui_get_widget(handle);
+    if (!v || part < 0 || part > 7) return 0;
+    int r[4] = { 0, 0, 0, 0 };
+    if (hook_widget_rect(handle, &r[0], &r[1], &r[2], &r[3]) != 0) return 0;
+    if (part > 3) {
+        UIView* ref = aeui_driver_reference_view();
+        CGRect c = CGRectIntersection(CGRectMake(r[0], r[1], r[2], r[3]), ref.bounds);
+        if (v.hidden || !v.window) return 0;
+        for (UIView* a = v.superview; a; a = a.superview) {
+            if (a.hidden) return 0;
+            if (a.clipsToBounds) c = CGRectIntersection(c, [a convertRect:a.bounds toView:ref]);
+        }
+        if (CGRectIsNull(c) || CGRectIsEmpty(c)) return 0;
+        r[0] = (int)lround(CGRectGetMinX(c));
+        r[1] = (int)lround(CGRectGetMinY(c));
+        r[2] = (int)lround(CGRectGetMaxX(c)) - r[0];
+        r[3] = (int)lround(CGRectGetMaxY(c)) - r[1];
+    }
+    return r[part & 3];
+}
+
 static void hook_widget_classes_into(int handle, char* buf, int bufsize) {
     buf[0] = '\0';
     if (handle < 1 || handle > widget_count) return;

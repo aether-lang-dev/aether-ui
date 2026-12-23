@@ -1,0 +1,81 @@
+// spec_dropon_demo.ae: widget_rect, widget_shown_rect and datagrid_cell_at,
+// by dragging a grid's row onto a list of targets that scrolls. The driver's
+// own geometry says where to press and let go; the app has to find the same
+// target from what the toolkit tells it.
+//
+// Run via ci.sh, or by hand:
+//   AETHER_UI_TEST_PORT=9222 ./target/build/examples/dropon_demo/bin/dropon_demo &
+//   UI_SPEC=dropon_demo/spec_dropon_demo tests/run_spec.sh
+import std.spec
+import std.string
+import uidriver
+
+at(id: int, field: string) -> int { return uidriver.widget_int_field_by_id(id, field) }
+
+// Press in the middle of a cell and let go at (x, y) of the window.
+drag_to(cell: string, x: int, y: int) { drag_with(cell, x, y, 0) }
+
+drag_with(cell: string, x: int, y: int, mods: int) {
+    g = find_grid(uidriver.widget_id_by_text(cell))
+    c = uidriver.widget_id_by_text(cell)
+    px = at(c, "x") + at(c, "w") / 2
+    py = at(c, "y") + at(c, "h") / 2
+    uidriver.post_ok("/widget/${g}/drag?x=${px - at(g, "x")}&y=${py - at(g, "y")}&dx=${x - px}&dy=${y - py}&mods=${mods}", "drag ${cell}")
+}
+
+// The grid a cell is in: its own widget, which has the drag.
+find_grid(cell: int) -> int {
+    id = cell
+    top = cell
+    for (i = 0; i < 12; i++) {
+        up = at(id, "parent")
+        if up <= 0 { return top }
+        id = up
+        if string.equals(uidriver.widget_str_field_by_id(id, "role"), "grid") == 1 { return id }
+        top = id
+    }
+    return top
+}
+
+says(want: string) -> int {
+    if uidriver.widget_id_by_text(want) > 0 { return 1 }
+    return 0
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    spec.describe(fw, "a row dropped on a target") {
+        spec.it("finds the target under the pointer") callback {
+            t = uidriver.widget_id_by_text("target 2")
+            drag_to("r3c0", at(t, "x") + 5, at(t, "y") + 5)
+            spec.assert_eq(says("row 3 on target 2"), 1, "the row and the target")
+            t = uidriver.widget_id_by_text("target 5")
+            drag_to("r1c1", at(t, "x") + at(t, "w") - 2, at(t, "y") + at(t, "h") - 2)
+            spec.assert_eq(says("row 1 on target 5"), 1, "up to its edges")
+        }
+        spec.it("a target scrolled out of sight takes nothing") callback {
+            t = uidriver.widget_id_by_text("target 25")
+            drag_to("r2c0", at(t, "x") + 5, at(t, "y") + 5)
+            spec.assert_eq(says("row 2 on nothing"), 1, "it does not show there")
+        }
+        spec.it("the modifier keys held are read on the way") callback {
+            t = uidriver.widget_id_by_text("target 1")
+            drag_with("r2c0", at(t, "x") + 5, at(t, "y") + 5, 4)
+            spec.assert_eq(says("row 2 copied to target 1"), 1, "Option, or Alt")
+        }
+        spec.it("a press on the header is on no row") callback {
+            t = uidriver.widget_id_by_text("target 0")
+            drag_to("r4c0", at(t, "x") + 5, at(t, "y") + 5)
+            spec.assert_eq(says("row 4 on target 0"), 1, "a row first")
+            t = uidriver.widget_id_by_text("target 1")
+            drag_to("col 0", at(t, "x") + 5, at(t, "y") + 5)
+            spec.assert_eq(says("row 4 on target 0"), 1, "and nothing changed")
+        }
+        spec.it("a click is still a click") callback {
+            uidriver.post_ok("/widget/${uidriver.widget_id_by_text("r6c0")}/click", "click a cell")
+            spec.assert_eq(says("clicked row 6"), 1, "the grid heard it")
+        }
+    }
+    return spec.run_summary(fw)
+}

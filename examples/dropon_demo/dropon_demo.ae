@@ -1,0 +1,95 @@
+// dropon_demo: a row of a grid dragged onto a widget in a list beside it.
+//
+// on_drag says how far the pointer went from the press, widget_rect where the
+// pressed widget is, and widget_shown_rect which target shows under the point
+// where it was let go. A target scrolled out of sight takes nothing, though
+// its place may be under some other widget.
+import std.string
+import ui
+import ui (
+    window, hstack, vstack, scrollview, text, datagrid, width, height, weight,
+    on_drag, set_text, enable_test_server, Widget, NO_WIDGET
+)
+
+extern os_getenv(name: string) -> string
+
+const TARGETS = 30
+
+struct Page {
+    said: Widget
+    lit: int               // the target under the pointer, -1 for none
+    row: int               // the row pressed, -1 for none
+    x: int
+    y: int
+    boxes: int[30]
+}
+
+target_at(p: *Page, x: int, y: int) -> int {
+    for (i = 0; i < TARGETS; i++) {
+        bx, by, bw, bh = ui.widget_shown_rect(p.boxes[i] as Widget)
+        if x >= bx && x < bx + bw && y >= by && y < by + bh { return i }
+    }
+    return -1
+}
+
+light(p: *Page, i: int) {
+    if i == p.lit { return }
+    if p.lit >= 0 { ui.style_bg_color(p.boxes[p.lit] as Widget, 0.90, 0.92, 0.95, 1.0) }
+    if i >= 0 { ui.style_bg_color(p.boxes[i] as Widget, 0.55, 0.75, 1.0, 1.0) }
+    p.lit = i
+}
+
+dragged(p: *Page, grid: ptr, phase: int, x: int, y: int) {
+    if phase == 0 {
+        p.row, _c = ui.datagrid_cell_at(grid, x, y)
+        p.x = x
+        p.y = y
+        return
+    }
+    if p.row < 0 { return }
+    gx, gy, _w, _h = ui.widget_rect(ui.datagrid_widget(grid))
+    at = target_at(p, gx + p.x + x, gy + p.y + y)
+    if phase == 1 { light(p, at); return }
+    light(p, -1)
+    if at < 0 { set_text(p.said, "row ${p.row} on nothing") }
+    else if (ui.modifiers() / 4) % 2 == 1 { set_text(p.said, "row ${p.row} copied to target ${at}") }
+    else { set_text(p.said, "row ${p.row} on target ${at}") }
+}
+
+main() {
+    p = heap.new(Page)
+    p.lit = -1
+    p.row = -1
+    window("drop on", 520, 320) {
+        vstack(4) {
+            p.said = text("drag a row onto a target")
+            hstack(4) {
+                weight(1)
+                scrollview() {
+                    width(150)
+                    vstack(4) {
+                        for (i = 0; i < TARGETS; i++) {
+                            t = text("target ${i}") { height(26) }
+                            ui.style_bg_color(t, 0.90, 0.92, 0.95, 1.0)
+                            p.boxes[i] = t as int
+                        }
+                    }
+                }
+                vstack(0) {
+                    weight(1)
+                    g = datagrid(50, 2, 0, 0, 0) {
+                        ui.headers() callback |c: int| { return "col ${c}" }
+                        ui.cells() callback |r: int, c: int| { return "r${r}c${c}" }
+                        ui.on_cell_click() callback |r: int, _c: int| {
+                            set_text(p.said, "clicked row ${r}")
+                        }
+                    }
+                    _d = on_drag(ui.datagrid_widget(g)) callback |phase: int, x: float, y: float| {
+                        dragged(p, g, phase, x as int, y as int)
+                    }
+                }
+            }
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}

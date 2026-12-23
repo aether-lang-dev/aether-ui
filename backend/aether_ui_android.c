@@ -54,6 +54,7 @@
 //   sizing     set_width set_height set_width_impl set_height_impl
 //              set_min_width_impl set_min_height_impl get_width_impl
 //              get_height_impl get_min_width_impl get_min_height_impl
+//              widget_rect_impl
 //              match_parent_width match_parent_height set_margin
 //              set_margin_ctx set_edge_insets set_alignment set_distribution
 //              set_rtl
@@ -3706,6 +3707,39 @@ static int aeui_extent(int handle, int vertical) {
 }
 int aether_ui_get_width_impl(int handle) { return aeui_extent(handle, 0); }
 int aether_ui_get_height_impl(int handle) { return aeui_extent(handle, 1); }
+
+JMETHOD(M_View_isShown, C_View, "isShown", "()Z");
+int aether_ui_widget_rect_impl(int handle, int part) {
+    AeuiWidget* wg = live_widget(handle);
+    if (!wg || part < 0 || part > 7) return 0;
+    JNIEnv* env = aeui_frame(16);
+    if (!env) return 0;
+    int r[4] = { 0, 0, 0, 0 };
+    int ok = aeui_rect_dp(env, wg->view, &r[0], &r[1], &r[2], &r[3]) == 0;
+    if (ok && part > 3) {
+        ok = JZ(wg->view, M_View_isShown);
+        // A ViewGroup clips its children unless told not to, up to the
+        // window's root, whose parent is no View.
+        jobject vp = ok ? JO(wg->view, M_View_getParent) : NULL;
+        while (ok && vp && (*env)->IsInstanceOf(env, vp, jcls(env, &C_ViewGroup))) {
+            int px = 0, py = 0, pw = 0, ph = 0;
+            if (aeui_rect_dp(env, vp, &px, &py, &pw, &ph) != 0) { ok = 0; break; }
+            int x1 = r[0] + r[2], y1 = r[1] + r[3];
+            if (px > r[0]) r[0] = px;
+            if (py > r[1]) r[1] = py;
+            if (px + pw < x1) x1 = px + pw;
+            if (py + ph < y1) y1 = py + ph;
+            r[2] = x1 - r[0];
+            r[3] = y1 - r[1];
+            if (r[2] <= 0 || r[3] <= 0) { ok = 0; break; }
+            jobject up = JO(vp, M_View_getParent);
+            (*env)->DeleteLocalRef(env, vp);
+            vp = up;
+        }
+    }
+    aeui_unframe(env);
+    return ok ? r[part & 3] : 0;
+}
 
 // Take the slack on that axis (GTK4's hexpand/vexpand + fill).
 static void aeui_match_parent(int handle, int vertical) {
@@ -10193,7 +10227,6 @@ static int hook_widget_pressed(int handle) { return aeui_view_state(handle, 1); 
 // picture BEHIND what is already there (DST_OVER): through the hole, and
 // under anything stacked above it, as the compositor shows it.
 JCLASS(C_PDXfermode, "android/graphics/PorterDuffXfermode");
-JMETHOD(M_View_isShown, C_View, "isShown", "()Z");
 JMETHOD(M_PDX_init, C_PDXfermode, "<init>", "(Landroid/graphics/PorterDuff$Mode;)V");
 JMETHOD(M_GPt_setXfermode, C_GPaint, "setXfermode", "(Landroid/graphics/Xfermode;)Landroid/graphics/Xfermode;");
 JSFIELD(F_PDM_DST_OVER, C_PorterDuffMode, "DST_OVER", "Landroid/graphics/PorterDuff$Mode;");

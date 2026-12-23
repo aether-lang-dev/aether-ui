@@ -36,7 +36,7 @@ exports (
     datagrid_on_select, datagrid_on_activate, datagrid_col_width, datagrid_set_col_width,
     datagrid_col_limits, datagrid_move_col, datagrid_col_model, datagrid_on_col_resize,
     datagrid_on_col_move, datagrid_on_header_click, datagrid_add_area, datagrid_clear_areas, datagrid_areas, datagrid_set_height, datagrid_fit_height, datagrid_set_rows, datagrid_set_cols, datagrid_rows, datagrid_cols, datagrid_height, datagrid_freeze_cols, datagrid_frozen_cols, datagrid_show_header, datagrid_header_shown, datagrid_cell_picture, datagrid_float, datagrid_float_move, datagrid_float_remove, datagrid_float_takes_clicks, datagrid_floats, datagrid_set_row_heights, datagrid_row_heights, datagrid_selection_glide, datagrid_glide_ms, datagrid_gliding, datagrid_glide_box, datagrid_on_edit, datagrid_edit, datagrid_edit_commit, datagrid_set_view_only, datagrid_view_only, datagrid_on_edit_cancel,
-    datagrid_edit_cancel, datagrid_editor, datagrid_hide_row, datagrid_hide_col,
+    datagrid_edit_cancel, datagrid_editor, datagrid_cell_at, datagrid_hide_row, datagrid_hide_col,
     datagrid_row_hidden, datagrid_col_hidden, datagrid_row_model, datagrid_row_view,
     datagrid_freeze_rows, datagrid_frozen_rows, datagrid_cell_tooltip, cell_tooltip,
     datagrid_merge, datagrid_unmerge, datagrid_merge_of, datagrid_set_row_height,
@@ -114,6 +114,7 @@ exports (
     window_create, window_set_body, window_show, window_close, app_quit,
     set_width, set_height, set_min_width, set_min_height, min_width, min_height, detach,
     get_width, get_height, get_min_width, get_min_height,
+    widget_rect, widget_shown_rect,
     overlay, overlay_modal, dismiss_overlay, overlay_is_live, toast, style_shadow,
     place, overlay_beside, overlay_beside_rect, overlay_side,
     transition_overlay, overlay_is_exiting,
@@ -593,6 +594,7 @@ extern aether_ui_get_min_width_impl(handle: Widget) -> int
 extern aether_ui_get_min_height_impl(handle: Widget) -> int
 extern aether_ui_get_width_impl(handle: Widget) -> int
 extern aether_ui_get_height_impl(handle: Widget) -> int
+extern aether_ui_widget_rect_impl(handle: Widget, part: int) -> int
 
 // In-window overlay layer (roadmap item 1). win_handle 0 = the primary
 // (main) window. anchor is a packed int (halign bits 0-1, valign bits 2-3);
@@ -5892,6 +5894,31 @@ get_width(handle: Widget) -> int {
 
 get_height(handle: Widget) -> int {
     return aether_ui_get_height_impl(handle)
+}
+
+// widget_rect(h) -> (x, y, w, h): where a widget is in its window, from the
+// top left of the window's content, in the units get_width uses. A widget
+// scrolled out of sight has a place too, above or below what shows. All 0
+// before the first layout pass.
+//
+// widget_shown_rect(h): the part of it that shows, cut to the scroll views it
+// is in and to the window; w and h are 0 when none of it does (scrolled away,
+// hidden). Which widget is under a point is a question for this one.
+//
+// Together with on_drag they say what a drag was let go over: the pressed
+// widget's place, and the offset from the press.
+//   on_drag(row) callback |phase: int, dx: float, dy: float| {
+//       if phase == 0 { press_x = dx; press_y = dy; return }
+//       x, y, _w, _h = widget_rect(row)
+//       // the pointer is at (x + press_x + dx, y + press_y + dy)
+//       bx, by, bw, bh = widget_shown_rect(basket)
+//   }
+widget_rect(handle: Widget) -> (int, int, int, int) {
+    return aether_ui_widget_rect_impl(handle, 0), aether_ui_widget_rect_impl(handle, 1), aether_ui_widget_rect_impl(handle, 2), aether_ui_widget_rect_impl(handle, 3)
+}
+
+widget_shown_rect(handle: Widget) -> (int, int, int, int) {
+    return aether_ui_widget_rect_impl(handle, 4), aether_ui_widget_rect_impl(handle, 5), aether_ui_widget_rect_impl(handle, 6), aether_ui_widget_rect_impl(handle, 7)
 }
 
 // ---------------------------------------------------------------------------
@@ -11579,6 +11606,31 @@ datagrid_on_edit_cancel(gp: @keep ptr, cb: @keep fn) -> ptr {
     return gp
 }
 
+// datagrid_cell_at(g, x, y) -> (row, col): the cell at a point of the grid's
+// own widget (datagrid_widget(g)), as on_drag gives the press; (-1, -1) for
+// the header, a scrollbar or the room past the last row.
+//   on_drag(datagrid_widget(g)) callback |phase: int, x: float, y: float| {
+//       if phase == 0 { row, _c = datagrid_cell_at(g, x as int, y as int) }
+//   }
+datagrid_cell_at(gp: ptr, x: int, y: int) -> (int, int) {
+    g = gp as *DataGrid
+    gx, gy, _gw, _gh = widget_rect(g.root)
+    px = gx + x
+    py = gy + y
+    for (s = 0; s < g.vis_rows; s++) {
+        r = _datagrid_row_at(g, s)
+        if r < 0 { continue }
+        for (j = 0; j < g.npos; j++) {
+            c = _datagrid_col_at(g, j)
+            if c < 0 { continue }
+            bx, by, bw, bh = widget_shown_rect(intarr_get_raw(g.boxes, s * g.npos + j) as Widget)
+            if py < by || py >= by + bh { break }
+            if px >= bx && px < bx + bw { return r, c }
+        }
+    }
+    return -1, -1
+}
+
 // datagrid_editor(g): the open editor's text field, or 0.
 datagrid_editor(gp: ptr) -> Widget { g = gp as *DataGrid; return g.edit_field }
 
@@ -12189,7 +12241,8 @@ on_hover(handle: Widget, handler: fn) -> Widget {
 // press captured by the window that gets the mouse (a label's parent, since
 // a STATIC is transparent to hits); Android the view's touch stream. The
 // driver's POST /widget/{id}/drag?x=&y=&dx=&dy= plays a press at (x, y), two
-// moves and a release at offset (dx, dy) through the same closure.
+// moves and a release at offset (dx, dy) through the same closure, with
+// mods=N held as a click's.
 //   on_drag(edge) callback |phase: int, x: float, y: float| {
 //       if phase == 2 { set_panel_width(w0 + x) }
 //   }

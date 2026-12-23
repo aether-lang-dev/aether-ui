@@ -880,6 +880,7 @@ To find the example that already does what you are writing, start from
 | [`examples/svgimage_demo`](examples/svgimage_demo) | ui.svg: an SVG file as a widget, drawn through vg |
 | [`examples/vg_image_demo`](examples/vg_image_demo) | vg.image: a program's RGBA buffer, a decoded PNG, fit modes, opacity and transform in a scene |
 | [`examples/scrollbg_demo`](examples/scrollbg_demo) | small content inside a scroll area, and theming it |
+| [`examples/dropon_demo`](examples/dropon_demo) | a grid's row dragged onto a target: `on_drag`, `widget_rect`, `widget_shown_rect` |
 | [`examples/scrollwide_demo`](examples/scrollwide_demo) | a row wider than the window in a scroll area: clipped, and no row decides the page's width |
 | [`examples/pinsize_demo`](examples/pinsize_demo) | a stated width is the width given: text fields narrower than the platform's minimum, a canvas pinned below its creation size |
 | [`examples/cssbatch_demo`](examples/cssbatch_demo) | 500 labels restyled from one handler: one load per sheet touched, not one per rule (GTK4, counted by `GET /style_loads`) |

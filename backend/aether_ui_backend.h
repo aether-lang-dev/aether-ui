@@ -685,6 +685,12 @@ int  aether_ui_get_min_width_impl(int handle);
 int  aether_ui_get_min_height_impl(int handle);
 int  aether_ui_get_width_impl(int handle);
 int  aether_ui_get_height_impl(int handle);
+// Where a widget is in its window, from the top left of the window's content,
+// in the units the two above use. `part`: 0 x, 1 y, 2 width, 3 height of the
+// whole widget; 4..7 the same of what shows of it: cut to every ancestor that
+// clips (a scroll view) and to the window, all 0 when none of it shows. 0
+// before the first layout pass. UI thread only.
+int  aether_ui_widget_rect_impl(int handle, int part);
 
 void aether_ui_app_quit_impl(void);
 void aether_ui_request_quit(void);

@@ -15951,6 +15951,35 @@ static int hook_widget_rect(int handle, int* x, int* y, int* wd, int* hgt) {
     return 0;
 }
 
+int aether_ui_widget_rect_impl(int handle, int part) {
+    Widget* w = widget_at(handle);
+    if (!w || !w->hwnd || part < 0 || part > 7) return 0;
+    w32_flush_layout();   // an allocation, so the tree must be placed first
+    RECT r;
+    if (!GetWindowRect(w->hwnd, &r)) return 0;
+    HWND top = GetAncestor(w->hwnd, GA_ROOT);
+    if (!top) return 0;
+    if (part > 3) {
+        if (!IsWindowVisible(w->hwnd)) return 0;
+        // A child window is clipped to its parent's client area, all the way up.
+        for (HWND a = w->hwnd; a != top; ) {
+            a = GetAncestor(a, GA_PARENT);
+            if (!a) return 0;
+            RECT c;
+            if (!GetClientRect(a, &c)) return 0;
+            MapWindowPoints(a, NULL, (POINT*)&c, 2);
+            if (!IntersectRect(&r, &r, &c)) return 0;
+        }
+    }
+    MapWindowPoints(NULL, top, (POINT*)&r, 2);
+    switch (part & 3) {
+        case 0: return (int)r.left;
+        case 1: return (int)r.top;
+        case 2: return (int)(r.right - r.left);
+        default: return (int)(r.bottom - r.top);
+    }
+}
+
 static void hook_widget_classes_into(int handle, char* buf, int bufsize) {
     // Registry slots outlive destroyed HWNDs (append-only): a dead row
     // must not keep reporting .aui-row-selected to specs.

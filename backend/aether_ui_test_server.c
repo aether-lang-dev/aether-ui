@@ -1341,7 +1341,11 @@ static void handle_request_inner(AeuiReply* out,
             ctx.dval = aether_ui_scrollbar_info(ctx.handle, 0)
                      + (room > 0 ? d / room * (top - min) : 0.0);
         }
+        // ?mods=N: the modifier keys the handler reads, as a click's.
+        const char* mq = extract_query_param(path, "mods");
+        if (mq) aether_ui_modifiers_override_set(atoi(mq));
         dispatch_and_reply(out, h, &ctx, "dragged");
+        if (mq) aether_ui_modifiers_override_set(-1);
     } else if (method == 1 && strncmp(path, "/widget/", 8) == 0
                && strstr(path, "/text_click")) {
         // POST /widget/{id}/text_click?at=N[&count=K][&button=B] -- a press

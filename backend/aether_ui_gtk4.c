@@ -11981,6 +11981,33 @@ static int hook_widget_rect(int handle, int* x, int* y, int* w, int* hgt) {
     return 0;
 }
 
+int aether_ui_widget_rect_impl(int handle, int part) {
+    int r[4] = { 0, 0, 0, 0 };
+    GtkWidget* wd = (GtkWidget*)aether_ui_get_widget(handle);
+    if (!wd || part < 0 || part > 7) return 0;
+    if (hook_widget_rect(handle, &r[0], &r[1], &r[2], &r[3]) != 0) return 0;
+    if (part > 3) {
+        if (!gtk_widget_get_mapped(wd)) return 0;
+        GtkWidget* root = GTK_WIDGET(gtk_widget_get_root(wd));
+        int x0 = r[0], y0 = r[1], x1 = r[0] + r[2], y1 = r[1] + r[3];
+        for (GtkWidget* a = gtk_widget_get_parent(wd); a; a = gtk_widget_get_parent(a)) {
+            if (a != root && gtk_widget_get_overflow(a) != GTK_OVERFLOW_HIDDEN) continue;
+            graphene_rect_t b;
+            if (!gtk_widget_compute_bounds(a, root, &b)) return 0;
+            int bx0 = aeui_round_edge(b.origin.x), by0 = aeui_round_edge(b.origin.y);
+            int bx1 = aeui_round_edge(b.origin.x + b.size.width);
+            int by1 = aeui_round_edge(b.origin.y + b.size.height);
+            if (bx0 > x0) x0 = bx0;
+            if (by0 > y0) y0 = by0;
+            if (bx1 < x1) x1 = bx1;
+            if (by1 < y1) y1 = by1;
+        }
+        if (x1 <= x0 || y1 <= y0) return 0;
+        r[0] = x0; r[1] = y0; r[2] = x1 - x0; r[3] = y1 - y0;
+    }
+    return r[part & 3];
+}
+
 // Space-separated CSS class list, "" when none. Read from the gobject data
 // widget_to_json already uses, so the shared server reports what the embedded
 // one did.

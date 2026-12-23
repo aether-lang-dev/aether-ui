@@ -10178,7 +10178,27 @@ static void aeui_drag_call(AeClosure* c, int phase, double x, double y) {
 @interface AeuiWidgetDrag : NSPanGestureRecognizer
 @property (nonatomic) AeClosure* closure;
 @end
-@implementation AeuiWidgetDrag
+@implementation AeuiWidgetDrag {
+    NSPoint _downAt;
+    BOOL _moved;
+}
+// A pan recogniser begins at the first point of movement, and beginning takes
+// the press away from a click recogniser: a click whose pointer slipped by a
+// point was no click. Movement counts from 3 points on, about what the
+// platform allows a click. The offsets are still from the press.
+- (void)mouseDown:(NSEvent*)e {
+    _downAt = [e locationInWindow];
+    _moved = NO;
+    [super mouseDown:e];
+}
+- (void)mouseDragged:(NSEvent*)e {
+    if (!_moved) {
+        NSPoint p = [e locationInWindow];
+        if (hypot(p.x - _downAt.x, p.y - _downAt.y) < 3.0) return;
+        _moved = YES;
+    }
+    [super mouseDragged:e];
+}
 @end
 
 @interface AeuiWidgetDragTarget : NSObject
@@ -11480,6 +11500,36 @@ static int hook_widget_rect(int handle, int* x, int* y, int* w, int* hgt) {
     else dispatch_sync(dispatch_get_main_queue(), compute);
     if (rc == 0) { *x = rx; *y = ry; *w = rw; *hgt = rh; }
     return rc;
+}
+
+int aether_ui_widget_rect_impl(int handle, int part) {
+    NSView* v = (__bridge NSView*)aether_ui_get_widget(handle);
+    int x = 0, y = 0, w = 0, h = 0;
+    if (!v || ![v window] || part < 0 || part > 7) return 0;
+    if (hook_widget_rect(handle, &x, &y, &w, &h) != 0) return 0;
+    if (part > 3) {
+        if ([v isHiddenOrHasHiddenAncestor]) return 0;
+        // Cut to the clip views and the window here rather than by
+        // visibleRect, which since macOS 14 is not cut to a superview that
+        // does not clip, and is a frame and not the alignment rect.
+        NSView* content = [[v window] contentView];
+        CGFloat ch = [content bounds].size.height;
+        CGFloat x0 = x, y0 = y, x1 = x + w, y1 = y + h;
+        for (NSView* a = [v superview]; a; a = [a superview]) {
+            if (a != content && ![a isKindOfClass:[NSClipView class]]
+                && ![a isKindOfClass:[NSSplitView class]] && ![a clipsToBounds]) continue;
+            NSRect r = [a convertRect:[a bounds] toView:content];
+            CGFloat top = ch - (r.origin.y + r.size.height);
+            x0 = fmax(x0, r.origin.x); x1 = fmin(x1, r.origin.x + r.size.width);
+            y0 = fmax(y0, top);        y1 = fmin(y1, top + r.size.height);
+            if (a == content) break;
+        }
+        x = (int)floor(x0 + 0.5); w = aeui_round_extent(x0, x1);
+        y = (int)floor(y0 + 0.5); h = aeui_round_extent(y0, y1);
+        if (w <= 0 || h <= 0) return 0;
+    }
+    int r[4] = { x, y, w, h };
+    return r[part & 3];
 }
 
 static void hook_widget_classes_into(int handle, char* buf, int bufsize) {
