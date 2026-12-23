@@ -656,7 +656,7 @@ alert, open/save/folder dialogs. Against that:
 | **Rich text display** | `RichText`, `Text.rich`, `SelectableText` | `RichText` (+ `ParseMarkdown`), `Selectable` | We have `text`/`text_wrapped`. See F2.5. |
 | **Rich text *editing*** | `EditableText` with spans | `RichTextEntry` — styled segments, its own undo (`richtextentry_undo.go`) | New in Fyne this cycle. See F2.5. |
 | **Colour picker dialog** | not in the framework | `dialog/color_picker` (wheel, channels, preview) | `NSColorPanel` / `GtkColorChooserDialog` / Win32 `ChooseColor` all exist. A `pick_color()` beside `pick_folder()`. |
-| **Toolbar** | `AppBar`, `OverflowBar` | `Toolbar` | `ui.chrome` draws toolbar *faces*; there is no toolbar widget. |
+| **Toolbar** | `AppBar`, `OverflowBar` | `Toolbar` | `ui.chrome` draws toolbar *faces*. The keyboard behaviour landed as `toolbar(label) { … }` (T9); there is still no overflow. |
 | **Hyperlink** | not in the framework | `Hyperlink` | `open_url` exists; the clickable label does not. Trivial composite. |
 | **Card** | `Card` | `Card` | Composite of existing pieces; mainly a theme decision. |
 | **Closable document tabs** | — | `DocTabs` | `tabs` has no close affordance. |
@@ -1886,19 +1886,34 @@ opened by mouse show no ring.
 `ui.chrome` draw themselves, and belongs with G1's semantics tree: the tree
 can carry how focus arrived as well as where it is.
 
-## T9. Smaller things
+## T9. Smaller things (landed)
 
 - **The toolbar pattern** (`layout/toolbar.rs`): one Tab stop and arrow keys
   across the controls. It is the behaviour F1's "Toolbar" row should have.
+  **Now `toolbar(label) { … }`** (and `toolbar_vertical`): a container with
+  the "toolbar" role whose buttons and toggles are one Tab stop. Arrows move
+  and wrap, a disabled control is passed over, Home and End jump to the
+  ends. Built in `ui/module.ae` on `set_focusable`, `focus`, `on_key` and
+  `key_claim`; it needed `set_focusable(btn, 0)` to mean something on
+  AppKit (`refusesFirstResponder`) and to stop disabling taps on UIKit.
+  Left out: PageUp and PageDown (a theme-setting step we do not have), and a
+  click making a button active on macOS, where a click does not focus one.
 - **Keycaps** (`actions/kbd.rs`): a key shown as a keycap, kept out of the
   tab order and the pointer. `_accel_shown` already resolves `Primary`, so a
-  `kbd()` would mainly be how it is drawn.
+  `kbd()` would mainly be how it is drawn. **Now `kbd(combo)`**: a cap per
+  key, the row read once by a screen reader as the combo.
 - **Quiet surfaces** (`Tokens::with_quiet_surfaces`): one switch that turns
   card and table borders down, implemented as a themed token. AeCS can
-  already express it, so it is a preset to ship, not a mechanism.
+  already express it, so it is a preset to ship, not a mechanism. **Now
+  `quiet_surfaces(scheme)`**: a "surface_edge" role that `scheme_sheet` gives
+  to dividers and the "card" class's border, leaving a field's outline as it
+  is. We have no table borders in AeCS, so those are not covered.
 - **An inline notice for a refused action** (`feedback/notice.rs`), for
   example "Can't move a folder inside itself": a quiet one-liner instead of
-  an alert. A recipe for `by-task.md` rather than an API.
+  an alert. A recipe for `by-task.md` rather than an API. **Now that recipe**,
+  working in `examples/toolbar_demo`.
+
+`examples/toolbar_demo` and its spec cover all four.
 
 ## T10. Testing — converged
 

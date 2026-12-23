@@ -60,6 +60,11 @@ source; the summary:
   algorithms), are ports of TokitoUI's `layout/pagination.rs`,
   `actions/avatar.rs` and `overlays/date.rs`, same licence and file. Their
   tests take the expected values from TokitoUI's own tests.
+- **The toolbar's keyboard rules, keycaps, quiet surfaces and the inline
+  notice** (`toolbar`, `kbd`, `quiet_surfaces`, and a recipe in
+  `docs/guide/by-task.md`) follow TokitoUI's `layout/toolbar.rs`,
+  `actions/kbd.rs`, `Tokens::with_quiet_surfaces` and `feedback/notice.rs`;
+  the design only, and the quiet edge colours, no code was taken.
 - **The number field's contract** (`numberfield`: typed text is the field's
   own until committed) follows TokitoUI's `number_input`; the design only,
   no code was taken.
@@ -277,6 +282,8 @@ a live window has "a life of its own" that ends on an external event, so only
 | HStack      | `ui.hstack(spacing) { children }`              | GtkBox horizontal  | NSStackView horizontal  | AetherUIStack (custom)     |
 | Spacer      | `ui.spacer()`                                  | Expanding GtkBox   | NSView flex filler      | flex placeholder           |
 | Divider     | `ui.divider()`                                 | GtkSeparator       | NSBox separator         | GDI line (custom class)    |
+| Toolbar     | `ui.toolbar("label") { btn(…) … }` (one Tab stop, arrows) | GtkBox, role toolbar | NSStackView, AXToolbar | AetherUIStack, ROLE_SYSTEM_TOOLBAR |
+| Kbd         | `ui.kbd("Primary+K")` (keycaps)                | GtkBox of labels   | NSStackView of labels   | AetherUIStack of STATICs   |
 | TextField   | `ui.textfield("hint") callback \|val\| { }`    | GtkEntry           | NSTextField             | EDIT                       |
 | SecureField | `ui.securefield("hint") callback \|val\| { }`  | GtkPasswordEntry   | NSSecureTextField       | EDIT (ES_PASSWORD)         |
 | Toggle      | `ui.toggle("label") callback \|active\| { }`   | GtkCheckButton     | NSButton (switch)       | BUTTON (BS_AUTOCHECKBOX)   |

@@ -4045,6 +4045,7 @@ static const char* aeui_role_class(const char* role) {
         {"group", "android.view.ViewGroup"}, {"table", "android.widget.GridView"},
         {"grid", "android.widget.GridView"},
         {"list", "android.widget.ListView"}, {"tablist", "android.widget.TabWidget"},
+        {"toolbar", "android.widget.Toolbar"},
         {"textbox", "android.widget.EditText"}, {"slider", "android.widget.SeekBar"},
         {"scrollbar", "android.widget.AbsSeekBar"},
         {"progressbar", "android.widget.ProgressBar"}, {"menu", "android.widget.ListView"},

@@ -1,0 +1,76 @@
+// Aether UI toolkit-envy T9 example: the smaller things.
+//
+// - A toolbar the keyboard reaches as ONE Tab stop: Tab goes in on its
+//   active button and the next Tab goes out; Left and Right move across it
+//   and wrap, Home and End jump to the ends, the disabled Underline is
+//   passed over.
+// - Keycaps: kbd("Primary+K") shows the shortcut as the platform spells it.
+// - Quiet surfaces: quiet_surfaces(sc) softens the card's border and the
+//   divider, not the text field's.
+// - An inline notice for a refused action (Move): one calm line with a
+//   Dismiss button, instead of an alert. It is a recipe, not an API; see
+//   docs/guide/by-task.md.
+//
+// After TokitoUI (MIT): docs/design/toolkit-envy.md T9, ui/LICENSE-tokito-ui.
+//
+//   AetherUIDriver: AETHER_UI_TEST_PORT arms the server (9222).
+import ui (window, vstack, hstack, text, btn, textfield, divider, spacer, margin,
+    toolbar, kbd, style_enabled, add_css_class, a11y_announce, a11y_role,
+    ui_state_s, ui_set_s, ui_state_b, ui_set_b, bind_text, bind_hidden,
+    color_scheme, role, quiet_surfaces, scheme_sheet, use_styles,
+    style_bg_color, style_corner_radius, enable_test_server, NO_WIDGET)
+import std.os (os_getenv)
+
+main() {
+    sc = color_scheme()
+    role(sc, "outline", 0x8A8F99)
+    quiet_surfaces(sc)
+    use_styles(scheme_sheet(sc))
+
+    last = ui_state_s("Last: none")
+    refused = ui_state_b(0)
+    notice = NO_WIDGET
+
+    window("toolbar demo", 440, 300) {
+        vstack(10) {
+            margin(16, 16, 16, 16)
+            btn("Before") callback { ui_set_s(last, "Last: before") }
+            toolbar("Format") {
+                btn("Bold") callback { ui_set_s(last, "Last: bold") }
+                btn("Italic") callback { ui_set_s(last, "Last: italic") }
+                u = btn("Underline") callback { ui_set_s(last, "Last: underline") }
+                _u = style_enabled(u, 0)
+                btn("Move") callback {
+                    ui_set_b(refused, 1)
+                    a11y_announce(notice, "Can't move a folder inside itself.")
+                }
+            }
+            // The inline notice: shown while `refused` is set.
+            notice = hstack(8) {
+                margin(2, 2, 2, 10)
+                text("ⓘ")
+                text("Can't move a folder inside itself.")
+                spacer()
+                btn("Dismiss") callback { ui_set_b(refused, 0) }
+            }
+            _n = style_bg_color(notice, 0.5, 0.5, 0.5, 0.12)
+            _c = style_corner_radius(notice, 6.0)
+            bind_hidden(notice, refused, 1)
+            card = vstack(6) {
+                margin(8, 8, 8, 8)
+                hstack(6) {
+                    text("Search")
+                    kbd("Primary+K")
+                    text("Undo")
+                    kbd("Primary+Shift+Z")
+                }
+                divider()
+                textfield("After") callback |t: string| { }
+            }
+            add_css_class(card, "card")
+            bind_text(text(""), last)
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+    return 0
+}

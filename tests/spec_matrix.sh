@@ -171,6 +171,7 @@ SUITES=(
   "palette|examples/palette_demo|palette_demo/spec_palette_demo|"
   "popover|examples/popover_demo|popover_demo/spec_popover_demo|"
   "numberfield|examples/numberfield_demo|numberfield_demo/spec_numberfield_demo|"
+  "toolbar|examples/toolbar_demo|toolbar_demo/spec_toolbar_demo|"
   "csssem|examples/csssem_demo|csssem_demo/spec_csssem_demo|"
   "zen|examples/zen_demo|zen_demo/spec_zen_demo|"
   "states|examples/states_demo|states_demo/spec_states_demo|"

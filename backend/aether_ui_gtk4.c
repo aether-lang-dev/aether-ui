@@ -4821,6 +4821,7 @@ static const struct { const char* name; GtkAccessibleRole role; } aeui_a11y_role
     {"listitem", GTK_ACCESSIBLE_ROLE_LIST_ITEM},
     {"tab", GTK_ACCESSIBLE_ROLE_TAB},
     {"tablist", GTK_ACCESSIBLE_ROLE_TAB_LIST},
+    {"toolbar", GTK_ACCESSIBLE_ROLE_TOOLBAR},
     {"menu", GTK_ACCESSIBLE_ROLE_MENU},
     {"menuitem", GTK_ACCESSIBLE_ROLE_MENU_ITEM},
     {"dialog", GTK_ACCESSIBLE_ROLE_DIALOG},

@@ -6197,7 +6197,9 @@ void aether_ui_set_focusable_impl(int handle, int on) {
         if (!on && [v isFirstResponder]) [v resignFirstResponder];
         return;
     }
-    v.userInteractionEnabled = (on != 0);
+    // A control (a button) is still tapped when it is out of the keyboard's
+    // order: a toolbar's inactive buttons are. Only other views lose touches.
+    if (![v isKindOfClass:[UIControl class]]) v.userInteractionEnabled = (on != 0);
     // A stack answers canBecomeFirstResponder from this (see AeuiStackView);
     // native controls accept focus by their own rules and need nothing here.
     if ([v isKindOfClass:[AeuiStackView class]])

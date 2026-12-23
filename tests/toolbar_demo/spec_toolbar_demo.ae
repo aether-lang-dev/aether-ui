@@ -1,0 +1,116 @@
+// spec_toolbar_demo.ae — toolkit-envy T9 over the AetherUIDriver: the
+// toolbar's one Tab stop and arrow keys, keycaps, quiet surfaces and the
+// inline notice.
+//
+// The toolbar is asserted through the toolkit's own focus order (POST
+// /focus/move, what a person's Tab walks) and keys sent through the window's
+// key path (POST /window/key), so the Tab order and the arrow handling are
+// the real ones, not a model of them:
+//   * Tab reaches the toolbar once, on its active button, and leaves it on
+//     the next Tab; Shift+Tab comes back in on the active button;
+//   * Right and Left move across it, pass the disabled button over and wrap;
+//     Home and End jump to the ends;
+//   * the toolbar reports the "toolbar" role and its name.
+//
+// Run via ci.sh / spec_matrix, or by hand:
+//   AETHER_UI_TEST_PORT=9222 ./target/build/examples/toolbar_demo/bin/toolbar_demo &
+//   UI_SPEC=toolbar_demo/spec_toolbar_demo tests/run_spec.sh
+import std.spec
+import uidriver
+import std.string
+
+press(k: string) { _f = uidriver.window_key(k) }
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    before = uidriver.widget_id_of("button", "Before")
+    bold = uidriver.widget_id_of("button", "Bold")
+    italic = uidriver.widget_id_of("button", "Italic")
+    under = uidriver.widget_id_of("button", "Underline")
+    move = uidriver.widget_id_of("button", "Move")
+    after = uidriver.widget_id_of("textfield", "")
+
+    spec.describe(fw, "toolbar_demo over AetherUIDriver") {
+        spec.it("finds the demo's controls") callback {
+            spec.assert_gt(before, 0, "Before")
+            spec.assert_gt(bold, 0, "Bold")
+            spec.assert_gt(italic, 0, "Italic")
+            spec.assert_gt(under, 0, "Underline")
+            spec.assert_gt(move, 0, "Move")
+            spec.assert_gt(after, 0, "the text field after the toolbar")
+        }
+
+        spec.it("the toolbar reports its role and name") callback {
+            spec.assert_contains(uidriver.get_body("/widgets"), "\"role\":\"toolbar\",\"a11y_name\":\"Format\"", "a toolbar named Format")
+        }
+
+        spec.it("Tab reaches the toolbar once, on its first button") callback {
+            uidriver.focus_widget(before)
+            spec.assert_eq(uidriver.focus_next(), bold, "Tab from Before goes to Bold")
+            spec.assert_eq(uidriver.focus_next(), after, "the next Tab leaves the toolbar")
+        }
+
+        spec.it("Right and Left move across it, over the disabled button, and wrap") callback {
+            uidriver.focus_widget(bold)
+            press("Right")
+            spec.assert_eq(uidriver.focused_widget(), italic, "Right: Italic")
+            press("Right")
+            spec.assert_eq(uidriver.focused_widget(), move, "Right: Move, Underline is disabled")
+            press("Right")
+            spec.assert_eq(uidriver.focused_widget(), bold, "Right wraps to Bold")
+            press("Left")
+            spec.assert_eq(uidriver.focused_widget(), move, "Left wraps to Move")
+        }
+
+        spec.it("Home and End jump to the ends") callback {
+            press("Home")
+            spec.assert_eq(uidriver.focused_widget(), bold, "Home: Bold")
+            press("End")
+            spec.assert_eq(uidriver.focused_widget(), move, "End: Move")
+        }
+
+        spec.it("Tab comes back in on the button the arrows left active") callback {
+            press("Home")
+            press("Right")
+            spec.assert_eq(uidriver.focused_widget(), italic, "Italic is active")
+            uidriver.focus_widget(before)
+            spec.assert_eq(uidriver.focus_next(), italic, "Tab enters on Italic")
+            spec.assert_eq(uidriver.focus_next(), after, "and leaves on the next Tab")
+            spec.assert_eq(uidriver.focus_prev(), italic, "Shift+Tab comes back in on Italic")
+            spec.assert_eq(uidriver.focus_prev(), before, "and leaves on the next")
+        }
+
+        spec.it("keycaps show the platform's spelling, read once") callback {
+            body = uidriver.get_body("/widgets")
+            prim = "Ctrl"
+            if string.contains(body, "\"a11y_name\":\"Cmd+K\"") == 1 { prim = "Cmd" }
+            spec.assert_contains(body, "\"a11y_name\":\"${prim}+K\"", "the row is named by the combo")
+            spec.assert_contains(body, "\"a11y_name\":\"${prim}+Shift+Z\"", "a three-key combo too")
+            spec.assert_eq(string.contains(body, "Primary"), 0, "Primary is never shown")
+            spec.assert_gt(uidriver.widget_id_of("text", "Shift"), 0, "a Shift cap")
+            spec.assert_gt(uidriver.widget_id_of("text", prim), 0, "a ${prim} cap")
+        }
+
+        spec.it("quiet surfaces soften the divider, not the field's outline") callback {
+            body = uidriver.get_body("/widgets")
+            spec.assert_eq(string.contains(body, "\"bg\":\"#8a8f99\""), 0, "no divider in the outline colour")
+            soft = string.contains(body, "\"bg\":\"#e2e6ec\"") + string.contains(body, "\"bg\":\"#24262d\"")
+            spec.assert_gt(soft, 0, "a divider in the quiet edge colour")
+            spec.assert_contains(uidriver.get_body("/widget/${after}"), "\"borderColor\":\"#8a8f99\"", "the field keeps its outline")
+        }
+
+        spec.it("a refused Move shows a calm notice, and Dismiss hides it") callback {
+            uidriver.click_widget(move)
+            spec.assert_gt(uidriver.wait_body_contains("/widgets", "Can't move a folder inside itself.", 20), 0, "the notice is shown")
+            dismiss = uidriver.widget_id_of("button", "Dismiss")
+            spec.assert_gt(dismiss, 0, "with a Dismiss button")
+            // The notice is the row the Dismiss button sits in.
+            row = uidriver.widget_int_field_by_id(dismiss, "parent")
+            spec.assert_eq(uidriver.widget_bool_by_id(row, "visible"), 1, "the notice is shown")
+            uidriver.click_widget(dismiss)
+            spec.assert_eq(uidriver.widget_bool_by_id(row, "visible"), 0, "Dismiss hides it")
+        }
+    }
+    return spec.run_summary(fw)
+}

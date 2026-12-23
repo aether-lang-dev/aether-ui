@@ -64,7 +64,7 @@ exports (
     set_button_label, set_hidden, set_window_title,
     context_menu_item, context_menu_item_accel,
     shortcut, shortcut_when, shortcut_chord, widget_shortcut,
-    window_on_key, on_key, on_file_drop, draggable, reorderable, reorder_deliver, focus, set_focusable, focused_widget,
+    window_on_key, on_key, toolbar, toolbar_vertical, toolbar_active, kbd, on_file_drop, draggable, reorderable, reorder_deliver, focus, set_focusable, focused_widget,
     set_slider, get_slider, set_progress,
     bg_color, text_color, font_size, font_bold, corner_radius, flat,
     opacity, enabled, tooltip, onclick,
@@ -82,7 +82,7 @@ exports (
     opacity_of, border, hover, active,
     scheme, primary, on_primary, surface, on_surface, error_role,
     on_error, accent, outline, custom,
-    color_scheme, role, role_of, scheme_sheet, scheme_into,
+    color_scheme, role, role_of, scheme_sheet, scheme_into, quiet_surfaces,
     scheme_for_mode, use_scheme_pair,
     use_styles, current_styles, use_styles_pair, on_appearance_change,
     free_styles, free_scheme,
@@ -2726,6 +2726,54 @@ _accel_shown(accel: string) -> string {
     return string.string_replace_all(accel, "Primary", key)
 }
 
+// kbd(combo) — a keyboard shortcut shown as keycaps, one per key: the way a
+// menu, a help panel or an empty state tells a person "press Ctrl+K". The
+// combo is spelt as shortcut() takes it, so kbd("Primary+K") shows Cmd and K
+// on macOS and iOS, Ctrl and K elsewhere, exactly as a menu shows it. The
+// caps are not focusable and take no clicks; a screen reader reads the row
+// once, as the combo ("Cmd+K"), and not each cap. After TokitoUI's
+// actions/kbd.rs (MIT; toolkit-envy T9); the drawing is ours.
+//   hstack(6) { text("Search"); kbd("Primary+K") }
+kbd(_ctx: ptr, combo: string) -> Widget {
+    shown = _accel_shown(combo)
+    row = hstack(_ctx, 3)
+    _l = a11y_label(row, shown)
+    dark = is_dark_mode()
+    n = string.length(shown)
+    start = 0
+    for (i = 0; i <= n; i++) {
+        at_end = 0
+        if i == n { at_end = 1 }
+        // "+" separates keys, except a "+" that is itself the key ("Ctrl++").
+        sep = 0
+        if at_end == 0 && string.char_at(shown, i) == 43 && i > start { sep = 1 }
+        if sep == 1 || at_end == 1 {
+            if i > start { _kbd_cap(row, string.substring(shown, start, i), dark) }
+            start = i + 1
+        }
+    }
+    return row
+}
+
+_kbd_cap(row: Widget, key: string, dark: int) {
+    cap = hstack(row as int, 0)
+    // The cap's margin is its padding: a stack's margin is inside its edge.
+    _m = margin_of(cap, 1, 5, 1, 5)
+    t = text(cap as int, key)
+    _f = style_font_family(t, "monospace")
+    _r = a11y_role(t, "none")
+    _c = style_corner_radius(cap, 4.0)
+    if dark == 1 {
+        _b = style_bg_color(cap, 0.165, 0.176, 0.208, 1.0)
+        _o = style_border(cap, 1.0, 0.290, 0.310, 0.361)
+        _x = style_text_color(t, 0.898, 0.906, 0.922)
+    } else {
+        _b = style_bg_color(cap, 0.953, 0.957, 0.965, 1.0)
+        _o = style_border(cap, 1.0, 0.780, 0.804, 0.843)
+        _x = style_text_color(t, 0.216, 0.255, 0.318)
+    }
+}
+
 // shortcut_when(combo, enabled, cb): a conditional/scoped shortcut. `enabled`
 // is a predicate (|-> int); when it returns 0 the combo is inert and the key
 // propagates as if unbound, so the same combo can mean different things (or
@@ -2921,6 +2969,195 @@ focused_widget() -> Widget {
 //   widget_shortcut(search_box, "Enter", || run_search())
 widget_shortcut(widget: Widget, combo: string, cb: fn) {
     shortcut_when(combo, || { return _focus_within(widget) }, cb)
+}
+
+// ── toolbar: one Tab stop, arrow keys across it (toolkit-envy T9) ────
+// toolbar(label) { … } is a row of actions the keyboard reaches as ONE Tab
+// stop: Tab enters it on its active control and the next Tab leaves it, the
+// arrow keys move between its controls and wrap at the ends, Home and End
+// jump to the first and last. It reports the "toolbar" accessible role,
+// named by `label`. toolbar_vertical(label) is the same as a column, moved
+// by Up and Down. The behaviour is WAI-ARIA's toolbar pattern, after
+// TokitoUI's layout/toolbar.rs (MIT, Copyright (c) 2026 TokitoAI;
+// ui/LICENSE-tokito-ui); the code is ours.
+//
+//   toolbar("Format") {
+//       btn("Bold") callback { … }   // the block runs inline, as any container's
+//       btn("Italic") callback { … }
+//       btn("Underline") callback { … }
+//   }
+//
+// The controls are the buttons and toggles made inside the block, in the
+// order they were made. Labels, spacers and fields in the block are not
+// stops: a field uses the arrow keys itself. A disabled control is passed
+// over: an arrow goes to the next control that takes the focus. A control
+// clicked becomes the active one where the platform gives a clicked button
+// the focus (GTK, Win32); on macOS a click does not focus a button, so the
+// active one stays where the keyboard left it.
+//
+// Built on set_focusable, focus, on_key and key_claim: the inactive controls
+// are taken out of the Tab order, and an arrow moves the one Tab stop.
+struct ToolbarRec { handle: Widget, items: ptr, n: int, active: int, vertical: int, first: int }
+
+toolbar(_ctx: ptr, label: string) -> Widget {
+    return _toolbar_make(_ctx, label, 0)
+}
+
+toolbar_vertical(_ctx: ptr, label: string) -> Widget {
+    return _toolbar_make(_ctx, label, 1)
+}
+
+// toolbar_active(tb) -> the control that is the toolbar's Tab stop now
+// (NO_WIDGET when it has none).
+toolbar_active(tb: Widget) -> Widget {
+    rp = _toolbar_find(tb)
+    if rp == null { return NO_WIDGET }
+    r = rp as *ToolbarRec
+    if r.n == 0 { return NO_WIDGET }
+    return intarr_get_raw(r.items, r.active) as Widget
+}
+
+var _toolbars: ptr = null
+
+_toolbar_find(tb: Widget) -> ptr {
+    if _toolbars == null { return null }
+    n = list.size(_toolbars)
+    for (i = 0; i < n; i++) {
+        it, _e = list.get(_toolbars, i)
+        r = it as *ToolbarRec
+        if r.handle == tb { return it }
+    }
+    return null
+}
+
+// The toolbar is a plain container whose block runs inline, as every
+// container's does, so its controls do not exist yet when it is made. They
+// are gathered by the deferred flush the window runs once its block has
+// closed (and, for a toolbar built later, at the next frame): every button
+// and toggle made since the toolbar that sits inside it.
+_toolbar_make(_ctx: ptr, label: string, vertical: int) -> Widget {
+    tb = NO_WIDGET
+    if vertical == 1 { tb = vstack(_ctx, 4) } else { tb = hstack(_ctx, 4) }
+    _r = a11y_role(tb, "toolbar")
+    _l = a11y_label(tb, label)
+    r = malloc(sizeof(ToolbarRec)) as *ToolbarRec
+    r.handle = tb
+    r.n = 0
+    r.active = 0
+    r.vertical = vertical
+    r.first = aether_ui_widget_count_impl() + 1
+    r.items = null
+    if _toolbars == null { _toolbars = list.new() }
+    rp = r as ptr
+    _ = list.add(_toolbars, rp)
+    register_deferred_flush(|| { _toolbar_collect(rp) })
+    on_key(tb, |key: string, mods: int| {
+        _toolbar_key(rp, key, mods)
+    })
+    // A control that took the focus some other way (a click, focus()) is
+    // the toolbar's Tab stop from then on.
+    _f = on_focus_change(tb, |inside: int| {
+        if inside == 1 { _toolbar_adopt(rp, focused_widget()) }
+    })
+    return tb
+}
+
+_toolbar_collect(rp: ptr) {
+    r = rp as *ToolbarRec
+    if r.items != null { return }
+    tb = r.handle
+    last = aether_ui_widget_count_impl()
+    n = 0
+    for (h = r.first; h <= last; h++) {
+        if _toolbar_is_item(h as Widget, tb) == 1 { n++ }
+    }
+    cap = n
+    if cap < 1 { cap = 1 }
+    r.items = intarr_new_raw(cap)
+    k = 0
+    for (h = r.first; h <= last; h++) {
+        if _toolbar_is_item(h as Widget, tb) == 1 {
+            intarr_set_raw(r.items, k, h)
+            // One Tab stop: only the first control is in the Tab order.
+            if k > 0 { set_focusable(h as Widget, 0) }
+            k++
+        }
+    }
+    r.n = n
+}
+
+_toolbar_is_item(h: Widget, tb: Widget) -> int {
+    if h == tb { return 0 }
+    kind = aether_ui_widget_kind_impl(h)
+    if string.equals(kind, "button") == 0 && string.equals(kind, "toggle") == 0 { return 0 }
+    return _style_is_under(h, tb)
+}
+
+// Make item i the Tab stop, and the old one not.
+_toolbar_set_active(rp: ptr, i: int) {
+    r = rp as *ToolbarRec
+    if i == r.active { return }
+    set_focusable(intarr_get_raw(r.items, i) as Widget, 1)
+    set_focusable(intarr_get_raw(r.items, r.active) as Widget, 0)
+    r.active = i
+}
+
+_toolbar_adopt(rp: ptr, f: Widget) {
+    r = rp as *ToolbarRec
+    for (i = 0; i < r.n; i++) {
+        if intarr_get_raw(r.items, i) as Widget == f {
+            _toolbar_set_active(rp, i)
+            return
+        }
+    }
+}
+
+// Focus item i if it takes the focus (a disabled one does not): 1 if it did.
+_toolbar_try(rp: ptr, i: int) -> int {
+    r = rp as *ToolbarRec
+    h = intarr_get_raw(r.items, i) as Widget
+    set_focusable(h, 1)
+    focus(h)
+    if focused_widget() == h {
+        old = r.active
+        r.active = i
+        if old != i { set_focusable(intarr_get_raw(r.items, old) as Widget, 0) }
+        return 1
+    }
+    if i != r.active { set_focusable(h, 0) }
+    return 0
+}
+
+_toolbar_key(rp: ptr, key: string, mods: int) {
+    r = rp as *ToolbarRec
+    if r.n == 0 { return }
+    if (mods & 14) != 0 { return }      // Ctrl, Alt, Cmd: a shortcut, not ours
+    prev = "Left"
+    next = "Right"
+    if r.vertical == 1 {
+        prev = "Up"
+        next = "Down"
+    }
+    step = 0
+    if string.equals(key, next) == 1 { step = 1 }
+    if string.equals(key, prev) == 1 { step = -1 }
+    if string.equals(key, "Home") == 1 {
+        key_claim()
+        for (i = 0; i < r.n; i++) { if _toolbar_try(rp, i) == 1 { return } }
+        return
+    }
+    if string.equals(key, "End") == 1 {
+        key_claim()
+        for (i = r.n - 1; i >= 0; i--) { if _toolbar_try(rp, i) == 1 { return } }
+        return
+    }
+    if step == 0 { return }
+    key_claim()
+    i = r.active
+    for (tries = 1; tries < r.n; tries++) {
+        i = (i + step + r.n) % r.n
+        if _toolbar_try(rp, i) == 1 { return }
+    }
 }
 
 // focus(handle) — explicit keyboard-focus grab. The default Tab order
@@ -3769,6 +4006,8 @@ role_of(scp: ptr, name: string) -> int {
 //                                            is add_css_class(b, "danger")
 //   accent             -> ".accent" class    secondary emphasis (text colour)
 //   outline            -> divider + 1px border on textfield
+//   surface_edge       -> divider + 1px border on the "card" class; set by
+//                         quiet_surfaces, and over outline for a divider
 // Roles left unset emit NOTHING, so a partial scheme is legal and layers over
 // whatever is already there rather than blanking it.
 scheme_sheet(scp: ptr) -> ptr {
@@ -3816,6 +4055,36 @@ _scheme_into(scp: ptr, sp: ptr) {
         st_bg(sp, "divider", outline)
         st_border(sp, "textfield", 1.0, outline)
     }
+
+    // Decorative edges, apart from the controls' (quiet_surfaces sets it).
+    edge = role_of(scp, "surface_edge")
+    if edge >= 0 {
+        st_bg(sp, "divider", edge)
+        st_border(sp, "card", 1.0, edge)
+    }
+}
+
+// quiet_surfaces(sc) — one switch that turns decorative edges down: the
+// "surface_edge" role, which scheme_sheet gives to dividers and to the
+// border of a container with the "card" class, is set to a soft grey for
+// the scheme's mode (dark when its surface is dark, else the OS mode). The
+// edges of controls (a text field's "outline") are left alone, as are focus
+// and selection colours, so nothing a person acts on gets harder to see. A
+// scheme that already set "surface_edge" keeps it. TokitoUI's
+// Tokens::with_quiet_surfaces (MIT; toolkit-envy T9), as a preset.
+//   sc = color_scheme(); role(sc, "surface", 0x1B1C20); quiet_surfaces(sc)
+quiet_surfaces(scp: ptr) {
+    if role_of(scp, "surface_edge") >= 0 { return }
+    dark = is_dark_mode()
+    surface = role_of(scp, "surface")
+    if surface >= 0 {
+        r = (surface >> 16) & 255
+        g = (surface >> 8) & 255
+        b = surface & 255
+        dark = 0
+        if r * 299 + g * 587 + b * 114 < 128000 { dark = 1 }
+    }
+    if dark == 1 { role(scp, "surface_edge", 0x24262D) } else { role(scp, "surface_edge", 0xE2E6EC) }
 }
 
 // scheme_for_mode(light, dark) — the roles-level twin of styles_for_mode:

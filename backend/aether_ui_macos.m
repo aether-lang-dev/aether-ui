@@ -2067,8 +2067,12 @@ void aether_ui_set_focusable_impl(int handle, int on) {
         [(AetherStackView*)v setAeuiFocusable:on ? YES : NO];
     }
     aeui_canvas_set_focusable(v, on);
-    // Native controls (buttons, fields) accept focus by their own rules and
-    // need nothing here; saying so beats silently doing nothing for them.
+    // A native control keeps its own rules for taking the focus, unless told
+    // not to take it: refusesFirstResponder takes it out of the key-view loop
+    // (a toolbar's inactive buttons). on = 1 gives the control its own rules back.
+    if ([v isKindOfClass:[NSControl class]]) {
+        [(NSControl*)v setRefusesFirstResponder:on ? NO : YES];
+    }
 }
 
 void aether_ui_on_focus_change_impl(int handle, void* boxed_closure) {
@@ -5703,6 +5707,7 @@ static NSAccessibilityRole aeui_ns_role(const char* role) {
     if (!strcmp(role, "listitem"))    return NSAccessibilityRowRole;
     if (!strcmp(role, "tab"))         return NSAccessibilityRadioButtonRole;
     if (!strcmp(role, "tablist"))     return NSAccessibilityTabGroupRole;
+    if (!strcmp(role, "toolbar"))     return NSAccessibilityToolbarRole;
     if (!strcmp(role, "menu"))        return NSAccessibilityMenuRole;
     if (!strcmp(role, "menuitem"))    return NSAccessibilityMenuItemRole;
     if (!strcmp(role, "dialog"))      return NSAccessibilitySheetRole;
@@ -5728,6 +5733,7 @@ static const char* aeui_role_name_from_ns(NSAccessibilityRole r) {
     if ([r isEqualToString:NSAccessibilityColumnRole])            return "columnheader";
     if ([r isEqualToString:NSAccessibilityRowRole])               return "listitem";
     if ([r isEqualToString:NSAccessibilityTabGroupRole])          return "tablist";
+    if ([r isEqualToString:NSAccessibilityToolbarRole])           return "toolbar";
     if ([r isEqualToString:NSAccessibilityMenuRole])              return "menu";
     if ([r isEqualToString:NSAccessibilityMenuItemRole])          return "menuitem";
     if ([r isEqualToString:NSAccessibilityTextFieldRole])         return "textbox";
@@ -11537,7 +11543,8 @@ static int aeui_is_focusable(int handle) {
         return [(NSTextView*)v isEditable] ? 1 : 0;
     }
     if ([v isKindOfClass:[NSControl class]]) {
-        return [(NSControl*)v isEnabled] ? 1 : 0;
+        NSControl* c = (NSControl*)v;
+        return ([c isEnabled] && ![c refusesFirstResponder]) ? 1 : 0;
     }
     // A stack that took focus by ui.set_focusable (a datagrid): in the order a
     // person's Tab visits it. A canvas that takes keys (it has an on_key) too.

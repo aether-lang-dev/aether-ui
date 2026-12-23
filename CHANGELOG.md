@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A toolbar the keyboard reaches as one Tab stop: `toolbar`.**
+  `toolbar("Format") { btn(…); btn(…) }` is a row of actions (and
+  `toolbar_vertical` a column) that Tab enters on its active control and
+  leaves on the next Tab. The arrow keys move across it and wrap, a
+  disabled control is passed over, Home and End jump to the ends, and it
+  reports the "toolbar" accessible role on every backend. It is built on
+  `set_focusable`, `focus` and `on_key`. `examples/toolbar_demo` and its
+  spec check it on AppKit and GTK.
+- **Keycaps: `kbd`.** `kbd("Primary+K")` shows a shortcut as keycaps, one
+  per key, spelt as the platform's menus spell it (Cmd on macOS, Ctrl
+  elsewhere). A screen reader reads the row once, as the combo.
+- **Quiet surfaces: `quiet_surfaces(scheme)`.** One call that turns
+  decorative edges (dividers, the "card" class's border) down to a soft
+  grey for the scheme's mode, through a new "surface_edge" role, and leaves
+  the edges of controls as they are.
+- **A recipe for an inline notice** in `docs/guide/by-task.md`: a refused
+  action said in one quiet line with Dismiss, instead of an alert. These
+  four follow TokitoUI (MIT; toolkit-envy T9).
+
 - **Three pure helpers: `ui.pagination`, `ui.avatar`, `ui.civildate`.**
   Arithmetic an app would otherwise write itself, in modules that import no
   widget and link no backend. `pagination_len` and `pagination_at` say
@@ -524,6 +543,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`set_focusable(button, 0)` takes a native control out of the Tab order
+  on macOS.** It did nothing to an NSButton or NSTextField: AppKit decided
+  for itself, and the driver's focus order still counted the control. It
+  now sets `refusesFirstResponder`, and `set_focusable(h, 1)` gives the
+  control its own rules back. The toolbar's single Tab stop depends on it.
+- **`set_focusable(button, 0)` no longer stops a button being tapped on
+  iOS.** It turned off `userInteractionEnabled` for every view; a control
+  now only leaves the keyboard's order.
 - **On macOS a plain label is no longer a heading, and a heading is one.**
   `a11y_role(t, "heading")` set AppKit's static-text role, the role every
   label already has, and the driver read that role back as "heading": every

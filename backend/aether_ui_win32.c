@@ -8261,6 +8261,7 @@ static long w32_msaa_role(const char* role) {
     if (!strcmp(role, "listitem"))    return ROLE_SYSTEM_LISTITEM;
     if (!strcmp(role, "tab"))         return ROLE_SYSTEM_PAGETAB;
     if (!strcmp(role, "tablist"))     return ROLE_SYSTEM_PAGETABLIST;
+    if (!strcmp(role, "toolbar"))     return ROLE_SYSTEM_TOOLBAR;
     if (!strcmp(role, "menu"))        return ROLE_SYSTEM_MENUPOPUP;
     if (!strcmp(role, "menuitem"))    return ROLE_SYSTEM_MENUITEM;
     if (!strcmp(role, "dialog"))      return ROLE_SYSTEM_DIALOG;

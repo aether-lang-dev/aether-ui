@@ -55,6 +55,9 @@ The in-block words and their handle forms are tabled in
 | A command palette over every command | `examples/palette_demo`: `command_palette("Primary+Shift+P")` |
 | A popover beside its button: below it, above it near the bottom, kept in the window | `examples/popover_demo`: `overlay_beside(0, card, anchor, "bottom", "center")`; `overlay_beside_rect` beside a caret or a point |
 | Motion that stops when the person asked their OS for less | `reduced_motion()`; `transition` and overlay tweens already do |
+| A row of actions the keyboard reaches as one Tab stop, arrows across it | `examples/toolbar_demo`: `toolbar("Format") { btn(…); btn(…) }` (`toolbar_vertical` for a column); `toolbar_active(tb)` is the Tab stop |
+| A shortcut shown as keycaps ("press Ctrl+K") | `examples/toolbar_demo`: `kbd("Primary+K")`, spelt as `shortcut` takes it and shown as the platform's menus show it |
+| An action refused without an alert ("Can't move a folder inside itself.") | `examples/toolbar_demo`, the recipe below: an inline notice |
 
 ## In a frame something else owns
 
@@ -69,3 +72,38 @@ The in-block words and their handle forms are tabled in
 | Arm the driver and drive an app from a spec | `examples/testable` and `tests/testable/`; `tests/lib/uidriver.ae` for the verbs. Build with `AETHER_UI_WITH_DRIVER=1`, or the app never opens its port ([porting.md](porting.md), "Testing") |
 | Read layout back as numbers, not screenshots | any `tests/*demo/spec_*.ae` reading `widget_int_field_by_id(id, "h")`, e.g. `tests/splitfill_demo`; `tests/gridfill_demo` checks a region is filled, at several window sizes |
 | Port a whole app, test-first | [porting.md](porting.md) |
+
+## Recipe: an inline notice for a refused action
+
+When an action is refused and there is nothing for the person to decide
+("Can't move a folder inside itself."), an alert is too loud: it takes the
+focus and wants a click. Say it in one quiet line where the action was, with
+a way to dismiss it, and tell a screen reader. It needs no API of its own
+(after TokitoUI's `feedback/notice.rs`, toolkit-envy T9):
+
+```aether
+refused = ui_state_b(0)
+notice = NO_WIDGET
+btn("Move") callback {
+    if inside_itself() == 1 {
+        ui_set_b(refused, 1)
+        a11y_announce(notice, "Can't move a folder inside itself.")
+        return
+    }
+    …
+}
+notice = hstack(8) {
+    margin(2, 2, 2, 10)
+    text("ⓘ")
+    text("Can't move a folder inside itself.")
+    spacer()
+    btn("Dismiss") callback { ui_set_b(refused, 0) }
+}
+_n = style_bg_color(notice, 0.5, 0.5, 0.5, 0.12)   // a tint, never red
+_c = style_corner_radius(notice, 6.0)
+bind_hidden(notice, refused, 1)                      // shown while refused
+```
+
+`examples/toolbar_demo` has it working, and its spec shows it and
+dismisses it.
+
