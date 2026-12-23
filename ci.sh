@@ -606,7 +606,11 @@ LISMUSIC_BUILT=0
 echo "=== Phase 1b: contrib apps (built only when their archives exist) ==="
 contrib_app() {
     app="$1"; archive="$2"
-    if [ -n "$CONTRIB_LIB_DIR" ] && [ -f "$CONTRIB_LIB_DIR/lib$archive.a" ]; then
+    # A release installs its contrib archives in lib/contrib; a source install
+    # may have them in lib itself. Looking only in lib skipped LisMusic on
+    # hosts that had everything it needs.
+    if [ -n "$CONTRIB_LIB_DIR" ] && { [ -f "$CONTRIB_LIB_DIR/contrib/lib$archive.a" ] \
+                                      || [ -f "$CONTRIB_LIB_DIR/lib$archive.a" ]; }; then
         if ( cd "$ROOT" && aeb "apps/$app/.build.contrib.ae" ) > "/tmp/ci_contrib_$app.log" 2>&1; then
             echo "  OK   $app"
             return 0
