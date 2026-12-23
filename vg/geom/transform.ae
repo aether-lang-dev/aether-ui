@@ -47,6 +47,7 @@ import std.string
 import std.math
 
 extern malloc(size: int) -> ptr
+extern free(p: ptr)
 
 // degrees → radians factor is `math.deg_to_rad()` (= π/180), landed in
 // std.math alongside `math.pi` / `math.tau` in the CVG-port batch.
@@ -112,10 +113,11 @@ affine_rotate_about(degrees: float, cx: float, cy: float) -> *Affine {
     rad = degrees * math.deg_to_rad()
     cos = math.cos(rad)
     sin = math.sin(rad)
-    core = affine_new(cos, sin, 0.0 - sin, cos, 0.0, 0.0)
-    pre = affine_translate(cx, cy)
-    post = affine_translate(0.0 - cx, 0.0 - cy)
-    return affine_mul(affine_mul(pre, core), post)
+    // The product written out: three matrices made for it were never freed.
+    nx = 0.0 - cx
+    ny = 0.0 - cy
+    return affine_new(cos, sin, 0.0 - sin, cos,
+        cos * nx + (0.0 - sin) * ny + cx, sin * nx + cos * ny + cy)
 }
 
 affine_skew_x(degrees: float) -> *Affine {
@@ -384,7 +386,7 @@ parse_transform(s: string) -> *Affine {
         n_args = parse_arg_list(arg_str, scratch)
 
         // Dispatch by name (case-insensitive per SVG spec).
-        m = affine_identity()
+        m = null as *Affine
         if name_matches(name, "translate") == 1 {
             tx = scratch.a
             ty = 0.0
@@ -428,7 +430,13 @@ parse_transform(s: string) -> *Affine {
             if n_args >= 6 { mf = scratch.f }
             m = affine_new(ma, mb, mc, md, me, mf)
         }
-        result = affine_mul(result, m)
+        free(scratch as ptr)
+        if m != null {          // an unknown name changes nothing
+            next = affine_mul(result, m)
+            free(result as ptr)
+            free(m as ptr)
+            result = next
+        }
         i = i + 1
     }
     regex.find_all_free(fa)

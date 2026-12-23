@@ -104,13 +104,13 @@ render_as_raster(ctx: ptr, backend: ptr,
     svg_buf_h = bh + expand_y * 2.0
 
     // ─── 4. Map to pixel space ───────────────────────────────────
-    p1 = rendering.map_point(ctx, svg_buf_x, svg_buf_y)
-    p2 = rendering.map_point(ctx, svg_buf_x + svg_buf_w,
+    p1_x, p1_y = rendering.map_xy(ctx, svg_buf_x, svg_buf_y)
+    p2_x, p2_y = rendering.map_xy(ctx, svg_buf_x + svg_buf_w,
                                           svg_buf_y + svg_buf_h)
-    px_buf_x = transform.pt_x(p1)
-    px_buf_y = transform.pt_y(p1)
-    px_buf_x2 = transform.pt_x(p2)
-    px_buf_y2 = transform.pt_y(p2)
+    px_buf_x = p1_x
+    px_buf_y = p1_y
+    px_buf_x2 = p2_x
+    px_buf_y2 = p2_y
     buf_w = lrint(px_buf_x2 - px_buf_x)
     buf_h = lrint(px_buf_y2 - px_buf_y)
     if buf_w < 1 { buf_w = 1 }
@@ -136,9 +136,9 @@ render_as_raster(ctx: ptr, backend: ptr,
     if final_a > 255 { final_a = 255 }
 
     // ─── 7. Element offset within the buffer (pixel space) ───────
-    pe = rendering.map_point(ctx, bx, by)
-    off_x = transform.pt_x(pe) - px_buf_x
-    off_y = transform.pt_y(pe) - px_buf_y
+    pe_x, pe_y = rendering.map_xy(ctx, bx, by)
+    off_x = pe_x - px_buf_x
+    off_y = pe_y - px_buf_y
 
     // ─── 8. Invoke the shape_filler closure ──────────────────────
     invoke_shape_filler(shape_filler, pixels, buf_w, buf_h,
@@ -186,7 +186,7 @@ render_as_raster(ctx: ptr, backend: ptr,
             kind = defs.clip_shape_kind(shape)
             avg_scale = transform.affine_average_scale_p(rendering.current_transform(ctx))
             if kind == defs.CLIP_SHAPE_RECT {
-                rp = rendering.map_point(ctx,
+                rp_x, rp_y = rendering.map_xy(ctx,
                                                  defs.clip_shape_x(shape),
                                                  defs.clip_shape_y(shape))
                 rw = rendering.map_length(ctx,
@@ -194,20 +194,20 @@ render_as_raster(ctx: ptr, backend: ptr,
                 rh = rendering.map_length(ctx,
                           defs.clip_shape_height(shape)) * avg_scale
                 rasterize.fill_rect_in_buffer(mask, out_w, out_h,
-                    transform.pt_x(rp) - out_px_x,
-                    transform.pt_y(rp) - out_px_y,
+                    rp_x - out_px_x,
+                    rp_y - out_px_y,
                     rw, rh,
                     255, 255, 255, 255)
             }
             if kind == defs.CLIP_SHAPE_CIRCLE {
-                cp = rendering.map_point(ctx,
+                cp_x, cp_y = rendering.map_xy(ctx,
                                                  defs.clip_shape_cx(shape),
                                                  defs.clip_shape_cy(shape))
                 cr2 = rendering.map_length(ctx,
                           defs.clip_shape_r(shape)) * avg_scale
                 rasterize.fill_circle_in_buffer(mask, out_w, out_h,
-                    transform.pt_x(cp) - out_px_x,
-                    transform.pt_y(cp) - out_px_y,
+                    cp_x - out_px_x,
+                    cp_y - out_px_y,
                     cr2,
                     255, 255, 255, 255)
             }
@@ -373,10 +373,10 @@ render_shadow_path(ctx: ptr, backend: ptr, kind: int,
     }
 
     // Position (recomputed every call — cheap): element origin + offset.
-    pp = rendering.map_point(ctx, bx + dx, by + dy)
+    pp_x, pp_y = rendering.map_xy(ctx, bx + dx, by + dy)
     opts = map.new()
-    _o1 = map.put(opts, "x", string.from_float(transform.pt_x(pp) - c.expand))
-    _o2 = map.put(opts, "y", string.from_float(transform.pt_y(pp) - c.expand))
+    _o1 = map.put(opts, "x", string.from_float(pp_x - c.expand))
+    _o2 = map.put(opts, "y", string.from_float(pp_y - c.expand))
     _o3 = map.put(opts, "w", string.from_int(c.out_w))
     _o4 = map.put(opts, "h", string.from_int(c.out_h))
     _o5 = map.put(opts, "rawPixels", c.b64)

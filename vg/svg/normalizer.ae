@@ -34,7 +34,9 @@ exports (
     // Accessor functions — cross-module callers receive ptr handles
     // (struct types don't cross module boundaries in Aether) and
     // read fields through these.
-    cmd_type, cmd_args
+    cmd_type, cmd_args,
+    // The lists parse_path and normalize_commands give are the caller's.
+    commands_free
 )
 
 import std.regex
@@ -44,6 +46,7 @@ import std.list
 import std.math
 
 extern malloc(size: int) -> ptr
+extern free(p: ptr)
 
 // ─── ASCII char codes for command letters ────────────────────────
 //
@@ -147,6 +150,21 @@ mk_norm_cmd(type_code: int, args: @keep ptr) -> *NormalizedCommand {
     c.type = type_code
     c.args = args
     return c
+}
+
+// commands_free(cmds): let go of a list parse_path or normalize_commands
+// (or normalize_path_to_list) gave, its commands and their arguments. A path is parsed at every paint, so
+// a caller that keeps the list leaks the whole path each frame.
+commands_free(cmds: ptr) {
+    if cmds == null { return }
+    n = list.size(cmds)
+    for (i = 0; i < n; i++) {
+        item, _ = list.get(cmds, i)
+        c = item as *PathCommand
+        floatarr.free(c.args)
+        free(item)
+    }
+    list.free(cmds)
 }
 
 // Helper: allocate a *FloatArray of the given size and zero contents.
@@ -488,12 +506,16 @@ normalize_commands(cmds: ptr) -> ptr {
         st.last_cmd = ty
         i = i + 1
     }
+    free(st as ptr)
     return out
 }
 
 // Convenience: parse + normalize in one call.
 normalize_path_to_list(d: string) -> ptr {
-    return normalize_commands(parse_path(d))
+    raw = parse_path(d)
+    out = normalize_commands(raw)
+    commands_free(raw)
+    return out
 }
 
 // ─── Arc → Cubic Bézier (SVG spec F.6) ───────────────────────────

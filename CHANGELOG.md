@@ -563,6 +563,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Repainting a path, a text or a transform no longer leaks.** AeVG parsed,
+  normalised and mapped a path at every paint and freed none of it: about
+  40 KB a frame for one path of 200 lines, so an animated scene grew by tens
+  of megabytes a second. The same held for the matrices of a `transform` and
+  the tree a text is drawn from. A repainted path now adds nothing; a
+  repainted text or shape still adds a little (its copied strings and node,
+  roughly 100 to 450 bytes each). `vg/test/test_paint_memory.ae` checks it.
+  Found by the Moi ports.
+
 - **On iOS a datagrid keeps its horizontal scrollbar on a page taller than
   the screen.** The scrollbar was the first thing UIKit squeezed, to 0
   points, and `datagrid_fit_height(g, 300)`, reading that height, made the

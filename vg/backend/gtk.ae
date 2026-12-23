@@ -53,6 +53,7 @@ import vg.grammar.utils
 import std.floatarr
 
 extern malloc(size: int) -> ptr
+extern free(p: ptr)
 extern aether_ui_canvas_begin_path_impl(canvas_id: int)
 extern aether_ui_canvas_move_to_impl(canvas_id: int, x: float, y: float)
 extern aether_ui_canvas_line_to_impl(canvas_id: int, x: float, y: float)
@@ -244,19 +245,27 @@ fresh_handle() -> ptr {
 // (verified: `200 / 255.0` → 0.784). That's the int→float path here.
 color_r01(css: string) -> float {
     rgba = rasterize.parse_color_to_rgba(css)
-    return rasterize.rgba_r(rgba) / 255.0
+    v = rasterize.rgba_r(rgba) / 255.0
+    free(rgba as ptr)
+    return v
 }
 color_g01(css: string) -> float {
     rgba = rasterize.parse_color_to_rgba(css)
-    return rasterize.rgba_g(rgba) / 255.0
+    v = rasterize.rgba_g(rgba) / 255.0
+    free(rgba as ptr)
+    return v
 }
 color_b01(css: string) -> float {
     rgba = rasterize.parse_color_to_rgba(css)
-    return rasterize.rgba_b(rgba) / 255.0
+    v = rasterize.rgba_b(rgba) / 255.0
+    free(rgba as ptr)
+    return v
 }
 color_a01(css: string) -> float {
     rgba = rasterize.parse_color_to_rgba(css)
-    return rasterize.rgba_a(rgba) / 255.0
+    v = rasterize.rgba_a(rgba) / 255.0
+    free(rgba as ptr)
+    return v
 }
 
 // ─── canvas_circle ───────────────────────────────────────────────
@@ -460,10 +469,16 @@ apply_gradient(cid: int, opts: ptr, prefix: string, grad_type: string, line_widt
                 floatarr.set_unchecked(rgba, valid * 4 + 3, aa / 255.0)
                 valid = valid + 1
             }
+            string_array_free(parts)
         }
         i = i + 1
     }
-    if valid == 0 { return }
+    string_array_free(toks)
+    if valid == 0 {
+        floatarr.free(offsets)
+        floatarr.free(rgba)
+        return
+    }
 
     extend = spread_to_extend(opt_s(opts, string.concat(prefix, "Spread")))
 
@@ -571,6 +586,7 @@ replay_path(cid: int, pts: string) {
         }
         i = i + 1
     }
+    string_array_free(toks)
 }
 
 // ─── canvas_text ─────────────────────────────────────────────────

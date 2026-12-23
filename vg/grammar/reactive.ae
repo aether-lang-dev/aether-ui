@@ -196,11 +196,11 @@ recompute_bounds(ctx: ptr, el: ptr, pos_map: ptr) {
         cx = element.element_geo0(el)
         cy = element.element_geo1(el)
         r  = element.element_geo2(el)
-        p = rendering.map_point(ctx, cx, cy)
+        p_x, p_y = rendering.map_xy(ctx, cx, cy)
         avg = transform.affine_average_scale_p(rendering.current_transform(ctx))
         pr = rendering.map_length(ctx, r) * avg
-        pcx = transform.pt_x(p)
-        pcy = transform.pt_y(p)
+        pcx = p_x
+        pcy = p_y
         element.element_set_bounds(el, pcx - pr, pcy - pr, 2.0 * pr, 2.0 * pr)
         return
     }
@@ -215,15 +215,15 @@ recompute_bounds(ctx: ptr, el: ptr, pos_map: ptr) {
         w = element.element_geo2(el)
         h = element.element_geo3(el)
         // Project the four corners, take the AABB (matches shape_rectangle).
-        p1 = rendering.map_point(ctx, x, y)
-        p2 = rendering.map_point(ctx, x + w, y)
-        p3 = rendering.map_point(ctx, x, y + h)
-        p4 = rendering.map_point(ctx, x + w, y + h)
-        mnx = transform.pt_x(p1); mxx = transform.pt_x(p1)
-        mny = transform.pt_y(p1); mxy = transform.pt_y(p1)
-        mnx, mxx, mny, mxy = fold_pt(p2, mnx, mxx, mny, mxy)
-        mnx, mxx, mny, mxy = fold_pt(p3, mnx, mxx, mny, mxy)
-        mnx, mxx, mny, mxy = fold_pt(p4, mnx, mxx, mny, mxy)
+        p1_x, p1_y = rendering.map_xy(ctx, x, y)
+        p2_x, p2_y = rendering.map_xy(ctx, x + w, y)
+        p3_x, p3_y = rendering.map_xy(ctx, x, y + h)
+        p4_x, p4_y = rendering.map_xy(ctx, x + w, y + h)
+        mnx = p1_x; mxx = p1_x
+        mny = p1_y; mxy = p1_y
+        mnx, mxx, mny, mxy = fold_pt(p2_x, p2_y, mnx, mxx, mny, mxy)
+        mnx, mxx, mny, mxy = fold_pt(p3_x, p3_y, mnx, mxx, mny, mxy)
+        mnx, mxx, mny, mxy = fold_pt(p4_x, p4_y, mnx, mxx, mny, mxy)
         element.element_set_bounds(el, mnx, mny, mxx - mnx, mxy - mny)
         return
     }
@@ -237,10 +237,10 @@ recompute_bounds(ctx: ptr, el: ptr, pos_map: ptr) {
         y1 = element.element_geo1(el)
         x2 = element.element_geo2(el)
         y2 = element.element_geo3(el)
-        pa = rendering.map_point(ctx, x1, y1)
-        pb = rendering.map_point(ctx, x2, y2)
-        ax = transform.pt_x(pa); ay = transform.pt_y(pa)
-        bx = transform.pt_x(pb); by = transform.pt_y(pb)
+        pa_x, pa_y = rendering.map_xy(ctx, x1, y1)
+        pb_x, pb_y = rendering.map_xy(ctx, x2, y2)
+        ax = pa_x; ay = pa_y
+        bx = pb_x; by = pb_y
         lo_x = ax; hi_x = ax
         if bx < lo_x { lo_x = bx }
         if bx > hi_x { hi_x = bx }
@@ -266,9 +266,7 @@ merge_geo(el: ptr, pos_map: ptr, key: string, slot: int) {
 
 // Fold a mapped point into a running AABB. Returns the four-tuple
 // (min_x, max_x, min_y, max_y).
-fold_pt(p: ptr, mnx: float, mxx: float, mny: float, mxy: float) -> (float, float, float, float) {
-    cx = transform.pt_x(p)
-    cy = transform.pt_y(p)
+fold_pt(cx: float, cy: float, mnx: float, mxx: float, mny: float, mxy: float) -> (float, float, float, float) {
     if cx < mnx { mnx = cx }
     if cx > mxx { mxx = cx }
     if cy < mny { mny = cy }

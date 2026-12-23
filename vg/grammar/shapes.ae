@@ -228,14 +228,14 @@ emit_gradient_for(ctx: ptr, style: ptr, opts: ptr, source_key: string, prefix: s
         gry = defs.gradient_ry(gdef)
         grot = defs.gradient_rot_deg(gdef)
         if user_space == 1 {
-            pc = rendering.map_point(ctx, gcx, gcy)
-            pf = rendering.map_point(ctx, gfx, gfy)
+            pc_x, pc_y = rendering.map_xy(ctx, gcx, gcy)
+            pf_x, pf_y = rendering.map_xy(ctx, gfx, gfy)
             avg = transform.affine_average_scale_p(rendering.current_transform(ctx))
-            opt_set_f(opts, string.concat(prefix, "CX"), transform.pt_x(pc))
-            opt_set_f(opts, string.concat(prefix, "CY"), transform.pt_y(pc))
+            opt_set_f(opts, string.concat(prefix, "CX"), pc_x)
+            opt_set_f(opts, string.concat(prefix, "CY"), pc_y)
             opt_set_f(opts, string.concat(prefix, "R"),  rendering.map_length(ctx, gr) * avg)
-            opt_set_f(opts, string.concat(prefix, "FX"), transform.pt_x(pf))
-            opt_set_f(opts, string.concat(prefix, "FY"), transform.pt_y(pf))
+            opt_set_f(opts, string.concat(prefix, "FX"), pf_x)
+            opt_set_f(opts, string.concat(prefix, "FY"), pf_y)
             // The current transform is applied to each semi-axis the same
             // way R gets it. This is the SECOND loss site: a non-uniform
             // CURRENT transform would flatten the ellipse again even after
@@ -271,12 +271,12 @@ emit_gradient_for(ctx: ptr, style: ptr, opts: ptr, source_key: string, prefix: s
         gx2 = defs.gradient_x2(gdef)
         gy2 = defs.gradient_y2(gdef)
         if user_space == 1 {
-            p1 = rendering.map_point(ctx, gx1, gy1)
-            p2 = rendering.map_point(ctx, gx2, gy2)
-            opt_set_f(opts, string.concat(prefix, "X1"), transform.pt_x(p1))
-            opt_set_f(opts, string.concat(prefix, "Y1"), transform.pt_y(p1))
-            opt_set_f(opts, string.concat(prefix, "X2"), transform.pt_x(p2))
-            opt_set_f(opts, string.concat(prefix, "Y2"), transform.pt_y(p2))
+            p1_x, p1_y = rendering.map_xy(ctx, gx1, gy1)
+            p2_x, p2_y = rendering.map_xy(ctx, gx2, gy2)
+            opt_set_f(opts, string.concat(prefix, "X1"), p1_x)
+            opt_set_f(opts, string.concat(prefix, "Y1"), p1_y)
+            opt_set_f(opts, string.concat(prefix, "X2"), p2_x)
+            opt_set_f(opts, string.concat(prefix, "Y2"), p2_y)
         } else {
             opt_set_f(opts, string.concat(prefix, "X1"), bx + gx1 * bw)
             opt_set_f(opts, string.concat(prefix, "Y1"), by + gy1 * bh)
@@ -364,9 +364,9 @@ shape_circle(ctx: ptr, backend: ptr, attrs: ptr) -> ptr {
         return elv
     }
 
-    p = rendering.map_point(ctx, cx_raw, cy_raw)
-    cx = transform.pt_x(p)
-    cy = transform.pt_y(p)
+    p_x, p_y = rendering.map_xy(ctx, cx_raw, cy_raw)
+    cx = p_x
+    cy = p_y
     avg_scale = transform.affine_average_scale_p(rendering.current_transform(ctx))
     r = rendering.map_length(ctx, r_raw) * avg_scale
 
@@ -468,25 +468,25 @@ shape_rectangle(ctx: ptr, backend: ptr, attrs: ptr) -> ptr {
     }
 
     // Project the four corners and compute axis-aligned bounds.
-    p1 = rendering.map_point(ctx, px, py)
-    p2 = rendering.map_point(ctx, px + pw, py)
-    p3 = rendering.map_point(ctx, px, py + ph)
-    p4 = rendering.map_point(ctx, px + pw, py + ph)
-    x1 = transform.pt_x(p1)
-    y1 = transform.pt_y(p1)
+    p1_x, p1_y = rendering.map_xy(ctx, px, py)
+    p2_x, p2_y = rendering.map_xy(ctx, px + pw, py)
+    p3_x, p3_y = rendering.map_xy(ctx, px, py + ph)
+    p4_x, p4_y = rendering.map_xy(ctx, px + pw, py + ph)
+    x1 = p1_x
+    y1 = p1_y
     min_x = x1; max_x = x1
     min_y = y1; max_y = y1
-    cand_x = transform.pt_x(p2); cand_y = transform.pt_y(p2)
+    cand_x = p2_x; cand_y = p2_y
     if cand_x < min_x { min_x = cand_x }
     if cand_x > max_x { max_x = cand_x }
     if cand_y < min_y { min_y = cand_y }
     if cand_y > max_y { max_y = cand_y }
-    cand_x = transform.pt_x(p3); cand_y = transform.pt_y(p3)
+    cand_x = p3_x; cand_y = p3_y
     if cand_x < min_x { min_x = cand_x }
     if cand_x > max_x { max_x = cand_x }
     if cand_y < min_y { min_y = cand_y }
     if cand_y > max_y { max_y = cand_y }
-    cand_x = transform.pt_x(p4); cand_y = transform.pt_y(p4)
+    cand_x = p4_x; cand_y = p4_y
     if cand_x < min_x { min_x = cand_x }
     if cand_x > max_x { max_x = cand_x }
     if cand_y < min_y { min_y = cand_y }
@@ -674,10 +674,10 @@ shape_line(ctx: ptr, backend: ptr, attrs: ptr) -> ptr {
     x2_raw = rendering.parse_len_x(ctx, attr_str_or(attrs, "x2", "0"))
     y2_raw = rendering.parse_len_y(ctx, attr_str_or(attrs, "y2", "0"))
 
-    p1 = rendering.map_point(ctx, x1_raw, y1_raw)
-    p2 = rendering.map_point(ctx, x2_raw, y2_raw)
-    mx1 = transform.pt_x(p1); my1 = transform.pt_y(p1)
-    mx2 = transform.pt_x(p2); my2 = transform.pt_y(p2)
+    p1_x, p1_y = rendering.map_xy(ctx, x1_raw, y1_raw)
+    p2_x, p2_y = rendering.map_xy(ctx, x2_raw, y2_raw)
+    mx1 = p1_x; my1 = p1_y
+    mx2 = p2_x; my2 = p2_y
 
     stroke_color = utils.resolve_stroke_color(style)
     sw = 0.0
@@ -733,7 +733,7 @@ shape_path(ctx: ptr, backend: ptr, attrs: ptr) -> ptr {
                                         attr_str_or(attrs, "class", ""))
 
     // Normalise the path string; consumers see only M/L/C/Z.
-    cmds = normalizer.normalize_commands(normalizer.parse_path(d))
+    cmds = normalizer.normalize_path_to_list(d)
 
     // Flatten to a canvas-space polyline. Each M/L contributes one
     // mapped point; each C is sampled into PATH_CUBIC_STEPS line
@@ -782,8 +782,8 @@ shape_path(ctx: ptr, backend: ptr, attrs: ptr) -> ptr {
                     t = s / steps_f
                     bx = cubic_at(cur_x, cp1x, cp2x, ex, t)
                     by = cubic_at(cur_y, cp1y, cp2y, ey, t)
-                    mp = rendering.map_point(ctx, bx, by)
-                    px = transform.pt_x(mp); py = transform.pt_y(mp)
+                    mp_x, mp_y = rendering.map_xy(ctx, bx, by)
+                    px = mp_x; py = mp_y
                     has_pt, mnx, mny, mxx, mxy =
                         emit_pt(points, px, py, has_pt, mnx, mny, mxx, mxy)
                     s = s + 1
@@ -795,8 +795,8 @@ shape_path(ctx: ptr, backend: ptr, attrs: ptr) -> ptr {
                 // than drawing a line from the previous sub-path.
                 ax = floatarr_get_unchecked(args, 0)
                 ay = floatarr_get_unchecked(args, 1)
-                mp = rendering.map_point(ctx, ax, ay)
-                px = transform.pt_x(mp); py = transform.pt_y(mp)
+                mp_x, mp_y = rendering.map_xy(ctx, ax, ay)
+                px = mp_x; py = mp_y
                 if cty == M_code { sb_token(points, "M") }
                 has_pt, mnx, mny, mxx, mxy =
                     emit_pt(points, px, py, has_pt, mnx, mny, mxx, mxy)
@@ -805,6 +805,7 @@ shape_path(ctx: ptr, backend: ptr, attrs: ptr) -> ptr {
         }
         i = i + 1
     }
+    normalizer.commands_free(cmds)
 
     fill_color = utils.resolve_fill_color(style)
     stroke_color = utils.resolve_stroke_color(style)
@@ -862,7 +863,7 @@ shape_path(ctx: ptr, backend: ptr, attrs: ptr) -> ptr {
 // shape_path dispatches ("M x,y x,y ... Z ..."). For outlines that are not
 // shapes of their own: the live clip-path's clip region.
 mapped_points(ctx: ptr, d: string) -> string {
-    cmds = normalizer.normalize_commands(normalizer.parse_path(d))
+    cmds = normalizer.normalize_path_to_list(d)
     points = strbuilder.new(128)
     has_pt = 0
     mnx = 0.0; mny = 0.0; mxx = 0.0; mxy = 0.0
@@ -887,25 +888,26 @@ mapped_points(ctx: ptr, d: string) -> string {
                 s = 1
                 while s <= PATH_CUBIC_STEPS {
                     t = s / steps_f
-                    mp = rendering.map_point(ctx, cubic_at(cur_x, cp1x, cp2x, ex, t),
+                    mp_x, mp_y = rendering.map_xy(ctx, cubic_at(cur_x, cp1x, cp2x, ex, t),
                                              cubic_at(cur_y, cp1y, cp2y, ey, t))
                     has_pt, mnx, mny, mxx, mxy =
-                        emit_pt(points, transform.pt_x(mp), transform.pt_y(mp), has_pt, mnx, mny, mxx, mxy)
+                        emit_pt(points, mp_x, mp_y, has_pt, mnx, mny, mxx, mxy)
                     s = s + 1
                 }
                 cur_x = ex; cur_y = ey
             } else {
                 ax = floatarr_get_unchecked(args, 0)
                 ay = floatarr_get_unchecked(args, 1)
-                mp = rendering.map_point(ctx, ax, ay)
+                mp_x, mp_y = rendering.map_xy(ctx, ax, ay)
                 if cty == 77 { sb_token(points, "M") }
                 has_pt, mnx, mny, mxx, mxy =
-                    emit_pt(points, transform.pt_x(mp), transform.pt_y(mp), has_pt, mnx, mny, mxx, mxy)
+                    emit_pt(points, mp_x, mp_y, has_pt, mnx, mny, mxx, mxy)
                 cur_x = ax; cur_y = ay
             }
         }
         i = i + 1
     }
+    normalizer.commands_free(cmds)
     return strbuilder.finish(points)
 }
 
@@ -1107,6 +1109,7 @@ shape_text(ctx: ptr, backend: ptr, node_h: ptr) -> ptr {
                     fill_color, alignment, bold, italic, monospace,
                     base_font_size, text_stroke, text_sw, ff)
         maybe_pop_transform(ctx, did_push)
+        map.free(style)
         el = element.element_new(null)
         return el
     }
@@ -1115,14 +1118,15 @@ shape_text(ctx: ptr, backend: ptr, node_h: ptr) -> ptr {
     content = parser.node_text(node_h)
     if string.length(content) == 0 {
         maybe_pop_transform(ctx, did_push)
+        map.free(style)
         return element.element_new(null)
     }
 
     x_raw = rendering.parse_len_x(ctx, attr_str_or(attrs, "x", "0"))
     y_raw = rendering.parse_len_y(ctx, attr_str_or(attrs, "y", "0"))
-    p = rendering.map_point(ctx, x_raw, y_raw)
-    mx = transform.pt_x(p)
-    my = transform.pt_y(p)
+    p_x, p_y = rendering.map_xy(ctx, x_raw, y_raw)
+    mx = p_x
+    my = p_y
 
     // text-anchor: shift the DRAWN origin left by the real advance width
     // (half for middle, full for end). SVG's x is the anchor point, not the
@@ -1139,6 +1143,8 @@ shape_text(ctx: ptr, backend: ptr, node_h: ptr) -> ptr {
                        text_size, alignment, bold, italic, monospace,
                        text_stroke, text_sw, ff)
     underlying = dispatch.dispatch_text(backend, opts)
+    map.free(opts)
+    map.free(style)
 
     maybe_pop_transform(ctx, did_push)
     el = element.element_new(underlying)
@@ -1238,14 +1244,15 @@ emit_tspans(ctx: ptr, backend: ptr, node_h: ptr, attrs: ptr,
                     cur_y = cur_y + utils.parse_dy_em(dy_str, base_font_size)
                 }
 
-                p = rendering.map_point(ctx, cur_x, cur_y)
-                mx = transform.pt_x(p)
-                my = transform.pt_y(p)
+                p_x, p_y = rendering.map_xy(ctx, cur_x, cur_y)
+                mx = p_x
+                my = p_y
 
                 opts = mk_text_opts(t_text, mx, my - baseline_offset, color,
                                    text_size, alignment, bold, italic, monospace,
                                    stroke_color, stroke_width, font_family)
                 _ = dispatch.dispatch_text(backend, opts)
+                map.free(opts)
             }
         }
         i = i + 1

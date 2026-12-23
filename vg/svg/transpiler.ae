@@ -1311,6 +1311,7 @@ normalize_d_to_string(d: string) -> string {
         }
         i = i + 1
     }
+    normalizer.commands_free(cmds)
     return strbuilder.finish(sb)
 }
 

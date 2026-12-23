@@ -27,7 +27,7 @@
 // the SvgNode struct definition.
 
 exports (
-    parse_svg,
+    parse_svg, node_free,
     node_tag, node_text, node_attr, node_has_attr, node_attrs,
     node_child_count, node_child_at
 )
@@ -38,6 +38,7 @@ import std.map
 import std.list
 
 extern malloc(size: int) -> ptr
+extern free(p: ptr)
 
 // ─── SvgNode struct + constructor + accessors ────────────────────
 
@@ -55,6 +56,22 @@ mk_node(tag: string) -> *SvgNode {
     n.children = list.new()
     n.text = ""
     return n
+}
+
+// node_free(h): let go of a tree parse_svg gave: every node, its attributes
+// and its text. Strings read from it with node_text or node_attr go with it.
+node_free(h: ptr) {
+    if h == null { return }
+    n = h as *SvgNode
+    for (i = 0; i < list.size(n.children); i++) {
+        child, _ = list.get(n.children, i)
+        node_free(child)
+    }
+    list.free(n.children)
+    if n.attrs != null { map.free(n.attrs) }
+    string_release(n.tag)
+    string_release(n.text)
+    free(h)
 }
 
 node_tag(h: ptr) -> string {
@@ -393,6 +410,7 @@ build_tree(tokens: ptr) -> *SvgNode {
         tk = item as *Token
         if tk.kind == TOK_OPEN {
             nd = mk_node(tk.tag)
+            map.free(nd.attrs)
             nd.attrs = tk.attrs
             // Append to parent (if any) before pushing onto stack.
             d = list.size(stack)
@@ -406,6 +424,7 @@ build_tree(tokens: ptr) -> *SvgNode {
         }
         if tk.kind == TOK_SELFCLOSE {
             nd = mk_node(tk.tag)
+            map.free(nd.attrs)
             nd.attrs = tk.attrs
             d = list.size(stack)
             if d > 0 {
@@ -443,6 +462,7 @@ build_tree(tokens: ptr) -> *SvgNode {
         }
         i = i + 1
     }
+    list.free(stack)
     return root
 }
 
@@ -514,6 +534,11 @@ parse_svg(s: string) -> ptr {
     stripped = strip_headers(expanded)
     tokens = tokenize(stripped)
     root = build_tree(tokens)
+    for (i = 0; i < list.size(tokens); i++) {
+        tk, _ = list.get(tokens, i)
+        free(tk)
+    }
+    list.free(tokens)
     if root == null { return mk_node("svg") }
     return root
 }

@@ -201,9 +201,12 @@ pb_reset(p: ptr) {
 // leading M.
 
 normalize_and_strip_m(path: string) -> string {
-    cmds = normalizer.normalize_commands(normalizer.parse_path(path))
+    cmds = normalizer.normalize_path_to_list(path)
     n = list.size(cmds)
-    if n <= 1 { return "" }   // Just the M, nothing to append.
+    if n <= 1 {   // Just the M, nothing to append.
+        normalizer.commands_free(cmds)
+        return ""
+    }
 
     out = ""
     // Skip index 0 (the M).
@@ -223,6 +226,7 @@ normalize_and_strip_m(path: string) -> string {
         }
         i = i + 1
     }
+    normalizer.commands_free(cmds)
     return out
 }
 

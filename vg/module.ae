@@ -663,23 +663,23 @@ draw_image_el(ctx: ptr, be: ptr, a: ptr, el: ptr) {
     w = attr_f(a, "width")
     h = attr_f(a, "height")
     // The box's four corners through the transform, then their bounds.
-    p1 = rendering.map_point(ctx, x, y)
-    p2 = rendering.map_point(ctx, x + w, y)
-    p3 = rendering.map_point(ctx, x, y + h)
-    p4 = rendering.map_point(ctx, x + w, y + h)
-    min_x = xf.pt_x(p1); max_x = min_x
-    min_y = xf.pt_y(p1); max_y = min_y
-    cx = xf.pt_x(p2); cy = xf.pt_y(p2)
+    p1_x, p1_y = rendering.map_xy(ctx, x, y)
+    p2_x, p2_y = rendering.map_xy(ctx, x + w, y)
+    p3_x, p3_y = rendering.map_xy(ctx, x, y + h)
+    p4_x, p4_y = rendering.map_xy(ctx, x + w, y + h)
+    min_x = p1_x; max_x = min_x
+    min_y = p1_y; max_y = min_y
+    cx = p2_x; cy = p2_y
     if cx < min_x { min_x = cx }
     if cx > max_x { max_x = cx }
     if cy < min_y { min_y = cy }
     if cy > max_y { max_y = cy }
-    cx = xf.pt_x(p3); cy = xf.pt_y(p3)
+    cx = p3_x; cy = p3_y
     if cx < min_x { min_x = cx }
     if cx > max_x { max_x = cx }
     if cy < min_y { min_y = cy }
     if cy > max_y { max_y = cy }
-    cx = xf.pt_x(p4); cy = xf.pt_y(p4)
+    cx = p4_x; cy = p4_y
     if cx < min_x { min_x = cx }
     if cx > max_x { max_x = cx }
     if cy < min_y { min_y = cy }
@@ -2385,7 +2385,8 @@ _emit_text(ctx: ptr, be: ptr, pend: *VgPending, x: float, y: float, fill: string
     s = string.concat(s, "</text></svg>")
     root = parser.parse_svg(s)
     node_h = parser.node_child_at(root, 0)
-    _ = shapes.shape_text(ctx, be, node_h)
+    element.element_release(shapes.shape_text(ctx, be, node_h))
+    parser.node_free(root)
 }
 
 // A text's canvas-px bounds, as shape_text will draw it: the anchor point
@@ -2398,13 +2399,13 @@ _text_bounds(ctx: ptr, pend: *VgPending, el: ptr, tx: float, ty: float) {
     fs = pend.font_size
     if fs <= 0.0 { fs = 16.0 }
     size = rendering.map_length(ctx, fs) * xf.affine_average_scale_p(rendering.current_transform(ctx))
-    pt = rendering.map_point(ctx, tx, ty)
+    pt_x, pt_y = rendering.map_xy(ctx, tx, ty)
     if string.length(tf) > 0 { rendering.pop_transform(ctx) }
     w = aether_ui_text_measure(size, _text_of(pend))
-    x = xf.pt_x(pt)
+    x = pt_x
     if string.equals(pend.anchor, "middle") == 1 { x = x - w / 2.0 }
     if string.equals(pend.anchor, "end") == 1 { x = x - w }
-    element.element_set_bounds(el, x, xf.pt_y(pt) - aether_ui_font_ascent(size), w, aether_ui_font_height(size))
+    element.element_set_bounds(el, x, pt_y - aether_ui_font_ascent(size), w, aether_ui_font_height(size))
 }
 
 flush_text(ctx: ptr, be: ptr, p: ptr) {
@@ -2465,7 +2466,8 @@ flush_text(ctx: ptr, be: ptr, p: ptr) {
     s = string.concat(s, "</text></svg>")
     root = parser.parse_svg(s)
     node_h = parser.node_child_at(root, 0)
-    _ = shapes.shape_text(ctx, be, node_h)
+    element.element_release(shapes.shape_text(ctx, be, node_h))
+    parser.node_free(root)
 }
 
 // Write the element's cached fill/stroke/opacity as presentation attrs.

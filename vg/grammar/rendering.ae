@@ -33,7 +33,7 @@
 exports (
     push_transform_str, push_transform_none, pop_transform,
     current_transform,
-    map_point,
+    map_point, map_xy,
     map_x, map_y, map_length,
     parse_len_x, parse_len_y,
     map_stroke_width,
@@ -47,6 +47,7 @@ import vg.geom.transform
 import vg.grammar.utils
 
 extern malloc(size: int) -> ptr
+extern free(p: ptr)
 
 // ─── Transform stack management ──────────────────────────────────
 //
@@ -65,6 +66,7 @@ push_transform_str(ctx: ptr, transform_attr: string) {
     parent = context.transform_top(ctx)
     local_xform = transform.parse_transform(transform_attr)
     composed = transform.affine_mul_p(parent, local_xform)
+    free(local_xform as ptr)
     context.transform_push(ctx, composed)
 }
 
@@ -76,7 +78,11 @@ push_transform_none(ctx: ptr) {
 pop_transform(ctx: ptr) {
     // TS preserves the bottom identity: only pop if depth > 1.
     if context.transform_depth(ctx) > 1 {
+        top = context.transform_top(ctx)
         context.transform_pop(ctx)
+        // push_transform_none pushes its parent again; only the last holder
+        // of a matrix frees it.
+        if top != context.transform_top(ctx) { free(top) }
     }
 }
 
@@ -92,10 +98,20 @@ current_transform(ctx: ptr) -> ptr {
 
 map_point(ctx: ptr, x: float, y: float) -> ptr {
     ct = current_transform(ctx)
-    p1 = transform.affine_apply_p(ct, x, y)
-    mapping = context.ctx_mapping(ctx)
-    vb_xform = context.mapping_transform(mapping)
-    return transform.affine_apply_p(vb_xform, transform.pt_x(p1), transform.pt_y(p1))
+    ux = transform.affine_a(ct) * x + transform.affine_c(ct) * y + transform.affine_e(ct)
+    uy = transform.affine_b(ct) * x + transform.affine_d(ct) * y + transform.affine_f(ct)
+    return transform.affine_apply_p(context.mapping_transform(context.ctx_mapping(ctx)), ux, uy)
+}
+
+// map_xy(ctx, x, y): the same as two numbers, with nothing allocated. What
+// drawing uses: a record a point is a leak a point, at every paint.
+map_xy(ctx: ptr, x: float, y: float) -> (float, float) {
+    ct = current_transform(ctx)
+    vb = context.mapping_transform(context.ctx_mapping(ctx))
+    ux = transform.affine_a(ct) * x + transform.affine_c(ct) * y + transform.affine_e(ct)
+    uy = transform.affine_b(ct) * x + transform.affine_d(ct) * y + transform.affine_f(ct)
+    return transform.affine_a(vb) * ux + transform.affine_c(vb) * uy + transform.affine_e(vb),
+        transform.affine_b(vb) * ux + transform.affine_d(vb) * uy + transform.affine_f(vb)
 }
 
 // ─── map_x / map_y — viewBox-only ────────────────────────────────

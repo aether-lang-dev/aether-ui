@@ -239,12 +239,12 @@ _flush_clipped(scene: ptr, canvas_id: int) {
     vw = context.mapping_vb_width(m)
     vh = context.mapping_vb_height(m)
     // Map the viewBox's top-left and bottom-right to canvas px.
-    p_tl = rendering.map_point(ctx, vx, vy)
-    p_br = rendering.map_point(ctx, vx + vw, vy + vh)
-    cx0 = transform.pt_x(p_tl)
-    cy0 = transform.pt_y(p_tl)
-    cx1 = transform.pt_x(p_br)
-    cy1 = transform.pt_y(p_br)
+    p_tl_x, p_tl_y = rendering.map_xy(ctx, vx, vy)
+    p_br_x, p_br_y = rendering.map_xy(ctx, vx + vw, vy + vh)
+    cx0 = p_tl_x
+    cy0 = p_tl_y
+    cx1 = p_br_x
+    cy1 = p_br_y
     ui.canvas_clip_rect(canvas_id, cx0, cy0, cx1 - cx0, cy1 - cy0)
     vg.vg_flush(scene)
 }
@@ -379,12 +379,12 @@ _blit_one_raster(scene: ptr, canvas_id: int, rg: ptr) {
     // Region rect (viewBox) → canvas px: the DEST extent. The frame's own pixel
     // dims (pw×ph) are the SOURCE; the blit scales source→dest so a frame of any
     // resolution fills the region's mapped extent.
-    p_tl = rendering.map_point(ctx, rx, ry)
-    p_br = rendering.map_point(ctx, rx + rw, ry + rh)
-    cx0 = transform.pt_x(p_tl)
-    cy0 = transform.pt_y(p_tl)
-    dw = transform.pt_x(p_br) - cx0
-    dh = transform.pt_y(p_br) - cy0
+    p_tl_x, p_tl_y = rendering.map_xy(ctx, rx, ry)
+    p_br_x, p_br_y = rendering.map_xy(ctx, rx + rw, ry + rh)
+    cx0 = p_tl_x
+    cy0 = p_tl_y
+    dw = p_br_x - cx0
+    dh = p_br_y - cy0
     pw = region.region_pw(rg)
     ph = region.region_ph(rg)
     ui.canvas_draw_image_scaled(canvas_id, cx0, cy0, dw, dh, pw, ph, frame, flen)

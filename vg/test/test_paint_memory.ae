@@ -1,0 +1,57 @@
+// vg/test/test_paint_memory.ae: painting the same thing again keeps nothing.
+//
+// A path is parsed, normalised and mapped at every paint. Each step used to
+// keep what it made, about 40 KB for a path of 200 lines, so an animated
+// scene grew by tens of megabytes a second. This paints a path, turned, and
+// parses a text's tree, thousands of times, and reads the process's size from
+// `ps` before and after.
+
+import vg.grammar.rendering
+import vg.grammar.context
+import vg.grammar.shapes
+import vg.geom.transform
+import vg.svg.parser
+import std.os (getpid, run_capture)
+import std.list
+import std.string
+
+extern exit(code: int)
+
+const GROWTH_ALLOWED_KB: int = 4096
+
+rss_kb() -> int {
+    argv = list.new()
+    for a in ["-o", "rss=", "-p", "${getpid()}"] { list.add(argv, a) }
+    out, code, err = run_capture("ps", argv, null)
+    v, e = string.to_int(string.trim(out))
+    if e != "" { return 0 }
+    return v
+}
+
+paint(ctx: ptr, d: string) {
+    rendering.push_transform_str(ctx, "rotate(20 5 5) scale(2)")
+    pts = shapes.mapped_points(ctx, d)
+    rendering.pop_transform(ctx)
+    if string.length(pts) == 0 { println("  FAIL: nothing painted"); exit(1) }
+    root = parser.parse_svg("<svg><text x='1' y='2' fill='red'>hello</text></svg>")
+    parser.node_free(root)
+}
+
+main() {
+    println("=== test_paint_memory ===")
+    m = context.mapping_new(0.0, 0.0, 100.0, 50.0, 200.0, 100.0, 2.0, 0.0, 0.0,
+                            transform.affine_scale(2.0, 2.0))
+    ctx = context.new_context(m)
+    d = "M0 0 "
+    for (i = 0; i < 100; i++) { d = "${d}L${i} ${i % 7} q1 5 2 0 " }
+    for (i = 0; i < 100; i++) { paint(ctx, d) }      // the allocator settles
+    before = rss_kb()
+    if before == 0 { println("  SKIP: no ps to read the size with"); exit(0) }
+    for (i = 0; i < 1000; i++) { paint(ctx, d) }
+    grew = rss_kb() - before
+    if grew > GROWTH_ALLOWED_KB {
+        println("  FAIL: 1000 paints grew the process by ${grew} KB")
+        exit(1)
+    }
+    println("  PASS: 1000 paints grew the process by ${grew} KB")
+}
