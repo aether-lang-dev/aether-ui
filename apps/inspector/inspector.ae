@@ -186,7 +186,7 @@ main() {
     port = 9222
     if aether_args_count() >= 2 {
         v, ok = string.to_int(aether_args_get(1))
-        if ok == 1 { port = v }
+        if ok == "" { port = v }
     }
 
     nodes = list.new()

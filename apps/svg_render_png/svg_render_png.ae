@@ -40,7 +40,7 @@ main() {
     size = 400
     if n >= 4 {
         v, ok = string.to_int(args_get(3))
-        if ok == 1 { size = v }
+        if ok == "" { size = v }
     }
 
     svg, err = read(in_path)

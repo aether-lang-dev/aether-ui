@@ -93,6 +93,6 @@ env_int(name: string, dflt: int) -> int {
     v = os_getenv(name)
     if string.length(v) == 0 { return dflt }
     n, ok = string.to_int(v)
-    if ok == 1 { return n }
+    if ok == "" { return n }
     return dflt
 }
