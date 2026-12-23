@@ -22,7 +22,7 @@ main() {
                         }
                     }
                     vstack(0) {
-                        width(400)
+                        width(200)   // fits a phone beside the weighted column
                         text("detail")
                     }
                 }

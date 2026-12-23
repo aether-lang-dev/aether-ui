@@ -573,8 +573,14 @@ jobs:
             skip=1
             for f in $changed; do
               case "$f" in
-                ui/*|backend/aether_ui_uikit.m|backend/*.h|backend/aether_ui_test_server.c|backend/aether_ui_system_extras.c|tests/ios/*|tests/listbox_demo/*|examples/listbox_demo/*|ci.sh|.github/workflows/ci.yml)
+                ui/*|backend/aether_ui_uikit.m|backend/*.h|backend/aether_ui_test_server.c|backend/aether_ui_system_extras.c|tests/ios/*|ci.sh|.github/workflows/ci.yml)
                   skip=0; echo "iOS simulator run needed: $f changed"; break ;;
+                examples/*/*|tests/*/*)
+                  # A demo the lane runs (ci.sh's SIM_EX list), or its spec.
+                  d=${f#*/}; d=${d%%/*}
+                  if grep -Eq "for SIM_EX in .*\b$d\b" ci.sh; then
+                    skip=0; echo "iOS simulator run needed: $f changed"; break
+                  fi ;;
               esac
             done
           fi

@@ -562,8 +562,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as on the other backends; it went below it, and reported that it had.
 - **The iOS simulator lane reaches its last demos again.** It stops at the
   first failure, which since 2026-12-08 was `datagrid_demo`. That demo's
-  controls now scroll below its grid, `gridfill_demo` fits a phone, and its
-  spec no longer needs a screen wider than CI's.
+  controls now scroll below its grid, `gridfill_demo` and `splitcol_demo`
+  fit a phone, and gridfill's spec no longer needs a screen wider than CI's.
+  A push that changes any demo the lane runs, or its spec, now runs it; only
+  `listbox_demo` did.
 - **`set_focusable(button, 0)` takes a native control out of the Tab order
   on macOS.** It did nothing to an NSButton or NSTextField: AppKit decided
   for itself, and the driver's focus order still counted the control. It

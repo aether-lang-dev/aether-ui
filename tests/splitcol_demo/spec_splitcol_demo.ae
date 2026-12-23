@@ -1,5 +1,5 @@
 // spec_splitcol_demo.ae — a split view's pane that is a row (a weighted
-// column beside a 400-wide one) fills the split view's height, and the
+// column beside a 200-wide one) fills the split view's height, and the
 // split view the window's: the weighted column takes the row's leftover
 // width, the weighted stack in it the column's leftover height, and the
 // fixed box sits at the foot. On AppKit the split view stayed 136 of 576
@@ -24,8 +24,8 @@ check(where: string) {
     win_h = f(f(f(split, "parent"), "parent"), "h")
     spec.assert_true(f(split, "h") >= win_h - 30, "${where}: the split view fills the window's height (${f(split, "h")} of ${win_h})")
     spec.assert_true(f(pane, "h") >= f(split, "h") - 4, "${where}: the pane fills the split view (${f(pane, "h")})")
-    spec.assert_true(f(detail, "w") >= 398 && f(detail, "w") <= 402, "${where}: the detail column keeps its 400 (${f(detail, "w")})")
-    spec.assert_true(f(column, "w") >= f(pane, "w") - 400 - 4, "${where}: the weighted column takes the rest across (${f(column, "w")} of ${f(pane, "w")})")
+    spec.assert_true(f(detail, "w") >= 198 && f(detail, "w") <= 202, "${where}: the detail column keeps its 200 (${f(detail, "w")})")
+    spec.assert_true(f(column, "w") >= f(pane, "w") - 200 - 4, "${where}: the weighted column takes the rest across (${f(column, "w")} of ${f(pane, "w")})")
     spec.assert_true(f(query, "h") >= 118 && f(query, "h") <= 122, "${where}: the query box keeps its 120 (${f(query, "h")})")
     spec.assert_true(f(grows, "h") >= f(column, "h") - 120 - 6, "${where}: the weighted stack takes the rest down (${f(grows, "h")} of ${f(column, "h")})")
     foot = f(query, "y") + f(query, "h")
