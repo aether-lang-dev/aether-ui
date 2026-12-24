@@ -10197,18 +10197,41 @@ static HGLOBAL w32_hdrop_for(const char* joined) {
     return mem;
 }
 
-int aether_ui_clipboard_write_files_impl(const char* joined) {
+// Explorer's own mark on them: a DWORD drop effect, move for a Cut.
+static UINT w32_drop_effect_format(void) { return RegisterClipboardFormatW(L"Preferred DropEffect"); }
+
+int aether_ui_clipboard_write_files_impl(const char* joined, int cut) {
     HGLOBAL mem = w32_hdrop_for(joined);
     if (!mem) return 0;
+    HGLOBAL how = GlobalAlloc(GHND, sizeof(DWORD));
+    if (how) {
+        DWORD* d = (DWORD*)GlobalLock(how);
+        *d = cut ? DROPEFFECT_MOVE : DROPEFFECT_COPY;
+        GlobalUnlock(how);
+    }
     int open = 0, taken = 0;
     for (int i = 0; i < 10 && !(open = OpenClipboard(NULL)); i++) Sleep(10);
     if (open) {
         EmptyClipboard();
         taken = SetClipboardData(CF_HDROP, mem) != NULL;
+        if (taken && how && SetClipboardData(w32_drop_effect_format(), how)) how = NULL;   // the clipboard's now
         CloseClipboard();
     }
     if (!taken) GlobalFree(mem);
+    if (how) GlobalFree(how);
     return taken;
+}
+
+int aether_ui_clipboard_files_cut_impl(void) {
+    int cut = 0;
+    if (!IsClipboardFormatAvailable(CF_HDROP) || !OpenClipboard(NULL)) return 0;
+    HANDLE how = GetClipboardData(w32_drop_effect_format());
+    if (how && GlobalSize(how) >= sizeof(DWORD)) {
+        DWORD* d = (DWORD*)GlobalLock(how);
+        if (d) { cut = (*d & DROPEFFECT_MOVE) && !(*d & DROPEFFECT_COPY); GlobalUnlock(how); }
+    }
+    CloseClipboard();
+    return cut;
 }
 
 // The files a CF_HDROP names, one a line. A newline cannot be in a name here.
@@ -17504,7 +17527,9 @@ static LRESULT CALLBACK driver_host_proc(HWND hwnd, UINT msg,
                        it, but the DRIVER route stopped at shortcut-miss.
                        The name is a real keystroke's: "Ctrl+K" is how an app
                        writes a shortcut, and the handler hears "k". */
+                    aether_ui_key_claim_take();
                     ctx->retval = aether_ui_window_key_deliver(kname, kmods);
+                    int used = aether_ui_key_claim_take();   // claimed: it stops here
                     // Then on to the focused control, as a real key goes on
                     // through IsDialogMessage: an arrow reaches a control
                     // that asks for arrows (WM_GETDLGCODE) -- a tab strip
@@ -17519,7 +17544,7 @@ static LRESULT CALLBACK driver_host_proc(HWND hwnd, UINT msg,
                     else if (strcmp(kname, "Home")  == 0) vk = VK_HOME;
                     else if (strcmp(kname, "End")   == 0) vk = VK_END;
                     HWND f = GetFocus();
-                    if (vk && kmods == 0 && f) {
+                    if (vk && kmods == 0 && f && !used) {
                         if (vk != VK_HOME && vk != VK_END) w32_show_focus_cues();
                         LRESULT code = SendMessageW(f, WM_GETDLGCODE, (WPARAM)vk, 0);
                         if (code & (DLGC_WANTARROWS | DLGC_WANTALLKEYS)) {

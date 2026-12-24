@@ -111,7 +111,7 @@ exports (
     edge_insets, content_inset, width, height, style_width, style_height, distribution, alignment,
     fill_width, fill_height, margin, margin_of,
     keep_screen_on, screen_kept_on, battery_level, plugged_in, haptic,
-    alert, clipboard_write, clipboard_read, clipboard_write_files, clipboard_read_files, reveal, open_url, print_pdf, open_file, save_file,
+    alert, clipboard_write, clipboard_read, clipboard_write_files, clipboard_read_files, clipboard_cut_files, clipboard_files_cut, reveal, open_url, print_pdf, open_file, save_file,
     open_file_types, open_files, save_file_types,
     pick_folder,
     is_dark_mode, set_appearance, chosen_appearance, reduced_motion, os_reduced_motion,
@@ -602,6 +602,8 @@ extern aether_ui_haptic(kind: string) -> int
 extern aether_ui_clipboard_read_impl() -> string @heap
 extern aether_ui_clipboard_write_files(joined: string) -> int
 extern aether_ui_clipboard_read_files() -> string @heap
+extern aether_ui_clipboard_cut_files(joined: string) -> int
+extern aether_ui_clipboard_files_cut() -> int
 extern aether_ui_reveal(path: string) -> int
 extern aether_ui_open_with(path: string, app: string) -> int
 extern aether_ui_file_open(title: string, start_dir: string) -> string @heap
@@ -6144,12 +6146,23 @@ clipboard_read() -> string {
 //   for (i = 0; i < files.len; i++) { copy_in(files[i]) }
 //
 // It holds text or files, not both. The write is 1 when they are there. A name
-// with a newline in it is left out, as on_file_drop's are, and nothing says
-// whether they were cut or copied. Phones have none: 0, and len 0. In a spec,
-// GET and POST /clipboard/files.
+// with a newline in it is left out, as on_file_drop's are. Phones have none: 0,
+// and len 0. In a spec, GET and POST /clipboard/files.
+//
+// clipboard_cut_files(paths) puts them there as a Cut: whoever pastes them
+// moves them. clipboard_files_cut() is 1 when the files there now were cut,
+// here or in Explorer, Files or Dolphin; the paste is then a move, and
+// clears them after (clipboard_write("")). Finder has no Cut: it pastes ours
+// as copies, and only another aether-ui app sees the mark.
+//
+//   if clipboard_files_cut() == 1 { move_in(files) } else { copy_in(files) }
 clipboard_write_files(paths: string[]) -> int {
     return aether_ui_clipboard_write_files(_paths_join(paths))
 }
+clipboard_cut_files(paths: string[]) -> int {
+    return aether_ui_clipboard_cut_files(_paths_join(paths))
+}
+clipboard_files_cut() -> int { return aether_ui_clipboard_files_cut() }
 _paths_join(paths: string[]) -> string {
     joined = ""
     for (i = 0; i < paths.len; i++) {

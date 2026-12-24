@@ -670,22 +670,36 @@ void aether_ui_clipboard_headless_write(const char* text) {
 }
 
 // The backend's (aether_ui_backend.h).
-int   aether_ui_clipboard_write_files_impl(const char* joined);
+int   aether_ui_clipboard_write_files_impl(const char* joined, int cut);
 char* aether_ui_clipboard_read_files_impl(void);
+int   aether_ui_clipboard_files_cut_impl(void);
 int   aether_ui_reveal_impl(const char* path);
 int   aether_ui_open_with_impl(const char* path, const char* app);
 
-int aether_ui_clipboard_write_files(const char* joined) {
+static int g_headless_clip_cut = 0;
+
+static int clip_put_files(const char* joined, int cut) {
     if (!joined || !joined[0]) return 0;
-    if (!aether_ui_clipboard_is_headless()) return aether_ui_clipboard_write_files_impl(joined);
+    if (!aether_ui_clipboard_is_headless()) return aether_ui_clipboard_write_files_impl(joined, cut);
     aether_ui_clipboard_headless_write("");
     char* copy = prompt_dup(joined);
     PROMPT_LOCK();
     char* old = g_headless_clip_files;
     g_headless_clip_files = copy;
+    g_headless_clip_cut = cut;
     PROMPT_UNLOCK();
     free(old);
     return 1;
+}
+int aether_ui_clipboard_write_files(const char* joined) { return clip_put_files(joined, 0); }
+int aether_ui_clipboard_cut_files(const char* joined) { return clip_put_files(joined, 1); }
+
+int aether_ui_clipboard_files_cut(void) {
+    if (!aether_ui_clipboard_is_headless()) return aether_ui_clipboard_files_cut_impl();
+    PROMPT_LOCK();
+    int cut = g_headless_clip_files && g_headless_clip_files[0] && g_headless_clip_cut;
+    PROMPT_UNLOCK();
+    return cut;
 }
 
 char* aether_ui_clipboard_read_files(void) {

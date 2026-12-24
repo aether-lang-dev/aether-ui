@@ -1468,6 +1468,7 @@ static void handle_request_inner(AeuiReply* out,
         // POST /widget/{id}/secondary_click[?x=&y=] -- a right click (a long
         // press on touch) at widget-local (x, y), the centre by default:
         // the widget's on_secondary_click. A menu it pops is recorded, not
+        // (&mods=1 with Shift held, as every POST takes it: modifiers() says so.)
         // shown: {"fired":true,"popup":<menu handle or 0>}, the menu then
         // listed by GET /menus and picked by /menu/{h}/activate?label=.
         AetherDriverActionCtx ctx = {0};
@@ -2324,7 +2325,12 @@ static void handle_request_inner(AeuiReply* out,
 
     // GET /clipboard/files → the paths of the files on it, one a line;
     // POST /clipboard/files?paths=P (%0A between them) → put files on it, as a
-    // file manager's Copy does. The same buffer's rules.
+    // file manager's Copy does (&cut=1: as its Cut). GET /clipboard/files/cut →
+    // 1 when they were cut. The same buffer's rules.
+    } else if (method == 0 && strcmp(path, "/clipboard/files/cut") == 0) {
+        if (!aether_ui_clipboard_is_headless())
+            send_http(out, 409, "Conflict", "text/plain", "the clipboard is the system's unless AETHER_UI_HEADLESS or AETHER_UI_TEST_CLIPBOARD is set");
+        else send_http(out, 200, "OK", "text/plain", aether_ui_clipboard_files_cut() ? "1" : "0");
     } else if (strcmp(path, "/clipboard/files") == 0 || strncmp(path, "/clipboard/files?", 17) == 0) {
         if (!aether_ui_clipboard_is_headless()) {
             send_http(out, 409, "Conflict", "text/plain", "the clipboard is the system's unless AETHER_UI_HEADLESS or AETHER_UI_TEST_CLIPBOARD is set");
@@ -2335,7 +2341,8 @@ static void handle_request_inner(AeuiReply* out,
         } else {
             char* paths = (char*)calloc(1, 65536);
             query_param_decoded(path, "paths", paths, 65536, 1);
-            int r = aether_ui_clipboard_write_files(paths);
+            const char* cut = extract_query_param(path, "cut");
+            int r = cut && atoi(cut) ? aether_ui_clipboard_cut_files(paths) : aether_ui_clipboard_write_files(paths);
             free(paths);
             send_http(out, r ? 200 : 400, r ? "OK" : "Bad Request", "text/plain", r ? "set" : "need paths");
         }

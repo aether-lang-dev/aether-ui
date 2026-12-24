@@ -127,6 +127,13 @@ static inline int aeui_combo_key(const char* t, char* out, size_t n) {
     return 0;
 }
 
+// The keys a focused canvas walks with: what the driver's /window/key hands on
+// to one once the window's own handler has heard it and not claimed it.
+static inline int aeui_is_walk_key(const char* name) {
+    return !strcmp(name, "Left") || !strcmp(name, "Right") || !strcmp(name, "Up")
+        || !strcmp(name, "Down") || !strcmp(name, "Home") || !strcmp(name, "End");
+}
+
 /* `combo` as its modifiers (AEUI_COMBO_*) and its key's name. 0 when it
  * cannot be understood, with the reason in `why`. */
 static inline int aeui_combo_parse(const char* combo, int* mods, char* key, size_t kn, char* why, size_t wn) {

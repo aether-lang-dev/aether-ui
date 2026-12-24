@@ -1,13 +1,13 @@
 // clipboard_read() completes the clipboard pair: write puts text on the
 // system clipboard, read takes it back off. The round-trip button writes a
 // known string and reads it straight back, so the label proves both halves.
-import ui (window, vstack, text, btn, clipboard_write, clipboard_read, clipboard_write_files, clipboard_read_files, reveal, open_with,
+import ui (window, vstack, text, btn, clipboard_write, clipboard_read, clipboard_write_files, clipboard_read_files, clipboard_cut_files, clipboard_files_cut, reveal, open_with,
            ui_state_s, ui_set_s, bind_text, enable_test_server)
 import std.os (os_getenv)
 
 main() {
     shown = ui_state_s("clipboard: (not read yet)")
-    window("Clipboard", 460, 330) {
+    window("Clipboard", 460, 370) {
         vstack(10) {
             t = text("clipboard: (not read yet)")
             bind_text(t, shown)
@@ -33,10 +33,15 @@ main() {
                 ok = clipboard_write_files(["/etc/hosts", "/tmp/two words é.txt"])
                 _c = ui_set_s(shown, "copied files: ${ok}")
             }
+            btn("Cut files") callback {
+                ok = clipboard_cut_files(["/etc/hosts"])
+                _k = ui_set_s(shown, "cut files: ${ok}")
+            }
             btn("Paste files") callback {
                 files = clipboard_read_files()
                 line = "files: ${files.len}"
                 for (i = 0; i < files.len; i++) { line = "${line} [${files[i]}]" }
+                if clipboard_files_cut() == 1 { line = "${line} to move" }
                 _p = ui_set_s(shown, line)
             }
             btn("Show in the file manager") callback {

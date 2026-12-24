@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`clipboard_cut_files(paths)` and `clipboard_files_cut()`**: files cut, not
+  copied, in this app, in Explorer, or in a Linux file manager. A paste can then
+  move them. In a spec, `/clipboard/files?paths=…&cut=1` and `/clipboard/files/cut`.
+- **The driver's arrows, Home and End reach a focused canvas** by
+  `/window/key` on every platform, as on Windows, unless a key handler claims them.
 - **The driver's `/canvas/{id}/double_click` and `/secondary_click`** are
   `dblclick` and `rightclick`, by the names a widget's have.
 - **`drag_files(paths)`**: inside an `on_drag` callback, the drag becomes one
@@ -762,6 +767,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **GTK4: the app's shortcuts and `window_on_key` hear a key while a canvas
+  that takes keys has the focus**, and the canvas after them unless one claims
+  it, as on macOS and Windows. The canvas kept every key to itself.
+- **iOS: a dismissed sheet's widgets leave the registry**, as on the other
+  backends; `/widgets` went on listing them.
 - **GTK4: files dropped on the window arrive.** `on_file_drop` called while the
   window was being built, as apps do, was never attached to it: only the
   driver's drops were heard. `dragout_demo` now drops files with a real pointer

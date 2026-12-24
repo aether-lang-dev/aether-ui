@@ -5966,7 +5966,8 @@ int aether_ui_clipboard_write_impl(const char* text) {
 
 // A phone's files are each app's own, passed on by its share sheet: there is
 // no path to hand over, and no file manager to show one in.
-int aether_ui_clipboard_write_files_impl(const char* joined) { (void)joined; return 0; }
+int aether_ui_clipboard_write_files_impl(const char* joined, int cut) { (void)joined; (void)cut; return 0; }
+int aether_ui_clipboard_files_cut_impl(void) { return 0; }
 char* aether_ui_clipboard_read_files_impl(void) { return strdup(""); }
 int aether_ui_reveal_impl(const char* path) { (void)path; return 0; }
 int aether_ui_open_with_impl(const char* path, const char* app) { (void)path; (void)app; return 0; }
@@ -7348,6 +7349,15 @@ void aether_ui_sheet_present_impl(int handle) {
 void aether_ui_sheet_dismiss_impl(int handle) {
     if (handle < 1 || handle > sheet_count) return;
     UIViewController* vc = sheets[handle - 1].vc;
+    // Its widgets leave the registry with it, as on the other backends: a
+    // spec, and a screen reader's list, saw the body of a sheet long gone.
+    UIView* body = (__bridge UIView*)aether_ui_get_widget(sheets[handle - 1].body_handle);
+    if (body) {
+        [body removeFromSuperview];
+        aeui_unregister_view_tree(body);
+    }
+    sheets[handle - 1].body_handle = 0;
+    sheets[handle - 1].vc = nil;
     if (vc) [vc dismissViewControllerAnimated:YES completion:nil];
 }
 
@@ -8986,7 +8996,19 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
                 int used = aeui_textarea_real_key(key, mods);
                 if (used >= 0) { ctx->retval = used; ctx->result = 0; return; }
             }
+            aether_ui_key_claim_take();
             ctx->retval = aether_ui_window_key_deliver(key, mods);
+            // Then on to a focused canvas, the keys it walks with, unclaimed.
+            if (!aether_ui_key_claim_take() && mods == 0 && aeui_is_walk_key(key)) {
+                int fh = aether_ui_focused_widget();
+                for (int i = 0; fh > 0 && i < canvas_state_count; i++) {
+                    CanvasState* cs = &canvas_states[i];
+                    if (cs->widget_handle != fh || !cs->on_key || !cs->on_key->fn) continue;
+                    ((void(*)(void*, const char*))cs->on_key->fn)(cs->on_key->env, key);
+                    ctx->retval = 1;
+                    break;
+                }
+            }
             ctx->result = 0;
             return;
         }

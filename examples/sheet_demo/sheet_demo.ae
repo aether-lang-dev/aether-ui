@@ -36,6 +36,7 @@ main() {
         text("Sheet demo")
         status = text("status: idle")
         keys = text("keys: none")
+        drawn = text("canvas: none")
         // The app's shortcut and its key handler: heard whichever of its
         // windows the keyboard is in, the sheet too.
         ui.shortcut("Ctrl+J") callback { heard = heard + 1; ui.set_text(keys, "keys: Ctrl+J ${heard}") }
@@ -47,6 +48,9 @@ main() {
             body = root_vstack(8) {
                 text("Inside the sheet")
                 _ok = btn("sheet ok") callback { }
+                // Clicked or tabbed to, it hears the arrows itself.
+                cv = ui.canvas_create(120, 30)
+                ui.canvas_on_key(cv, |k: string| { ui.set_text(drawn, "canvas: ${k}") })
             }
             sheet = sheet_create("Settings", 300, 200)
             sheet_set_body(sheet, body)

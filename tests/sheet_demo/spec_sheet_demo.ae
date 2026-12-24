@@ -61,7 +61,18 @@ main() {
             ok = uidriver.widget_id_by_text("sheet ok")
             uidriver.focus_widget(ok)
             sleep(200)
-            spec.assert_eq(uidriver.focused_widget(), ok, "the sheet's button")
+            // (A button takes no keyboard on an iPhone: the sheet's canvas has it.)
+            at = uidriver.focused_widget()
+            spec.assert_true(at == ok || at == uidriver.widget_id_of("canvas", ""), "something in the sheet: ${at}")
+        }
+
+        spec.it("an arrow reaches a focused canvas in the sheet") callback {
+            cv = uidriver.widget_id_of("canvas", "")
+            uidriver.focus_widget(cv)
+            sleep(200)
+            spec.assert_eq(uidriver.focused_widget(), cv, "the canvas")
+            uidriver.window_key("Left")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "canvas: Left", 20), "it heard Left")
         }
 
         // The phantom entry: the discarded contentView registration showed up

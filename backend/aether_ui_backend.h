@@ -664,8 +664,13 @@ char* aether_ui_clipboard_read_impl(void);
    none; the write is 1 when the clipboard has them. */
 int   aether_ui_clipboard_write_files(const char* joined);
 char* aether_ui_clipboard_read_files(void);
-int   aether_ui_clipboard_write_files_impl(const char* joined);
+int   aether_ui_clipboard_write_files_impl(const char* joined, int cut);
 char* aether_ui_clipboard_read_files_impl(void);
+/* The same, marked as cut: whoever pastes them moves them. files_cut is 1
+   when the files on it are so marked, by this or by a file manager. */
+int   aether_ui_clipboard_cut_files(const char* joined);
+int   aether_ui_clipboard_files_cut(void);
+int   aether_ui_clipboard_files_cut_impl(void);
 /* Show a file, selected, in the system's file manager: 1 when that was asked
    for, 0 for no such file or no file manager (phones). Headless it is
    recorded ("reveal:PATH" in GET /opened_urls). */

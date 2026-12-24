@@ -6429,14 +6429,27 @@ char* aether_ui_clipboard_read_impl(void) {
     return strdup(u ? u : "");
 }
 
-int aether_ui_clipboard_write_files_impl(const char* joined) {
+// Finder has no Cut for files and no mark for one, so this is ours: another
+// aether-ui app sees it, and Finder pastes a copy (or moves, with Option).
+static NSString* const AeuiCutFilesType = @"dev.aether.ui.cut-files";
+
+int aether_ui_clipboard_write_files_impl(const char* joined, int cut) {
     NSMutableArray<NSURL*>* urls = [NSMutableArray array];
     for (NSString* p in [[NSString stringWithUTF8String:joined] componentsSeparatedByString:@"\n"])
         if (p.length) [urls addObject:[NSURL fileURLWithPath:p]];
     if (!urls.count) return 0;
     NSPasteboard* pb = [NSPasteboard generalPasteboard];
     [pb clearContents];
-    return [pb writeObjects:urls];
+    BOOL ok = [pb writeObjects:urls];
+    if (ok && cut) {
+        [pb addTypes:@[AeuiCutFilesType] owner:nil];
+        [pb setString:@"1" forType:AeuiCutFilesType];
+    }
+    return ok;
+}
+
+int aether_ui_clipboard_files_cut_impl(void) {
+    return [[NSPasteboard generalPasteboard] availableTypeFromArray:@[AeuiCutFilesType]] != nil;
 }
 
 char* aether_ui_clipboard_read_files_impl(void) {
@@ -12669,6 +12682,18 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
             // kept every overlay open against Escape.
             if (!claimed && primary_window && strcmp(canonical, "Escape") == 0) {
                 if (aeui_escape_overlays()) ctx->retval = 1;
+            }
+            // Then on to a focused canvas, as a real key goes on to the first
+            // responder: the keys a canvas walks with, unclaimed.
+            if (!claimed && kmods == 0 && aeui_is_walk_key(kname)) {
+                int fh = hook_focused_widget();
+                for (int i = 0; fh > 0 && i < canvas_state_count; i++) {
+                    CanvasState* cs = &canvas_states[i];
+                    if (cs->widget_handle != fh || !cs->on_key || !cs->on_key->fn) continue;
+                    ((void(*)(void*, const char*))cs->on_key->fn)(cs->on_key->env, kname);
+                    ctx->retval = 1;
+                    break;
+                }
             }
             if (!ctx->retval && primary_window) {
                 if (strcmp(canonical, "Tab") == 0) {

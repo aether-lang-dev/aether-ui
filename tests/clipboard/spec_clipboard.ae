@@ -39,6 +39,17 @@ main() {
             uidriver.click_widget(uidriver.widget_id_by_text("Paste files"))
             spec.assert_true(uidriver.wait_body_contains("/widgets", "files: 0", 20), "text took their place")
         }
+        spec.it("files that were cut say so, both ways") callback {
+            uidriver.click_widget(uidriver.widget_id_by_text("Copy files"))
+            spec.assert_true(uidriver.wait_body_contains("/clipboard/files/cut", "0", 20), "copied")
+            uidriver.click_widget(uidriver.widget_id_by_text("Cut files"))
+            spec.assert_true(uidriver.wait_body_contains("/clipboard/files/cut", "1", 20), "cut")
+            uidriver.post_ok("/clipboard/files?paths=/a/one.txt&cut=1", "as if cut")
+            uidriver.click_widget(uidriver.widget_id_by_text("Paste files"))
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "files: 1 [/a/one.txt] to move", 20), "moved")
+            uidriver.set_clipboard("text")
+            spec.assert_true(uidriver.wait_body_contains("/clipboard/files/cut", "0", 20), "text took their place")
+        }
         spec.it("a file shown in the file manager is recorded") callback {
             uidriver.click_widget(uidriver.widget_id_by_text("Show in the file manager"))
             spec.assert_true(uidriver.wait_body_contains("/opened_urls", "reveal:/etc/hosts", 20), "asked for")

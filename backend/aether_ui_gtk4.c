@@ -5752,12 +5752,12 @@ char* aether_ui_clipboard_read_files_impl(void) { return aeui_clip_read(TRUE); }
 
 // Files, in the two forms Linux file managers paste: the standard list of
 // URIs, and the one the GNOME family reads, which says copy or cut.
-int aether_ui_clipboard_write_files_impl(const char* joined) {
+int aether_ui_clipboard_write_files_impl(const char* joined, int cut) {
     ensure_gtk_init();
     GdkDisplay* display = gdk_display_get_default();
     if (!display) return 0;
     GString* list = g_string_new(NULL);
-    GString* gnome = g_string_new("copy");
+    GString* gnome = g_string_new(cut ? "cut" : "copy");
     char** paths = g_strsplit(joined, "\n", -1);
     for (int i = 0; paths[i]; i++) {
         if (!paths[i][0]) continue;
@@ -5774,16 +5774,70 @@ int aether_ui_clipboard_write_files_impl(const char* joined) {
     GBytes* bg = g_string_free_to_bytes(gnome);
     int ok = 0;
     if (any) {
-        GdkContentProvider* two[2] = {
+        GBytes* kde = g_bytes_new_static(cut ? "1" : "0", 1);   // KDE's word for it
+        GdkContentProvider* each[3] = {
             gdk_content_provider_new_for_bytes("x-special/gnome-copied-files", bg),
-            gdk_content_provider_new_for_bytes("text/uri-list", bl) };
-        GdkContentProvider* both = gdk_content_provider_new_union(two, 2);   // takes the two
+            gdk_content_provider_new_for_bytes("text/uri-list", bl),
+            gdk_content_provider_new_for_bytes("application/x-kde-cutselection", kde) };
+        g_bytes_unref(kde);
+        GdkContentProvider* both = gdk_content_provider_new_union(each, 3);   // takes the three
         ok = gdk_clipboard_set_content(gdk_display_get_clipboard(display), both);
         g_object_unref(both);
     }
     g_bytes_unref(bl);
     g_bytes_unref(bg);
     return ok;
+}
+
+// Whether they were cut: the first bytes of whichever of the two marks is
+// there. Read without blocking the loop, since the owner may be this program,
+// and given up after half a second, as aeui_clip_read is.
+typedef struct { GMainLoop* loop; int cut; gboolean finished, abandoned; } AeuiCutRead;
+
+static void aeui_cut_read_end(AeuiCutRead* c) {
+    if (c->abandoned) { g_free(c); return; }
+    c->finished = TRUE;
+    g_main_loop_quit(c->loop);
+}
+static void aeui_cut_read_bytes(GObject* src, GAsyncResult* res, gpointer data) {
+    AeuiCutRead* c = (AeuiCutRead*)data;
+    GBytes* b = g_input_stream_read_bytes_finish(G_INPUT_STREAM(src), res, NULL);
+    gsize n = 0;
+    const char* p = b ? g_bytes_get_data(b, &n) : NULL;
+    c->cut = (n >= 3 && memcmp(p, "cut", 3) == 0) || (n >= 1 && p[0] == '1');
+    if (b) g_bytes_unref(b);
+    aeui_cut_read_end(c);
+}
+static void aeui_cut_read_open(GObject* src, GAsyncResult* res, gpointer data) {
+    GInputStream* in = gdk_clipboard_read_finish(GDK_CLIPBOARD(src), res, NULL, NULL);
+    if (!in) { aeui_cut_read_end((AeuiCutRead*)data); return; }
+    g_input_stream_read_bytes_async(in, 8, G_PRIORITY_DEFAULT, NULL, aeui_cut_read_bytes, data);
+    g_object_unref(in);   // the read holds it
+}
+static gboolean aeui_cut_read_timeout(gpointer data) {
+    g_main_loop_quit(((AeuiCutRead*)data)->loop);
+    return G_SOURCE_CONTINUE;   // removed by the caller
+}
+
+int aether_ui_clipboard_files_cut_impl(void) {
+    ensure_gtk_init();
+    GdkDisplay* display = gdk_display_get_default();
+    if (!display) return 0;
+    GdkClipboard* clip = gdk_display_get_clipboard(display);
+    const char* marks[3] = { "x-special/gnome-copied-files", "application/x-kde-cutselection", NULL };
+    GdkContentFormats* on = gdk_clipboard_get_formats(clip);
+    if (!gdk_content_formats_contain_mime_type(on, marks[0])
+        && !gdk_content_formats_contain_mime_type(on, marks[1])) return 0;
+    AeuiCutRead* c = g_new0(AeuiCutRead, 1);
+    GMainLoop* loop = c->loop = g_main_loop_new(NULL, FALSE);
+    guint timeout = g_timeout_add(500, aeui_cut_read_timeout, c);
+    gdk_clipboard_read_async(clip, marks, G_PRIORITY_DEFAULT, NULL, aeui_cut_read_open, c);
+    g_main_loop_run(loop);
+    g_source_remove(timeout);
+    g_main_loop_unref(loop);
+    int cut = c->finished && c->cut;
+    if (c->finished) g_free(c); else c->abandoned = TRUE;   // the callback frees it
+    return cut;
 }
 
 // The desktop's file manager, asked over D-Bus to show the file; without one
@@ -6822,11 +6876,18 @@ int aether_ui_window_key_deliver(const char* key_name, int mods) {
     return aeui_window_key_closure_fire(key_name, mods);
 }
 
+// A focused canvas asks the window about a key before it acts on it (see
+// on_canvas_key): 1 while it asks, then 2 for a key a handler claimed and 3
+// for one it may have.
+static int aeui_canvas_asks = 0;
+
 static gboolean on_window_any_key(GtkEventControllerKey* ctl, guint keyval,
                                   guint keycode, GdkModifierType state,
                                   gpointer data) {
     (void)ctl; (void)keycode; (void)data;
-    if (aeui_window_key_closure_count == 0) return FALSE;
+    int asked = aeui_canvas_asks == 1;
+    if (asked) aeui_canvas_asks = 3;
+    if (aeui_window_key_closure_count == 0) return asked;
     const char* name = gdk_keyval_name(keyval);
     int mods = 0;
     if (state & GDK_SHIFT_MASK)   mods |= 1;
@@ -6838,7 +6899,9 @@ static gboolean on_window_any_key(GtkEventControllerKey* ctl, guint keyval,
     // A handler that used the key claims it (key_claim): GTK then does not
     // also act on it (an arrow's move-focus, Tab's focus chain). Otherwise
     // the focused widget's own handling stands.
-    return aether_ui_key_claim_take() ? TRUE : FALSE;
+    int claimed = aether_ui_key_claim_take();
+    if (asked) { aeui_canvas_asks = claimed ? 2 : 3; return TRUE; }   // no further: the canvas is next
+    return claimed ? TRUE : FALSE;
 }
 
 // Files dropped on the window. A GtkDropTarget over GDK_TYPE_FILE_LIST on the
@@ -7132,6 +7195,9 @@ static void aeui_attach_pending_shortcuts(void) {
     aeui_shortcut_listed(gtk_shortcut_trigger_parse_string("Escape"), aeui_escape_overlays, NULL);
 }
 
+static int aeui_canvas_walk_key(int handle, const char* name);   // by the canvases
+int aether_ui_focused_widget(void);
+
 // The driver's /window/key: activate the registered shortcut whose
 // normalized trigger matches — the SAME closure the controller would run;
 // no fake input events, no seat/keymap dependency (works headless).
@@ -7181,7 +7247,12 @@ int aeui_window_key_fire(const char* combo) {
         // Nothing bound wanted it: the same fall-through a real key takes.
         char kname[64];
         int kmods = aeui_trigger_split(want, kname, sizeof(kname));
+        aether_ui_key_claim_take();
         fired = aether_ui_window_key_deliver(kname, kmods);
+        // Then on to a focused canvas, as a real key goes on to the widget
+        // with the focus: the keys a canvas walks with, unclaimed.
+        if (!aether_ui_key_claim_take() && kmods == 0 && aeui_is_walk_key(kname))
+            fired |= aeui_canvas_walk_key(aether_ui_focused_widget(), kname);
     }
     free(want);
     return fired;
@@ -9932,7 +10003,20 @@ int aether_ui_canvas_pointer_captured_impl(int canvas_id) {
 // the canvas is set focusable at creation, and on_key registration grabs it.
 static gboolean on_canvas_key(GtkEventControllerKey* ctrl, guint keyval,
                                guint keycode, GdkModifierType state, gpointer data) {
-    (void)ctrl; (void)keycode; (void)state;
+    (void)keycode; (void)state;
+    // The app's shortcuts and its window_on_key first, as on macOS and Win32,
+    // and the canvas after unless one of them used the key. The canvas keeps
+    // it from there on (an arrow would move the focus, or scroll what it is
+    // in), so the window's controllers never saw it: no shortcut worked while
+    // a canvas had the focus.
+    GtkRoot* root = gtk_widget_get_root(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(ctrl)));
+    if (root && !aeui_canvas_asks) {
+        aeui_canvas_asks = 1;
+        gboolean taken = gtk_event_controller_key_forward(ctrl, GTK_WIDGET(root));
+        int answer = aeui_canvas_asks;
+        aeui_canvas_asks = 0;
+        if (answer == 2 || (answer == 1 && taken)) return TRUE;
+    }
     AeClosure* c = (AeClosure*)data;
     if (c && c->fn) {
         const char* name = gdk_keyval_name(keyval);
@@ -12502,6 +12586,16 @@ static gboolean canvas_key_idle(gpointer data) {
     }
     a->done = 1;
     return G_SOURCE_REMOVE;
+}
+
+static int aeui_canvas_walk_key(int handle, const char* name) {
+    for (int i = 0; handle > 0 && i < canvas_state_count; i++) {
+        CanvasState* cs = &canvas_states[i];
+        if (cs->widget_handle != handle || !cs->on_key || !cs->on_key->fn) continue;
+        ((void(*)(void*, const char*))cs->on_key->fn)(cs->on_key->env, name);
+        return 1;
+    }
+    return 0;
 }
 
 // Canvas key release — fires on_key_release, pairing canvas_key_idle so a

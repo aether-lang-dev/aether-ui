@@ -6631,7 +6631,8 @@ char* aether_ui_clipboard_read_impl(void) {
 
 // A phone's files are each app's own, passed on by its share sheet: there is
 // no path to hand over, and no file manager to show one in.
-int aether_ui_clipboard_write_files_impl(const char* joined) { (void)joined; return 0; }
+int aether_ui_clipboard_write_files_impl(const char* joined, int cut) { (void)joined; (void)cut; return 0; }
+int aether_ui_clipboard_files_cut_impl(void) { return 0; }
 char* aether_ui_clipboard_read_files_impl(void) { return strdup(""); }
 int aether_ui_reveal_impl(const char* path) { (void)path; return 0; }
 int aether_ui_open_with_impl(const char* path, const char* app) { (void)path; (void)app; return 0; }
