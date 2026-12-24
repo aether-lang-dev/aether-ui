@@ -34,6 +34,14 @@ row_bg() -> string {
     return r
 }
 
+says(want: string) {
+    for (i = 0; i < 40; i++) {
+        if uidriver.widget_id_by_text(want) > 0 { break }
+        sleep(25)
+    }
+    spec.assert_true(uidriver.widget_id_by_text(want) > 0, "shows ${want}")
+}
+
 main() {
     fw = spec.init()
     uidriver.wait_server()
@@ -61,6 +69,29 @@ main() {
         spec.it("leaving restores the base") callback {
             uidriver.post_ok("/widget/0/hover", "pointer leaves everything")
             spec.assert_str_eq(row_bg(), "#336699", "base colour restored")
+        }
+
+        spec.it("on_hover hears the pointer come and go, the row's with its word's") callback {
+            says("row: 0")
+            says("word: -")
+            uidriver.hover_widget(uidriver.widget_id_by_text("hover me"))
+            says("row: 1")
+            says("word: 1")
+            uidriver.hover_widget(row_id())
+            says("word: 0")
+            says("row: 1")
+        }
+
+        spec.it("a canvas hears both where the pointer is and that it is there") callback {
+            uidriver.hover_widget(uidriver.widget_id_of("canvas", ""))
+            says("canvas: 1")
+            says("row: 0")
+            uidriver.move_to(30.0, 20.0)
+            says("canvas at: 30,20")
+            sleep(300)   // a pointer that rests is still there
+            says("canvas: 1")
+            uidriver.unhover()
+            says("canvas: 0")
         }
     }
     return spec.run_summary(fw)

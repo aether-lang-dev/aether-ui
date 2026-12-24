@@ -8705,8 +8705,9 @@ int aether_ui_canvas_render_range_rgba_impl(int canvas_id, int start, int end,
 // the canvas's on_move closure. updateTrackingAreas keeps it sized to the view.
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
+    // Its own only: on_hover's and the cursor's are others' areas on this view.
     for (NSTrackingArea* ta in [self.trackingAreas copy]) {
-        [self removeTrackingArea:ta];
+        if (ta.owner == self) [self removeTrackingArea:ta];
     }
     NSTrackingArea* ta = [[NSTrackingArea alloc]
         initWithRect:[self bounds]
@@ -10537,6 +10538,13 @@ void aether_ui_on_hover_impl(int handle, void* boxed_closure) {
     aeui_own_helper(v, "aeui_hover_monitor", m);
 }
 
+void aether_ui_hover_tell_impl(int handle, int inside) {
+    NSView* v = (__bridge NSView*)aether_ui_get_widget(handle);
+    AetherHoverMonitor* m = v ? objc_getAssociatedObject(v, "aeui_hover_monitor") : nil;
+    if (m && m.closure && m.closure->fn)
+        ((void(*)(void*, intptr_t))m.closure->fn)(m.closure->env, (intptr_t)(inside != 0));
+}
+
 @interface AetherClickRecognizer : NSClickGestureRecognizer
 @property (assign) AeClosure* closure;
 - (void)clicked:(NSClickGestureRecognizer*)r;
@@ -12362,6 +12370,7 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
                     aeui_apply_state_bg(pv);
                 }
             }
+            aether_ui_driver_hover_to(0);
             ctx->retval = 1; ctx->result = 0; return;
         }
         ctx->result = 3; return;
@@ -12399,6 +12408,7 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
                 [hv setNeedsDisplay:YES];
                 ctx->retval = 1;
             }
+            aether_ui_driver_hover_to(ctx->handle);
             break;
         }
         case AETHER_DRV_PRESS:

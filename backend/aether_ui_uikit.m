@@ -5999,9 +5999,21 @@ static const char kSealed;
     if (self.closure && self.closure->fn)
         ((void(*)(void*))self.closure->fn)(self.closure->env);
 }
+@end
+
+// on_hover: an iPad's pointer over the view, 1, and gone again, 0.
+@interface AeuiHoverTarget : NSObject <AeuiClosureHolder>
+@property (nonatomic, assign) AeClosure* closure;
+- (void)tell:(int)inside;
+@end
+@implementation AeuiHoverTarget
+- (void)tell:(int)inside {
+    if (self.closure && self.closure->fn)
+        ((void(*)(void*, intptr_t))self.closure->fn)(self.closure->env, (intptr_t)inside);
+}
 - (void)hover:(UIHoverGestureRecognizer*)g {
-    if (g.state == UIGestureRecognizerStateBegan && self.closure && self.closure->fn)
-        ((void(*)(void*))self.closure->fn)(self.closure->env);
+    if (g.state == UIGestureRecognizerStateBegan) [self tell:1];
+    else if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) [self tell:0];
 }
 @end
 
@@ -6171,13 +6183,20 @@ void aether_ui_on_hover_impl(int handle, void* boxed_closure) {
     UIView* v = (__bridge UIView*)aether_ui_get_widget(handle);
     if (!v || !boxed_closure) return;
     if (@available(iOS 13.0, *)) {
-        AeuiTapTarget* t = [[AeuiTapTarget alloc] init];
+        AeuiHoverTarget* t = [[AeuiHoverTarget alloc] init];
         t.closure = (AeClosure*)boxed_closure;
         UIHoverGestureRecognizer* h = [[UIHoverGestureRecognizer alloc]
             initWithTarget:t action:@selector(hover:)];
         [v addGestureRecognizer:h];
         aeui_own_helper(v, t);
     }
+}
+
+void aether_ui_hover_tell_impl(int handle, int inside) {
+    UIView* v = (__bridge UIView*)aether_ui_get_widget(handle);
+    NSArray* held = v ? [objc_getAssociatedObject(v, "aeui_helpers") copy] : nil;
+    for (id t in held)
+        if ([t isKindOfClass:[AeuiHoverTarget class]]) [(AeuiHoverTarget*)t tell:inside != 0];
 }
 
 // --- zstack — a plain UIView; children overlap-fill (pinned in add_child) ----
@@ -8629,6 +8648,7 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
         // hover(0) = "the pointer is over NOTHING": clear every hover.
         if (ctx->action == AETHER_DRV_HOVER && ctx->handle == 0) {
             aeui_driver_clear_hover();
+            aether_ui_driver_hover_to(0);
             ctx->retval = 1; ctx->result = 0; return;
         }
         ctx->result = 3; return;
@@ -8648,6 +8668,7 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
             aeui_driver_clear_hover();
             objc_setAssociatedObject(v, "aeui-hovered", @(1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             aeui_driver_apply_state_colour(v, "aeui-hover-style");
+            aether_ui_driver_hover_to(ctx->handle);
             ctx->retval = 1;
             break;
         case AETHER_DRV_PRESS:

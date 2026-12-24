@@ -88,6 +88,14 @@ main() {
             spec.assert_contains(b, "\"id\":1,\"title\":\"Multi-window demo\",\"live\":true", "window 1 still live")
         }
 
+        // The toast went with its window. On GTK its timer then closed it a
+        // second time, by the addresses of what was gone, and the app died.
+        spec.it("a toast's time running out after its window has closed harms nothing") callback {
+            spec.assert_eq(string.contains(uidriver.get_body("/overlays"), "\"live\":true"), 0, "no overlay left: ${uidriver.get_body("/overlays")}")
+            sleep(2200)
+            spec.assert_true(uidriver.widget_id_by_text("open window 2") > 0, "the app is still there")
+        }
+
         // Regression: /windows reported an OPEN secondary window as not live.
         // The macOS backend inferred it from -isVisible for want of a delegate
         // to observe a close, and headless never orders a window onto the

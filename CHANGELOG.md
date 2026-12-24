@@ -677,6 +677,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`on_hover` works on Windows and on an iPad.** On Windows it was stored and
+  never called, for any widget; on UIKit it was called with no value and never
+  for the pointer leaving. The driver's `/widget/{id}/hover` now calls it on
+  every backend (it only changed colours, so no spec could tell), for the
+  widget and what holds it, and `/widget/0/hover` tells them the pointer left.
+- **`canvas_on_hover` and `canvas_on_move` go together on one canvas**, and a
+  pointer that rests over the canvas is still over it: the hover took the
+  canvas's one move handler and counted 80 ms without a move as leaving. On
+  macOS a canvas also dropped the areas `on_hover` and the cursor track.
+- GTK: a focused textarea leaves Ctrl+Tab and Ctrl+Shift+Tab to the app's
+  shortcut or `window_on_key`, as on macOS and Windows.
+- GTK: a toast, an overlay or its closing animation that ends after its
+  window has closed no longer crashes the app: the window takes its overlays
+  with it.
+- GTK: an app whose `on_frame` work fills every frame still receives finished
+  `background` jobs, `on_layout`, canvas and window sizes, and its own quit:
+  they waited for an idle moment that never came.
 - **vg: an SVG or an offscreen frame drawn again and again keeps nothing.**
   Each shape the SVG loader drew, each shape with a `style` attribute, and
   each op of an offscreen surface left some memory behind at every paint.

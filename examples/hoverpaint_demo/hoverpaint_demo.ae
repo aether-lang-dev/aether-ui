@@ -10,27 +10,48 @@
 // DIFFERENT active one, so a spec can tell the three apart by colour rather
 // than by "something changed".
 //
+// on_hover tells the app instead: the row, and the word in it, each say when
+// the pointer comes and goes, and so does a canvas that also follows the
+// pointer (canvas_on_hover with canvas_on_move).
+//
 //   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server (9222).
 
 import ui
-import ui (NO_WIDGET, window, vstack, text, root_vstack, hstack,
+import ui (NO_WIDGET, window, vstack, text, root_vstack, hstack, bind_text, ui_state_s, ui_set_s,
+    canvas_create, canvas_size, canvas_on_hover, canvas_on_move, on_hover,
     style_bg_color, style_hover, style_active, enable_test_server_root)
 import std.os (os_getenv)
 
 main() {
     row = NO_WIDGET
+    word = NO_WIDGET
+    row_says = ui_state_s("row: -")
+    word_says = ui_state_s("word: -")
+    pad_says = ui_state_s("canvas: -")
+    pad_at = ui_state_s("canvas at: -")
     main_root = root_vstack(10) {
         text("Hover paint demo")
         row = hstack(0) {
-            text("hover me")
+            word = text("hover me")
         }
+        pad = canvas_create(200, 60)
+        canvas_size(pad, 200, 60)
+        canvas_on_move(pad) callback |x: float, y: float| { ui_set_s(pad_at, "canvas at: ${x as int},${y as int}") }
+        canvas_on_hover(pad) callback |inside: int| { ui_set_s(pad_says, "canvas: ${inside}") }
+        bind_text(text(""), row_says)
+        bind_text(text(""), word_says)
+        bind_text(text(""), pad_says)
+        bind_text(text(""), pad_at)
     }
 
     _ = style_bg_color(row, 0.2, 0.4, 0.6, 1.0)   // base   #336699
     _ = style_hover(row, 0.8, 0.2, 0.2)      // hover  #cc3333
     _ = style_active(row, 0.1, 0.6, 0.1)     // active #199919
 
-    app = ui.app_create("Hover paint demo", 320, 200)
+    on_hover(row) callback |inside: int| { ui_set_s(row_says, "row: ${inside}") }
+    on_hover(word) callback |inside: int| { ui_set_s(word_says, "word: ${inside}") }
+
+    app = ui.app_create("Hover paint demo", 320, 320)
     if os_getenv("AETHER_UI_TEST_PORT") != null {
         enable_test_server_root(9222, main_root)
     }

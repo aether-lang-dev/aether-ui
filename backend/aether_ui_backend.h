@@ -1237,7 +1237,14 @@ int aether_ui_canvas_write_png_impl(int canvas_id, const char* path,
                                      int width, int height);
 
 // Events
+// The closure takes 1 when the pointer comes over the widget (or anything in
+// it) and 0 when it has gone.
 void aether_ui_on_hover_impl(int handle, void* boxed_closure);
+// Call the widget's on_hover, if it has one: what the driver's pointer does.
+void aether_ui_hover_tell_impl(int handle, int inside);
+// The driver's pointer goes over `handle` (0: over nothing). What it leaves
+// hears 0 and what it enters hears 1, the containers around it included.
+void aether_ui_driver_hover_to(int handle);
 // A press-drag-release on any widget. The closure is
 // (void*, intptr_t phase, double x, double y): phase 0 the press at (x, y)
 // widget-local, 1 a move and 2 the release at offset (x, y) from the press.

@@ -163,6 +163,17 @@ main() {
             spec.assert_eq(field("sel_end"), at + 1, "and let it go on: typed")
         }
 
+        spec.it("leaves Ctrl+Tab to the window's shortcut") callback {
+            ta = editor()
+            uidriver.focus_widget(ta)
+            _n = uidriver.post_body("/window/key?combo=Ctrl%2BTab&real=1")
+            for (i = 0; i < 40 && uidriver.widget_id_by_text("tab next") == 0; i++) { sleep(25) }
+            spec.assert_true(uidriver.widget_id_by_text("tab next") > 0, "Ctrl+Tab reached the shortcut")
+            _l = uidriver.post_body("/window/key?combo=Ctrl%2BShift%2BTab&real=1")
+            for (i = 0; i < 40 && uidriver.widget_id_by_text("tab last") == 0; i++) { sleep(25) }
+            spec.assert_true(uidriver.widget_id_by_text("tab last") > 0, "Ctrl+Shift+Tab too")
+        }
+
         spec.it("hears a press first: one it leaves moves the caret, one it takes is its own") callback {
             press("Fill")
             sleep(300)
@@ -256,6 +267,11 @@ main() {
         spec.it("selects all on the platform's Select All key, as a person presses it") callback {
             // A Mac sends menu keys to the program in front only, and not at
             // all while its screen is locked.
+            v = os_getenv("SCREEN_LOCKED")
+            if v != null { if string.equals(v, "1") == 1 {
+                println("      SKIPPED: the screen is locked")
+                return
+            } }
             _f = uidriver.post_body("/window/front")
             ta = editor()
             uidriver.focus_widget(ta)

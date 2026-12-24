@@ -30,7 +30,7 @@ main() {
         // A toast opened on window 2 must land IN window 2, not the primary
         // (multi-window §3: overlays honour the target window).
         _toast = btn("toast in w2") callback {
-            if win2 > 0 { _ = toast(win2, "w2 toast", 5000) }
+            if win2 > 0 { _ = toast(win2, "w2 toast", 2000) }
         }
         _close = btn("close window 2") callback {
             if win2 > 0 { window_close(win2) }

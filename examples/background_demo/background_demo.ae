@@ -18,7 +18,8 @@
 //   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server (9222).
 
 import ui
-import ui (NO_WIDGET, root_vstack, text, btn, timer, set_text, background, on_ui_thread,
+import ui (NO_WIDGET, root_vstack, vstack, text, btn, timer, set_text, background, on_ui_thread,
+    on_frame, on_layout, style_width, bind_text, ui_state_s, ui_set_s,
     enable_test_server_root)
 import std.os (os_getenv)
 
@@ -72,7 +73,18 @@ main() {
         }
     }
 
-    app = ui.app_create("Background demo", 360, 200)
+    // Each frame takes longer to make than it is shown for: what the app does
+    // between frames must still get its turn (a finished job, a new size).
+    size = ui_state_s("size: -")
+    _busy = btn(main_root as int, "busy frames") callback {
+        on_frame(|ts: float| { sleep(40) })
+    }
+    box = vstack(main_root as int, 0) { text("box") }
+    _wide = btn(main_root as int, "wide") callback { style_width(box, 300) }
+    on_layout(box) callback |w: int, h: int| { ui_set_s(size, "size: ${w}") }
+    bind_text(text(main_root as int, ""), size)
+
+    app = ui.app_create("Background demo", 400, 280)
     if os_getenv("AETHER_UI_TEST_PORT") != null {
         enable_test_server_root(9222, main_root)
     }

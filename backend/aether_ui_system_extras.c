@@ -1793,3 +1793,26 @@ char* aether_ui_haptics_log(void) {
     }
     return s;
 }
+
+// ---------------------------------------------------------------------------
+// The driver's pointer (see aether_ui_backend.h)
+// ---------------------------------------------------------------------------
+
+#define HOVER_DEEP 128
+static int g_hover_in[HOVER_DEEP], g_hover_in_n = 0;   // the widget, then what holds it
+
+static int hover_has(const int* list, int n, int handle) {
+    for (int i = 0; i < n; i++) if (list[i] == handle) return 1;
+    return 0;
+}
+
+void aether_ui_driver_hover_to(int handle) {
+    int was[HOVER_DEEP], now[HOVER_DEEP], n = 0, nwas = g_hover_in_n;
+    for (int h = handle; h > 0 && n < HOVER_DEEP; h = aether_ui_widget_parent_impl(h)) now[n++] = h;
+    memcpy(was, g_hover_in, sizeof(int) * (size_t)nwas);
+    // Kept first: what a handler does may move the pointer again.
+    memcpy(g_hover_in, now, sizeof(int) * (size_t)n);
+    g_hover_in_n = n;
+    for (int i = 0; i < nwas; i++) if (!hover_has(now, n, was[i])) aether_ui_hover_tell_impl(was[i], 0);
+    for (int i = n - 1; i >= 0; i--) if (!hover_has(was, nwas, now[i])) aether_ui_hover_tell_impl(now[i], 1);
+}

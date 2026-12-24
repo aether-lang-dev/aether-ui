@@ -4398,6 +4398,16 @@ void aether_ui_on_hover_impl(int handle, void* boxed_closure) {
     aeui_unframe(env);
 }
 
+void aether_ui_hover_tell_impl(int handle, int inside) {
+    AeuiWidget* w = live_widget(handle);
+    int n = w ? w->nhovers : 0;
+    for (int i = 0; i < n; i++) {
+        w = live_widget(handle);   // a handler may have taken it away
+        AeClosure* c = w && i < w->nhovers ? w->hovers[i] : NULL;
+        if (c && c->fn) ((void (*)(void*, intptr_t))c->fn)(c->env, (intptr_t)(inside != 0));
+    }
+}
+
 // cb(w, h) in dp after the widget's size settles and CHANGES, deferred off
 // the layout pass (the closure may build widgets), as GTK4 defers to idle.
 void aether_ui_on_layout_impl(int handle, void* boxed_closure) {
@@ -10553,6 +10563,7 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
         // hover(0) = "the pointer is over NOTHING": clear every hover.
         if (ctx->action == AETHER_DRV_HOVER && ctx->handle == 0) {
             aeui_driver_hover(env, 0);
+            aether_ui_driver_hover_to(0);
             ctx->retval = 1;
             ctx->result = 0;
         } else {
@@ -10640,6 +10651,7 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
             break;
         case AETHER_DRV_HOVER:
             aeui_driver_hover(env, ctx->handle);
+            aether_ui_driver_hover_to(ctx->handle);
             ctx->retval = 1;
             break;
         case AETHER_DRV_PRESS:
@@ -11072,15 +11084,9 @@ static void JNICALL native_event(JNIEnv* env, jclass cls, jint handle, jint kind
             w->selected = a;
             aeui_fire_picker(w, a);
             break;
-        case AEUI_EV_HOVER: {
-            int n = w->nhovers;
-            for (int i = 0; i < n; i++) {
-                AeuiWidget* hw = live_widget(handle);
-                AeClosure* c = hw ? hw->hovers[i] : NULL;
-                if (c && c->fn) ((void (*)(void*, intptr_t))c->fn)(c->env, (intptr_t)a);
-            }
+        case AEUI_EV_HOVER:
+            aether_ui_hover_tell_impl(handle, a);
             break;
-        }
         case AEUI_EV_LAYOUT: {
             if (w->face) aeui_place_face(env, handle);
             int wd = aeui_px_to_dp(a), ht = aeui_px_to_dp(b);

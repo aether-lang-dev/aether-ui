@@ -15,7 +15,7 @@ import ui (NO_WIDGET, window, vstack, hstack, text, root_vstack, text_editor, on
     textarea_color, textarea_mark, textarea_clear_colors, textarea_scroll_to, textarea_read_only,
     textarea_wrap, textarea_wraps, textarea_is_read_only, textarea_line_count, textarea_line_of,
     textarea_line_start, textarea_color_at, textarea_mark_at, textarea_insert, textarea_on_click,
-    textarea_point, textarea_caret)
+    textarea_point, textarea_caret, shortcut)
 import std.os (os_getenv)
 import std.string
 
@@ -39,6 +39,10 @@ main() {
     ta = NO_WIDGET
     main_root = root_vstack(6) {
         keys = a11y_label(text("key -"), "key")
+        // An editor's next and last file, which the text view must not keep
+        tabs = a11y_label(text("tab -"), "tab")
+        shortcut("Ctrl+Tab") callback { set_text(tabs, "tab next") }
+        shortcut("Ctrl+Shift+Tab") callback { set_text(tabs, "tab last") }
         sel = a11y_label(text("sel -"), "selection")
         scr = a11y_label(text("first -"), "scroll")
         probe = a11y_label(text("probe -"), "probe")

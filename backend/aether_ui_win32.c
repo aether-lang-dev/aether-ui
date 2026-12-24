@@ -298,6 +298,7 @@ typedef struct {
     AeClosure* on_click;
     AeClosure* on_drag;   // on_drag: press, drag, release
     AeClosure* on_hover;
+    int hover_in;         // on_hover was told 1 last
     AeClosure* on_double_click;
     AeClosure* on_change; // text/value change for input widgets
     AeClosure* on_submit; // Return in a text/secure field: on_submit(text)
@@ -3663,6 +3664,10 @@ void aether_ui_app_quit_impl(void) {
     }
 }
 
+// on_hover for the message loop below (defined with the other events).
+static int w32_hover_used = 0;
+static void w32_hover_follow(HWND moved_in);
+
 void aether_ui_app_run_raw(int app_handle) {
     aeui_loop_thread = GetCurrentThreadId();
     if (app_handle < 1 || app_handle > app_count) return;
@@ -3771,6 +3776,8 @@ void aether_ui_app_run_raw(int app_handle) {
             if (under && GetWindowThreadProcessId(under, NULL) == GetCurrentThreadId())
                 msg.hwnd = under;
         }
+        if (w32_hover_used && (msg.message == WM_MOUSEMOVE || msg.message == WM_MOUSELEAVE))
+            w32_hover_follow(msg.message == WM_MOUSEMOVE ? msg.hwnd : NULL);
         // When a key-registered canvas has focus, route keystrokes straight
         // to it — IsDialogMessage would otherwise eat Return (default button)
         // and Escape (cancel) before the canvas's WM_KEYDOWN sees them, and
@@ -9130,6 +9137,47 @@ void aether_ui_on_click_impl(int handle, void* boxed_closure) {
 void aether_ui_on_hover_impl(int handle, void* boxed_closure) {
     Widget* w = widget_at(handle);
     if (w) w->on_hover = (AeClosure*)boxed_closure;
+    w32_hover_used = 1;
+}
+
+void aether_ui_hover_tell_impl(int handle, int inside) {
+    Widget* w = widget_at(handle);
+    if (!w) return;
+    w->hover_in = inside != 0;
+    if (w->on_hover && w->on_hover->fn)
+        ((void(*)(void*, intptr_t))w->on_hover->fn)(w->on_hover->env, (intptr_t)(inside != 0));
+}
+
+// Whether the screen point, whose top window is `under`, is over `hwnd`: over
+// it or a window in it, or over a parent at a place where the control lets
+// the pointer through (a label). Only the part its parents show counts.
+static int w32_pointer_over(HWND hwnd, HWND under, POINT at) {
+    if (!under || !hwnd || !IsWindowVisible(hwnd)) return 0;
+    if (under != hwnd && !IsChild(hwnd, under) && !IsChild(under, hwnd)) return 0;
+    for (HWND h = hwnd; h; h = GetAncestor(h, GA_PARENT)) {
+        RECT r;
+        if (!GetWindowRect(h, &r) || !PtInRect(&r, at)) return 0;
+        if (GetAncestor(h, GA_ROOT) == h) break;
+    }
+    return 1;
+}
+
+// After the pointer has moved or left a window: who has it now. Windows has
+// no enter message, and a container's leave comes as soon as the pointer is
+// over a control in it, so on_hover is told from here, for every widget kind.
+static void w32_hover_follow(HWND moved_in) {
+    if (moved_in) {
+        TRACKMOUSEEVENT t = { sizeof(t), TME_LEAVE, moved_in, 0 };
+        TrackMouseEvent(&t);
+    }
+    POINT at;
+    HWND under = GetCursorPos(&at) ? WindowFromPoint(at) : NULL;
+    for (int pass = 0; pass < 2; pass++)            // the left ones hear first
+        for (int i = 1; i <= widget_count; i++) {
+            Widget* w = widget_at(i);
+            if (!w || !w->on_hover || w->hover_in != !pass) continue;
+            if (w32_pointer_over(w->hwnd, under, at) == pass) aether_ui_hover_tell_impl(i, pass);
+        }
 }
 
 void aether_ui_on_double_click_impl(int handle, void* boxed_closure) {
@@ -16983,6 +17031,7 @@ static LRESULT CALLBACK driver_host_proc(HWND hwnd, UINT msg,
                         InvalidateRect(pw->hwnd, NULL, TRUE);
                     }
                 }
+                aether_ui_driver_hover_to(0);
                 ctx->retval = 1; ctx->result = 0; ctx->done = 1; return 0;
             }
             ctx->result = 3; ctx->done = 1; return 0;
@@ -17019,6 +17068,7 @@ static LRESULT CALLBACK driver_host_proc(HWND hwnd, UINT msg,
                     InvalidateRect(w->hwnd, NULL, TRUE);
                     UpdateWindow(w->hwnd);
                 }
+                aether_ui_driver_hover_to(ctx->handle);
                 ctx->retval = 1;
                 break;
             }

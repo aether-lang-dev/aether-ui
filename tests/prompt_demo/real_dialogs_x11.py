@@ -10,7 +10,7 @@ the app gets both paths. "Export text" with a name that has no extension gets
 rather than replacing it unasked.
 Needs an X server of its own and no AETHER_UI_HEADLESS.
 Exit 0 pass, 1 fail, 77 skipped."""
-import ctypes, json, os, shutil, subprocess, sys, tempfile, time, urllib.request as url
+import ctypes, json, os, shutil, subprocess, sys, time, urllib.request as url
 
 BIN, PORT = sys.argv[1], sys.argv[2]
 try:
@@ -107,7 +107,8 @@ def export_over(dir, was):
 
 bad = 0
 for case in (pictures, cancelled, export, export_over):
-    dir = tempfile.mkdtemp(prefix="aeui", dir="/tmp")
+    dir = f"/tmp/aeui{os.getpid()}{case.__name__.replace('_', '')}"   # nothing in it that is typed with Shift
+    os.mkdir(dir)
     for f in ("a.png", "B.JPG", "c.txt", "d.zip"): open(f"{dir}/{f}", "w").close()
     env = dict(os.environ, AETHER_UI_TEST_PORT=PORT, PROMPT_DEMO_FOLDER=dir,
                GDK_BACKEND="x11", GTK_USE_PORTAL="0", GDK_DEBUG="no-portals")

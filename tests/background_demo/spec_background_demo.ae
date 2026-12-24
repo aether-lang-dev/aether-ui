@@ -81,6 +81,15 @@ main() {
                 "status: done 4950 work_ui=0 done_ui=1 run=2",
                 "same threads, second time")
         }
+
+        spec.it("frames that take all the time there is still let a job and a new size through") callback {
+            uidriver.post_ok("/widget/${uidriver.widget_id_by_text("busy frames")}/click", "busy from now on")
+            sleep(200)
+            uidriver.post_ok("/widget/${uidriver.widget_id_by_text("start")}/click", "a third job")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "run=3", 30), "the job was delivered")
+            uidriver.post_ok("/widget/${uidriver.widget_id_by_text("wide")}/click", "a new size")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "\"text\":\"size: 300\"", 30), "on_layout heard of it")
+        }
     }
     return spec.run_summary(fw)
 }

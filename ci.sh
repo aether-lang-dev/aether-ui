@@ -2260,7 +2260,11 @@ echo "=== Phase 5e17b: AetherUIDriver textarea-as-editor spec ==="
 # a line), and a key filter that sees a real key first and keeps the one it
 # takes. Every fact read back as the backend applied it.
 if [ "$SPEC_OK" -eq 1 ]; then
-    UI_SPEC=textarea_demo/spec_textarea_demo \
+    # A locked Mac gives no program its menu keys: that one case is skipped,
+    # and says so.
+    LOCKED=0
+    if [ "$PLATFORM" = macos ] && ioreg -n Root -d1 | grep -q '"CGSSessionScreenIsLocked"=Yes'; then LOCKED=1; fi
+    SCREEN_LOCKED="$LOCKED" UI_SPEC=textarea_demo/spec_textarea_demo \
     run_server_test "$(EX_BIN textarea_demo)" \
                     "$SCRIPT_DIR/tests/run_spec.sh" textarea_demo || FAIL=$((FAIL + 1))
 fi

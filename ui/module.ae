@@ -6452,40 +6452,14 @@ toast(win_handle: int, text: string, ms: int) -> int {
 }
 
 // ---------------------------------------------------------------------------
-// canvas_on_hover — robust enter/leave detection for a canvas-shaped sensor.
-//
-// Fires cb(1) when the pointer enters `canvas_id`'s bounds, cb(0) when it
-// leaves. That's the same contract as plain `on_hover`, but built on
-// `canvas_on_move` instead: `on_hover`'s AppKit backing (AetherHoverMonitor)
-// captures its NSTrackingArea ONCE at registration and never refreshes it —
-// fine for a widget whose geometry never changes again, but silently stale
-// (and prone to reading spurious enter/exit pairs) for anything shown/
-// hidden/resized/reattached afterward, which is exactly the shape of bug a
-// bundled hover-to-reveal panel widget hit here originally (see git history
-// / TODO.md). `canvas_on_move`'s tracking area IS kept in sync
-// (`updateTrackingAreas` runs on layout, confirmed in aether_ui_macos.m), so
-// building on it sidesteps the whole staleness class rather than working
-// around one instance of it.
-//
-// This is deliberately a bare PRIMITIVE, not a widget: no built-in
-// "hint"/"panel" pairing, no owned show/hide policy, no overlay of its own.
-// You build whatever shape of sensor you want (an edge strip, a corner
-// square, a handle) with a plain `canvas_create`, position it however you
-// like (overlay(), or as a normal child), and decide entirely for yourself
-// what "entered"/"left" means — reveal a hover panel, arm a click-to-open
-// affordance, whatever. See examples/auto_hide_demo for two different
-// compositions on top of this same primitive: a hover-reveal edge zone, and
-// a click-to-open sidebar whose handle follows it.
-//
-// canvas_on_move has no matching "the pointer left" event of its own, so
-// "left" is inferred from a short watchdog timer that every move event
-// resets: if it ever actually fires, no move arrived in time, so the
-// pointer must have gone. 80ms is comfortably above the gap between
-// consecutive move events on a real trackpad/mouse (which fire far more
-// often than that) while still reading as instant to a person.
-struct CanvasHoverState {
-    inside: int
-    watchdog: int
+// canvas_on_hover(canvas_id, cb): cb(1) when the pointer comes over the
+// canvas, cb(0) when it has gone; a pointer that rests there is still over
+// it. It is on_hover of the canvas's widget, so it goes with canvas_on_move
+// on the same canvas. For a sensor of any shape (an edge strip, a corner, a
+// handle): make a canvas, put it where you like, and decide what entering and
+// leaving mean.
+canvas_on_hover(canvas_id: int, cb: fn) {
+    on_hover(canvas_widget(canvas_id), cb)
 }
 
 // canvas_on_scroll(canvas, cb) — cb(|dx: float, dy: float|) on wheel or
@@ -6533,32 +6507,6 @@ scroll_natural() -> bool {
 
 canvas_on_scroll(canvas_id: int, cb: fn) {
     aether_ui_canvas_on_scroll_impl(canvas_id, box_closure(cb))
-}
-
-canvas_on_hover(canvas_id: int, cb: fn) {
-    s = malloc(sizeof(CanvasHoverState)) as *CanvasHoverState
-    s.inside = 0
-    s.watchdog = 0
-
-    canvas_on_move(canvas_id) callback |x: float, y: float| {
-        if s.inside == 0 {
-            s.inside = 1
-            call(cb, 1)
-        }
-        if s.watchdog > 0 {
-            timer_cancel(s.watchdog)
-        }
-        s.watchdog = timer(80) callback {
-            // timer() is a REPEATING interval, not one-shot (confirmed the
-            // hard way elsewhere in this file) — self-cancel so a single
-            // "no move arrived" tick doesn't keep firing cb(0) every 80ms
-            // after the pointer has already left.
-            timer_cancel(s.watchdog)
-            s.inside = 0
-            s.watchdog = 0
-            call(cb, 0)
-        }
-    }
 }
 
 // vg drawn tooltip — the vg live loop calls these on hover. show near the
@@ -12606,6 +12554,9 @@ canvas_render_range_rgba(cid: int, start: int, end: int, ox: float, oy: float,
 
 // --- Event handlers ---
 
+// on_hover(widget) callback |inside: int|: 1 when the pointer comes over the
+// widget or anything in it, 0 when it has gone. A finger never hovers, so on
+// a phone nothing must depend on it.
 on_hover(handle: Widget, handler: fn) -> Widget {
     boxed = box_closure(handler)
     aether_ui_on_hover_impl(handle, boxed)
