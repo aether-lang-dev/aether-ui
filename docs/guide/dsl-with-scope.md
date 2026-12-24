@@ -123,6 +123,7 @@ outside its block (a listbox row's widgets, or a widget restyled later):
 | `onclick() callback { … }` | `on_click(h) callback { … }` | a click |
 | `read_only()`, `monospace(pt)`, `onkey() callback` | `textarea_read_only(h, true)`, `textarea_font(h, "monospace", pt)`, `textarea_on_key(h) callback` | a text editor |
 | `cells() callback`, `headers() callback`, `cell_style() callback` | `datagrid_cells(g)`, `datagrid_header(g)`, `datagrid_cell_style(g)` | a grid's content |
+| `cell_icon(px) callback` | `datagrid_cell_icon(g, px)` | a small picture at the left of a grid cell, its text beside it |
 | `column_width(px)` | `datagrid_set_col_widths(g, px)` | a grid's columns |
 | `on_cell_select()`, `on_cell_activate()`, `on_cell_double_click()` | `datagrid_on_select(g)`, `datagrid_on_activate(g)`, `datagrid_on_double_click(g)` | a grid's events |
 

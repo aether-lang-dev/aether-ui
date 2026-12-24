@@ -35,7 +35,7 @@ exports (
     datagrid_cursor_col, datagrid_anchor_row, datagrid_anchor_col, datagrid_is_selected,
     datagrid_on_select, datagrid_on_activate, datagrid_col_width, datagrid_set_col_width,
     datagrid_col_limits, datagrid_move_col, datagrid_col_model, datagrid_on_col_resize,
-    datagrid_on_col_move, datagrid_on_header_click, datagrid_add_area, datagrid_clear_areas, datagrid_areas, datagrid_set_height, datagrid_fit_height, datagrid_set_rows, datagrid_set_cols, datagrid_rows, datagrid_cols, datagrid_height, datagrid_freeze_cols, datagrid_frozen_cols, datagrid_show_header, datagrid_header_shown, datagrid_cell_picture, datagrid_float, datagrid_float_move, datagrid_float_remove, datagrid_float_takes_clicks, datagrid_floats, datagrid_set_row_heights, datagrid_row_heights, datagrid_selection_glide, datagrid_glide_ms, datagrid_gliding, datagrid_glide_box, datagrid_on_edit, datagrid_edit, datagrid_edit_commit, datagrid_set_view_only, datagrid_view_only, datagrid_on_edit_cancel,
+    datagrid_on_col_move, datagrid_on_header_click, datagrid_add_area, datagrid_clear_areas, datagrid_areas, datagrid_set_height, datagrid_fit_height, datagrid_set_rows, datagrid_set_cols, datagrid_rows, datagrid_cols, datagrid_height, datagrid_freeze_cols, datagrid_frozen_cols, datagrid_show_header, datagrid_header_shown, datagrid_cell_picture, datagrid_cell_icon, cell_icon, datagrid_float, datagrid_float_move, datagrid_float_remove, datagrid_float_takes_clicks, datagrid_floats, datagrid_set_row_heights, datagrid_row_heights, datagrid_selection_glide, datagrid_glide_ms, datagrid_gliding, datagrid_glide_box, datagrid_on_edit, datagrid_edit, datagrid_edit_commit, datagrid_set_view_only, datagrid_view_only, datagrid_on_edit_cancel,
     datagrid_edit_cancel, datagrid_editor, datagrid_cell_at, datagrid_hide_row, datagrid_hide_col,
     datagrid_row_hidden, datagrid_col_hidden, datagrid_row_model, datagrid_row_view,
     datagrid_freeze_rows, datagrid_frozen_rows, datagrid_cell_tooltip, cell_tooltip,
@@ -8434,6 +8434,12 @@ struct DataGrid {
     pic: ptr          // boxed |r, c| -> string (a picture's bytes, base64), or null (datagrid_cell_picture)
     pic_hash: ptr     // longarr: the key of the picture each shown cell last had
     pic_view: ptr     // intarr: the image widget over each shown cell, 0 for none
+    icon: ptr         // boxed |r, c| -> string (a small picture's bytes, base64), or null (datagrid_cell_icon)
+    icon_px: int      // its size, wide and tall
+    icon_hash: ptr    // longarr: the key of the icon each shown cell last had
+    icon_view: ptr    // intarr: the image widget at the left of each shown cell, 0 for none
+    icon_at: ptr      // intarr: where that was put, its size * 65536 + its y
+    icon_ind: ptr     // intarr: how far each shown cell's text is moved over for one, 0 for none
     merges: ptr       // intarr: each merge as row, view column, rows, columns (n_merge of them)
     n_merge: int
     merge_cap: int
@@ -8474,6 +8480,9 @@ const DATAGRID_CURSOR_BORDER = 3108816   // #2f6fd0
 
 // Room either side of a fitted column's widest text.
 const DATAGRID_FIT_ROOM = 12
+// The room left of a cell's icon (datagrid_cell_icon), and between it and
+// the text.
+const DATAGRID_ICON_GAP = 4
 
 // A header cell's grip: the strip at its right edge that resizes the column.
 const DATAGRID_GRIP = 6
@@ -8628,11 +8637,17 @@ datagrid(_ctx: ptr, rows: int, cols: int, vis_rows: int, vis_cols: int, frozen: 
     g.tip_hash = null
     g.pic_hash = null
     g.pic_view = null
+    g.icon_hash = null
+    g.icon_view = null
+    g.icon_at = null
+    g.icon_ind = null
     g.cell_w = null
     g.cell_lines = null
     g.cell_off = null
     g.tip = null
     g.pic = null
+    g.icon = null
+    g.icon_px = 16
     g.merges = null
     g.n_merge = 0
     g.merge_cap = 0
@@ -8834,6 +8849,10 @@ _datagrid_grow(g: *DataGrid, nvr0: int, npos0: int) {
     g.tip_hash = _datagrid_regrid_long(g.tip_hash, ovr, onp, nvr, npos)
     g.pic_hash = _datagrid_regrid_long(g.pic_hash, ovr, onp, nvr, npos)
     g.pic_view = _datagrid_regrid(g.pic_view, ovr, onp, nvr, npos, 0)
+    g.icon_hash = _datagrid_regrid_long(g.icon_hash, ovr, onp, nvr, npos)
+    g.icon_view = _datagrid_regrid(g.icon_view, ovr, onp, nvr, npos, 0)
+    g.icon_at = _datagrid_regrid(g.icon_at, ovr, onp, nvr, npos, -1)
+    g.icon_ind = _datagrid_regrid(g.icon_ind, ovr, onp, nvr, npos, 0)
     g.cell_w = _datagrid_regrid(g.cell_w, ovr, onp, nvr, npos, g.col_w)
     g.cell_off = _datagrid_regrid(g.cell_off, ovr, onp, nvr, npos, 0)
     g.cell_lines = _datagrid_regrid(g.cell_lines, ovr, onp, nvr, npos, 1)
@@ -9424,7 +9443,10 @@ datagrid_fit_row(gp: @keep ptr, r: int) -> ptr {
                 if string.contains(string.to_lower(st), "white-space: normal") == 1 { wraps = 1 }
             }
             width = 0
-            if wraps == 1 { width = intarr_get_raw(g.widths, m) - 4 }
+            if wraps == 1 {
+                width = intarr_get_raw(g.widths, m) - 4 - intarr_get_raw(g.icon_ind, slot * w + j)
+                if width < 1 { width = 1 }
+            }
             th = aether_ui_text_measure_height_impl(intarr_get_raw(g.cells, slot * w + j) as Widget, t, width)
             if th > best { best = th }
         }
@@ -9809,6 +9831,7 @@ _datagrid_bind(g: *DataGrid) {
     }
     _datagrid_size(g)
     _datagrid_spans(g)
+    _datagrid_icons(g)     // before the styles: a style's indent is counted from the icon
     _datagrid_style(g)
     _datagrid_wraps(g)
     _datagrid_tips(g)
@@ -10175,6 +10198,102 @@ _datagrid_pictures(g: *DataGrid) {
 datagrid_cell_picture(gp: @keep ptr, fn_: @keep fn) -> ptr {
     g = gp as *DataGrid
     g.pic = box_closure(fn_)
+    _datagrid_bind(g)
+    return gp
+}
+
+// Each shown cell's icon, from datagrid_cell_icon: a small image at the left
+// of the cell, half way down, and the cell's text moved over for it by the
+// label's own indent. Made, changed or taken away where the icon changed. A
+// merge shows its top-left cell's, once, as it does the text.
+_datagrid_icons(g: *DataGrid) {
+    if g.icon == null { return }
+    icf = unbox_closure(g.icon)
+    w = g.npos
+    r = 0
+    while r < g.vis_rows {
+        mr = _datagrid_row_at(g, r)
+        rh = intarr_get_raw(g.slot_h, r)
+        px = g.icon_px
+        if px > rh - 2 { px = rh - 2 }
+        if px < 1 { px = 1 }
+        c = 0
+        while c < w {
+            i = r * w + c
+            t = ""
+            if mr >= 0 && intarr_get_raw(g.pos_off, c) == 0 {
+                role = _datagrid_merge_role(g, r, c)
+                if role == 0 {
+                    t = _datagrid_invoke_cell(icf, mr, _datagrid_model(g, _datagrid_col_at(g, c)))
+                } else if role == 1 {
+                    mi = _datagrid_merge_at(g, mr, _datagrid_col_at(g, c))
+                    t = _datagrid_invoke_cell(icf, intarr_get_raw(g.merges, mi * 4), _datagrid_model(g, intarr_get_raw(g.merges, mi * 4 + 1)))
+                }
+            }
+            hh = _datagrid_hash(t)
+            view = intarr_get_raw(g.icon_view, i) as Widget
+            if longarr_get_raw(g.icon_hash, i) != hh {
+                longarr_set_raw(g.icon_hash, i, hh)
+                box = intarr_get_raw(g.boxes, i) as Widget
+                if view != 0 {
+                    remove_child(box, view)
+                    view = NO_WIDGET
+                }
+                if string.length(t) > 0 {
+                    raw, derr = base64_decode(t)
+                    if derr == "" && string.length(raw) > 0 {
+                        a11y_next_role("none")
+                        view = image_from_bytes(box as int, raw, string.length(raw))
+                        if view != 0 {
+                            _ir = a11y_role(view, "none")
+                            image_fill(view, "contain")
+                            aether_ui_set_click_through(view, 1)
+                        }
+                    }
+                }
+                intarr_set_raw(g.icon_view, i, view as int)
+                intarr_set_raw(g.icon_at, i, -1)
+            }
+            ind = 0
+            if view != 0 {
+                ind = px + DATAGRID_ICON_GAP * 2
+                y = (rh - px) / 2
+                at = px * 65536 + y
+                if intarr_get_raw(g.icon_at, i) != at {
+                    intarr_set_raw(g.icon_at, i, at)
+                    image_size(view, px, px)
+                    _ip = zstack_place(view, DATAGRID_ICON_GAP, y)
+                }
+            }
+            if intarr_get_raw(g.icon_ind, i) != ind {
+                intarr_set_raw(g.icon_ind, i, ind)
+                if g.style == null {
+                    aether_ui_text_set_typography(intarr_get_raw(g.cells, i) as Widget, 0, 0, 0, ind, 0.0)
+                } else {
+                    longarr_set_raw(g.style_hash, i, 0)   // its style is applied again, from the new edge
+                }
+            }
+            c = c + 1
+        }
+        r = r + 1
+    }
+}
+
+// datagrid_cell_icon(g, size) callback |r: int, c: int| -> string { ... }: a
+// small picture at the left of a cell with the cell's text beside it, as a
+// file list has: its PNG, JPEG, GIF or BMP bytes in base64 ("" for none, and
+// the text is where it always was). It is `size` px wide and tall (0: 16),
+// fitted to that keeping its shape, and no taller than the row; bytes of
+// twice the size stay sharp on a screen of twice the density. c is a model
+// column. The pointer passes through it to the cell. The text of a cell
+// aligned right or centred keeps to the room beside the icon. In the grid's
+// block it is cell_icon(size) callback. For a picture that fills the cell,
+// datagrid_cell_picture.
+datagrid_cell_icon(gp: @keep ptr, size: int, fn_: @keep fn) -> ptr {
+    g = gp as *DataGrid
+    g.icon = box_closure(fn_)
+    g.icon_px = 16
+    if size > 0 { g.icon_px = size }
     _datagrid_bind(g)
     return gp
 }
@@ -10954,11 +11073,14 @@ _datagrid_apply_style(g: *DataGrid, i: int, st: string) {
     }
     if hasdec == 1 { fx = fx + 8 }
     if wrap == 1 { fx = fx + 16 }
+    indent = indent + intarr_get_raw(g.icon_ind, i)
     if dbl == 1 || script > 0 || valign > 0 || indent > 0 || rot != 0.0 { fx = fx + 32 }
     if string.length(fam) > 0 { fx = fx + 64 }
     if italic == 1 || (was % 2) == 1 { aether_ui_set_font_italic(h, italic) }
     if dbl == 1 { under = 1 }
     if fx / 2 % 2 == 1 || (was / 2) % 2 == 1 || dbl == 1 { aether_ui_set_text_decoration(h, under, strike) }
+    // (style_fx has the typography bit where the text is moved for an icon too,
+    // so that it goes back when the icon does.)
     // A double underline, super- or subscript, the vertical placement, an
     // indent and a rotation (--rotate: 45deg, counter-clockwise).
     ul = 0
@@ -11423,7 +11545,7 @@ datagrid_fit_col(gp: @keep ptr, c: int) -> ptr {
         while r < g.vis_rows {
             mr = _datagrid_row_at(g, r)
             if mr >= 0 {
-                tw = text_measure(intarr_get_raw(g.cells, r * w + pos) as Widget, _datagrid_invoke_cell(cf, mr, m))
+                tw = text_measure(intarr_get_raw(g.cells, r * w + pos) as Widget, _datagrid_invoke_cell(cf, mr, m)) + intarr_get_raw(g.icon_ind, r * w + pos)
                 if tw > best { best = tw }
             }
             r = r + 1
@@ -11527,6 +11649,10 @@ cell_style(_ctx: @keep ptr, fn_: @keep fn) {
 on_cell_edit_change(_ctx: @keep ptr, cb: @keep fn) {
     g = _datagrid_ctx(_ctx)
     if g != null { _d = datagrid_on_edit_change(g, cb) }
+}
+cell_icon(_ctx: @keep ptr, size: int, fn_: @keep fn) {
+    g = _datagrid_ctx(_ctx)
+    if g != null { _d = datagrid_cell_icon(g, size, fn_) }
 }
 cell_tooltip(_ctx: @keep ptr, fn_: @keep fn) {
     g = _datagrid_ctx(_ctx)

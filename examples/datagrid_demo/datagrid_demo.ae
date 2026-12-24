@@ -16,7 +16,7 @@
 import ui
 import ui (window, vstack, scrollview, weight, height, text, textfield_bound, btn, datagrid, datagrid_refresh,
     ui_state_i, ui_get_i, ui_set_i, cells, headers, column_width, on_cell_click,
-    edit_text, cell_style, cell_tooltip, on_cell_edit_change, datagrid_edit_insert, datagrid_edit, datagrid_show_header, datagrid_header_shown, datagrid_cell_picture, datagrid_set_row_heights, datagrid_row_heights, datagrid_set_view_only, datagrid_view_only, datagrid_on_edit_cancel, datagrid_selection_glide, datagrid_glide_ms, shortcut,
+    edit_text, cell_style, cell_icon, cell_tooltip, on_cell_edit_change, datagrid_edit_insert, datagrid_edit, datagrid_show_header, datagrid_header_shown, datagrid_cell_picture, datagrid_set_row_heights, datagrid_row_heights, datagrid_set_view_only, datagrid_view_only, datagrid_on_edit_cancel, datagrid_selection_glide, datagrid_glide_ms, shortcut,
     on_cell_activate, on_col_resize, on_col_move, on_header_click, on_cell_edit,
     datagrid_anchor_row, datagrid_anchor_col, datagrid_hide_row, datagrid_hide_col,
     datagrid_row_hidden, datagrid_row_model, datagrid_col_model,
@@ -98,6 +98,7 @@ main() {
         vis_cols = 6
         col_w = 36
     }
+    icons = ui_state_i(0)
     window("datagrid", 1000, 640) {
         vstack(4) {
             text("100,000 rows x 50 columns")
@@ -136,8 +137,15 @@ main() {
                     if c == 4 && r == 16 { return "--fill: -0.25" }
                     if c == 4 && r == 17 { return "--corner: #d00" }
                     if c == 6 && r == 3 { return "white-space: normal" }
+                    if c == 1 && r == 4 { return "padding-left: 10px" }
                     v, _e = map.get_string(edits, "${r},${c}")
                     if v != null && string.starts_with(v, "=") == 1 { return "text-align: end" }
+                    return ""
+                }
+                // "Icons": a red one at the left of every other cell of column
+                // A (1), and of column B's alarms, with the text beside it.
+                cell_icon(0) callback |r: int, c: int| {
+                    if ui_get_i(icons) == 1 && ((c == 1 && r % 2 == 0) || (c == 2 && r % 7 == 0)) { return "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGM4oaGBFTEMLQkAgl1GAWqNFmsAAAAASUVORK5CYII=" }
                     return ""
                 }
                 // The marked cell's comment, on hover.
@@ -265,6 +273,10 @@ main() {
                     }
                     _fit = btn("Fit row 4") callback {
                         _f = datagrid_fit_row(g, 3)
+                    }
+                    _icb = btn("Icons") callback {
+                        _is = ui_set_i(icons, 1 - ui_get_i(icons))
+                        _ir = datagrid_refresh(g)
                     }
                     // A picture in R2C5 (a red square), and none, and back.
                     pics = ui_state_i(0)

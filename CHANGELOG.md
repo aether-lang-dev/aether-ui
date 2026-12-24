@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`datagrid_cell_icon(g, size)`, `cell_icon(size)` in the grid's block**: a
+  small picture at the left of a cell with the cell's text beside it, as a file
+  list has. Its text moves over only where there is one, on top of the indent
+  its style gives; `datagrid_fit_col` and `datagrid_fit_row` leave room for it.
+  `datagrid_cell_picture` still fills the cell. `datagrid_demo`'s "Icons" and
+  its spec show it.
 - **`backdrop_blur(blur)`: frosted glass, for any AeVG shape.** What was drawn
   before the shape on its canvas is blurred inside its outline, under the
   shape's own translucent fill. All five backends and the offscreen one; run
@@ -677,6 +683,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **iOS: a label once underlined or struck through can be plain again.** The
+  lines stayed on whatever text it was given next, so a grid's cells kept them
+  for every row that scrolled through. The driver's `textDecoration` on iOS now
+  says what the label shows, not what was asked of it.
 - **GTK4: a shortcut and a `window_on_key` handler are heard in every window**,
   a sheet and a second window too; only the first window had them. Escape
   closes an overlay of the window it was pressed in. The driver's `/focus`,

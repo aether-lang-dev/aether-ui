@@ -62,6 +62,36 @@ field_of_text(t: string, f: string) -> int {
     return uidriver.widget_int_field_by_id(uidriver.widget_id_by_text(t), f)
 }
 
+// The first widget of a type whose parent is `parent`, 0 for none.
+child_of(type: string, parent: int) -> int {
+    v, _jerr = json.parse(uidriver.get_body("/widgets"))
+    if v == null { return 0 }
+    id = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if id == 0 && string.equals(uidriver.field_str(w, "type"), type) == 1 && uidriver.field_int(w, "parent") == parent {
+            id = uidriver.field_int(w, "id")
+        }
+    }
+    json.json_free(v)
+    return id
+}
+
+// How many widgets show this textDecoration.
+decorated(how: string) -> int {
+    v, _jerr = json.parse(uidriver.get_body("/widgets"))
+    if v == null { return 0 - 1 }
+    n = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        if string.equals(uidriver.field_str(json.json_array_get_raw(v, i), "textDecoration"), how) == 1 { n = n + 1 }
+    }
+    json.json_free(v)
+    return n
+}
+
+// The box of the cell with text t (its label's parent).
+box_of(t: string) -> int { return field_of_text(t, "parent") }
+
 // The string field f of the widget with text t.
 fstr(t: string, f: string) -> string {
     body = uidriver.get_body("/widget/${uidriver.widget_id_by_text(t)}")
@@ -1065,6 +1095,14 @@ main() {
     }
 
     spec.describe(fw, "more of a style") {
+        spec.it("a style stays with its row: the cells scrolled through it are plain") callback {
+            bar = nth_of("scrollbar", 0)
+            for (at = 0; at < 13; at = at + 2) { uidriver.post_ok("/widget/${bar}/set_value?v=${at}", "scroll to ${at}"); sleep(60) }
+            uidriver.post_ok("/widget/${bar}/set_value?v=0", "and back")
+            spec.assert_true(shows("R12C4") == 1, "row 12 shown")
+            spec.assert_eq(decorated("underline"), 1, "one cell underlined")
+            spec.assert_eq(decorated("line-through"), 1, "one struck through")
+        }
         spec.it("italic, underline and line-through") callback {
             uidriver.post_ok("/widget/${nth_of("scrollbar", 0)}/set_value?v=0", "scroll to the top")
             spec.assert_true(shows("R12C4") == 1, "row 12 shown")
@@ -1326,6 +1364,72 @@ main() {
             i = 0
             while i < 30 && count_of("image") != n0 { sleep(100); i = i + 1 }
             spec.assert_eq(count_of("image"), n0, "gone again")
+        }
+    }
+    spec.describe(fw, "an icon at the left of a cell") {
+        spec.it("datagrid_cell_icon: 16 px, half way down, the text moved over beside it") callback {
+            uidriver.post_ok("/widget/${nth_of("scrollbar", 0)}/set_value?v=0", "scroll to the top")
+            uidriver.post_ok("/widget/${nth_of("scrollbar", 1)}/set_value?v=0", "and the left")
+            n0 = count_of("image")
+            spec.assert_true(string.equals(fstr("R2C1", "typography"), "") == 1, "R2C1's text starts at its edge")
+            press("Icons")
+            i = 0
+            while i < 30 && count_of("image") == n0 { sleep(100); i = i + 1 }
+            sleep(300)
+            spec.assert_gt(count_of("image"), n0 + 2, "icons down the column")
+            box = box_of("R2C1")
+            img = child_of("image", box)
+            spec.assert_gt(img, 0, "one is in R2C1")
+            bx = uidriver.widget_int_field_by_id(box, "x")
+            by = uidriver.widget_int_field_by_id(box, "y")
+            bw = uidriver.widget_int_field_by_id(box, "w")
+            bh = uidriver.widget_int_field_by_id(box, "h")
+            spec.assert_eq(uidriver.widget_int_field_by_id(img, "w"), 16, "16 wide")
+            spec.assert_eq(uidriver.widget_int_field_by_id(img, "h"), 16, "and tall")
+            spec.assert_eq(uidriver.widget_int_field_by_id(img, "x"), bx + 4, "4 in from the left")
+            spec.assert_eq(uidriver.widget_int_field_by_id(img, "y"), by + (bh - 16) / 2, "and half way down")
+            t2 = fstr("R2C1", "typography")
+            t4 = fstr("R4C1", "typography")
+            spec.assert_true(string.equals(t2, "u0 s0 v0 i24 r0") == 1, "the text 24 over: ${t2}")
+            spec.assert_true(string.equals(t4, "u0 s0 v0 i34 r0") == 1, "and 10 more where the style says so: ${t4}")
+            spec.assert_true(string.equals(fstr("R1C1", "typography"), "") == 1, "a cell with none is as it was")
+            spec.assert_eq(child_of("image", box_of("R1C1")), 0, "and has no image")
+            // Drawn: the icon red, and in a wide column the words clear of it.
+            drag_grip("A", 64)
+            i = 0
+            while i < 30 && uidriver.widget_int_field_by_id(box, "w") != bw + 64 { sleep(100); i = i + 1 }
+            sleep(200)
+            _sn = snapshot("icons")
+            spec.assert_eq(uidriver.widget_int_field_by_id(img, "x"), bx + 4, "a wider column leaves it at the left")
+            red = colour_in("icon-red", "${bx + 8}:${by + bh / 2 - 3}:6:6", "c82828")
+            words = colour_in("icon-words", "${bx + 26}:${by}:${bw + 64 - 28}:${bh}", "000000")
+            if string.length(red) > 0 {
+                drawn, _dr = string.to_int(string.trim(red))
+                spec.assert_gt(drawn, 20, "the icon, red")
+                dark, _de = string.to_int(string.trim(words))
+                spec.assert_gt(dark, 0, "and the words beside it")
+            }
+            // A press on the icon is the cell's.
+            spec.assert_true(pick_at(bx + 12, by + bh / 2) != img, "a press on the icon is not the icon's")
+        }
+        spec.it("the icons go with their rows as the grid scrolls, and are gone when there are none") callback {
+            uidriver.post_ok("/widget/${nth_of("scrollbar", 0)}/set_value?v=1", "one row down")
+            sleep(400)
+            for (r = 1; r < 5; r++) {
+                has = 0
+                if child_of("image", box_of("R${r}C1")) > 0 { has = 1 }
+                spec.assert_eq(has, 1 - r % 2, "R${r}C1")
+            }
+            uidriver.post_ok("/widget/${nth_of("scrollbar", 0)}/set_value?v=0", "and back")
+            press("Icons")
+            i = 0
+            while i < 30 && child_of("image", box_of("R2C1")) > 0 { sleep(100); i = i + 1 }
+            spec.assert_eq(child_of("image", box_of("R2C1")), 0, "no icon in R2C1")
+            t4 = fstr("R4C1", "typography")
+            spec.assert_true(string.equals(fstr("R2C1", "typography"), "") == 1, "its text back at its edge")
+            spec.assert_true(string.equals(t4, "u0 s0 v0 i10 r0") == 1, "R4C1's own 10 kept: ${t4}")
+            drag_grip("A", -64)
+            sleep(200)
         }
     }
     spec.describe(fw, "the grid's own row height") {
