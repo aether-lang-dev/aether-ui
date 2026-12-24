@@ -14110,11 +14110,36 @@ int aether_ui_image_copy_impl(int dst, int src) {
     if (!from) from = (HBITMAP)SendMessageW(s->hwnd, STM_GETIMAGE, IMAGE_BITMAP, 0);
     HBITMAP own = from ? (HBITMAP)CopyImage(from, IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION) : NULL;
     if (!own) return 0;
+    // A STATIC paints at once for each picture it is given, none included, and
+    // all that is under it: once is enough, when the rest of the change is.
+    int seen = (GetWindowLongPtrW(d->hwnd, GWL_STYLE) & WS_VISIBLE) != 0;
+    if (seen) SendMessageW(d->hwnd, WM_SETREDRAW, FALSE, 0);
     w32_image_release(dst);
     w32_imgfill_slots(dst);
     w32_imgfill_orig[dst - 1] = own;
-    w32_image_apply_fill(dst);
-    InvalidateRect(d->hwnd, NULL, TRUE);
+    // Drawn at the size and fill this one has: that drawing is copied too.
+    HBITMAP shown = (HBITMAP)SendMessageW(s->hwnd, STM_GETIMAGE, IMAGE_BITMAP, 0);
+    HBITMAP fit = NULL;
+    if (shown && shown != from && s->image_fit_w > 0 && s->image_fill == d->image_fill
+        && s->image_fit_w == d->pref_width && s->image_fit_h == d->pref_height)
+        fit = (HBITMAP)CopyImage(shown, IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
+    if (fit) {
+        SetWindowLongPtrW(d->hwnd, GWL_STYLE, GetWindowLongPtrW(d->hwnd, GWL_STYLE) & ~(LONG_PTR)SS_REALSIZECONTROL);
+        w32_image_shape(d, fit);
+        w32_static_set_bitmap(d->hwnd, fit);   // it holds none since the release above
+        d->image_fit_w = d->pref_width;
+        d->image_fit_h = d->pref_height;
+    } else {
+        w32_image_apply_fill(dst);
+    }
+    if (!seen) return 1;
+    SendMessageW(d->hwnd, WM_SETREDRAW, TRUE, 0);
+    // The last picture's shape may have been the larger: what was under it too.
+    HWND parent = GetParent(d->hwnd);
+    RECT at;
+    GetWindowRect(d->hwnd, &at);
+    MapWindowPoints(NULL, parent, (POINT*)&at, 2);
+    RedrawWindow(parent, &at, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
     return 1;
 }
 

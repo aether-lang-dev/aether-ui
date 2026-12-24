@@ -66,9 +66,9 @@ main() {
         }
 
         spec.it("can not be made smaller than its least size") callback {
-            spec.assert_true(windows_say("\"min_w\":420,\"min_h\":380"), "the least size is known")
+            spec.assert_true(windows_say("\"min_w\":420,\"min_h\":340"), "the least size is known")
             uidriver.resize_window(200, 100)
-            spec.assert_str_eq(reads(size, "size: 420 x 380"), "size: 420 x 380", "held at it")
+            spec.assert_str_eq(reads(size, "size: 420 x 340"), "size: 420 x 340", "held at it")
             uidriver.resize_window(520, 400)
         }
 

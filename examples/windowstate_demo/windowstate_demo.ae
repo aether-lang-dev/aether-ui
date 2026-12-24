@@ -33,7 +33,7 @@ main() {
             if ui_get_i(keep) == 1 { ui_set_s(kept, "kept: main") }
             return 1 - ui_get_i(keep)
         })
-        window_min_size(0, 420, 380)
+        window_min_size(0, 420, 340)
         window_on_resize(0, |w: int, h: int| {
             ui_set_s(size, "size: ${w} x ${h}")
         })
@@ -49,7 +49,11 @@ main() {
                 btn("Minimise") callback { window_minimize(0) }
                 btn("Restore") callback { window_restore(0) }
             }
-            btn("Keep on top") callback { window_keep_on_top(0, 1 - window_is_on_top(0)) }
+            hstack(8) {
+                btn("Keep on top") callback { window_keep_on_top(0, 1 - window_is_on_top(0)) }
+                btn("Keep them open") callback { ui_set_i(keep, 1 - ui_get_i(keep)) }
+                bind_text(text(""), kept)
+            }
             btn("How is it?") callback {
                 ui_set_s(how, "state: ${window_state(0)}, on top ${window_is_on_top(0)}, preview open ${window_is_open(ui_get_i(preview))}")
             }
@@ -70,10 +74,6 @@ main() {
                 window_show(win)
                 ui_set_i(preview, win)
                 ui_set_s(label, "Close preview")
-            }
-            hstack(8) {
-                btn("Keep them open") callback { ui_set_i(keep, 1 - ui_get_i(keep)) }
-                bind_text(text(""), kept)
             }
             spacer()
         }
