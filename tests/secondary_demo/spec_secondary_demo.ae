@@ -61,6 +61,13 @@ main() {
             spec.assert_true(uidriver.wait_body_contains("/widgets", "chose: Opened 3", 20) == 1, "its closure ran")
             spec.assert_true(uidriver.post_status("/menu/${m}/activate?label=Opened%201") >= 400, "the first open's item is gone")
         }
+        spec.it("with Shift held (?mods=1), the handler sees it") callback {
+            t = uidriver.widget_id_by_text("Right-click me")
+            m = popup_of(uidriver.post_body("/widget/${t}/secondary_click?mods=1"))
+            spec.assert_contains(menu_json(m), "\"Paste\",\"Delete for good\"]", "the shifted item is there")
+            m = popup_of(uidriver.post_body("/widget/${t}/secondary_click"))
+            spec.assert_eq(string.contains(menu_json(m), "Delete for good"), 0, "and not without")
+        }
         spec.it("a middle click, and a mouse's back and forward buttons") callback {
             t = uidriver.widget_id_by_text("Right-click me")
             uidriver.post_ok("/widget/${t}/middle_click?x=12&y=5", "middle click")

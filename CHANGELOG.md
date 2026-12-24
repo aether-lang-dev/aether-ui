@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`clipboard_cut_files(paths)` and `clipboard_files_cut()`**: files cut, not
   copied, in this app, in Explorer, or in a Linux file manager. A paste can then
   move them. In a spec, `/clipboard/files?paths=…&cut=1` and `/clipboard/files/cut`.
+- **The driver's `?mods=` on `/widget/{id}/secondary_click`** (and on every
+  other POST) is now said where the route is described, and `secondary_demo`
+  checks it: Shift with a right click.
 - **The driver's arrows, Home and End reach a focused canvas** by
   `/window/key` on every platform, as on Windows, unless a key handler claims them.
 - **The driver's `/canvas/{id}/double_click` and `/secondary_click`** are

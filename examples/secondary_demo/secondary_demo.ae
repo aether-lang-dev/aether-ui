@@ -67,6 +67,8 @@ main() {
                     menu_item(m, "Opened ${n}") callback { ui.set_text(status, "chose: Opened ${n}") }
                     menu_separator(m)
                     menu_item_disabled(m, "Paste")
+                    // With Shift held, as a file manager offers more.
+                    if ui.modifiers() % 2 == 1 { menu_item(m, "Delete for good") callback { ui.set_text(status, "chose: Delete for good") } }
                     menu_popup(m, target)
                 }
                 vg(view_box(0, 0, 200, 80), 200, 80) {
