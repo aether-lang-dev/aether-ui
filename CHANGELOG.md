@@ -622,6 +622,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **GTK driver: `/window/resize` answers once the window has the size**, asking
+  again where GTK dropped it. Of two resizes a few milliseconds apart the
+  second was lost most of the time.
 - **GTK: a shortcut has its key before a `window_on_key` handler does**, as on
   the other platforms. A datagrid with the focus claimed Ctrl+A, Space and Ctrl
   with an arrow, and an app's shortcut for one never ran. Found by Grove.

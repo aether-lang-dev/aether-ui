@@ -82,6 +82,29 @@ main() {
             spec.assert_true(at(sv, 200) == 1,
                 "and moves on from it (${uidriver.widget_int_field_by_id(sv, "splitPosition")})")
         }
+        spec.it("a window resized twice in a row has the second size") callback {
+            // Two sizes a few milliseconds apart, the window busy drawing: on
+            // GTK the first stuck, four times in five.
+            a = split_of("A-left")
+            d = split_of("D-left")
+            if uidriver.resize_window(1200, 600) == 1 {
+                sleep(300)
+                wide = uidriver.widget_int_field_by_id(1, "w")
+                for (i = 0; i < 6; i++) {
+                    uidriver.resize_window(1000, 400)
+                    sleep(100)
+                    uidriver.post_ok("/widget/${a}/split_position?px=${200 + i * 5}", "move A")
+                    uidriver.resize_window(800, 380)
+                    uidriver.post_ok("/widget/${d}/split_position?px=60", "move D")
+                    uidriver.post_ok("/widget/${d}/split_position?px=200", "and back")
+                    uidriver.resize_window(1200, 600)
+                    k = 0
+                    while k < 10 && uidriver.widget_int_field_by_id(1, "w") != wide { sleep(50); k = k + 1 }
+                    spec.assert_eq(uidriver.widget_int_field_by_id(1, "w"), wide, "round ${i + 1}: as wide as asked last")
+                }
+                uidriver.resize_window(800, 380)
+            }
+        }
         spec.it("a pane hidden in a split view leaves the one around it alone") callback {
             // On AppKit the lone start pane pulled the outer divider off its
             // position (220 went to 563), and a position asked for as the

@@ -11481,6 +11481,76 @@ typedef struct {
     int result;
 } WindowResizeAction;
 
+// The answer to a resize waits for the window to have the size. GTK's X11
+// backend drops one asked for while an earlier one's ConfigureNotify waits for
+// its frame: compute_toplevel_size asks the server for nothing while
+// configure_pending, and surface_size_changed then writes the earlier size
+// over the default size. With the window busy drawing that is most of a
+// frame, and two resizes a few milliseconds apart left it at the first for
+// good (four in five, on GTK 4.22 and 4.24; splithold_demo on GitHub). So it
+// is asked for again until it holds. One that cannot be had (content that
+// needs more room, a tiling window manager) is let go after a few.
+static struct {
+    GtkWidget* win;   // weak: NULL once it is destroyed
+    int w, h;         // the default size asked for
+    int extra_h;      // what the window is higher than that (its title bar)
+    int looks;
+    guint source;
+} aeui_resize;
+static volatile int aeui_resize_waiting = 0;   // read by the driver's thread
+#define AEUI_RESIZE_LOOK_MS  5
+#define AEUI_RESIZE_ASK      8     // looks between one asking and the next: 40 ms
+#define AEUI_RESIZE_LOOKS    64    // and in all: 320 ms
+
+static void aeui_resize_end(void) {
+    if (aeui_resize.win)
+        g_object_remove_weak_pointer(G_OBJECT(aeui_resize.win), (gpointer*)&aeui_resize.win);
+    aeui_resize.win = NULL;
+    aeui_resize_waiting = 0;
+}
+
+static gboolean aeui_resize_look(gpointer data) {
+    (void)data;
+    GtkWidget* win = aeui_resize.win;
+    if (win) {
+        int dw = 0, dh = 0;
+        gtk_window_get_default_size(GTK_WINDOW(win), &dw, &dh);
+        int has = dw == aeui_resize.w && dh == aeui_resize.h
+               && gtk_widget_get_width(win) == aeui_resize.w
+               && gtk_widget_get_height(win) == aeui_resize.h + aeui_resize.extra_h;
+        if (!has && ++aeui_resize.looks < AEUI_RESIZE_LOOKS) {
+            if (aeui_resize.looks % AEUI_RESIZE_ASK == 0) {
+                gtk_window_set_default_size(GTK_WINDOW(win), aeui_resize.w, aeui_resize.h);
+                gtk_widget_queue_resize(win);   // the same default size says nothing by itself
+            }
+            return G_SOURCE_CONTINUE;
+        }
+    }
+    aeui_resize_end();
+    aeui_resize.source = 0;
+    return G_SOURCE_REMOVE;
+}
+
+static void aeui_resize_begin(GtkWidget* win, int w, int h) {
+    int dw = 0, dh = 0;
+    aeui_resize_end();
+    gtk_window_get_default_size(GTK_WINDOW(win), &dw, &dh);
+    int extra = gtk_widget_get_height(win) - dh;
+    gtk_window_set_default_size(GTK_WINDOW(win), w, h);
+    if (!gtk_widget_get_mapped(win)) return;   // no size to wait for
+    aeui_resize.win = win;
+    g_object_add_weak_pointer(G_OBJECT(win), (gpointer*)&aeui_resize.win);
+    aeui_resize.w = w;
+    aeui_resize.h = h;
+    aeui_resize.extra_h = extra > 0 && dh > 0 ? extra : 0;
+    aeui_resize.looks = 0;
+    aeui_resize_waiting = 1;
+    // Ahead of the drawing (an idle's priority is behind it): see
+    // hook_run_on_ui_thread.
+    if (!aeui_resize.source)
+        aeui_resize.source = g_timeout_add(AEUI_RESIZE_LOOK_MS, aeui_resize_look, NULL);
+}
+
 static gboolean window_resize_idle(gpointer data) {
     WindowResizeAction* a = (WindowResizeAction*)data;
     GtkWidget* root = aether_ui_get_widget(1);
@@ -11490,7 +11560,7 @@ static gboolean window_resize_idle(gpointer data) {
         while (gtk_widget_get_parent(toplevel))
             toplevel = gtk_widget_get_parent(toplevel);
         if (GTK_IS_WINDOW(toplevel)) {
-            gtk_window_set_default_size(GTK_WINDOW(toplevel), a->w, a->h);
+            aeui_resize_begin(toplevel, a->w, a->h);
             a->result = 0;
         }
     }
@@ -11903,6 +11973,9 @@ static void hook_run_on_ui_thread(void (*fn)(void*), void* arg) {
     AeuiUiCall c = { fn, arg, 0 };
     g_idle_add_full(G_PRIORITY_DEFAULT, aeui_ui_call_idle, &c, NULL);
     while (!c.done) g_usleep(200);
+    // A resize is answered when the window has the size (aeui_resize_look).
+    // Waited for here, on the driver's thread: the window needs its own.
+    while (aeui_resize_waiting) g_usleep(500);
 }
 
 static int hook_widget_count(void) { return aether_ui_widget_count_impl(); }
