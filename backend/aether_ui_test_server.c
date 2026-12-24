@@ -629,6 +629,14 @@ static int widget_to_json(const AetherDriverHooks* h, int handle,
                       ",\"tabSelected\":%d,\"tabCount\":%d",
                       aether_ui_tabs_selected(handle),
                       aether_ui_tabs_count(handle));
+        n += snprintf(buf + n, bufsize - n, ",\"tabTitles\":[");
+        for (int i = 0; i < aether_ui_tabs_count(handle); i++) {
+            const char* title = aether_ui_tabs_title(handle, i);
+            if ((size_t)(bufsize - n) < strlen(title) * 6 + 512) break;
+            if (i) buf[n++] = ',';
+            n = (int)json_put_str(buf, (size_t)n, title);
+        }
+        n += snprintf(buf + n, bufsize - n, "]");
     }
     // Drag payload is reported after the per-type chain, because ANY widget
     // can be a drag source. Absent means not draggable, which is the default,

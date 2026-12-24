@@ -8,7 +8,8 @@
 
 import ui
 import ui (NO_WIDGET, content_inset, window, vstack, hstack, text, btn, divider, tabs, tab,
-    on_tab_change, tab_select, tab_selected, enable_test_server)
+    on_tab_change, tab_select, tab_selected, tab_count,
+    tab_remove, tab_move, tab_title, tab_set_title, enable_test_server)
 import std.os (os_getenv)
 import std.string
 
@@ -45,6 +46,16 @@ main() {
                 _b0 = btn("Go Home")    callback { tab_select(tv, 0) }
                 _b1 = btn("Go Search")  callback { tab_select(tv, 1) }
                 _b2 = btn("Go Library") callback { tab_select(tv, 2) }
+            }
+            // Pages come and go, change name and place while it runs.
+            hstack(6) {
+                btn("New") callback {
+                    tab(tv as int, "Notes") { text("NOTES PAGE") }
+                }
+                btn("Close") callback { tab_remove(tv, tab_selected(tv)) }
+                btn("Rename") callback { tab_set_title(tv, 0, "${tab_title(tv, 0)} \"2\"") }
+                btn("To the end") callback { tab_move(tv, 0, tab_count(tv) - 1) }
+                btn("To the front") callback { tab_move(tv, tab_count(tv) - 1, 0) }
             }
         }
         // The standard window gutter: content not flush against the frame.

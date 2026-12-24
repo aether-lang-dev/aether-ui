@@ -1,7 +1,7 @@
 // clipboard_read() completes the clipboard pair: write puts text on the
 // system clipboard, read takes it back off. The round-trip button writes a
 // known string and reads it straight back, so the label proves both halves.
-import ui (window, vstack, text, btn, clipboard_write, clipboard_read, clipboard_write_files, clipboard_read_files, reveal,
+import ui (window, vstack, text, btn, clipboard_write, clipboard_read, clipboard_write_files, clipboard_read_files, reveal, open_with,
            ui_state_s, ui_set_s, bind_text, enable_test_server)
 import std.os (os_getenv)
 
@@ -42,6 +42,10 @@ main() {
             btn("Show in the file manager") callback {
                 ok = reveal("/etc/hosts")
                 _v = ui_set_s(shown, "shown: ${ok}")
+            }
+            btn("Open with an editor") callback {
+                ok = open_with("/etc/hosts", "editor")
+                _w = ui_set_s(shown, "opened: ${ok}")
             }
         }
         if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }

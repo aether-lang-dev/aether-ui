@@ -56,6 +56,8 @@ The in-block words and their handle forms are tabled in
 |---|---|
 | Work off the UI thread, the result back on it | `apps/LisMusic`, `lis_net.ae`: `worker.run(|| { … }, |r| { … })`; the done closure runs on the UI thread |
 | A lookup at each keystroke, where only the latest answer may be shown | `background_keyed("search", results, work, done, dropped)`: starting work under a key cancels the work in flight under it; `tests/background_keyed` |
+| Tabs the user opens, closes, renames and moves | `examples/tabs_demo`: `tab(tv as int, "Notes") { … }`, `tab_remove`, `tab_set_title`, `tab_move` |
+| Three panes side by side | a `splitview` as the second pane of a `splitview` |
 | Which bookmark or folder dropped files were let go over | `examples/filedrop_demo`: `on_file_drop(…)`, then `drop_position()` against `widget_shown_rect(h)` |
 | A sidebar row: a button with its words at the left | `examples/button_content_demo`: `text_anchor(row, "start")` |
 | Keep the display on, look at the battery, tap the hand, know a copy was made | `examples/device_demo`: `keep_screen_on(1)`, `battery_level()`, `plugged_in()`, `haptic("tap")`, `clipboard_write(text)` |

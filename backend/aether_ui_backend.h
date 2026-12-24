@@ -341,6 +341,15 @@ int aether_ui_tabs_selected(int tabs_handle);
 int aether_ui_tabs_count(int tabs_handle);
 void aether_ui_tabs_select(int tabs_handle, int index);
 void aether_ui_tabs_set_on_change(int tabs_handle, void* boxed_closure);
+/* A page taken out (its widgets with it), renamed, or moved to another place.
+ * The page showing stays the one showing; when it is the one removed, the page
+ * now in its place shows, or the last. None of these runs on_change: the
+ * program did it, and asks aether_ui_tabs_selected (-1 with no pages left). An
+ * index out of range changes nothing. The title is borrowed, "" for none. */
+void aether_ui_tabs_remove(int tabs_handle, int index);
+void aether_ui_tabs_move(int tabs_handle, int from, int to);
+void aether_ui_tabs_set_title(int tabs_handle, int index, const char* title);
+const char* aether_ui_tabs_title(int tabs_handle, int index);
 // weight: proportional main-axis sharing among stack children (Flutter
 // Expanded semantics — unweighted children keep natural size, weighted
 // ones split the leftover). on_layout: cb(w, h) fires after the stack's
@@ -623,6 +632,11 @@ char* aether_ui_clipboard_read_files_impl(void);
    recorded ("reveal:PATH" in GET /opened_urls). */
 int   aether_ui_reveal(const char* path);
 int   aether_ui_reveal_impl(const char* path);
+/* Open a file with an app of the program's choosing: 1 when that was asked
+   for, 0 for no such file or app, or on a phone. Headless it is recorded
+   ("open_with:APP:PATH" in GET /opened_urls). */
+int   aether_ui_open_with(const char* path, const char* app);
+int   aether_ui_open_with_impl(const char* path, const char* app);
 int aether_ui_timer_create_impl(int interval_ms, void* boxed_closure);
 void aether_ui_timer_cancel_impl(int timer_id);
 

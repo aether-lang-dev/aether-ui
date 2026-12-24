@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Tabs that come and go**: `tab(tv as int, "Notes") { … }` adds a page to
+  tabs already built, and `tab_remove`, `tab_move`, `tab_set_title`,
+  `tab_title` and `tab_count` do the rest. The page showing stays the one
+  showing. The driver reports `tabTitles`.
+- **`open_with(path, app)`** opens a file with a chosen app on macOS, Linux and
+  Windows. The driver's `/opened_urls` has it.
 - **`drop_position()`**: inside `on_file_drop`, where in the window the files
   were let go, to compare with `widget_shown_rect`. The driver's
   `/window/filedrop` takes `x=` and `y=`.
@@ -735,6 +741,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **iOS and Android: `on_tab_change` runs only when the page changes**, as on
+  the desktops; selecting the page already showing ran it again.
 - **GTK4: `focus` on a textarea lets it be typed in.** The focus went to the
   scrolled window around the text, and what was typed went nowhere until the
   text was clicked. From Schevana. `textarea_demo` and its spec show it.

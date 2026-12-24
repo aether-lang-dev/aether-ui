@@ -313,7 +313,7 @@ a live window has "a life of its own" that ends on an external event, so only
 | Menu bar    | `ui.menu_bar()` + `menu()` + `menu_item()`     | GMenu / GActionMap | NSMenu                  | HMENU (CreateMenu/SetMenu) |
 | GPU view    | `ui.gpuview_create(w, h)` (#92)                | GtkGLArea          | NSOpenGLView            | not yet (reports 0)        |
 | Native view | `ui.native_view(w, h)` (#193)                  | not yet (reports 0) | not yet (reports 0)    | child HWND, handle handed to the app |
-| Tabs        | `ui.tabs() { tab("title") { … } }`             | GtkStackSwitcher + GtkStack | NSTabView      | button strip over a page zstack |
+| Tabs        | `ui.tabs() { tab("title") { … } }`, `tab_remove`, `tab_move`, `tab_set_title` | GtkStackSwitcher + GtkStack | NSTabView      | button strip over a page zstack |
 | SplitView   | `ui.splitview("h") { pane1 pane2 }`            | GtkPaned           | NSSplitView             | own divider band, mouse-capture drag |
 | ListBox     | `ui.listbox(spacing) callback \|item, i, row\|` | composed from a stack of rows, identical on all backends |||
 | Table       | `ui.table(cols) callback \|item, col\|`        | composed on a ListBox, identical on all backends |||

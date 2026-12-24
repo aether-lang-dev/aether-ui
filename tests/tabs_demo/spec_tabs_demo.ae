@@ -17,6 +17,14 @@ tabs_handle() -> int {
     return uidriver.widget_id_of("tabs", "")
 }
 
+press(name: string) {
+    uidriver.click_widget(uidriver.widget_id_by_text(name))
+}
+
+titles_are(want: string) -> int {
+    return uidriver.wait_body_contains("/widget/${tabs_handle()}", "\"tabTitles\":${want}", 20)
+}
+
 main() {
     fw = spec.init()
     uidriver.wait_server()
@@ -61,6 +69,55 @@ main() {
             tv = tabs_handle()
             ok = uidriver.wait_body_contains("/widget/${tv}", "\"tabSelected\":0", 20)
             spec.assert_true(ok, "back on tab 0")
+        }
+
+        spec.it("a page is added while it runs, and shown") callback {
+            press("New")
+            spec.assert_true(titles_are("[\"Home\",\"Search\",\"Library\",\"Notes\"]"), "last in the strip")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "NOTES PAGE", 20), "with what is in it")
+            uidriver.post_ok("/widget/${tabs_handle()}/tab_select?i=3", "select it")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "active: 3", 20), "and is told of")
+            notes = uidriver.widget_id_by_text("NOTES PAGE")
+            sleep(300)
+            spec.assert_gt(uidriver.widget_int_field_by_id(notes, "w"), 0, "its words are on the screen")
+        }
+
+        spec.it("moved, the page showing stays the one showing") callback {
+            press("To the front")
+            spec.assert_true(titles_are("[\"Notes\",\"Home\",\"Search\",\"Library\"]"), "first now")
+            b = uidriver.get_body("/widget/${tabs_handle()}")
+            spec.assert_contains(b, "\"tabSelected\":0", "still showing")
+            press("To the end")
+            spec.assert_true(titles_are("[\"Home\",\"Search\",\"Library\",\"Notes\"]"), "and last again")
+            spec.assert_contains(uidriver.get_body("/widget/${tabs_handle()}"), "\"tabSelected\":3", "still showing")
+            spec.assert_contains(uidriver.get_body("/widgets"), "active: 3", "on_tab_change was not called for it")
+        }
+
+        spec.it("a page is renamed") callback {
+            press("Rename")
+            spec.assert_true(uidriver.wait_body_contains("/widget/${tabs_handle()}", "[\"Home \\\"2\\\"\",\"Search\"", 20), "the first one")
+        }
+
+        spec.it("closed, the last page goes with what is in it, and the one before shows") callback {
+            press("Close")
+            spec.assert_true(uidriver.wait_body_contains("/widget/${tabs_handle()}", "\"tabCount\":3", 20), "three left")
+            spec.assert_contains(uidriver.get_body("/widget/${tabs_handle()}"), "\"tabSelected\":2", "Library shows")
+            spec.assert_eq(uidriver.widget_id_by_text("NOTES PAGE"), 0, "its words are gone")
+        }
+
+        spec.it("closing the first shows the one after it, then none are left, then one again") callback {
+            uidriver.post_ok("/widget/${tabs_handle()}/tab_select?i=0", "the first")
+            sleep(200)
+            press("Close")
+            spec.assert_true(titles_are("[\"Search\",\"Library\"]"), "two left")
+            spec.assert_contains(uidriver.get_body("/widget/${tabs_handle()}"), "\"tabSelected\":0", "Search shows")
+            press("Close")
+            press("Close")
+            spec.assert_true(titles_are("[]"), "none left")
+            spec.assert_contains(uidriver.get_body("/widget/${tabs_handle()}"), "\"tabSelected\":-1", "and none selected")
+            press("New")
+            spec.assert_true(titles_are("[\"Notes\"]"), "one again")
+            spec.assert_contains(uidriver.get_body("/widget/${tabs_handle()}"), "\"tabSelected\":0", "and showing")
         }
     }
     return spec.run_summary(fw)

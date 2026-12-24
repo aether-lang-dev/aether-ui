@@ -673,6 +673,7 @@ void aether_ui_clipboard_headless_write(const char* text) {
 int   aether_ui_clipboard_write_files_impl(const char* joined);
 char* aether_ui_clipboard_read_files_impl(void);
 int   aether_ui_reveal_impl(const char* path);
+int   aether_ui_open_with_impl(const char* path, const char* app);
 
 int aether_ui_clipboard_write_files(const char* joined) {
     if (!joined || !joined[0]) return 0;
@@ -703,6 +704,19 @@ int aether_ui_reveal(const char* path) {
     char* rec = (char*)malloc(n);
     if (!rec) return 0;
     snprintf(rec, n, "reveal:%s", path);
+    aether_ui_opened_url_record(rec);
+    free(rec);
+    return 1;
+}
+
+int aether_ui_open_with(const char* path, const char* app) {
+    if (!path || !path[0] || !app || !app[0]) return 0;
+    const char* v = getenv("AETHER_UI_HEADLESS");
+    if (!v || !v[0] || v[0] == '0') return aether_ui_open_with_impl(path, app);
+    size_t n = strlen(path) + strlen(app) + 12;
+    char* rec = (char*)malloc(n);
+    if (!rec) return 0;
+    snprintf(rec, n, "open_with:%s:%s", app, path);
     aether_ui_opened_url_record(rec);
     free(rec);
     return 1;

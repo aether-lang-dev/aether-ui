@@ -7175,6 +7175,62 @@ int aether_ui_tabs_count(int tabs_handle) {
 void aether_ui_tabs_select(int tabs_handle, int index) {
     tabs_do_select(tabs_state_for_handle(tabs_handle), index, 1);
 }
+void aether_ui_tabs_remove(int tabs_handle, int index) {
+    TabsState* ts = tabs_state_for_handle(tabs_handle);
+    if (!ts || index < 0 || index >= ts->page_count) return;
+    int btn = ts->btn_handles[index], page = ts->page_handles[index];
+    int header = ts->header_handle, content = ts->content_handle;
+    int now = ts->selected;
+    for (int p = index + 1; p < ts->page_count; p++) {
+        ts->btn_handles[p - 1] = ts->btn_handles[p];
+        ts->page_handles[p - 1] = ts->page_handles[p];
+    }
+    ts->page_count--;
+    if (now > index || now >= ts->page_count) now--;
+    if (now < 0) now = 0;
+    ts->selected = now;
+    if (ts->page_count) tabs_do_select(ts, now, 0);   // shown before the other goes
+    aether_ui_remove_child_impl(header, btn);
+    aether_ui_remove_child_impl(content, page);
+}
+
+void aether_ui_tabs_move(int tabs_handle, int from, int to) {
+    TabsState* ts = tabs_state_for_handle(tabs_handle);
+    if (!ts || from == to || from < 0 || to < 0 || from >= ts->page_count || to >= ts->page_count) return;
+    int btn = ts->btn_handles[from], page = ts->page_handles[from];
+    int showing = ts->page_handles[ts->selected];
+    int step = from < to ? 1 : -1;
+    for (int p = from; p != to; p += step) {
+        ts->btn_handles[p] = ts->btn_handles[p + step];
+        ts->page_handles[p] = ts->page_handles[p + step];
+    }
+    ts->btn_handles[to] = btn;
+    ts->page_handles[to] = page;
+    // A stack lays its children out in their Z-order, first on top.
+    for (int p = 0; p < ts->page_count; p++) {
+        if (ts->page_handles[p] == showing) ts->selected = p;
+        Widget* bw = widget_at(ts->btn_handles[p]);
+        if (bw && bw->hwnd)
+            SetWindowPos(bw->hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+    Widget* header = widget_at(ts->header_handle);
+    if (header) w32_request_layout(header->hwnd);
+}
+
+void aether_ui_tabs_set_title(int tabs_handle, int index, const char* title) {
+    TabsState* ts = tabs_state_for_handle(tabs_handle);
+    if (!ts || index < 0 || index >= ts->page_count) return;
+    aether_ui_button_set_label(ts->btn_handles[index], title ? title : "");
+    Widget* header = widget_at(ts->header_handle);
+    if (header) w32_request_layout(header->hwnd);
+}
+
+const char* aether_ui_tabs_title(int tabs_handle, int index) {
+    TabsState* ts = tabs_state_for_handle(tabs_handle);
+    Widget* bw = ts && index >= 0 && index < ts->page_count ? widget_at(ts->btn_handles[index]) : NULL;
+    return bw && bw->text_cache ? bw->text_cache : "";
+}
+
 void aether_ui_tabs_set_on_change(int tabs_handle, void* boxed_closure) {
     TabsState* ts = tabs_state_for_handle(tabs_handle);
     if (ts) ts->on_change = (AeClosure*)boxed_closure;
@@ -9979,6 +10035,17 @@ int aether_ui_reveal_impl(const char* path) {
     if (item) CoTaskMemFree(item);
     if (SUCCEEDED(com)) CoUninitialize();
     return ok;
+}
+
+// A program by its path or its name, as Start > Run finds it ("notepad").
+int aether_ui_open_with_impl(const char* path, const char* app) {
+    wchar_t full[4096], args[4100];
+    DWORD len = GetFullPathNameW(utf8_to_wide(path), 4096, full, NULL);
+    if (len == 0 || len >= 4096 || GetFileAttributesW(full) == INVALID_FILE_ATTRIBUTES) return 0;
+    _snwprintf(args, 4100, L"\"%ls\"", full);
+    args[4099] = 0;
+    HINSTANCE r = ShellExecuteW(NULL, L"open", utf8_to_wide(app), args, NULL, SW_SHOWNORMAL);
+    return (INT_PTR)r > 32 ? 1 : 0;
 }
 
 /* ui.timer on a high-resolution clock.

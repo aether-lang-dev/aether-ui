@@ -3267,10 +3267,14 @@ int aether_ui_wrap_create(void) {
 // The dedup also swallows the initial selection AppKit makes when the first
 // item is added, so on_change never fires spuriously at build time.
 // ---------------------------------------------------------------------------
+static void unregister_view_tree(NSView* v);
+
 typedef struct {
     int        widget_handle;   // the NSTabView's registry handle
     int        page_count;
     int        last_index;
+    int        next_ident;      // pages are "page_N", N never used again
+    int        quiet;           // the program is changing the pages: no on_change
     AeClosure* on_change;
 } TabsState;
 
@@ -3332,7 +3336,7 @@ static void aeui_tabs_pin_page(NSTabView* tv, NSView* page) {
     TabsState* ts = tabs_state_for_handle(handle);
     if (!ts) return;
     NSInteger idx = [tabView indexOfTabViewItem:item];
-    if (idx == NSNotFound || (int)idx == ts->last_index) return;  // dedup
+    if (ts->quiet || idx == NSNotFound || (int)idx == ts->last_index) return;  // dedup
     ts->last_index = (int)idx;
     AeClosure* c = ts->on_change;
     if (c && c->fn) ((void(*)(void*, intptr_t))c->fn)(c->env, (intptr_t)idx);
@@ -3358,6 +3362,8 @@ int aether_ui_tabs_create(void* boxed_closure) {
     ts->widget_handle = handle;
     ts->page_count = 0;
     ts->last_index = 0;
+    ts->next_ident = 0;
+    ts->quiet = 0;
     ts->on_change = (AeClosure*)boxed_closure;
     return handle;
 }
@@ -3382,7 +3388,7 @@ int aether_ui_tab_add(int tabs_handle, const char* title) {
     [pageView setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
     [pageView setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
 
-    NSString* ident = [NSString stringWithFormat:@"page_%d", ts->page_count];
+    NSString* ident = [NSString stringWithFormat:@"page_%d", ts->next_ident++];
     NSTabViewItem* item = [[NSTabViewItem alloc] initWithIdentifier:ident];
     [item setLabel:[NSString stringWithUTF8String:title ? title : ""]];
     [item setView:pageView];
@@ -3399,6 +3405,56 @@ int aether_ui_tabs_selected(int tabs_handle) {
     if (!sel) return -1;
     NSInteger idx = [tv indexOfTabViewItem:sel];
     return idx == NSNotFound ? -1 : (int)idx;
+}
+
+static NSTabView* aeui_tabs_with(int handle, int index) {
+    NSView* v = (__bridge NSView*)aether_ui_get_widget(handle);
+    if (!v || ![v isKindOfClass:[NSTabView class]]) return nil;
+    return index >= 0 && index < [(NSTabView*)v numberOfTabViewItems] ? (NSTabView*)v : nil;
+}
+
+void aether_ui_tabs_remove(int tabs_handle, int index) {
+    NSTabView* tv = aeui_tabs_with(tabs_handle, index);
+    TabsState* ts = tabs_state_for_handle(tabs_handle);
+    if (!tv || !ts) return;
+    NSTabViewItem* item = [tv tabViewItemAtIndex:index];
+    NSInteger n = [tv numberOfTabViewItems];
+    ts->quiet++;
+    if ([tv selectedTabViewItem] == item && n > 1)
+        [tv selectTabViewItemAtIndex:index + 1 < n ? index + 1 : index - 1];
+    NSView* page = [item view];
+    [tv removeTabViewItem:item];
+    unregister_view_tree(page);
+    ts = tabs_state_for_handle(tabs_handle);
+    ts->page_count--;
+    ts->last_index = ts->page_count ? aether_ui_tabs_selected(tabs_handle) : 0;
+    ts->quiet--;
+}
+
+void aether_ui_tabs_move(int tabs_handle, int from, int to) {
+    NSTabView* tv = aeui_tabs_with(tabs_handle, from);
+    TabsState* ts = tabs_state_for_handle(tabs_handle);
+    if (!tv || !ts || from == to || !aeui_tabs_with(tabs_handle, to)) return;
+    NSTabViewItem* showing = [tv selectedTabViewItem];
+    NSTabViewItem* item = [tv tabViewItemAtIndex:from];
+    ts->quiet++;
+    [tv removeTabViewItem:item];
+    [tv insertTabViewItem:item atIndex:to];
+    if (showing) [tv selectTabViewItem:showing];
+    ts = tabs_state_for_handle(tabs_handle);
+    ts->last_index = aether_ui_tabs_selected(tabs_handle);
+    ts->quiet--;
+}
+
+void aether_ui_tabs_set_title(int tabs_handle, int index, const char* title) {
+    NSTabView* tv = aeui_tabs_with(tabs_handle, index);
+    [[tv tabViewItemAtIndex:index] setLabel:[NSString stringWithUTF8String:title ? title : ""] ?: @""];
+}
+
+const char* aether_ui_tabs_title(int tabs_handle, int index) {
+    NSTabView* tv = aeui_tabs_with(tabs_handle, index);
+    const char* t = tv ? [[[tv tabViewItemAtIndex:index] label] UTF8String] : NULL;
+    return t ? t : "";
 }
 
 int aether_ui_tabs_count(int tabs_handle) {
@@ -6333,6 +6389,32 @@ int aether_ui_reveal_impl(const char* path) {
     NSString* p = [NSString stringWithUTF8String:path];
     if (!p || ![[NSFileManager defaultManager] fileExistsAtPath:p]) return 0;
     [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:p]]];
+    return 1;
+}
+
+// An app by its path, its bundle id ("com.apple.TextEdit") or its name.
+int aether_ui_open_with_impl(const char* path, const char* app) {
+    NSString* p = [NSString stringWithUTF8String:path];
+    NSString* a = [NSString stringWithUTF8String:app];
+    NSFileManager* fm = [NSFileManager defaultManager];
+    if (!p || !a || ![fm fileExistsAtPath:p]) return 0;
+    NSWorkspace* ws = [NSWorkspace sharedWorkspace];
+    NSURL* at = nil;
+    if ([a hasPrefix:@"/"]) {
+        if ([fm fileExistsAtPath:a]) at = [NSURL fileURLWithPath:a];
+    } else {
+        at = [ws URLForApplicationWithBundleIdentifier:a];
+        NSString* named = [a hasSuffix:@".app"] ? a : [a stringByAppendingString:@".app"];
+        for (NSString* dir in @[ @"/Applications", [@"~/Applications" stringByExpandingTildeInPath], @"/Applications/Utilities",
+                                 @"/System/Applications", @"/System/Applications/Utilities" ]) {
+            if (at) break;
+            NSString* full = [dir stringByAppendingPathComponent:named];
+            if ([fm fileExistsAtPath:full]) at = [NSURL fileURLWithPath:full];
+        }
+    }
+    if (!at) return 0;
+    [ws openURLs:@[[NSURL fileURLWithPath:p]] withApplicationAtURL:at
+        configuration:[NSWorkspaceOpenConfiguration configuration] completionHandler:nil];
     return 1;
 }
 

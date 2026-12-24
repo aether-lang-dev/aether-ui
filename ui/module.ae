@@ -24,6 +24,7 @@ exports (
     scrollview_on_scroll, zstack, zstack_place, zstack_raise, click_through, form, section, navstack,
     splitview, split_position, split_set_position, on_layout, weight, style_weight, rtl, wrap,
     tabs, tab, on_tab_change, tab_select, tab_selected,
+    tab_count, tab_remove, tab_move, tab_title, tab_set_title, open_with,
     nav_push, nav_pop, nav_depth, nav_page,
     text, text_wrapped, text_anchor, text_truncate, button, button_set_content, btn, spacer, divider,
     textfield, textfield_bound, textfield_select, textfield_insert, textfield_caret, securefield, on_submit, onsubmit, vslider,
@@ -496,6 +497,11 @@ extern aether_ui_tabs_selected(tabs_handle: Widget) -> int
 extern aether_ui_tabs_count(tabs_handle: Widget) -> int
 extern aether_ui_tabs_select(tabs_handle: Widget, index: int)
 extern aether_ui_tabs_set_on_change(tabs_handle: Widget, boxed_closure: ptr)
+extern aether_ui_tabs_count(tabs_handle: Widget) -> int
+extern aether_ui_tabs_remove(tabs_handle: Widget, index: int)
+extern aether_ui_tabs_move(tabs_handle: Widget, from: int, to: int)
+extern aether_ui_tabs_set_title(tabs_handle: Widget, index: int, title: string)
+extern aether_ui_tabs_title(tabs_handle: Widget, index: int) -> string
 
 // Group 4: Styling
 extern aether_ui_set_bg_color(handle: Widget, r: float, g: float, b: float, a: float)
@@ -589,6 +595,7 @@ extern aether_ui_clipboard_read_impl() -> string @heap
 extern aether_ui_clipboard_write_files(joined: string) -> int
 extern aether_ui_clipboard_read_files() -> string @heap
 extern aether_ui_reveal(path: string) -> int
+extern aether_ui_open_with(path: string, app: string) -> int
 extern aether_ui_file_open(title: string, start_dir: string) -> string @heap
 extern aether_ui_file_save(title: string, default_name: string) -> string @heap
 extern aether_ui_file_open_types(title: string, start_dir: string, types: string, several: int) -> string @heap
@@ -1565,7 +1572,8 @@ scrollview_on_scroll(handle: Widget, cb: fn) -> Widget {
 // splitter (GtkPaned on Linux). orient "h" = panes side by side (the
 // divider is vertical), "v" = panes stacked. EXACTLY TWO children: the
 // first two widgets declared in the block become the panes; any further
-// attach is silently dropped. Splitter position: split_position /
+// attach is silently dropped: for three panes, the second is a splitview
+// itself. Splitter position: split_position /
 // split_set_position (px from the left/top edge), and the driver route
 // POST /widget/{id}/split_position?px= so specs can drag it.
 // macOS uses a real NSSplitView with a thin divider. win32 draws its own
@@ -1838,6 +1846,22 @@ tab_select(tabs_handle: Widget, index: int) {
 tab_selected(tabs_handle: Widget) -> int {
     return aether_ui_tabs_selected(tabs_handle)
 }
+
+// Tabs that come and go. A page is added at any time by tab() with the tabs
+// as its parent, and goes last:
+//   tab(tv as int, "Notes") { text("…") }
+//   tab_select(tv, tab_count(tv) - 1)
+// tab_remove(tv, i) takes a page and all in it away; tab_move(tv, from, to)
+// puts one at another place; tab_set_title(tv, i, title) renames one. The page
+// showing stays the one showing; when that is the one removed, the page now in
+// its place shows, or the last. None of the three calls on_tab_change: ask
+// tab_selected(tv), which is -1 with no pages left. The driver reports
+// "tabTitles".
+tab_count(tabs_handle: Widget) -> int { return aether_ui_tabs_count(tabs_handle) }
+tab_remove(tabs_handle: Widget, index: int) { aether_ui_tabs_remove(tabs_handle, index) }
+tab_move(tabs_handle: Widget, from: int, to: int) { aether_ui_tabs_move(tabs_handle, from, to) }
+tab_title(tabs_handle: Widget, index: int) -> string { return aether_ui_tabs_title(tabs_handle, index) }
+tab_set_title(tabs_handle: Widget, index: int, title: string) { aether_ui_tabs_set_title(tabs_handle, index, title) }
 
 // --- Leaf widgets ---
 
@@ -6070,6 +6094,14 @@ clipboard_read_files() -> string[] {
 // Finder"): 1 when that was asked for, 0 for no such file, or on a phone.
 // Headless it is recorded: GET /opened_urls has "reveal:PATH".
 reveal(path: string) -> int { return aether_ui_reveal(path) }
+
+// Open a file with a chosen app, where open_url uses the default one: 1 when
+// that was asked for, 0 for no such file or app, or on a phone. The app is a
+// path, or on macOS a name ("TextEdit") or a bundle id, on Linux a desktop id
+// ("org.gnome.gedit"), a name or a program, on Windows what Run takes
+// ("notepad"). Headless it is recorded: GET /opened_urls has
+// "open_with:APP:PATH".
+open_with(path: string, app: string) -> int { return aether_ui_open_with(path, app) }
 
 // print_pdf(path, title): the system's print dialog for a PDF file, its job
 // named title (AppKit's print panel, GTK's print dialog, the file's Print

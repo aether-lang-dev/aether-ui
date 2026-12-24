@@ -5903,6 +5903,7 @@ int aether_ui_clipboard_write_impl(const char* text) {
 int aether_ui_clipboard_write_files_impl(const char* joined) { (void)joined; return 0; }
 char* aether_ui_clipboard_read_files_impl(void) { return strdup(""); }
 int aether_ui_reveal_impl(const char* path) { (void)path; return 0; }
+int aether_ui_open_with_impl(const char* path, const char* app) { (void)path; (void)app; return 0; }
 
 void aether_ui_keep_screen_on_impl(int on) { UIApplication.sharedApplication.idleTimerDisabled = on != 0; }
 int aether_ui_screen_kept_on_impl(void) { return UIApplication.sharedApplication.idleTimerDisabled; }
@@ -6858,19 +6859,67 @@ int aether_ui_tab_add(int tabs_handle, const char* title) {
     return page;
 }
 
-void aether_ui_tabs_select(int tabs_handle, int index) {
-    AeuiTabsState* ts = tabs_state_for(tabs_handle);
-    if (!ts || index < 0 || index >= ts->page_count) return;
+static void aeui_tabs_show(AeuiTabsState* ts, int index) {
     ts->selected = index;
     ts->seg.selectedSegmentIndex = index;
     aether_ui_widget_set_child_impl(ts->content_host, ts->pages[index]);
-    if (ts->on_change && ts->on_change->fn)
+}
+
+void aether_ui_tabs_select(int tabs_handle, int index) {
+    AeuiTabsState* ts = tabs_state_for(tabs_handle);
+    if (!ts || index < 0 || index >= ts->page_count) return;
+    int changed = ts->selected != index;
+    aeui_tabs_show(ts, index);
+    if (changed && ts->on_change && ts->on_change->fn)
         ((void(*)(void*, intptr_t))ts->on_change->fn)(ts->on_change->env, (intptr_t)index);
 }
 int aether_ui_tabs_selected(int tabs_handle) {
     AeuiTabsState* ts = tabs_state_for(tabs_handle);
-    return ts ? ts->selected : 0;
+    return ts && ts->page_count ? ts->selected : -1;
 }
+
+void aether_ui_tabs_remove(int tabs_handle, int index) {
+    AeuiTabsState* ts = tabs_state_for(tabs_handle);
+    if (!ts || index < 0 || index >= ts->page_count) return;
+    UIView* page = (__bridge UIView*)aether_ui_get_widget(ts->pages[index]);
+    int now = ts->selected;
+    for (int p = index + 1; p < ts->page_count; p++) ts->pages[p - 1] = ts->pages[p];
+    ts->page_count--;
+    [ts->seg removeSegmentAtIndex:index animated:NO];
+    if (now > index || now >= ts->page_count) now--;
+    ts->selected = now < 0 ? 0 : now;
+    if (ts->page_count) aeui_tabs_show(ts, ts->selected);
+    aeui_unregister_view_tree(page);
+    [page removeFromSuperview];
+}
+
+void aether_ui_tabs_move(int tabs_handle, int from, int to) {
+    AeuiTabsState* ts = tabs_state_for(tabs_handle);
+    if (!ts || from == to || from < 0 || to < 0 || from >= ts->page_count || to >= ts->page_count) return;
+    int page = ts->pages[from], showing = ts->pages[ts->selected];
+    int step = from < to ? 1 : -1;
+    for (int p = from; p != to; p += step) ts->pages[p] = ts->pages[p + step];
+    ts->pages[to] = page;
+    NSString* title = [ts->seg titleForSegmentAtIndex:from] ?: @"";
+    [ts->seg removeSegmentAtIndex:from animated:NO];
+    [ts->seg insertSegmentWithTitle:title atIndex:to animated:NO];
+    for (int p = 0; p < ts->page_count; p++) if (ts->pages[p] == showing) ts->selected = p;
+    ts->seg.selectedSegmentIndex = ts->selected;
+}
+
+void aether_ui_tabs_set_title(int tabs_handle, int index, const char* title) {
+    AeuiTabsState* ts = tabs_state_for(tabs_handle);
+    if (!ts || index < 0 || index >= ts->page_count) return;
+    [ts->seg setTitle:[NSString stringWithUTF8String:title ? title : ""] forSegmentAtIndex:index];
+}
+
+const char* aether_ui_tabs_title(int tabs_handle, int index) {
+    AeuiTabsState* ts = tabs_state_for(tabs_handle);
+    if (!ts || index < 0 || index >= ts->page_count) return "";
+    const char* t = [[ts->seg titleForSegmentAtIndex:index] UTF8String];
+    return t ? t : "";
+}
+
 int aether_ui_tabs_count(int tabs_handle) {
     AeuiTabsState* ts = tabs_state_for(tabs_handle);
     return ts ? ts->page_count : 0;

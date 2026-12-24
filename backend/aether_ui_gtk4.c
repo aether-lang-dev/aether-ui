@@ -3984,10 +3984,14 @@ int aether_ui_form_section_create(const char* title) {
 // keyboard-navigable — no reinvention. The select callback is a boxed
 // closure fired with the new index, exactly like picker's on_change.
 // ---------------------------------------------------------------------------
+static void unregister_widget_tree(GtkWidget* w);
+
 typedef struct {
     GtkWidget* stack;       // the GtkStack holding page bodies (weak)
     GtkStackSwitcher* strip; // the switcher (weak)
     int page_count;
+    int next_name;          // pages are "page_N", N never used again
+    int quiet;              // the program is changing the pages: no on_change
     int last_index;         // to fire on_change only on real changes
     AeClosure* on_change;   // boxed, owned by Aether side
 } TabsState;
@@ -3997,17 +4001,28 @@ static TabsState* tabs_state_of(GtkWidget* box) {
     return (TabsState*)g_object_get_data(G_OBJECT(box), "aeui-tabs");
 }
 
+// The pages are the stack's children, in the order of the strip.
+static GtkWidget* tabs_page_at(TabsState* ts, int index) {
+    if (!ts || index < 0) return NULL;
+    GtkWidget* p = gtk_widget_get_first_child(ts->stack);
+    while (p && index-- > 0) p = gtk_widget_get_next_sibling(p);
+    return p;
+}
+
+static int tabs_showing(TabsState* ts) {
+    GtkWidget* vis = gtk_stack_get_visible_child(GTK_STACK(ts->stack));
+    int i = 0;
+    for (GtkWidget* p = gtk_widget_get_first_child(ts->stack); vis && p; p = gtk_widget_get_next_sibling(p), i++)
+        if (p == vis) return i;
+    return -1;
+}
+
 static void on_tabs_page_changed(GObject* stack, GParamSpec* pspec, gpointer data) {
-    (void)pspec;
+    (void)stack; (void)pspec;
     TabsState* ts = (TabsState*)data;
-    if (!ts) return;
-    // Resolve the visible page's index from its stored name ("page_N").
-    GtkWidget* vis = gtk_stack_get_visible_child(GTK_STACK(stack));
-    if (!vis) return;
-    GtkStackPage* pg = gtk_stack_get_page(GTK_STACK(stack), vis);
-    const char* name = gtk_stack_page_get_name(pg);
-    int idx = (name && strncmp(name, "page_", 5) == 0) ? atoi(name + 5) : 0;
-    if (idx == ts->last_index) return;
+    if (!ts || ts->quiet) return;
+    int idx = tabs_showing(ts);
+    if (idx < 0 || idx == ts->last_index) return;
     ts->last_index = idx;
     if (ts->on_change && ts->on_change->fn) {
         ((void(*)(void*, intptr_t))ts->on_change->fn)(ts->on_change->env,
@@ -4056,7 +4071,7 @@ int aether_ui_tab_add(int tabs_handle, const char* title) {
     gtk_widget_set_vexpand(page, TRUE);
     gtk_widget_set_hexpand(page, TRUE);
     char name[32];
-    snprintf(name, sizeof(name), "page_%d", ts->page_count);
+    snprintf(name, sizeof(name), "page_%d", ts->next_name++);
     GtkStackPage* pg = gtk_stack_add_titled(GTK_STACK(ts->stack), page,
                                             name, title ? title : "");
     (void)pg;
@@ -4067,12 +4082,7 @@ int aether_ui_tab_add(int tabs_handle, const char* title) {
 int aether_ui_tabs_selected(int tabs_handle) {
     GtkWidget* box = aether_ui_get_widget(tabs_handle);
     TabsState* ts = tabs_state_of(box);
-    if (!ts) return -1;
-    GtkWidget* vis = gtk_stack_get_visible_child(GTK_STACK(ts->stack));
-    if (!vis) return -1;
-    GtkStackPage* pg = gtk_stack_get_page(GTK_STACK(ts->stack), vis);
-    const char* name = gtk_stack_page_get_name(pg);
-    return (name && strncmp(name, "page_", 5) == 0) ? atoi(name + 5) : 0;
+    return ts ? tabs_showing(ts) : -1;
 }
 
 int aether_ui_tabs_count(int tabs_handle) {
@@ -4084,11 +4094,77 @@ int aether_ui_tabs_count(int tabs_handle) {
 void aether_ui_tabs_select(int tabs_handle, int index) {
     GtkWidget* box = aether_ui_get_widget(tabs_handle);
     TabsState* ts = tabs_state_of(box);
-    if (!ts || index < 0 || index >= ts->page_count) return;
-    char name[32];
-    snprintf(name, sizeof(name), "page_%d", index);
-    GtkWidget* page = gtk_stack_get_child_by_name(GTK_STACK(ts->stack), name);
+    GtkWidget* page = tabs_page_at(ts, index);
     if (page) gtk_stack_set_visible_child(GTK_STACK(ts->stack), page);
+}
+
+void aether_ui_tabs_remove(int tabs_handle, int index) {
+    TabsState* ts = tabs_state_of(aether_ui_get_widget(tabs_handle));
+    GtkWidget* page = tabs_page_at(ts, index);
+    if (!page) return;
+    ts->quiet++;
+    if (tabs_showing(ts) == index) {
+        GtkWidget* next = tabs_page_at(ts, index + 1);
+        if (!next) next = tabs_page_at(ts, index - 1);
+        if (next) gtk_stack_set_visible_child(GTK_STACK(ts->stack), next);
+    }
+    unregister_widget_tree(page);
+    gtk_stack_remove(GTK_STACK(ts->stack), page);
+    ts->page_count--;
+    int now = tabs_showing(ts);
+    ts->last_index = now < 0 ? 0 : now;
+    ts->quiet--;
+}
+
+// A GtkStack keeps the order its pages came in, so they all come again.
+void aether_ui_tabs_move(int tabs_handle, int from, int to) {
+    TabsState* ts = tabs_state_of(aether_ui_get_widget(tabs_handle));
+    if (!ts || from == to || !tabs_page_at(ts, from) || !tabs_page_at(ts, to)) return;
+    int n = ts->page_count;
+    GtkStack* stack = GTK_STACK(ts->stack);
+    GtkWidget* showing = gtk_stack_get_visible_child(stack);
+    GtkWidget** pages = g_new0(GtkWidget*, n);
+    char** titles = g_new0(char*, n);
+    char** names = g_new0(char*, n);
+    for (int i = 0; i < n; i++) {
+        int at = i == from ? to : i - (i > from) + (i - (i > from) >= to);
+        pages[at] = g_object_ref(tabs_page_at(ts, i));
+        GtkStackPage* pg = gtk_stack_get_page(stack, pages[at]);
+        titles[at] = g_strdup(gtk_stack_page_get_title(pg));
+        names[at] = g_strdup(gtk_stack_page_get_name(pg));
+    }
+    ts->quiet++;
+    for (int i = 0; i < n; i++) gtk_stack_remove(stack, pages[i]);
+    for (int i = 0; i < n; i++) {
+        gtk_stack_add_titled(stack, pages[i], names[i], titles[i]);
+        g_object_unref(pages[i]);
+        g_free(titles[i]);
+        g_free(names[i]);
+    }
+    if (showing) {
+        GtkStackTransitionType was = gtk_stack_get_transition_type(stack);
+        gtk_stack_set_transition_type(stack, GTK_STACK_TRANSITION_TYPE_NONE);
+        gtk_stack_set_visible_child(stack, showing);
+        gtk_stack_set_transition_type(stack, was);
+    }
+    ts->last_index = tabs_showing(ts);
+    ts->quiet--;
+    g_free(pages);
+    g_free(titles);
+    g_free(names);
+}
+
+void aether_ui_tabs_set_title(int tabs_handle, int index, const char* title) {
+    TabsState* ts = tabs_state_of(aether_ui_get_widget(tabs_handle));
+    GtkWidget* page = tabs_page_at(ts, index);
+    if (page) gtk_stack_page_set_title(gtk_stack_get_page(GTK_STACK(ts->stack), page), title ? title : "");
+}
+
+const char* aether_ui_tabs_title(int tabs_handle, int index) {
+    TabsState* ts = tabs_state_of(aether_ui_get_widget(tabs_handle));
+    GtkWidget* page = tabs_page_at(ts, index);
+    const char* t = page ? gtk_stack_page_get_title(gtk_stack_get_page(GTK_STACK(ts->stack), page)) : NULL;
+    return t ? t : "";
 }
 
 void aether_ui_tabs_set_on_change(int tabs_handle, void* boxed_closure) {
@@ -5702,6 +5778,47 @@ int aether_ui_reveal_impl(const char* path) {
     g_object_unref(dir);
     g_object_unref(f);
     return 1;
+}
+
+// An installed app by its desktop id ("org.gnome.gedit", with or without
+// ".desktop"), its name or its program; else a program on the PATH or by path.
+int aether_ui_open_with_impl(const char* path, const char* app) {
+    ensure_gtk_init();
+    GFile* f = g_file_new_for_path(path);
+    GAppInfo* chosen = NULL;
+    if (g_file_query_exists(f, NULL)) {
+        char* id = g_strdup_printf("%s.desktop", app);
+        GList* all = g_app_info_get_all();
+        for (GList* l = all; l && !chosen; l = l->next) {
+            GAppInfo* a = G_APP_INFO(l->data);
+            const char* aid = g_app_info_get_id(a);
+            if (aid && (strcmp(aid, app) == 0 || strcmp(aid, id) == 0)) chosen = g_object_ref(a);
+        }
+        for (GList* l = all; l && !chosen; l = l->next) {
+            GAppInfo* a = G_APP_INFO(l->data);
+            const char* name = g_app_info_get_name(a);
+            const char* exe = g_app_info_get_executable(a);
+            if ((name && g_ascii_strcasecmp(name, app) == 0) || (exe && strcmp(exe, app) == 0)) chosen = g_object_ref(a);
+        }
+        g_list_free_full(all, g_object_unref);
+        g_free(id);
+        char* prog = chosen ? NULL : g_find_program_in_path(app);
+        if (prog) {
+            char* quoted = g_shell_quote(prog);
+            chosen = g_app_info_create_from_commandline(quoted, NULL, G_APP_INFO_CREATE_NONE, NULL);
+            g_free(quoted);
+            g_free(prog);
+        }
+    }
+    int ok = 0;
+    if (chosen) {
+        GList* files = g_list_append(NULL, f);
+        ok = g_app_info_launch(chosen, files, NULL, NULL) ? 1 : 0;
+        g_list_free(files);
+        g_object_unref(chosen);
+    }
+    g_object_unref(f);
+    return ok;
 }
 
 // Timer — schedule a repeating callback at interval_ms.

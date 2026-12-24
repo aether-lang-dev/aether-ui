@@ -44,6 +44,11 @@ main() {
             spec.assert_true(uidriver.wait_body_contains("/opened_urls", "reveal:/etc/hosts", 20), "asked for")
             spec.assert_true(uidriver.wait_body_contains("/widgets", "shown: 1", 20), "and says so")
         }
+        spec.it("a file opened with a chosen app is recorded") callback {
+            uidriver.click_widget(uidriver.widget_id_by_text("Open with an editor"))
+            spec.assert_true(uidriver.wait_body_contains("/opened_urls", "open_with:editor:/etc/hosts", 20), "asked for")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "opened: 1", 20), "and says so")
+        }
     }
     return spec.run_summary(fw)
 }

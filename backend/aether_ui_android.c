@@ -5185,6 +5185,7 @@ typedef struct {
     int handle;
     jobject strip;           // global ref: the button row
     int* pages; int npages;
+    char** titles;
     int selected;
     AeClosure* on_change;
 } AeuiTabs;
@@ -5246,8 +5247,11 @@ int aether_ui_tab_add(int tabs_handle, const char* title) {
     JNIEnv* env = aeui_frame(16);
     if (!env) return page;
     int* np = (int*)realloc(t->pages, sizeof(int) * (size_t)(t->npages + 1));
-    if (np && page) {
-        t->pages = np;
+    if (np) t->pages = np;
+    char** nt = (char**)realloc(t->titles, sizeof(char*) * (size_t)(t->npages + 1));
+    if (nt) t->titles = nt;
+    if (np && nt && page) {
+        t->titles[t->npages] = strdup(title ? title : "");
         int index = t->npages;
         t->pages[t->npages++] = page;
         jobject b = make_button(env, title);
@@ -5271,16 +5275,93 @@ void aether_ui_tabs_select(int tabs_handle, int index) {
     if (!t || index < 0 || index >= t->npages) return;
     JNIEnv* env = aeui_frame(16);
     if (!env) return;
+    int changed = t->selected != index;
     t->selected = index;
     aeui_tabs_show(env, t);
     aeui_unframe(env);
     AeClosure* c = t->on_change;
-    if (c && c->fn) ((void (*)(void*, intptr_t))c->fn)(c->env, (intptr_t)index);
+    if (changed && c && c->fn) ((void (*)(void*, intptr_t))c->fn)(c->env, (intptr_t)index);
 }
 int aether_ui_tabs_selected(int tabs_handle) {
     AeuiTabs* t = tabs_of(tabs_handle);
-    return t ? t->selected : -1;
+    return t && t->npages ? t->selected : -1;
 }
+
+// The strip's buttons carry their place, which a page moved or gone changes.
+static void aeui_tabs_renumber(JNIEnv* env, AeuiTabs* t) {
+    for (int i = 0; i < t->npages; i++) {
+        jobject b = JO(t->strip, M_VG_getChildAt, (jint)i);
+        jobject l = b ? aeui_listener3(env, t->handle, AEUI_EV_TAB, i) : NULL;
+        if (l) JV(b, M_View_setOnClickListener, l);
+        if (l) (*env)->DeleteLocalRef(env, l);
+        if (b) (*env)->DeleteLocalRef(env, b);
+    }
+    aeui_tabs_show(env, t);
+}
+
+void aether_ui_tabs_remove(int tabs_handle, int index) {
+    AeuiTabs* t = tabs_of(tabs_handle);
+    if (!t || index < 0 || index >= t->npages) return;
+    JNIEnv* env = aeui_frame(32);
+    if (!env) return;
+    int page = t->pages[index];
+    free(t->titles[index]);
+    for (int p = index + 1; p < t->npages; p++) {
+        t->pages[p - 1] = t->pages[p];
+        t->titles[p - 1] = t->titles[p];
+    }
+    t->npages--;
+    if (t->selected > index || t->selected >= t->npages) t->selected--;
+    if (t->selected < 0) t->selected = 0;
+    jobject b = JO(t->strip, M_VG_getChildAt, (jint)index);
+    if (b) JV(t->strip, M_VG_removeView, b);
+    aeui_tabs_renumber(env, t);
+    aeui_detach(env, page);
+    aeui_retire_tree(env, page);
+    aeui_unframe(env);
+}
+
+void aether_ui_tabs_move(int tabs_handle, int from, int to) {
+    AeuiTabs* t = tabs_of(tabs_handle);
+    if (!t || from == to || from < 0 || to < 0 || from >= t->npages || to >= t->npages) return;
+    JNIEnv* env = aeui_frame(32);
+    if (!env) return;
+    int page = t->pages[from], showing = t->pages[t->selected];
+    char* title = t->titles[from];
+    int step = from < to ? 1 : -1;
+    for (int p = from; p != to; p += step) {
+        t->pages[p] = t->pages[p + step];
+        t->titles[p] = t->titles[p + step];
+    }
+    t->pages[to] = page;
+    t->titles[to] = title;
+    for (int p = 0; p < t->npages; p++) if (t->pages[p] == showing) t->selected = p;
+    jobject b = JO(t->strip, M_VG_getChildAt, (jint)from);
+    if (b) {
+        JV(t->strip, M_VG_removeView, b);
+        JV(t->strip, M_VG_addViewIdx, b, (jint)to);
+    }
+    aeui_tabs_renumber(env, t);
+    aeui_unframe(env);
+}
+
+void aether_ui_tabs_set_title(int tabs_handle, int index, const char* title) {
+    AeuiTabs* t = tabs_of(tabs_handle);
+    if (!t || index < 0 || index >= t->npages) return;
+    JNIEnv* env = aeui_frame(8);
+    if (!env) return;
+    free(t->titles[index]);
+    t->titles[index] = strdup(title ? title : "");
+    jobject b = JO(t->strip, M_VG_getChildAt, (jint)index);
+    if (b) set_text_on(env, b, title ? title : "");
+    aeui_unframe(env);
+}
+
+const char* aether_ui_tabs_title(int tabs_handle, int index) {
+    AeuiTabs* t = tabs_of(tabs_handle);
+    return t && index >= 0 && index < t->npages && t->titles[index] ? t->titles[index] : "";
+}
+
 int aether_ui_tabs_count(int tabs_handle) {
     AeuiTabs* t = tabs_of(tabs_handle);
     return t ? t->npages : 0;
@@ -6477,6 +6558,7 @@ char* aether_ui_clipboard_read_impl(void) {
 int aether_ui_clipboard_write_files_impl(const char* joined) { (void)joined; return 0; }
 char* aether_ui_clipboard_read_files_impl(void) { return strdup(""); }
 int aether_ui_reveal_impl(const char* path) { (void)path; return 0; }
+int aether_ui_open_with_impl(const char* path, const char* app) { (void)path; (void)app; return 0; }
 
 // An ACTION_VIEW intent: the browser for a web URL, whatever the user's
 // apps handle for anything else. Headless it is recorded, never opened.
