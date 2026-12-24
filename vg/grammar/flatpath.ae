@@ -273,8 +273,10 @@ _work_out(d: string, ma: float, mb: float, mc: float, md: float, me: float, mf: 
     mnx = 0.0; mny = 0.0; mxx = 0.0; mxy = 0.0
     cur_x = 0.0; cur_y = 0.0                         // the pen, before mapping
     at = 0
-    for (i = 0; i < n_cmds; i++) {
-        item, _ = list.get(cmds, i)
+    // k, not i again: twice i here will not build in a program with a
+    // top-level var i of its own
+    for (k = 0; k < n_cmds; k++) {
+        item, _ = list.get(cmds, k)
         cty = normalizer.cmd_type(item)
         args = normalizer.cmd_args(item)
         if cty == 90 {
