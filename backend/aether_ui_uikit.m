@@ -1221,8 +1221,16 @@ static void aeui_uilabel_redecorate(UILabel* l) {
     if (!(v & 6) && !dbl && !script) {
         NSNumber* had = objc_getAssociatedObject(l, "aeui_decorated");
         if (had.boolValue) {
+            // UILabel gives text set later the attributes of what it held, and
+            // a nil attributedText does not end that: a grid's cell once
+            // underlined stayed so under every row that scrolled into it. So
+            // they are said to be off, and then the text is plain.
             NSString* plain = l.text ?: @"";
-            l.attributedText = nil;
+            l.attributedText = [[NSAttributedString alloc] initWithString:(plain.length ? plain : @" ")
+                attributes:@{NSUnderlineStyleAttributeName: @0, NSStrikethroughStyleAttributeName: @0,
+                             NSBaselineOffsetAttributeName: @0,
+                             NSFontAttributeName: l.font ?: [UIFont systemFontOfSize:[UIFont labelFontSize]],
+                             NSForegroundColorAttributeName: l.textColor ?: [UIColor labelColor]}];
             l.text = plain;
             objc_setAssociatedObject(l, "aeui_decorated", nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
@@ -5392,7 +5400,16 @@ int aether_ui_styled_text_style_impl(int handle) {
     UIView* v = (__bridge UIView*)aether_ui_get_widget(handle);
     if (!v) return -1;
     NSNumber* ts = objc_getAssociatedObject(v, "aeui_text_style");
-    return ts ? ts.intValue : -1;
+    if (!ts) return -1;
+    int t = ts.intValue;
+    // The lines as the label has them, not as they were asked for.
+    if ([v isKindOfClass:[UILabel class]] && ((UILabel*)v).attributedText.length) {
+        NSDictionary* at = [((UILabel*)v).attributedText attributesAtIndex:0 effectiveRange:NULL];
+        t &= ~6;
+        if ([at[NSUnderlineStyleAttributeName] intValue]) t |= 2;
+        if ([at[NSStrikethroughStyleAttributeName] intValue]) t |= 4;
+    }
+    return t;
 }
 
 void aether_ui_text_set_decor(int handle, int top, int top_rgb, int right, int right_rgb,
