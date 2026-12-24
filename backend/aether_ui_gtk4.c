@@ -6994,7 +6994,45 @@ static void on_nav_released(GtkGestureClick* g, int n, double x, double y, gpoin
     if (aether_ui_window_nav(aeui_window_id(GTK_WINDOW(w)), GPOINTER_TO_INT(data)))
         gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
 }
+// Where the pointer last was in each window, and whether the motion now
+// coming in moved it (see on_canvas_move). Asked first, before any widget.
+typedef struct { double x, y; int known; } AeuiPointerAt;
+static int aeui_motion_is_gtks = 0;
+
+static AeuiPointerAt* aeui_pointer_at(GtkWidget* win) {
+    AeuiPointerAt* at = (AeuiPointerAt*)g_object_get_data(G_OBJECT(win), "aeui-pointer-at");
+    if (!at) {
+        at = g_new0(AeuiPointerAt, 1);
+        g_object_set_data_full(G_OBJECT(win), "aeui-pointer-at", at, g_free);
+    }
+    return at;
+}
+static void on_window_motion(GtkEventControllerMotion* c, double x, double y, gpointer data) {
+    (void)data;
+    AeuiPointerAt* at = aeui_pointer_at(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c)));
+    aeui_motion_is_gtks = at->known && at->x == x && at->y == y;
+    at->x = x; at->y = y; at->known = 1;
+}
+// Where it is parked as the window comes up, so that the first motion GTK
+// makes of it is known for one.
+static void on_window_map_pointer(GtkWidget* win, gpointer data) {
+    (void)data;
+    GdkSurface* s = gtk_native_get_surface(GTK_NATIVE(win));
+    GdkSeat* seat = gdk_display_get_default_seat(gtk_widget_get_display(win));
+    GdkDevice* p = seat ? gdk_seat_get_pointer(seat) : NULL;
+    double x = 0, y = 0, nx = 0, ny = 0;
+    if (!s || !p || !gdk_surface_get_device_position(s, p, &x, &y, NULL)) return;
+    gtk_native_get_surface_transform(GTK_NATIVE(win), &nx, &ny);
+    AeuiPointerAt* at = aeui_pointer_at(win);
+    at->x = x - nx; at->y = y - ny; at->known = 1;
+}
+
 static void aeui_window_hears_nav(GtkWindow* w) {
+    GtkEventController* at = gtk_event_controller_motion_new();
+    gtk_event_controller_set_propagation_phase(at, GTK_PHASE_CAPTURE);
+    g_signal_connect(at, "motion", G_CALLBACK(on_window_motion), NULL);
+    gtk_widget_add_controller(GTK_WIDGET(w), at);
+    g_signal_connect(w, "map", G_CALLBACK(on_window_map_pointer), NULL);
     for (int i = 0; i < 2; i++) {
         GtkGesture* g = gtk_gesture_click_new();
         gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(g), 8 + i);
@@ -9841,16 +9879,18 @@ void aether_ui_canvas_on_double_click_impl(int canvas_id, void* boxed_closure) {
 // The GtkEventControllerMotion "motion" signal already reports widget-relative
 // coords (unlike the enter/leave handlers, which discard them).
 //
-// Suppressed while the AetherUIDriver is armed: GTK re-synthesizes a motion
-// at the parked pointer after every relayout, and under Xvfb that phantom
-// hover clobbers state (status text) between a test's action and its
-// assertion. Automation injects pointer-moves via POST /canvas/{id}/move,
-// which calls the closure directly and stays deterministic.
+// While the AetherUIDriver is armed, a motion that is GTK's own is dropped:
+// GTK re-synthesizes one at the parked pointer after a relayout, and under
+// Xvfb that phantom hover clobbers state (status text) between a test's
+// action and its assertion. Such a one is where the pointer already was
+// (aeui_motion_is_gtks, set by the window as each motion comes in). A motion
+// the pointer really made is heard, so a spec can move a real pointer (XTEST,
+// xdotool) as well as POST /canvas/{id}/move; all of them were dropped.
 static int aeui_remote_controlled(void);
 static void on_canvas_move(GtkEventControllerMotion* ctrl, double x, double y,
                             gpointer data) {
     (void)ctrl;
-    if (aeui_remote_controlled()) return;
+    if (aeui_remote_controlled() && aeui_motion_is_gtks) return;
     AeClosure* c = (AeClosure*)data;
     if (c && c->fn) {
         ((void(*)(void*, double, double))c->fn)(c->env, x, y);
@@ -9882,7 +9922,7 @@ static int aeui_x11_warp(GtkWidget* w, double x, double y);
 static void on_canvas_delta(GtkEventControllerMotion* ctrl, double x, double y, gpointer data) {
     (void)ctrl;
     CanvasState* cs = get_canvas_state(GPOINTER_TO_INT(data));
-    if (!cs || aeui_remote_controlled()) return;
+    if (!cs || (aeui_remote_controlled() && aeui_motion_is_gtks)) return;
     GtkWidget* w = aether_ui_get_widget(cs->widget_handle);
     double cx = w ? gtk_widget_get_width(w) / 2.0 : 0.0;
     double cy = w ? gtk_widget_get_height(w) / 2.0 : 0.0;

@@ -77,6 +77,9 @@ try:
     move(*middle("canvas")); key(CTRL, 1); button(4, 1); button(4, 0); key(CTRL, 0); time.sleep(0.3)
     got = text("zoom:")
     if not got.startswith("zoom: 110%"): bad.append(f"Ctrl and a notch of the wheel: {got!r}")
+    # The pointer's own motion is heard with the driver on; what GTK makes of
+    # a pointer that stays put is not.
+    if text("pointer:") != "pointer: seen": bad.append(f"the pointer moved over the canvas: {text('pointer:')!r}")
     if ask("/opened_urls") != "[]": bad.append("a real drag was only recorded")
 finally:
     app.terminate(); app.wait()

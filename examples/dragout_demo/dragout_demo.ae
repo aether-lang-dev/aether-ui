@@ -7,7 +7,7 @@
 import ui (window, vstack, text, bind_text, ui_state_s, ui_set_s,
     datagrid, cells, headers, datagrid_widget,
     datagrid_cell_at, datagrid_is_selected, on_drag, drag_files, on_file_drop,
-    on_pinch, canvas_create, canvas_widget, canvas_begin_path, canvas_arc,
+    on_pinch, canvas_on_move, canvas_create, canvas_widget, canvas_begin_path, canvas_arc,
     canvas_fill, canvas_clear, canvas_redraw, enable_test_server)
 import std.os (os_getenv)
 import std.string
@@ -45,12 +45,13 @@ main() {
     for (i = 0; i < 6; i++) { _w = fs.write("${dir}/drag me ${i}.txt", "file ${i}\n") }
     said = ui_state_s("dropped: nothing")
     pinched = ui_state_s("zoom: 100%")
+    over = ui_state_s("pointer: not seen")
     k = heap.new(Look)
     k.zoom = 1.0
     k.x = 150.0
     k.y = 60.0
     from = -1
-    window("drag out", 340, 380) {
+    window("drag out", 340, 410) {
         vstack(6) {
             g = datagrid(6, 1, 6, 1, 0) {
                 cells() callback |r: int, _c: int| { return "drag me ${r}.txt" }
@@ -76,6 +77,9 @@ main() {
                 ui_set_s(pinched, "zoom: ${(k.zoom * 100.0 + 0.5) as int}% at ${k.x as int},${k.y as int}")
             }
             bind_text(text(""), pinched)
+            // Where the pointer is over the canvas, as a hover would follow it.
+            canvas_on_move(cv, |x: float, y: float| { ui_set_s(over, "pointer: seen") })
+            bind_text(text(""), over)
             on_file_drop(|paths: ptr, n: int| {
                 ui_set_s(said, "dropped: ${n}, ${string.string_array_get(paths, 0)}")
             })

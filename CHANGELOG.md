@@ -770,6 +770,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **GTK4: a real pointer's motion reaches a canvas while the driver is on.**
+  Every motion was dropped there, to keep out the one GTK makes of a parked
+  pointer after a relayout; now only that one is, so a spec can move a real
+  pointer (XTEST, xdotool) over a canvas and see the hover.
 - **GTK4: the app's shortcuts and `window_on_key` hear a key while a canvas
   that takes keys has the focus**, and the canvas after them unless one claims
   it, as on macOS and Windows. The canvas kept every key to itself.
