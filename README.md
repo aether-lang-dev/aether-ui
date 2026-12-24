@@ -449,10 +449,14 @@ dir  = ui.pick_folder("New file in", "")   // native folder chooser
 native modals, so under `AETHER_UI_HEADLESS` none of them opens: each takes
 the next answer a spec queued for its kind with the driver's
 `POST /prompts/answer?kind=open|save|folder&value=<path>` (FIFO per kind),
-and returns `""` (cancel) when none is queued. `alert` does not block either.
+and returns `""` (cancel) when none is queued. `open_file_types` and
+`save_file_types` are the same dialogs told which files to offer, as
+`"Pictures: png jpg | Text: txt md | All files: *"`, and `open_files` lets
+several be chosen and returns a `string[]` (queue its answer with a newline
+between the paths). `alert` does not block either.
 `GET /prompts` lists every dialog the app asked for, in order, with its
-title, start folder or default name (an alert's message) and the answer it
-got. `open_url(url)` under
+title, start folder or default name (an alert's message), the types it
+offered, and the answer it got. `open_url(url)` under
 `AETHER_UI_HEADLESS` does not hand the URL to the OS at all, so a spec that
 clicks a link never launches a browser; it is recorded instead, and the
 driver's `GET /opened_urls` lists every URL asked for, in order. `print_pdf` under

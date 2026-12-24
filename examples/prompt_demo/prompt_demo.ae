@@ -13,13 +13,16 @@
 // the right question, not only that it handled the answer. alert() has
 // nothing to answer; it is recorded there too.
 //
+// "Open pictures" and "Export text" tell the dialog which files to offer, and
+// the first lets several be chosen (open_files, save_file_types).
+//
 // Each button shows what its dialog returned in the label underneath.
 //
 //   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server (9222).
 
 import ui
 import ui (window, vstack, text, btn, set_text, open_file, save_file,
-    pick_folder, alert, enable_test_server)
+    pick_folder, open_files, save_file_types, alert, enable_test_server)
 import std.os (os_getenv)
 import std.string
 
@@ -28,8 +31,15 @@ shown(kind: string, path: string) -> string {
     return "${kind}: ${path}"
 }
 
+// Where "Open pictures" starts: a test's own folder, or the platform's choice.
+start_folder() -> string {
+    dir = os_getenv("PROMPT_DEMO_FOLDER")
+    if dir == null { return "" }
+    return dir
+}
+
 main() {
-    window("Prompts", 420, 240) {
+    window("Prompts", 420, 320) {
         vstack(8) {
             result = text("result: none")
             _o = btn("Open a song") callback {
@@ -37,6 +47,17 @@ main() {
             }
             _s = btn("Export playlist") callback {
                 set_text(result, shown("save", save_file("Export as", "playlist.m3u")))
+            }
+            _p = btn("Open pictures") callback {
+                files = open_files("Add pictures", start_folder(),
+                    "Pictures: png jpg jpeg | Text: txt md | All files: *")
+                said = "files: ${files.len}"
+                for (i = 0; i < files.len; i++) { said = "${said} ${files[i]}" }
+                set_text(result, said)
+            }
+            _t = btn("Export text") callback {
+                set_text(result, shown("save", save_file_types("Export as",
+                    "notes", "Text: txt md | Web page: html")))
             }
             _f = btn("Pick a library") callback {
                 set_text(result, shown("folder", pick_folder("Library folder", "/music")))

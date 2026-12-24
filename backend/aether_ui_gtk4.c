@@ -5235,22 +5235,49 @@ static void on_file_chooser_response(GtkNativeDialog* dlg, int response,
                                      gpointer data) {
     AeuiFileResult* r = (AeuiFileResult*)data;
     if (response == GTK_RESPONSE_ACCEPT) {
-        GFile* f = gtk_file_chooser_get_file(GTK_FILE_CHOOSER(dlg));
-        if (f) { char* p = g_file_get_path(f); if (p) r->path = strdup(p);
-                 g_free(p); g_object_unref(f); }
+        GListModel* files = gtk_file_chooser_get_files(GTK_FILE_CHOOSER(dlg));
+        GString* all = g_string_new(NULL);
+        for (guint i = 0; i < g_list_model_get_n_items(files); i++) {
+            GFile* f = g_list_model_get_item(files, i);
+            char* p = g_file_get_path(f);
+            if (p && !strchr(p, '\n'))
+                g_string_append_printf(all, "%s%s", all->len ? "\n" : "", p);
+            else if (p && g_list_model_get_n_items(files) == 1)
+                g_string_append(all, p);
+            g_free(p);
+            g_object_unref(f);
+        }
+        g_object_unref(files);
+        r->path = strdup(all->str);
+        g_string_free(all, TRUE);
     }
     if (r->loop) g_main_loop_quit(r->loop);
 }
 
+// The dialog's list of what to show, one entry a group of `types`.
+static void aeui_chooser_types(GtkFileChooser* dlg, const char* types) {
+    char name[256], exts[1024];
+    for (int i = 0; aether_ui_file_type_at(types, i, name, sizeof name, exts, sizeof exts); i++) {
+        GtkFileFilter* f = gtk_file_filter_new();
+        gtk_file_filter_set_name(f, name);
+        if (!exts[0]) gtk_file_filter_add_pattern(f, "*");
+        for (char* e = strtok(exts, " "); e; e = strtok(NULL, " "))
+            gtk_file_filter_add_suffix(f, e);   // upper and lower case
+        gtk_file_chooser_add_filter(dlg, f);
+        g_object_unref(f);
+    }
+}
+
 static char* aeui_run_file_chooser(const char* title, GtkFileChooserAction action,
-                                   const char* default_name,
-                                   const char* start_dir) {
+                                   const char* default_name, const char* start_dir,
+                                   const char* types, int several) {
     int kind = action == GTK_FILE_CHOOSER_ACTION_SAVE ? AEUI_PROMPT_SAVE
              : action == GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER ? AEUI_PROMPT_FOLDER
              : AEUI_PROMPT_OPEN;
     if (aether_ui_prompt_unattended(kind, aeui_is_headless()))
-        return aether_ui_prompt_headless(kind, title,
-            action == GTK_FILE_CHOOSER_ACTION_SAVE ? default_name : start_dir);
+        return aether_ui_prompt_headless_files(kind, title,
+            action == GTK_FILE_CHOOSER_ACTION_SAVE ? default_name : start_dir,
+            types, several);
     ensure_gtk_init();
     const char* accept = "_Open";
     if (action == GTK_FILE_CHOOSER_ACTION_SAVE) accept = "_Save";
@@ -5265,24 +5292,62 @@ static char* aeui_run_file_chooser(const char* title, GtkFileChooserAction actio
         gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(dlg), dir, NULL);
         g_object_unref(dir);
     }
+    aeui_chooser_types(GTK_FILE_CHOOSER(dlg), types);
+    if (several) gtk_file_chooser_set_select_multiple(GTK_FILE_CHOOSER(dlg), TRUE);
     AeuiFileResult r = { g_main_loop_new(NULL, FALSE), NULL };
     g_signal_connect(dlg, "response", G_CALLBACK(on_file_chooser_response), &r);
-    gtk_native_dialog_show(GTK_NATIVE_DIALOG(dlg));
-    g_main_loop_run(r.loop);
+    for (;;) {
+        gtk_native_dialog_show(GTK_NATIVE_DIALOG(dlg));
+        g_main_loop_run(r.loop);
+        // A name saved with no extension gets the group's first, which GTK
+        // leaves to the app. The person was not asked about a file that is
+        // already there under that name, so the dialog comes back with it.
+        if (action != GTK_FILE_CHOOSER_ACTION_SAVE || !r.path
+            || aether_ui_path_has_ext(r.path)) break;
+        char name[256], exts[1024];
+        GtkFileFilter* now = gtk_file_chooser_get_filter(GTK_FILE_CHOOSER(dlg));
+        int found = 0;
+        for (int i = 0; !found && aether_ui_file_type_at(types, i, name, sizeof name, exts, sizeof exts); i++)
+            found = !now || g_strcmp0(gtk_file_filter_get_name(now), name) == 0;
+        if (!found || !exts[0]) break;
+        exts[strcspn(exts, " ")] = '\0';
+        char* full = g_strdup_printf("%s.%s", r.path, exts);
+        free(r.path);
+        r.path = NULL;
+        if (!g_file_test(full, G_FILE_TEST_EXISTS)) {
+            r.path = strdup(full);
+            g_free(full);
+            break;
+        }
+        char* base = g_path_get_basename(full);
+        gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(dlg), base);
+        g_free(base);
+        g_free(full);
+    }
     g_main_loop_unref(r.loop);
     g_object_unref(dlg);
     return r.path ? r.path : strdup("");
 }
 
+char* aether_ui_file_open_types(const char* title, const char* start_dir,
+                                const char* types, int several) {
+    return aeui_run_file_chooser(title, GTK_FILE_CHOOSER_ACTION_OPEN, NULL, start_dir,
+                                 types, several);
+}
+char* aether_ui_file_save_types(const char* title, const char* default_name,
+                                const char* types) {
+    return aeui_run_file_chooser(title, GTK_FILE_CHOOSER_ACTION_SAVE, default_name, NULL,
+                                 types, 0);
+}
 char* aether_ui_file_open(const char* title, const char* start_dir) {
-    return aeui_run_file_chooser(title, GTK_FILE_CHOOSER_ACTION_OPEN, NULL, start_dir);
+    return aether_ui_file_open_types(title, start_dir, "", 0);
 }
 char* aether_ui_file_save(const char* title, const char* default_name) {
-    return aeui_run_file_chooser(title, GTK_FILE_CHOOSER_ACTION_SAVE, default_name, NULL);
+    return aether_ui_file_save_types(title, default_name, "");
 }
 char* aether_ui_file_pick_folder(const char* title, const char* start_dir) {
     return aeui_run_file_chooser(title, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
-                                 NULL, start_dir);
+                                 NULL, start_dir, "", 0);
 }
 
 // Clipboard read/write

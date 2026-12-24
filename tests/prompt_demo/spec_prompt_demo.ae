@@ -75,6 +75,32 @@ main() {
                 "GET /prompts shows the save title and default name")
         }
 
+        spec.it("open_files returns every file queued, and says what it offered") callback {
+            uidriver.answer_prompt("open", "/p/a b.png\n/p/c.jpg")
+            click("Open pictures")
+            spec.assert_str_eq(result_becomes(rid, "files: 2 /p/a b.png /p/c.jpg"),
+                "files: 2 /p/a b.png /p/c.jpg", "two paths, apart")
+            spec.assert_true(string.contains(uidriver.prompts(),
+                "\"start_dir\":\"\",\"types\":\"Pictures: png jpg jpeg | Text: txt md | All files: *\",\"several\":true,\"answer\"") == 1,
+                "GET /prompts shows the types, and that several could be chosen")
+            uidriver.answer_prompt("open", "/p/one.png")
+            click("Open pictures")
+            spec.assert_str_eq(result_becomes(rid, "files: 1 /p/one.png"),
+                "files: 1 /p/one.png", "one path")
+            click("Open pictures")
+            spec.assert_str_eq(result_becomes(rid, "files: 0"), "files: 0", "none when cancelled")
+        }
+
+        spec.it("save_file_types asks as a save does, with its types") callback {
+            uidriver.answer_prompt("save", "/tmp/notes.md")
+            click("Export text")
+            spec.assert_str_eq(result_becomes(rid, "save: /tmp/notes.md"), "save: /tmp/notes.md",
+                "the scripted path")
+            spec.assert_true(string.contains(uidriver.prompts(),
+                "\"default_name\":\"notes\",\"types\":\"Text: txt md | Web page: html\",\"answer\":\"/tmp/notes.md\"") == 1,
+                "its default name and types")
+        }
+
         spec.it("answers of one kind queue in order, then fall back to cancel") callback {
             uidriver.answer_prompt("folder", "/lib/one")
             uidriver.answer_prompt("folder", "/lib/two")
@@ -112,8 +138,8 @@ main() {
 
         spec.it("GET /prompts lists every request, in order") callback {
             body = uidriver.prompts()
-            spec.assert_eq(uidriver.count_occurrences(body, "\"kind\":"), 9,
-                "open x3, save x2, folder x3, alert x1")
+            spec.assert_eq(uidriver.count_occurrences(body, "\"kind\":"), 13,
+                "open x6, save x3, folder x3, alert x1")
             o = string.index_of(body, "\"default_name\":\"playlist.m3u\",\"answer\":\"/tmp/out.m3u\"")
             f = string.index_of(body, "\"answer\":\"/lib/one\"")
             a = string.index_of(body, "\"kind\":\"alert\"")

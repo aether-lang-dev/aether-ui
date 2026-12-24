@@ -108,6 +108,7 @@ exports (
     edge_insets, content_inset, width, height, style_width, style_height, distribution, alignment,
     fill_width, fill_height, margin, margin_of,
     alert, clipboard_write, clipboard_read, open_url, print_pdf, open_file, save_file,
+    open_file_types, open_files, save_file_types,
     pick_folder,
     is_dark_mode, reduced_motion, os_reduced_motion,
     timer, timer_cancel, backend_name,
@@ -565,6 +566,8 @@ extern aether_ui_clipboard_write_impl(text: string)
 extern aether_ui_clipboard_read_impl() -> string @heap
 extern aether_ui_file_open(title: string, start_dir: string) -> string @heap
 extern aether_ui_file_save(title: string, default_name: string) -> string @heap
+extern aether_ui_file_open_types(title: string, start_dir: string, types: string, several: int) -> string @heap
+extern aether_ui_file_save_types(title: string, default_name: string, types: string) -> string @heap
 extern aether_ui_file_pick_folder(title: string, start_dir: string) -> string @heap
 extern aether_ui_open_url_impl(url: string)
 extern aether_ui_print_pdf_impl(path: string, title: string) -> int
@@ -5897,6 +5900,42 @@ save_file(title: string, default_name: string) -> string {
 }
 pick_folder(title: string, start_dir: string) -> string {
     return aether_ui_file_pick_folder(title, start_dir)
+}
+
+// The same dialogs, told which files to offer. `types` is one group or
+// several between "|": a name, ":", and extensions, in either case. "*" is
+// any file, and "" offers every file, as open_file does.
+//
+//   path  = open_file_types("Open", "", "Documents: txt md | All files: *")
+//   files = open_files("Add pictures", "", "Pictures: png jpg jpeg")
+//   for (i = 0; i < files.len; i++) { add_picture(files[i]) }
+//   path  = save_file_types("Export as", "untitled", "Text: txt")
+//
+// open_files lets several be chosen, and is empty (len 0) when cancelled. A
+// file with a newline in its name is left out, as on_file_drop's are.
+// save_file_types gives a name typed without an extension the chosen group's
+// first one. GTK and Windows list the groups, the first one shown; macOS and
+// Android have no such list and offer them all at once. A person can still
+// type the name of another kind of file, so check what you open.
+//
+// In a spec, queue open_files's answer with "\n" between the paths:
+// uidriver.answer_prompt("open", "/a.png\n/b.png"). GET /prompts says which
+// "types" were asked for, and "several".
+open_file_types(title: string, start_dir: string, types: string) -> string {
+    return aether_ui_file_open_types(title, start_dir, types, 0)
+}
+open_files(title: string, start_dir: string, types: string) -> string[] {
+    joined = aether_ui_file_open_types(title, start_dir, types, 1)
+    if string.length(joined) == 0 { return make([]string, 0) }
+    paths = string.string_split(joined, "\n")
+    n = string.string_array_size(paths)
+    out = make([]string, n)
+    for (i = 0; i < n; i++) { out[i] = string.copy(string.string_array_get(paths, i)) }
+    string.string_array_free(paths)
+    return out
+}
+save_file_types(title: string, default_name: string, types: string) -> string {
+    return aether_ui_file_save_types(title, default_name, types)
 }
 
 is_dark_mode() {

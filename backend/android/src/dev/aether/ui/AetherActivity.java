@@ -160,7 +160,9 @@ public class AetherActivity extends Activity {
     // stays open for the life of the process, so the path stays good); a
     // folder is a document TREE, which has no descriptor, so its content://
     // URI is the answer (with the grant made persistent). "" = cancelled.
-    String pick(int kind, String title, String name) {
+    // exts ("png jpg", "" for any) are the files to offer; with several, the
+    // answer is every chosen path, a newline between.
+    String pick(int kind, String title, String name, String exts, boolean several) {
         Intent i;
         if (kind == 2) {
             i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
@@ -169,6 +171,11 @@ public class AetherActivity extends Activity {
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.setType(kind == 1 ? guessType(name) : "*/*");
             if (kind == 1 && name != null && !name.isEmpty()) i.putExtra(Intent.EXTRA_TITLE, name);
+            if (kind == 0) {
+                String[] mimes = mimeTypes(exts);
+                if (mimes.length > 0) i.putExtra(Intent.EXTRA_MIME_TYPES, mimes);
+                if (several) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            }
         }
         pickResult = null;
         pickDone = false;
@@ -185,7 +192,20 @@ public class AetherActivity extends Activity {
         }
         Intent data = pickResult;
         pickResult = null;
-        Uri uri = data == null ? null : data.getData();
+        if (several && data != null && data.getClipData() != null) {
+            StringBuilder all = new StringBuilder();
+            for (int n = 0; n < data.getClipData().getItemCount(); n++) {
+                String path = documentPath(kind, data.getClipData().getItemAt(n).getUri());
+                if (path.isEmpty()) continue;
+                if (all.length() > 0) all.append('\n');
+                all.append(path);
+            }
+            return all.toString();
+        }
+        return documentPath(kind, data == null ? null : data.getData());
+    }
+
+    private String documentPath(int kind, Uri uri) {
         if (uri == null) return "";
         try {
             if (kind == 2) {
@@ -200,6 +220,19 @@ public class AetherActivity extends Activity {
             android.util.Log.w("aether-ui", "picked document " + uri + " cannot be opened", e);
             return "";
         }
+    }
+
+    // An extension Android has no type for cannot be asked for, so then every
+    // file is offered rather than leaving that kind out.
+    private static String[] mimeTypes(String exts) {
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+        if (exts == null || exts.isEmpty()) return new String[0];
+        for (String ext : exts.split(" ")) {
+            String t = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+            if (t == null) return new String[0];
+            out.add(t);
+        }
+        return out.toArray(new String[0]);
     }
 
     private static String guessType(String name) {

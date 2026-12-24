@@ -2240,7 +2240,7 @@ static void handle_request_inner(AeuiReply* out,
                && (path[15] == '\0' || path[15] == '?')) {
         char kind[32] = "";
         query_param_decoded(path, "kind", kind, sizeof(kind), 1);
-        char value[1024] = "";
+        char value[1024] = "";   // several files: %0A between their paths
         query_param_decoded(path, "value", value, sizeof(value), 1);
         int r = aether_ui_prompt_queue_answer(kind, value);
         if (r == 0) {
@@ -2259,7 +2259,8 @@ static void handle_request_inner(AeuiReply* out,
 
     // GET /prompts → every dialog the app asked for while headless, in
     // order: [{"kind","title", start_dir|default_name|message, "answer",
-    // "scripted"}]. scripted is true when a queued answer was used and false
+    // "scripted"}], with "types" and "several":true before "answer" when the
+    // app asked for them. scripted is true when a queued answer was used and false
     // when the dialog fell back to cancel ("").
     } else if (method == 0 && strcmp(path, "/prompts") == 0) {
         int n = aether_ui_prompt_count();
@@ -2267,6 +2268,7 @@ static void handle_request_inner(AeuiReply* out,
         for (int i = 0; i < n; i++)
             cap += (strlen(aether_ui_prompt_title_at(i))
                     + strlen(aether_ui_prompt_detail_at(i))
+                    + strlen(aether_ui_prompt_types_at(i))
                     + strlen(aether_ui_prompt_answer_at(i))) * 6 + 128;
         char* body = (char*)malloc(cap);
         size_t pos = 0;
@@ -2282,6 +2284,12 @@ static void handle_request_inner(AeuiReply* out,
             pos = json_put_str(body, pos, aether_ui_prompt_title_at(i));
             pos += (size_t)sprintf(body + pos, ",\"%s\":", detail_key);
             pos = json_put_str(body, pos, aether_ui_prompt_detail_at(i));
+            if (*aether_ui_prompt_types_at(i)) {
+                pos += (size_t)sprintf(body + pos, ",\"types\":");
+                pos = json_put_str(body, pos, aether_ui_prompt_types_at(i));
+            }
+            if (aether_ui_prompt_several_at(i))
+                pos += (size_t)sprintf(body + pos, ",\"several\":true");
             pos += (size_t)sprintf(body + pos, ",\"answer\":");
             pos = json_put_str(body, pos, aether_ui_prompt_answer_at(i));
             pos += (size_t)sprintf(body + pos, ",\"scripted\":%s}",

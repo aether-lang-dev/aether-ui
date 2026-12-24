@@ -189,6 +189,20 @@ int   aether_ui_prompt_queue_answer(const char* kind_name, const char* value);
 // dialog's second argument: start_dir (open, folder), default_name (save)
 // or the message (alert); for an alert the return can simply be freed.
 char* aether_ui_prompt_headless(int kind, const char* title, const char* detail);
+// The same for a dialog told which files to offer, or to let several be
+// chosen: GET /prompts says so.
+char* aether_ui_prompt_headless_files(int kind, const char* title, const char* detail,
+                                      const char* types, int several);
+const char* aether_ui_prompt_types_at(int index);
+int         aether_ui_prompt_several_at(int index);
+// Group i of a file dialog's types ("Pictures: png .JPG | Text: txt"): 1 and
+// its name and extensions, 0 past the last. exts is lower case, no dots, one
+// space between ("png jpg"), or "" when the group takes any file. A group with
+// no name is named by its extensions ("*.txt, *.md").
+int aether_ui_file_type_at(const char* types, int i, char* name, int name_cap,
+                           char* exts, int exts_cap);
+// 1 when a path's last part has an extension.
+int aether_ui_path_has_ext(const char* path);
 // What was asked, in order (GET /prompts). Strings are "" out of range.
 int         aether_ui_prompt_count(void);
 int         aether_ui_prompt_kind_at(int index);       // -1 out of range

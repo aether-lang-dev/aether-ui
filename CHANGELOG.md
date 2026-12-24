@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   spec show it.
 - **`image_mask(rgba, w, h)`, `image_mask_bytes`**: a `vg` image shown only
   where another picture has ink. Same places.
+- **File dialogs told which files to offer, and to let several be chosen**:
+  `open_file_types(title, folder, "Pictures: png jpg | Text: txt md")`,
+  `open_files(...)`, which returns a list of paths, and `save_file_types(...)`,
+  which gives a bare name the chosen group's extension. All five backends; the
+  real dialogs run on GTK4, macOS and Windows, answered by a queued path on
+  iOS, not compiled for Android. `GET /prompts` lists the types asked for.
+  `prompt_demo` and its specs show them; `maerkdown` uses them.
 - **`canvas_render_range_rgba` on Windows** (GDI+), so `ui.frames` keeps a
   frame that has not changed there too, instead of drawing it at every paint.
   A range that stops inside a group now shows what the group has so far, on
@@ -646,6 +653,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Windows: a file dialog leaves the app's working folder alone.** After one
+  the app was in the folder the person had looked at, and its relative paths
+  no longer led anywhere.
 - **A text area's and a picker's colours, on GTK4.** `bg_color` and
   `text_color` coloured the scrolled window or the drop-down and not the text
   view or the button that the theme paints over it, so both stayed white in a

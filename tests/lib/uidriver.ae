@@ -690,7 +690,7 @@ menu_activate_item(label: string) {
 // Queue `value` as the next answer to a dialog of `kind` (FIFO per kind).
 // Asserts the POST is 2xx. The value is query-encoded here (space -> '+',
 // a literal '+' -> %2B), so pass the path exactly as the app should get it;
-// "" queues a scripted cancel.
+// "" queues a scripted cancel. For open_files, put "\n" between the paths.
 answer_prompt(kind: string, value: string) {
     k = url.encode(kind)
     v = url.encode(value)

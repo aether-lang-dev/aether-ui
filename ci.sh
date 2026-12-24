@@ -441,6 +441,18 @@ for cmd in 0 1; do
 done
 
 echo
+echo "=== Phase 0e: a file dialog's types are read one way (tests/test_file_types.c) ==="
+if "$HOST_CC" -Wall -Wextra -Werror "$ROOT/tests/test_file_types.c" -o /tmp/ci_test_file_types \
+        > /tmp/ci_test_file_types.log 2>&1 \
+        && /tmp/ci_test_file_types >> /tmp/ci_test_file_types.log 2>&1; then
+    echo "  OK   test_file_types"
+else
+    echo "  FAIL test_file_types"
+    tail -20 /tmp/ci_test_file_types.log | sed 's/^/       /'
+    FAIL=$((FAIL + 1))
+fi
+
+echo
 echo "=== Phase 0: AeVG unit tests (pure Aether) ==="
 for t in "${AEVG_TESTS[@]}"; do
     src="vg/test/${t}.ae"
@@ -2568,6 +2580,13 @@ if [ "$SPEC_OK" -eq 1 ]; then
     AETHER_UI_HEADLESS=1 UI_SPEC=prompt_demo/spec_prompt_demo \
     run_server_test "$(EX_BIN prompt_demo)" \
                     "$SCRIPT_DIR/tests/run_spec.sh" prompt_demo || FAIL=$((FAIL + 1))
+    # GTK's own dialogs, opened and answered with a keyboard: what they offer.
+    if [ "$PLATFORM" = linux ]; then
+        # shellcheck disable=SC2086
+        $LAUNCH_PREFIX python3 "$SCRIPT_DIR/tests/prompt_demo/real_dialogs_x11.py" "$(EX_BIN prompt_demo)" 9391
+        rc=$?
+        [ $rc -eq 0 ] || [ $rc -eq 77 ] || FAIL=$((FAIL + 1))
+    fi
     # And in a window that is shown, where a queued answer is used too.
     UI_SPEC=prompt_demo/spec_shown_prompt \
     run_server_test "$(EX_BIN prompt_demo)" \

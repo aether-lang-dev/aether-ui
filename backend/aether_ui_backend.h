@@ -548,6 +548,17 @@ void aether_ui_alert_impl(const char* title, const char* message);
 char* aether_ui_file_open(const char* title, const char* start_dir);
 char* aether_ui_file_save(const char* title, const char* default_name);
 char* aether_ui_file_pick_folder(const char* title, const char* start_dir);
+// The same two, told which files to offer. types: "Pictures: png jpg | Text:
+// txt md" -- groups between '|', an optional name before ':', extensions
+// between spaces or commas, "*" for any file; "" offers every file
+// (aether_ui_file_type_at reads it for every backend). several: more than one
+// file may be chosen, and the answer is their paths with '\n' between; a path
+// with a newline in it is left out. A file saved under a name with no
+// extension gets the first one of the chosen group.
+char* aether_ui_file_open_types(const char* title, const char* start_dir,
+                                const char* types, int several);
+char* aether_ui_file_save_types(const char* title, const char* default_name,
+                                const char* types);
 void aether_ui_clipboard_write_impl(const char* text);
 /* Read the clipboard's text. Returns a malloc'd string the caller owns,
  * empty when the clipboard holds no text. Never returns NULL. */

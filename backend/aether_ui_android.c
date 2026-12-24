@@ -6162,7 +6162,7 @@ void aether_ui_alert_impl(const char* title, const char* message) {
 // Otherwise the Storage Access Framework picker as a modal
 // (AetherActivity.pick, the nested loop described there). Off the UI thread
 // the call waits for the UI thread to run it.
-typedef struct { int kind; const char* title; const char* detail; char* out; } AeuiPick;
+typedef struct { int kind; const char* title; const char* detail; const char* types; int several; char* out; } AeuiPick;
 static jmethodID g_activity_pick = NULL;
 
 static void aeui_pick_run(void* arg) {
@@ -6172,28 +6172,48 @@ static void aeui_pick_run(void* arg) {
     if (g_activity && g_activity_pick) {
         jstring t = aeui_jstring(env, p->title ? p->title : "");
         jstring d = aeui_jstring(env, p->detail ? p->detail : "");
-        jobject r = (*env)->CallObjectMethod(env, g_activity, g_activity_pick, (jint)p->kind, t, d);
+        // Every group's extensions together: a document picker has no list of
+        // groups. "" is any file.
+        char name[256], exts[1024], all[2048] = "";
+        for (int i = 0; aether_ui_file_type_at(p->types, i, name, sizeof name, exts, sizeof exts); i++) {
+            if (!exts[0]) { all[0] = '\0'; break; }
+            if (strlen(all) + strlen(exts) + 2 > sizeof all) break;
+            if (all[0]) strcat(all, " ");
+            strcat(all, exts);
+        }
+        jstring x = aeui_jstring(env, all);
+        jobject r = (*env)->CallObjectMethod(env, g_activity, g_activity_pick, (jint)p->kind, t, d,
+                                             x, (jboolean)(p->several ? 1 : 0));
         if (!aeui_check(env, "AetherActivity.pick") && r) p->out = aeui_charseq_dup(env, r);
     }
     aeui_unframe(env);
 }
 
-static char* aeui_pick(int prompt_kind, int kind, const char* title, const char* detail) {
+static char* aeui_pick(int prompt_kind, int kind, const char* title, const char* detail,
+                       const char* types, int several) {
     if (aether_ui_prompt_unattended(prompt_kind, aeui_is_headless()))
-        return aether_ui_prompt_headless(prompt_kind, title, detail);
-    AeuiPick p = { kind, title, detail, NULL };
+        return aether_ui_prompt_headless_files(prompt_kind, title, detail, types, several);
+    AeuiPick p = { kind, title, detail, types, several, NULL };
     aeui_android_run_sync(aeui_pick_run, &p);
     return p.out ? p.out : strdup("");
 }
 
 char* aether_ui_file_open(const char* title, const char* start_dir) {
-    return aeui_pick(AEUI_PROMPT_OPEN, 0, title, start_dir);
+    return aeui_pick(AEUI_PROMPT_OPEN, 0, title, start_dir, "", 0);
+}
+char* aether_ui_file_open_types(const char* title, const char* start_dir,
+                                const char* types, int several) {
+    return aeui_pick(AEUI_PROMPT_OPEN, 0, title, start_dir, types, several);
+}
+char* aether_ui_file_save_types(const char* title, const char* default_name,
+                                const char* types) {
+    return aeui_pick(AEUI_PROMPT_SAVE, 1, title, default_name, types, 0);
 }
 char* aether_ui_file_save(const char* title, const char* default_name) {
-    return aeui_pick(AEUI_PROMPT_SAVE, 1, title, default_name);
+    return aeui_pick(AEUI_PROMPT_SAVE, 1, title, default_name, "", 0);
 }
 char* aether_ui_file_pick_folder(const char* title, const char* start_dir) {
-    return aeui_pick(AEUI_PROMPT_FOLDER, 2, title, start_dir);
+    return aeui_pick(AEUI_PROMPT_FOLDER, 2, title, start_dir, "", 0);
 }
 
 // ===========================================================================
@@ -11114,7 +11134,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
     J.Listener_initDouble      = M(J.Listener, "<init>", "(Landroid/content/Context;I)V");
     J.A11y_init                = M(J.A11y, "<init>", "()V");
     g_listener_init3           = M(J.Listener, "<init>", "(III)V");
-    g_activity_pick            = M(shim, "pick", "(ILjava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+    g_activity_pick            = M(shim, "pick", "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)Ljava/lang/String;");
     // The shim's other classes, while the app's class loader is in effect.
     g_vseek_class = aeui_find_class(env, "dev/aether/ui/AetherVSeekBar");
     if (g_vseek_class) g_vseek_init = M(g_vseek_class, "<init>", "(Landroid/content/Context;)V");

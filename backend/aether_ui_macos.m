@@ -6028,20 +6028,41 @@ void aether_ui_alert_impl(const char* title, const char* message) {
     [alert runModal];
 }
 
+// What a panel offers: the extensions of every group in `types`, nil for any
+// file. A Mac panel has no list of groups to choose from, so all are offered
+// at once.
+static void aeui_panel_types(NSSavePanel* panel, const char* types) {
+    NSMutableArray<NSString*>* all = [NSMutableArray array];
+    char name[256], exts[1024];
+    for (int i = 0; aether_ui_file_type_at(types, i, name, sizeof name, exts, sizeof exts); i++) {
+        if (!exts[0]) return;
+        [all addObjectsFromArray:[[NSString stringWithUTF8String:exts]
+                                     componentsSeparatedByString:@" "]];
+    }
+    if ([all count] == 0) return;
+    // allowedContentTypes, its successor, is in a framework of its own
+    // (UniformTypeIdentifiers) that nothing else here needs.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    [panel setAllowedFileTypes:all];
+#pragma clang diagnostic pop
+}
+
 // One NSOpenPanel drives both the file and the folder picker; the only
 // difference is which of canChooseFiles/canChooseDirectories is set.
 static char* aeui_run_open_panel(const char* title, const char* start_dir,
-                                 BOOL folders) {
+                                 BOOL folders, const char* types, int several) {
     // runModal would block forever: the shared queue answers instead (a
     // POST /prompts/answer script, else "").
     int kind = folders ? AEUI_PROMPT_FOLDER : AEUI_PROMPT_OPEN;
     if (aether_ui_prompt_unattended(kind, aeui_is_headless()))
-        return aether_ui_prompt_headless(kind, title, start_dir);
+        return aether_ui_prompt_headless_files(kind, title, start_dir, types, several);
     NSOpenPanel* panel = [NSOpenPanel openPanel];
     if (title) [panel setTitle:[NSString stringWithUTF8String:title]];
     [panel setCanChooseFiles:folders ? NO : YES];
     [panel setCanChooseDirectories:folders ? YES : NO];
-    [panel setAllowsMultipleSelection:NO];
+    [panel setAllowsMultipleSelection:several ? YES : NO];
+    aeui_panel_types(panel, types);
     if (start_dir && *start_dir) {
         NSString* dir = aeui_path_string(start_dir);
         // No start directory beats a crash: the panel simply opens wherever
@@ -6051,24 +6072,40 @@ static char* aeui_run_open_panel(const char* title, const char* start_dir,
         }
     }
     if ([panel runModal] == NSModalResponseOK) {
-        NSURL* url = [[panel URLs] firstObject];
-        if (url) return strdup([[url path] UTF8String]);
+        NSMutableArray<NSString*>* paths = [NSMutableArray array];
+        for (NSURL* url in [panel URLs]) {
+            NSString* p = [url path];
+            if (p && !(several && [p containsString:@"\n"])) [paths addObject:p];
+        }
+        return strdup([[paths componentsJoinedByString:@"\n"] UTF8String]);
     }
     return strdup("");
 }
 
+char* aether_ui_file_open_types(const char* title, const char* start_dir,
+                                const char* types, int several) {
+    return aeui_run_open_panel(title, start_dir, NO, types, several);
+}
+
 char* aether_ui_file_open(const char* title, const char* start_dir) {
-    return aeui_run_open_panel(title, start_dir, NO);
+    return aeui_run_open_panel(title, start_dir, NO, "", 0);
 }
 
 char* aether_ui_file_pick_folder(const char* title, const char* start_dir) {
-    return aeui_run_open_panel(title, start_dir, YES);
+    return aeui_run_open_panel(title, start_dir, YES, "", 0);
 }
 
 char* aether_ui_file_save(const char* title, const char* default_name) {
+    return aether_ui_file_save_types(title, default_name, "");
+}
+
+char* aether_ui_file_save_types(const char* title, const char* default_name,
+                                const char* types) {
     if (aether_ui_prompt_unattended(AEUI_PROMPT_SAVE, aeui_is_headless()))
-        return aether_ui_prompt_headless(AEUI_PROMPT_SAVE, title, default_name);
+        return aether_ui_prompt_headless_files(AEUI_PROMPT_SAVE, title, default_name,
+                                               types, 0);
     NSSavePanel* panel = [NSSavePanel savePanel];
+    aeui_panel_types(panel, types);   // and gives a bare name the first extension
     if (title) [panel setTitle:[NSString stringWithUTF8String:title]];
     if (default_name && *default_name) {
         [panel setNameFieldStringValue:

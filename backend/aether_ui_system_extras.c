@@ -9,6 +9,7 @@
 #endif
 
 #include "aether_ui_system_extras.h"
+#include "aether_ui_file_types.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -540,6 +541,8 @@ typedef struct {
     char* title;
     char* detail;
     char* answer;
+    char* types;
+    int   several;
 } PromptRec;
 
 // One FIFO per kind: head is the next answer out, count how many wait.
@@ -615,6 +618,11 @@ char* aether_ui_clipboard_headless_read(void) {
 }
 
 char* aether_ui_prompt_headless(int kind, const char* title, const char* detail) {
+    return aether_ui_prompt_headless_files(kind, title, detail, "", 0);
+}
+
+char* aether_ui_prompt_headless_files(int kind, const char* title, const char* detail,
+                                      const char* types, int several) {
     if (kind < 0 || kind >= PROMPT_KINDS) return prompt_dup("");
     char* queued = NULL;
     PROMPT_LOCK();
@@ -633,6 +641,8 @@ char* aether_ui_prompt_headless(int kind, const char* title, const char* detail)
         r->title = prompt_dup(title);
         r->detail = prompt_dup(detail);
         r->answer = prompt_dup(queued ? queued : "");
+        r->types = prompt_dup(types);
+        r->several = several ? 1 : 0;
         g_prompt_count++;
     }
     PROMPT_UNLOCK();
@@ -672,6 +682,21 @@ int aether_ui_prompt_scripted_at(int index) {
     const PromptRec* r = prompt_at(index);
     return r ? r->scripted : 0;
 }
+
+const char* aether_ui_prompt_types_at(int index) {
+    const PromptRec* r = prompt_at(index);
+    return r && r->types ? r->types : "";
+}
+int aether_ui_prompt_several_at(int index) {
+    const PromptRec* r = prompt_at(index);
+    return r ? r->several : 0;
+}
+
+int aether_ui_file_type_at(const char* types, int i, char* name, int name_cap,
+                           char* exts, int exts_cap) {
+    return aeui_file_type_at(types, i, name, name_cap, exts, exts_cap);
+}
+int aether_ui_path_has_ext(const char* path) { return aeui_path_has_ext(path); }
 
 int aether_ui_prompt_unattended(int kind, int headless) {
     if (headless) return 1;

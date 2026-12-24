@@ -45,7 +45,7 @@ import ui (NO_WIDGET,
     canvas_read_pixel, canvas_widget, style_width, style_height, widget_shortcut, scrollview,
     ui_state_s, ui_set_s, bind_text,
     menu_bar, menu, menu_item, menu_item_accel, menu_separator, menu_bar_add,
-    attach_menu_bar_to_window, open_file, save_file,
+    attach_menu_bar_to_window, open_file_types, save_file_types,
     style_bg_color, is_dark_mode,
     text_editor, onchange, onselect, onkey, monospace, line_numbers,
     textarea_get_text, textarea_set_text, textarea_caret, textarea_color_at, textarea_mark_at
@@ -410,7 +410,7 @@ save_path(ed: *Ed, path: string) -> string {
 save_or_prompt(ed: *Ed) {
     path = ed.cur_path
     if string.length(path) == 0 {
-        path = save_file("Save markdown", "untitled.md")
+        path = save_file_types("Save markdown", "untitled.md", "Markdown: md | Text: txt")
         if string.length(path) == 0 { return }
     }
     err = save_path(ed, path)
@@ -845,7 +845,8 @@ main() {
         bar = menu_bar()
         fmenu = menu("File")
         menu_item(fmenu, "Open...") callback {
-            path = open_file("Open markdown", "")
+            path = open_file_types("Open markdown", "",
+                "Markdown: md markdown | Text: txt | All files: *")
             if string.length(path) > 0 {
                 err = load_path(ed, path)
                 if err != "" {
@@ -859,7 +860,7 @@ main() {
             save_or_prompt(ed)
         }
         menu_item(fmenu, "Save As...") callback {
-            path = save_file("Save markdown as", "untitled.md")
+            path = save_file_types("Save markdown as", "untitled.md", "Markdown: md | Text: txt")
             if string.length(path) > 0 {
                 err = save_path(ed, path)
                 if err != "" {

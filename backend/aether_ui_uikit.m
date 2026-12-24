@@ -7279,15 +7279,23 @@ void aether_ui_context_menu_item_accel_impl(int handle, const char* label,
 // tracked in asks/ios-ipados-libaether-and-appstore.md. Headless they answer
 // from the shared queue like every other backend (a POST /prompts/answer
 // script, else ""), so a spec reaches the same branches here as elsewhere.
-char* aether_ui_file_open(const char* title, const char* start_dir) {
+char* aether_ui_file_open_types(const char* title, const char* start_dir,
+                                const char* types, int several) {
     if (aether_ui_prompt_unattended(AEUI_PROMPT_OPEN, aeui_is_headless()))
-        return aether_ui_prompt_headless(AEUI_PROMPT_OPEN, title, start_dir);
+        return aether_ui_prompt_headless_files(AEUI_PROMPT_OPEN, title, start_dir, types, several);
     return strdup("");
 }
-char* aether_ui_file_save(const char* title, const char* default_name) {
+char* aether_ui_file_save_types(const char* title, const char* default_name,
+                                const char* types) {
     if (aether_ui_prompt_unattended(AEUI_PROMPT_SAVE, aeui_is_headless()))
-        return aether_ui_prompt_headless(AEUI_PROMPT_SAVE, title, default_name);
+        return aether_ui_prompt_headless_files(AEUI_PROMPT_SAVE, title, default_name, types, 0);
     return strdup("");
+}
+char* aether_ui_file_open(const char* title, const char* start_dir) {
+    return aether_ui_file_open_types(title, start_dir, "", 0);
+}
+char* aether_ui_file_save(const char* title, const char* default_name) {
+    return aether_ui_file_save_types(title, default_name, "");
 }
 char* aether_ui_file_pick_folder(const char* title, const char* start_dir) {
     if (aether_ui_prompt_unattended(AEUI_PROMPT_FOLDER, aeui_is_headless()))

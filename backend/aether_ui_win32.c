@@ -9457,26 +9457,102 @@ static int CALLBACK w32_browse_init_cb(HWND hwnd, UINT msg, LPARAM lp, LPARAM da
     return 0;
 }
 
+// The dialogs' filter: name NUL patterns NUL, a pair for each group of
+// `types`, then one more NUL. "All Files" when there are none.
+#define AEUI_FILTER_CAP 4096
+static void w32_file_filter(const char* types, wchar_t* out) {
+    char name[256], exts[1024];
+    int n = 0;
+    for (int i = 0; aether_ui_file_type_at(types, i, name, sizeof(name), exts, sizeof(exts)); i++) {
+        wchar_t* wname = utf8_to_wide(name);
+        wchar_t* wexts = utf8_to_wide(exts);
+        if (n + (int)wcslen(wname) + 4 * (int)wcslen(wexts) + 8 > AEUI_FILTER_CAP) break;
+        wcscpy(out + n, wname);
+        n += (int)wcslen(wname) + 1;
+        if (!wexts[0]) { wcscpy(out + n, L"*.*"); n += 3; }
+        else {
+            out[n++] = L'*'; out[n++] = L'.';
+            for (; *wexts; wexts++) {
+                if (*wexts != L' ') { out[n++] = *wexts; continue; }
+                out[n++] = L';'; out[n++] = L'*'; out[n++] = L'.';
+            }
+        }
+        out[n++] = L'\0';
+    }
+    if (n == 0) { memcpy(out, L"All Files\0*.*", 14 * sizeof(wchar_t)); n = 14; }
+    out[n] = L'\0';
+}
+
+// The first extension of the group the person has chosen (1 is the first),
+// for a name typed without one.
+static int w32_type_ext(const char* types, int chosen, char* exts, int cap) {
+    char name[256];
+    if (!aether_ui_file_type_at(types, chosen > 0 ? chosen - 1 : 0, name, sizeof(name), exts, cap)) return 0;
+    exts[strcspn(exts, " ")] = '\0';
+    return exts[0] != '\0';
+}
+
+// These dialogs leave the process in the folder the person looked at last, so
+// an app's own relative paths would stop working after one. (The flag against
+// it, OFN_NOCHANGEDIR, does nothing for GetOpenFileName.)
+static BOOL w32_file_dialog(BOOL (WINAPI *ask)(LPOPENFILENAMEW), OPENFILENAMEW* ofn) {
+    wchar_t was[1024];
+    DWORD n = GetCurrentDirectoryW(1024, was);
+    BOOL ok = ask(ofn);
+    if (n > 0 && n < 1024) SetCurrentDirectoryW(was);
+    return ok;
+}
+
 char* aether_ui_file_open(const char* title, const char* start_dir) {
+    return aether_ui_file_open_types(title, start_dir, "", 0);
+}
+
+char* aether_ui_file_open_types(const char* title, const char* start_dir,
+                                const char* types, int several) {
     // A modal would block on CI: the shared queue answers instead (a
     // POST /prompts/answer script, else "").
     if (aether_ui_prompt_unattended(AEUI_PROMPT_OPEN, aeui_is_headless()))
-        return aether_ui_prompt_headless(AEUI_PROMPT_OPEN, title, start_dir);
+        return aether_ui_prompt_headless_files(AEUI_PROMPT_OPEN, title, start_dir,
+                                               types, several);
     ensure_win_init();
-    wchar_t file[1024] = L"";
+    // Several files come back in the one buffer: the folder, then each name.
+    int cap = several ? 65536 : 1024;
+    wchar_t* file = (wchar_t*)calloc((size_t)cap, sizeof(wchar_t));
+    if (!file) return strdup("");
+    wchar_t filter[AEUI_FILTER_CAP + 2];
+    w32_file_filter(types, filter);
     OPENFILENAMEW ofn;
     memset(&ofn, 0, sizeof(ofn));
     ofn.lStructSize = sizeof(ofn);
-    ofn.lpstrFilter = L"All Files\0*.*\0\0";
+    ofn.lpstrFilter = filter;
+    ofn.nFilterIndex = 1;
     ofn.lpstrFile = file;
-    ofn.nMaxFile = 1024;
+    ofn.nMaxFile = (DWORD)cap;
     ofn.lpstrTitle = utf8_to_wide(title ? title : "Open File");
     if (start_dir && *start_dir) ofn.lpstrInitialDir = utf8_to_wide(start_dir);
     ofn.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
-    if (GetOpenFileNameW(&ofn)) {
-        return strdup(wide_to_utf8(file));
+    if (several) ofn.Flags |= OFN_ALLOWMULTISELECT;
+    char* out = NULL;
+    if (w32_file_dialog(GetOpenFileNameW, &ofn)) {
+        wchar_t* next = file + wcslen(file) + 1;
+        if (!several || !*next) {
+            out = strdup(wide_to_utf8(file));
+        } else {
+            size_t folder = wcslen(file), len = 0;
+            for (wchar_t* p = next; *p; p += wcslen(p) + 1)
+                len += (folder + wcslen(p) + 2) * 3;
+            out = (char*)calloc(len + 1, 1);
+            int slash = folder > 0 && file[folder - 1] == L'\\';   // "C:\"
+            for (wchar_t* p = next; out && *p; p += wcslen(p) + 1) {
+                if (out[0]) strcat(out, "\n");
+                strcat(out, wide_to_utf8(file));
+                if (!slash) strcat(out, "\\");
+                strcat(out, wide_to_utf8(p));
+            }
+        }
     }
-    return strdup("");
+    free(file);
+    return out ? out : strdup("");
 }
 
 // Folder picker. SHBrowseForFolderW rather than IFileDialog/FOS_PICKFOLDERS:
@@ -9510,23 +9586,36 @@ char* aether_ui_file_pick_folder(const char* title, const char* start_dir) {
 }
 
 char* aether_ui_file_save(const char* title, const char* default_name) {
+    return aether_ui_file_save_types(title, default_name, "");
+}
+
+char* aether_ui_file_save_types(const char* title, const char* default_name,
+                                const char* types) {
     if (aether_ui_prompt_unattended(AEUI_PROMPT_SAVE, aeui_is_headless()))
-        return aether_ui_prompt_headless(AEUI_PROMPT_SAVE, title, default_name);
+        return aether_ui_prompt_headless_files(AEUI_PROMPT_SAVE, title, default_name,
+                                               types, 0);
     ensure_win_init();
     wchar_t file[1024] = L"";
     if (default_name && *default_name) {
         wchar_t* wn = utf8_to_wide(default_name);
         wcsncpy(file, wn, 1023);
     }
+    wchar_t filter[AEUI_FILTER_CAP + 2];
+    w32_file_filter(types, filter);
+    char ext[1024];
     OPENFILENAMEW ofn;
     memset(&ofn, 0, sizeof(ofn));
     ofn.lStructSize = sizeof(ofn);
-    ofn.lpstrFilter = L"All Files\0*.*\0\0";
+    ofn.lpstrFilter = filter;
+    ofn.nFilterIndex = 1;
     ofn.lpstrFile = file;
     ofn.nMaxFile = 1024;
     ofn.lpstrTitle = utf8_to_wide(title ? title : "Save File");
     ofn.Flags = OFN_EXPLORER | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
-    if (GetSaveFileNameW(&ofn)) {
+    // With this set the dialog adds the chosen group's extension itself, and
+    // asks before replacing a file of that name.
+    if (w32_type_ext(types, 1, ext, sizeof(ext))) ofn.lpstrDefExt = utf8_to_wide(ext);
+    if (w32_file_dialog(GetSaveFileNameW, &ofn)) {
         return strdup(wide_to_utf8(file));
     }
     return strdup("");
