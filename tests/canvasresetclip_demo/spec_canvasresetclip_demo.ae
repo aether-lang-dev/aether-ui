@@ -57,6 +57,10 @@ main() {
             spec.assert_true(pixel_at(25, 75) != red(), "bottom-left took no red")
             spec.assert_true(pixel_at(25, 75) != blue(), "bottom-left took no blue")
         }
+
+        spec.it("answers /nodes with what the app published, no scene behind it") callback {
+            spec.assert_contains(uidriver.get_body("/canvas/1/nodes"), "red quadrant", "vg.nodes_publish")
+        }
     }
     return spec.run_summary(fw)
 }

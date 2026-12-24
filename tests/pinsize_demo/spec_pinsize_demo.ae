@@ -52,6 +52,9 @@ main() {
         spec.it("a field wider than the minimum is as wide as asked too") callback {
             spec.assert_true(wait_named("wide field", "w", 300), "set_width(300): ${named_int("wide field", "w")} wide")
         }
+        spec.it("a field lower than the theme's own is as high as asked") callback {
+            spec.assert_true(wait_named("low field", "h", 22), "set_height(22): ${named_int("low field", "h")} high")
+        }
         spec.it("a canvas pinned below the size it was made at") callback {
             spec.assert_true(wait_named("pinned canvas", "w", 120), "made 200, pinned to 120 wide: ${named_int("pinned canvas", "w")}")
             spec.assert_true(wait_named("pinned canvas", "h", 120), "and 120 high: ${named_int("pinned canvas", "h")}")

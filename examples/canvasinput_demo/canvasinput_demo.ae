@@ -22,6 +22,7 @@
 import ui
 import ui (NO_WIDGET, window, vstack, hstack, text, root_vstack, canvas_create,
     canvas_on_key, canvas_on_key_release, canvas_on_text,
+    canvas_waits_for_focus, canvas_widget, a11y_label,
     enable_test_server_root, backend_name)
 import std.os (os_getenv)
 import std.string
@@ -35,6 +36,7 @@ main() {
     text_label = NO_WIDGET
     input = 0
     other = 0
+    waiting = 0
 
     main_root = root_vstack(6) {
         text("Canvas input demo")
@@ -52,6 +54,7 @@ main() {
         canvas_create(60, 20)             // "bare": no handlers at all
         input = canvas_create(240, 60)     // keys and text
         other = canvas_create(60, 20)      // a second key canvas, registered last
+        waiting = canvas_create(60, 20)    // takes text, and waits for the keyboard
     }
 
     canvas_on_key(input) callback |k: string| {
@@ -67,6 +70,9 @@ main() {
         ui.set_text(text_label, typed)
     }
     canvas_on_key(other) callback |k: string| { }
+    canvas_waits_for_focus(waiting)
+    canvas_on_text(waiting) callback |t: string| { }
+    a11y_label(canvas_widget(waiting), "waiting")
 
     app = ui.app_create("Canvas input demo", 360, 260)
     if os_getenv("AETHER_UI_TEST_PORT") != null {

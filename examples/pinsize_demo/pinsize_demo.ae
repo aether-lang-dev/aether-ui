@@ -11,7 +11,7 @@
 // The demo states them and a spec reads back what each widget really got.
 import ui
 import ui (window, vstack, hstack, textfield, button, onclick, canvas_create,
-    canvas_widget, canvas_size, set_width, a11y_label, enable_test_server)
+    canvas_widget, canvas_size, set_width, set_height, a11y_label, enable_test_server)
 import std.os (os_getenv)
 
 main() {
@@ -27,6 +27,11 @@ main() {
                 wide = textfield("wide") callback |v: string| { }
                 _e = a11y_label(wide, "wide field")
                 _f = set_width(wide, 300)
+            }
+            _low = hstack(8) {
+                low = textfield("low") callback |v: string| { }
+                _h = a11y_label(low, "low field")
+                _i = set_height(low, 22)
             }
             cv = canvas_create(200, 200)
             canvas_size(cv, 120, 120)

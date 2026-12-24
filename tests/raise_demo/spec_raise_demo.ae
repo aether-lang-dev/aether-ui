@@ -1,0 +1,50 @@
+// spec_raise_demo.ae — zstack_raise brings a panel above the one that lay
+// over it, for the pointer as for the eye, and leaves its state alone.
+import std.spec
+import std.string
+import uidriver
+
+f(id: int, name: string) -> int { return uidriver.widget_int_field_by_id(id, name) }
+
+panel_of(txt: string) -> int { return f(uidriver.widget_id_by_text(txt), "parent") }
+
+// The panel that answers where the two overlap: what a real hit-test finds
+// there, or the panel that holds it.
+on_top() -> int {
+    green = panel_of("green")
+    violet = panel_of("violet")
+    x = (f(violet, "x") + f(green, "x") + f(green, "w")) / 2
+    y = (f(violet, "y") + f(green, "y") + f(green, "h")) / 2 + 20
+    body = uidriver.get_body("/window/pick?x=${x}&y=${y}")
+    if string.contains(body, "\"handle\":${green},") == 1 { return green }
+    if string.contains(body, "\"handle\":${violet},") == 1 { return violet }
+    return 0
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    green = panel_of("green")
+    violet = panel_of("violet")
+
+    spec.describe(fw, "zstack_raise") {
+        spec.it("starts with the panel added last on top") callback {
+            spec.assert_eq(on_top(), violet, "violet covers green")
+        }
+        spec.it("brings a panel to the front, where it was") callback {
+            x = f(green, "x")
+            uidriver.click_widget(uidriver.widget_id_by_text("raise green"))
+            spec.assert_eq(on_top(), green, "green covers violet")
+            spec.assert_eq(f(green, "x"), x, "and has not moved")
+        }
+        spec.it("raises the other again") callback {
+            uidriver.click_widget(uidriver.widget_id_by_text("raise violet"))
+            spec.assert_eq(on_top(), violet, "violet covers green")
+        }
+        spec.it("does nothing to the panel already on top") callback {
+            uidriver.click_widget(uidriver.widget_id_by_text("raise violet"))
+            spec.assert_eq(on_top(), violet, "violet still covers green")
+        }
+    }
+    return spec.run_summary(fw)
+}

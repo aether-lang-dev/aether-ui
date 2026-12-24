@@ -673,6 +673,12 @@ int aether_ui_prompt_scripted_at(int index) {
     return r ? r->scripted : 0;
 }
 
+int aether_ui_prompt_unattended(int kind, int headless) {
+    if (headless) return 1;
+    const char* name = aether_ui_prompt_kind_name(kind);
+    return *name && aether_ui_prompt_queued(name) > 0;
+}
+
 int aether_ui_prompt_queued(const char* kind_name) {
     int n = 0;
     int only = (kind_name && *kind_name) ? prompt_kind_of(kind_name) : -2;

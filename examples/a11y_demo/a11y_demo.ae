@@ -50,7 +50,11 @@ main() {
                 _gd = a11y_description(gear, "Open the settings panel")
 
                 // An announcement, said from the gear without moving focus.
-                _say = btn("Announce") callback { _a = a11y_announce(gear, "Settings saved") }
+                say = btn("Announce") callback { _a = a11y_announce(gear, "Settings saved") }
+                // A long one, as a drawn canvas needs to tell what is on it.
+                told = ""
+                for (i = 0; i < 100; i++) { told = "${told}line ${i}, " }
+                _ld = a11y_description(say, "${told}the end")
             }
             divider()
 

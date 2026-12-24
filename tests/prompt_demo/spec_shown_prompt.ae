@@ -1,0 +1,42 @@
+// spec_shown_prompt.ae -- a queued answer is used in a window that is shown,
+// not only under AETHER_UI_HEADLESS (from the Slint ports). A spec that needs
+// a laid-out window could not drive a file dialog: the real one opened and
+// waited for a person.
+//
+// Every dialog here has its answer queued first. Without the fix the real
+// dialog opens and holds the UI thread, and the label never changes.
+import std.spec
+import uidriver
+import std.string
+
+answered(rid: int, button: string, want: string) -> string {
+    uidriver.click_widget(uidriver.widget_id_by_text(button))
+    seen = ""
+    for (i = 0; i < 40; i++) {
+        seen = uidriver.widget_text_by_id(rid)
+        if string.equals(seen, want) == 1 { return seen }
+        sleep(50)
+    }
+    return seen
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    rid = uidriver.widget_id_by_text("result: none")
+
+    spec.describe(fw, "a queued answer in a shown window") {
+        spec.it("is what each file dialog returns") callback {
+            uidriver.answer_prompt("open", "/tmp/a.mp3")
+            uidriver.answer_prompt("save", "/tmp/b.m3u")
+            uidriver.answer_prompt("folder", "/tmp/c")
+            spec.assert_str_eq(answered(rid, "Open a song", "open: /tmp/a.mp3"), "open: /tmp/a.mp3", "open")
+            spec.assert_str_eq(answered(rid, "Export playlist", "save: /tmp/b.m3u"), "save: /tmp/b.m3u", "save")
+            spec.assert_str_eq(answered(rid, "Pick a library", "folder: /tmp/c"), "folder: /tmp/c", "folder")
+        }
+        spec.it("is recorded as scripted") callback {
+            spec.assert_contains(uidriver.prompts(), "\"answer\":\"/tmp/a.mp3\",\"scripted\":true", "the open one")
+        }
+    }
+    return spec.run_summary(fw)
+}

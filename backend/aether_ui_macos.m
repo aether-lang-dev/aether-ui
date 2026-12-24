@@ -4905,6 +4905,22 @@ void aether_ui_zstack_place(int handle, int x, int y) {
     }
 }
 
+// zstack_raise: the last subview is the topmost. They are sorted, not added
+// again: taking v out of its superview would drop its constraints and the
+// keyboard with them.
+static NSComparisonResult aeui_raise_last(NSView* a, NSView* b, void* raised) {
+    if (a == (__bridge NSView*)raised) return NSOrderedDescending;
+    if (b == (__bridge NSView*)raised) return NSOrderedAscending;
+    return NSOrderedSame;
+}
+void aether_ui_zstack_raise(int handle) {
+    NSView* v = (__bridge NSView*)aether_ui_get_widget(handle);
+    NSView* p = v ? [v superview] : nil;
+    if (!v || !p || get_widget_type(handle_for_view(p)) != AUI_ZSTACK) return;
+    if ([[p subviews] lastObject] == v) return;
+    [p sortSubviewsUsingFunction:aeui_raise_last context:(__bridge void*)v];
+}
+
 // click_through: hitTest: answers nil for the view and what is in it, so the
 // press goes to the sibling beneath. The view's class is swapped for a
 // subclass of its own that says so (made once for each class).
@@ -6018,9 +6034,9 @@ static char* aeui_run_open_panel(const char* title, const char* start_dir,
                                  BOOL folders) {
     // runModal would block forever: the shared queue answers instead (a
     // POST /prompts/answer script, else "").
-    if (aeui_is_headless())
-        return aether_ui_prompt_headless(folders ? AEUI_PROMPT_FOLDER : AEUI_PROMPT_OPEN,
-                                         title, start_dir);
+    int kind = folders ? AEUI_PROMPT_FOLDER : AEUI_PROMPT_OPEN;
+    if (aether_ui_prompt_unattended(kind, aeui_is_headless()))
+        return aether_ui_prompt_headless(kind, title, start_dir);
     NSOpenPanel* panel = [NSOpenPanel openPanel];
     if (title) [panel setTitle:[NSString stringWithUTF8String:title]];
     [panel setCanChooseFiles:folders ? NO : YES];
@@ -6050,7 +6066,7 @@ char* aether_ui_file_pick_folder(const char* title, const char* start_dir) {
 }
 
 char* aether_ui_file_save(const char* title, const char* default_name) {
-    if (aeui_is_headless())
+    if (aether_ui_prompt_unattended(AEUI_PROMPT_SAVE, aeui_is_headless()))
         return aether_ui_prompt_headless(AEUI_PROMPT_SAVE, title, default_name);
     NSSavePanel* panel = [NSSavePanel savePanel];
     if (title) [panel setTitle:[NSString stringWithUTF8String:title]];
@@ -9431,6 +9447,9 @@ void aether_ui_canvas_on_key_release_impl(int canvas_id, void* boxed_closure) {
 // to interpretKeyEvents:, and the view, an NSTextInputClient, gets the text
 // in insertText: -- the layout's character, a dead key's composition, an
 // input method's word.
+// AppKit gives a canvas the keyboard only on a click or a makeFirstResponder:.
+void aether_ui_canvas_waits_for_focus_impl(int canvas_id) { (void)canvas_id; }
+
 void aether_ui_canvas_on_text_impl(int canvas_id, void* boxed_closure) {
     CanvasState* cs = get_canvas_state(canvas_id);
     if (!cs || !boxed_closure) return;

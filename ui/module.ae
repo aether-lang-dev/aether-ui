@@ -20,7 +20,7 @@ exports (
     canvas_capture_pointer, canvas_pointer_captured,
     _surface_window_factory, _surface_render_factory, _surface_record_factory,
     app_run, app_create, app_start,
-    vstack, hstack, scrollview, zstack, zstack_place, click_through, form, section, navstack,
+    vstack, hstack, scrollview, zstack, zstack_place, zstack_raise, click_through, form, section, navstack,
     splitview, split_position, split_set_position, on_layout, weight, style_weight, rtl, wrap,
     tabs, tab, on_tab_change, tab_select, tab_selected,
     nav_push, nav_pop, nav_depth, nav_page,
@@ -121,7 +121,7 @@ exports (
     transition_overlay, overlay_is_exiting,
     overlay_material, overlay_material_effective,
     transition,
-    canvas_on_hover, canvas_on_scroll, canvas_gesture_probe,
+    canvas_waits_for_focus, canvas_on_hover, canvas_on_scroll, canvas_gesture_probe,
     edge,
     vg_tooltip_show, vg_tooltip_hide, vg_tooltip_drawn,
     each, each_update, each_count, each_parent,
@@ -304,6 +304,7 @@ extern aether_ui_canvas_on_move_impl(canvas_id: int, boxed_closure: ptr)
 extern aether_ui_canvas_on_key_impl(canvas_id: int, boxed_closure: ptr)
 extern aether_ui_canvas_on_key_release_impl(canvas_id: int, boxed_closure: ptr)
 extern aether_ui_canvas_on_text_impl(canvas_id: int, boxed_closure: ptr)
+extern aether_ui_canvas_waits_for_focus_impl(canvas_id: int)
 extern aether_ui_canvas_on_release_impl(canvas_id: int, boxed_closure: ptr)
 extern aether_ui_canvas_on_right_press_impl(canvas_id: int, boxed_closure: ptr)
 extern aether_ui_canvas_on_right_release_impl(canvas_id: int, boxed_closure: ptr)
@@ -494,6 +495,7 @@ extern aether_ui_text_set_typography(handle: Widget, underline: int, script: int
 extern aether_ui_text_set_decor(handle: Widget, top: int, top_rgb: int, right: int, right_rgb: int, bottom: int, bottom_rgb: int, left: int, left_rgb: int, bar: float, bar_rgb: int, corner_rgb: int)
 extern aether_ui_set_font_family(handle: Widget, family: string)
 extern aether_ui_zstack_place(handle: Widget, x: int, y: int)
+extern aether_ui_zstack_raise(handle: Widget)
 extern aether_ui_set_click_through(handle: Widget, on: int)
 extern aether_ui_set_corner_radius(handle: Widget, radius: float)
 extern aether_ui_button_set_flat(handle: Widget, on: int)
@@ -1355,6 +1357,16 @@ canvas_on_text(cid: int, cb: fn) {
     aether_ui_canvas_on_text_impl(cid, boxed)
 }
 
+// canvas_waits_for_focus(cid) — a canvas with canvas_on_key or canvas_on_text
+// takes the keyboard as soon as it is on screen, which a game wants. One
+// field among several says this first, and has the keyboard only once it is
+// clicked, tabbed to or given it with focus(). Before the handlers:
+//   canvas_waits_for_focus(cv)
+//   canvas_on_text(cv) callback |t: string| { ... }
+canvas_waits_for_focus(cid: int) {
+    aether_ui_canvas_waits_for_focus_impl(cid)
+}
+
 // canvas_on_release(cid, cb) — fire cb(x, y) (canvas-local px) when the pointer
 // button is released. Pairs with canvas_on_click (press) + canvas_on_move to
 // form a press→drag→release swipe (the Rubik's cube uses it to read a swipe's
@@ -1611,6 +1623,15 @@ zstack(_ctx: ptr) {
 // zstack_place(h, 0, 0) is placed too; the zstack's other children still fill.
 zstack_place(handle: Widget, x: int, y: int) -> Widget {
     aether_ui_zstack_place(handle, x, y)
+    return handle
+}
+
+// zstack_raise(h): the child h of a zstack above the others, as if it had been
+// added last. It stays where it is, its state and the keyboard with it, which
+// taking it out and adding it again would lose: what a window inside the
+// window needs when it is clicked.
+zstack_raise(handle: Widget) -> Widget {
+    aether_ui_zstack_raise(handle)
     return handle
 }
 

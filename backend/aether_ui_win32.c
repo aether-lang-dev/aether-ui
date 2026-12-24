@@ -6692,6 +6692,20 @@ void aether_ui_zstack_place(int handle, int x, int y) {
     w32_request_layout(parent);
 }
 
+// zstack_raise: the top of the parent's z-order, which is also where a child
+// goes when it is added.
+void aether_ui_zstack_raise(int handle) {
+    Widget* w = widget_at(handle);
+    if (!w || !w->hwnd) return;
+    HWND parent = GetAncestor(w->hwnd, GA_PARENT);
+    Widget* pw = widget_at(handle_for_hwnd(parent));
+    if (!pw || pw->kind != WK_ZSTACK) return;
+    if (!GetWindow(w->hwnd, GW_HWNDPREV)) return;
+    SetWindowPos(w->hwnd, HWND_TOP, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    RedrawWindow(w->hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+}
+
 void aether_ui_set_width_impl(int handle, int px) {
     Widget* w = widget_at(handle);
     if (!w) return;
@@ -9443,7 +9457,7 @@ static int CALLBACK w32_browse_init_cb(HWND hwnd, UINT msg, LPARAM lp, LPARAM da
 char* aether_ui_file_open(const char* title, const char* start_dir) {
     // A modal would block on CI: the shared queue answers instead (a
     // POST /prompts/answer script, else "").
-    if (aeui_is_headless())
+    if (aether_ui_prompt_unattended(AEUI_PROMPT_OPEN, aeui_is_headless()))
         return aether_ui_prompt_headless(AEUI_PROMPT_OPEN, title, start_dir);
     ensure_win_init();
     wchar_t file[1024] = L"";
@@ -9468,7 +9482,7 @@ char* aether_ui_file_open(const char* title, const char* start_dir) {
 // needs no COM vtable plumbing to stay readable in C. BIF_NEWDIALOGSTYLE is
 // what gives it the resizable modern chooser with a New Folder button.
 char* aether_ui_file_pick_folder(const char* title, const char* start_dir) {
-    if (aeui_is_headless())
+    if (aether_ui_prompt_unattended(AEUI_PROMPT_FOLDER, aeui_is_headless()))
         return aether_ui_prompt_headless(AEUI_PROMPT_FOLDER, title, start_dir);
     ensure_win_init();
     BROWSEINFOW bi;
@@ -9493,7 +9507,7 @@ char* aether_ui_file_pick_folder(const char* title, const char* start_dir) {
 }
 
 char* aether_ui_file_save(const char* title, const char* default_name) {
-    if (aeui_is_headless())
+    if (aether_ui_prompt_unattended(AEUI_PROMPT_SAVE, aeui_is_headless()))
         return aether_ui_prompt_headless(AEUI_PROMPT_SAVE, title, default_name);
     ensure_win_init();
     wchar_t file[1024] = L"";
@@ -11795,6 +11809,7 @@ typedef struct {
     AeClosure* on_pointer_delta; // relative motion (dx,dy) from WM_MOUSEMOVE
     int delta_x, delta_y, delta_known, tracking_leave;
     int captured;          // the pointer's capture: 0 none, 1 held
+    int waits_focus;       // doesn't take the keyboard when shown
     // Last-paint metrics for the compositor instrumentation
     // (GET /canvas/{id}/debug). `last_paint_area` is the pixel area the
     // last paint covered: the summed clip-rect area when the paint was
@@ -12250,7 +12265,12 @@ void aether_ui_canvas_on_key_impl(int canvas_id, void* boxed_closure) {
     // parented to the hidden holder, so SetFocus wouldn't stick (mirrors the
     // GTK "focus on map" lesson). The window-show path grabs it once the
     // window is up; clicking the canvas also focuses it (WM_LBUTTONDOWN).
-    pending_key_canvas = canvas_id;
+    if (!cv->waits_focus) pending_key_canvas = canvas_id;
+}
+
+void aether_ui_canvas_waits_for_focus_impl(int canvas_id) {
+    if (canvas_id < 1 || canvas_id > canvas_count) return;
+    canvases[canvas_id - 1].waits_focus = 1;
 }
 
 // Key-up hook: WM_KEYUP → same GDK-style name into the closure. Focus/tab-stop
@@ -12273,7 +12293,7 @@ void aether_ui_canvas_on_text_impl(int canvas_id, void* boxed_closure) {
     cv->text_high = 0;
     LONG_PTR st = GetWindowLongPtrW(cv->hwnd, GWL_STYLE);
     SetWindowLongPtrW(cv->hwnd, GWL_STYLE, st | WS_TABSTOP);
-    if (!pending_key_canvas) pending_key_canvas = canvas_id;
+    if (!pending_key_canvas && !cv->waits_focus) pending_key_canvas = canvas_id;
 }
 
 // One WM_CHAR code unit for a canvas: surrogate pairs joined, control

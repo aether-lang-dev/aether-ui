@@ -3289,6 +3289,7 @@ typedef struct {
     AeClosure* on_right_release; // and up
     AeClosure* on_pointer_delta; // relative motion (dx,dy): a hover, a drag, or GCMouse while locked
     int captured;          // 1 while the scene holds the pointer locked
+    int waits_focus;       // doesn't take the keyboard when shown
     double hover_x, hover_y;
     int hover_known;
     int last_w, last_h;    // on_resize fires on CHANGE only, never per-frame
@@ -4052,6 +4053,8 @@ int aether_ui_canvas_render_range_rgba_impl(int canvas_id, int start, int end,
 }
 - (void)didMoveToWindow {
     [super didMoveToWindow];
+    CanvasState* cs = get_canvas_state(self.canvasId);
+    if (cs && cs->waits_focus) return;
     if (self.window && [self canBecomeFirstResponder]) [self becomeFirstResponder];
 }
 - (BOOL)aeuiPresses:(NSSet<UIPress*>*)presses closure:(AeClosure*)c {
@@ -4446,7 +4449,11 @@ void aether_ui_canvas_on_move_impl(int canvas_id, void* boxed_closure) {
 // (else when it joins a window: didMoveToWindow).
 static void aeui_canvas_want_keys(CanvasState* cs) {
     UIView* v = (__bridge UIView*)aether_ui_get_widget(cs->widget_handle);
-    if (v && v.window && !v.isFirstResponder) [v becomeFirstResponder];
+    if (v && v.window && !v.isFirstResponder && !cs->waits_focus) [v becomeFirstResponder];
+}
+void aether_ui_canvas_waits_for_focus_impl(int canvas_id) {
+    CanvasState* cs = get_canvas_state(canvas_id);
+    if (cs) cs->waits_focus = 1;
 }
 void aether_ui_canvas_on_key_impl(int canvas_id, void* boxed_closure) {
     CanvasState* cs = get_canvas_state(canvas_id);
@@ -6164,6 +6171,14 @@ void aether_ui_zstack_place(int handle, int x, int y) {
     }
 }
 
+// zstack_raise: above its siblings, its constraints kept.
+void aether_ui_zstack_raise(int handle) {
+    UIView* v = (__bridge UIView*)aether_ui_get_widget(handle);
+    UIView* p = v ? v.superview : nil;
+    if (!v || !p || get_widget_type(aether_ui_handle_for_widget((__bridge void*)p)) != AUI_ZSTACK) return;
+    [p bringSubviewToFront:v];
+}
+
 // click_through: a view that takes no touches, and none of what is in it:
 // hit-testing answers the view beneath.
 void aether_ui_set_click_through(int handle, int on) {
@@ -7254,17 +7269,17 @@ void aether_ui_context_menu_item_accel_impl(int handle, const char* label,
 // from the shared queue like every other backend (a POST /prompts/answer
 // script, else ""), so a spec reaches the same branches here as elsewhere.
 char* aether_ui_file_open(const char* title, const char* start_dir) {
-    if (aeui_is_headless())
+    if (aether_ui_prompt_unattended(AEUI_PROMPT_OPEN, aeui_is_headless()))
         return aether_ui_prompt_headless(AEUI_PROMPT_OPEN, title, start_dir);
     return strdup("");
 }
 char* aether_ui_file_save(const char* title, const char* default_name) {
-    if (aeui_is_headless())
+    if (aether_ui_prompt_unattended(AEUI_PROMPT_SAVE, aeui_is_headless()))
         return aether_ui_prompt_headless(AEUI_PROMPT_SAVE, title, default_name);
     return strdup("");
 }
 char* aether_ui_file_pick_folder(const char* title, const char* start_dir) {
-    if (aeui_is_headless())
+    if (aether_ui_prompt_unattended(AEUI_PROMPT_FOLDER, aeui_is_headless()))
         return aether_ui_prompt_headless(AEUI_PROMPT_FOLDER, title, start_dir);
     return strdup("");
 }

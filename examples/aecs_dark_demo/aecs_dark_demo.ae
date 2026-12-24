@@ -13,22 +13,32 @@
 
 import ui
 import ui (NO_WIDGET, root_vstack, text, btn, textfield, textarea, textarea_set_text,
-    set_text, create_styles, st_color, st_bg, apply_styles,
+    set_text, picker, picker_add, a11y_label, style_bg_color, style_text_color,
+    create_styles, st_color, st_bg, apply_styles,
     enable_test_server_root)
 import std.os (os_getenv)
 
 main() {
     field = NO_WIDGET
     area = NO_WIDGET
+    styled = NO_WIDGET
+    choice = NO_WIDGET
     main_root = root_vstack(10) {
         text("Dark theme")
         _b = btn("MMMM WWWW") callback { }
         field = textfield("") callback |_s: string| { }
         area = textarea("") callback |_s: string| { }
+        // Coloured one at a time, with no sheet: a second path in a backend.
+        styled = textarea("") callback |_s: string| { }
+        choice = picker() callback |_i: int| { }
     }
+    picker_add(choice, "MMMM WWWW")
+    a11y_label(styled, "styled area")
+    a11y_label(choice, "styled picker")
     // Text in both fields, so their colour has something to be drawn on.
     _ = set_text(field, "MMMM WWWW")
     textarea_set_text(area, "MMMM WWWW")
+    textarea_set_text(styled, "MMMM WWWW")
 
     s = create_styles()
     st_bg(s, "root", 0x1b1d20)
@@ -42,8 +52,13 @@ main() {
     st_color(s, "textarea", 0xe4e4e4)
     st_bg(s, "textarea", 0x2a2d31)
     apply_styles(NO_WIDGET, s)
+    // #3a2030, which is not the sheet's, with the sheet's light text.
+    style_bg_color(styled, 58.0 / 255.0, 32.0 / 255.0, 48.0 / 255.0, 1.0)
+    style_text_color(styled, 228.0 / 255.0, 228.0 / 255.0, 228.0 / 255.0)
+    style_bg_color(choice, 58.0 / 255.0, 32.0 / 255.0, 48.0 / 255.0, 1.0)
+    style_text_color(choice, 228.0 / 255.0, 228.0 / 255.0, 228.0 / 255.0)
 
-    app = ui.app_create("AeCS dark", 360, 300)
+    app = ui.app_create("AeCS dark", 360, 460)
     if os_getenv("AETHER_UI_TEST_PORT") != null {
         enable_test_server_root(9222, main_root)
     }

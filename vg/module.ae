@@ -38,6 +38,7 @@
 // via scene_new + a GTK backend and hands it to these verbs.
 
 exports (
+    nodes_wanted, nodes_publish,
     view_box,
     circle, rect, rrect, line, path, text, text_sized, text_anchored, g,
     // Raster element: image(x, y, w, h) { image_pixels(...) / image_bytes(...) / image_fit(...) }
@@ -1617,6 +1618,13 @@ vg_flush(scene: ptr) {
         }
     }
 }
+
+// For a canvas drawn with no scene behind it (ui.canvas_* called directly):
+// what the driver's GET /canvas/{id}/nodes answers for it, a JSON array in the
+// shape a scene's nodes have. nodes_wanted() is 0 when no driver could ask,
+// so an app need not build it then.
+nodes_wanted() -> int { return aether_ui_canvas_nodes_wanted() }
+nodes_publish(canvas_id: int, json: string) { aether_ui_canvas_nodes_publish(canvas_id, json) }
 
 // The scene's nodes as JSON, in draw order: kind, visibility, canvas-px
 // bounds (as hit-testing has them), paint, classes and, for a text, its text. What a

@@ -949,18 +949,20 @@ static void handle_request_inner(AeuiReply* out,
             send_http(out, 404, "Not Found", "text/plain",
                       "/a11y not supported by this backend");
         } else {
-            char role[64] = "", name[512] = "", desc[512] = "", said[512] = "";
+            // A drawn canvas describes itself in its description: a long one.
+            char role[64] = "", name[512] = "", desc[4096] = "", said[512] = "";
             h->widget_a11y(id, role, sizeof(role), name, sizeof(name),
                            desc, sizeof(desc));
             // The last announcement it made (a11y_announce), and how many.
             int nsaid = aether_ui_a11y_announced_get_impl(id, said, sizeof(said));
             // Escape name/desc minimally (quotes/backslash/control).
-            char ne[1040], de[1040], se[1040];
+            char ne[1040], de[8200], se[1040];
             for (int p = 0; p < 3; p++) {
                 const char* src = p == 0 ? name : p == 1 ? desc : said;
                 char* out = p == 0 ? ne : p == 1 ? de : se;
+                int room = p == 1 ? (int)sizeof(de) : (int)sizeof(ne);
                 int j = 0;
-                for (int i = 0; src[i] && j < (int)sizeof(ne) - 8; i++) {
+                for (int i = 0; src[i] && j < room - 8; i++) {
                     unsigned char ch = (unsigned char)src[i];
                     if (ch == '"' || ch == '\\') { out[j++] = '\\'; out[j++] = (char)ch; }
                     else if (ch < 0x20) { out[j++] = ' '; }
@@ -968,7 +970,7 @@ static void handle_request_inner(AeuiReply* out,
                 }
                 out[j] = '\0';
             }
-            char body[3400];
+            char body[10600];
             snprintf(body, sizeof(body),
                      "{\"role\":\"%s\",\"name\":\"%s\",\"description\":\"%s\",\"announced\":\"%s\",\"announcements\":%d}",
                      role, ne, de, se, nsaid);

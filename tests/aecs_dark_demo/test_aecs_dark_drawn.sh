@@ -111,10 +111,11 @@ def check(ok, msg):
     print(("  ok   " if ok else "  FAIL ") + msg)
     if not ok: fails += 1
 
-SHEET_BG = {"button": "#33373c", "textfield": "#2a2d31", "textarea": "#2a2d31"}
+SHEET_BG = {"button": "#33373c", "textfield": "#2a2d31", "textarea": "#2a2d31",
+            "styled area": "#3a2030", "styled picker": "#3a2030"}
 TOL = 10
 for kind in kinds:
-    w = next((w for w in widgets if w.get("type") == kind), None)
+    w = next((w for w in widgets if kind in (w.get("type"), w.get("a11y_name"))), None)
     check(w is not None, "%s: in /widgets" % kind)
     if w is None: continue
     check(w.get("bg") == SHEET_BG[kind] and w.get("fg") == "#e4e4e4",
@@ -162,6 +163,13 @@ rc=0
 shot || { echo "FAIL: no /widgets or /screenshot"; exit 1; }
 python3 "$TMP/check.py" "$TMP/widgets.json" "$TMP/shot.png" \
     button,textfield,textarea "as built:" || rc=1
+
+# The ones coloured by themselves (bg_color, text_color). A native picker is
+# the platform's own to draw, so its colours are asked of GTK alone.
+own="styled area"
+case "$(uname -s)" in Linux|FreeBSD) own="$own,styled picker" ;; esac
+python3 "$TMP/check.py" "$TMP/widgets.json" "$TMP/shot.png" \
+    "$own" "coloured without a sheet:" || rc=1
 
 for kind in textfield textarea; do
     curl -sf -m 5 -X POST "$BASE/widget/$(id_of "$kind")/focus" >/dev/null ||

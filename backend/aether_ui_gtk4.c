@@ -2167,6 +2167,15 @@ void aether_ui_set_width_impl(int handle, int px) {
     gtk_widget_set_hexpand(w, FALSE);
 }
 
+static void aether_ui_apply_css(int handle, GtkWidget* widget, const char* property_css);
+
+// The theme gives an entry a floor of its own (34px in Adwaita), which a size
+// request can't go below: one given a height has only that.
+static void aeui_entry_floor_off(int handle, GtkWidget* w, int height) {
+    if (height > 0 && (GTK_IS_ENTRY(w) || GTK_IS_PASSWORD_ENTRY(w)))
+        aether_ui_apply_css(handle, w, "min-height: 0px;");
+}
+
 void aether_ui_set_height_impl(int handle, int px) {
     GtkWidget* w = (GtkWidget*)aether_ui_get_widget(handle);
     if (!w) return;
@@ -2174,6 +2183,7 @@ void aether_ui_set_height_impl(int handle, int px) {
     gtk_widget_get_size_request(w, &cur_w, NULL);
     gtk_widget_set_size_request(w, cur_w, px);
     aeui_drawing_area_pin_size(w);
+    aeui_entry_floor_off(handle, w, px);
     gtk_widget_set_vexpand(w, FALSE);
 }
 
@@ -3714,6 +3724,16 @@ void aether_ui_zstack_place(int handle, int x, int y) {
     gtk_widget_queue_allocate(p);
 }
 
+// zstack_raise: GTK draws and picks a widget's children in their order, the
+// last on top, so a raised one goes to the end. Reordering never unparents it.
+void aether_ui_zstack_raise(int handle) {
+    GtkWidget* w = aether_ui_get_widget(handle);
+    GtkWidget* p = w ? gtk_widget_get_parent(w) : NULL;
+    if (!w || !p || !GTK_IS_OVERLAY(p)) return;
+    if (!gtk_widget_get_next_sibling(w)) return;
+    gtk_widget_insert_before(w, p, NULL);
+}
+
 // click_through: the pointer passes through the widget and what is in it
 // (GTK picks only widgets that can be targets, a subtree at a time).
 void aether_ui_set_click_through(int handle, int on) {
@@ -4210,6 +4230,16 @@ static void aether_ui_apply_css(int handle, GtkWidget* widget, const char* prope
     widget_css_set(handle, key, css);
 }
 
+// A picker is a drop-down round a button, and the theme paints the button: its
+// rules name that node too, as a direct child. Writes the selector of w's inner
+// face, under the class cls, or "". (A text area's inner view is a widget with a
+// handle of its own, handle + 1, and is given the colours by that: a sheet
+// colours the two halves one after the other, and the last must win.)
+static void aeui_inner_selector(GtkWidget* w, const char* cls, char* out, size_t n) {
+    out[0] = '\0';
+    if (GTK_IS_DROP_DOWN(w)) snprintf(out, n, ".%s > button", cls);
+}
+
 void aether_ui_set_bg_color(int handle, double r, double g, double b, double a) {
     GtkWidget* w = aether_ui_get_widget(handle);
     if (!w) return;
@@ -4227,15 +4257,18 @@ void aether_ui_set_bg_color(int handle, double r, double g, double b, double a) 
             "button.flat.%s:hover { background-color: rgb(%d,%d,%d); background-image: none; }",
             cls, ri, gi, bi, cls, ri, gi, bi);
     } else {
+        char inner[160];
+        aeui_inner_selector(w, cls, inner, sizeof(inner));
         snprintf(css, sizeof(css),
-            ".%s { background: rgba(%d,%d,%d,%.2f); }",
-            cls, ri, gi, bi, a);
+            ".%s%s%s { background: rgba(%d,%d,%d,%.2f); }",
+            cls, inner[0] ? ", " : "", inner, ri, gi, bi, a);
     }
     global_css_set_keyed(cls, css);
     // Stash the packed color for driver readback (styled_bg_impl): a theme
     // swap must be provable from the backend, not just the DSL model.
     g_object_set_data(G_OBJECT(w), "aeui-styled-bg",
                       GINT_TO_POINTER(((ri & 255) << 16) | ((gi & 255) << 8) | (bi & 255) | 0x1000000));
+    if (aeui_textarea_view(handle)) aether_ui_set_bg_color(handle + 1, r, g, b, a);
 }
 
 void aether_ui_set_bg_gradient(int handle,
@@ -4272,6 +4305,19 @@ void aether_ui_set_text_color(int handle, double r, double g, double b) {
         snprintf(prop, sizeof(prop), "color: rgb(%d,%d,%d);",
             (int)(r * 255), (int)(g * 255), (int)(b * 255));
         aether_ui_apply_css(handle, w, prop);
+        if (GTK_IS_TEXT_VIEW(w)) {
+            char caret[140];
+            snprintf(caret, sizeof(caret), "caret-%s", prop);
+            aether_ui_apply_css(handle, w, caret);
+        }
+        char cls[32], inner[160], css[320];
+        snprintf(cls, sizeof(cls), "aui-fg-%d", handle);
+        aeui_inner_selector(w, cls, inner, sizeof(inner));
+        if (inner[0]) {
+            gtk_widget_add_css_class(w, cls);
+            snprintf(css, sizeof(css), "%s { %s }", inner, prop);
+            global_css_set_keyed(cls, css);
+        }
     }
     // Stash for driver readback (styled_fg_impl); marker bit distinguishes
     // "explicitly black" from "never set".
@@ -4279,6 +4325,7 @@ void aether_ui_set_text_color(int handle, double r, double g, double b) {
         GINT_TO_POINTER((((int)(r * 255) & 255) << 16) |
                         (((int)(g * 255) & 255) << 8) |
                         ((int)(b * 255) & 255) | 0x1000000));
+    if (aeui_textarea_view(handle)) aether_ui_set_text_color(handle + 1, r, g, b);
 }
 
 // pango_attr_list_filter takes out the attributes this says TRUE for.
@@ -4774,6 +4821,7 @@ void aether_ui_set_height(int handle, int height) {
     gtk_widget_get_size_request(w, &keep_w, NULL);
     gtk_widget_set_size_request(w, keep_w, height);
     aeui_drawing_area_pin_size(w);
+    aeui_entry_floor_off(handle, w, height);
     // A pinned height means "this is exactly my size" — stop expanding.
     // valign FILL (not CENTER): a height()'d CONTAINER — e.g. a scrollview
     // holding a list — must fill the box it was just given, or it centres a
@@ -5154,14 +5202,12 @@ static void on_file_chooser_response(GtkNativeDialog* dlg, int response,
 static char* aeui_run_file_chooser(const char* title, GtkFileChooserAction action,
                                    const char* default_name,
                                    const char* start_dir) {
-    if (aeui_is_headless()) {
-        if (action == GTK_FILE_CHOOSER_ACTION_SAVE)
-            return aether_ui_prompt_headless(AEUI_PROMPT_SAVE, title, default_name);
-        return aether_ui_prompt_headless(
-            action == GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER ? AEUI_PROMPT_FOLDER
-                                                            : AEUI_PROMPT_OPEN,
-            title, start_dir);
-    }
+    int kind = action == GTK_FILE_CHOOSER_ACTION_SAVE ? AEUI_PROMPT_SAVE
+             : action == GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER ? AEUI_PROMPT_FOLDER
+             : AEUI_PROMPT_OPEN;
+    if (aether_ui_prompt_unattended(kind, aeui_is_headless()))
+        return aether_ui_prompt_headless(kind, title,
+            action == GTK_FILE_CHOOSER_ACTION_SAVE ? default_name : start_dir);
     ensure_gtk_init();
     const char* accept = "_Open";
     if (action == GTK_FILE_CHOOSER_ACTION_SAVE) accept = "_Save";
@@ -8995,7 +9041,13 @@ static gboolean on_canvas_key(GtkEventControllerKey* ctrl, guint keyval,
 // the grab doesn't stick and keys go nowhere. Defer it to the "map" signal.
 static void on_canvas_map_focus(GtkWidget* w, gpointer data) {
     (void)data;
-    gtk_widget_grab_focus(w);
+    if (!g_object_get_data(G_OBJECT(w), "aeui-waits-focus")) gtk_widget_grab_focus(w);
+}
+
+void aether_ui_canvas_waits_for_focus_impl(int canvas_id) {
+    CanvasState* cs = get_canvas_state(canvas_id);
+    GtkWidget* w = cs ? aether_ui_get_widget(cs->widget_handle) : NULL;
+    if (w) g_object_set_data(G_OBJECT(w), "aeui-waits-focus", GINT_TO_POINTER(1));
 }
 
 // A click anywhere on the canvas returns keyboard focus to it (clicking a
@@ -9022,7 +9074,7 @@ void aether_ui_canvas_on_key_impl(int canvas_id, void* boxed_closure) {
 
     // Take focus when mapped (grab here is too early — window not shown yet).
     g_signal_connect(w, "map", G_CALLBACK(on_canvas_map_focus), NULL);
-    if (gtk_widget_get_mapped(w)) gtk_widget_grab_focus(w);
+    if (gtk_widget_get_mapped(w)) on_canvas_map_focus(w, NULL);
 
     // Re-focus on click so the canvas keeps keyboard input after a button steals
     // focus. Capture phase so it co-exists with the coords click gesture.
@@ -9128,7 +9180,7 @@ void aether_ui_canvas_on_text_impl(int canvas_id, void* boxed_closure) {
     // on a click.
     gtk_widget_set_focusable(w, TRUE);
     g_signal_connect(w, "map", G_CALLBACK(on_canvas_map_focus), NULL);
-    if (gtk_widget_get_mapped(w)) gtk_widget_grab_focus(w);
+    if (gtk_widget_get_mapped(w)) on_canvas_map_focus(w, NULL);
     GtkGesture* fclick = gtk_gesture_click_new();
     gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(fclick),
                                                GTK_PHASE_CAPTURE);

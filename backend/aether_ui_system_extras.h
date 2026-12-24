@@ -169,7 +169,8 @@ const char* aether_ui_opened_url_at(int index);   // "" when out of range
 // Kinds are the dialogs ui/module.ae exposes: "open" (open_file), "save"
 // (save_file), "folder" (pick_folder) and "alert" (alert). An alert has
 // nothing to answer -- it returns nothing -- so it is recorded but cannot
-// be queued for. Outside headless none of this runs: the real dialog does.
+// be queued for. Outside headless a queued answer is used the
+// same way; with none queued the real dialog opens.
 // ---------------------------------------------------------------------------
 #define AEUI_PROMPT_OPEN   0
 #define AEUI_PROMPT_SAVE   1
@@ -197,6 +198,10 @@ const char* aether_ui_prompt_answer_at(int index);
 int         aether_ui_prompt_scripted_at(int index);   // 1 a queued answer was used
 // Answers queued and not yet consumed, for `kind_name` ("" = all kinds).
 int         aether_ui_prompt_queued(const char* kind_name);
+// 1 when a file or folder dialog of this kind must not open but be answered
+// by aether_ui_prompt_headless: headless, or an answer is queued for it. Only
+// the driver queues any, so an app in front of a person never sees this.
+int         aether_ui_prompt_unattended(int kind, int headless);
 
 // ---------------------------------------------------------------------------
 // Headless clipboard

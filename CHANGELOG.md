@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`zstack_raise(h)`: a zstack's child above the others.** It keeps its
+  place, its state and the keyboard, so panels that overlap can come forward
+  when they are clicked. All five backends; run on GTK4, macOS and Windows,
+  compiled for iOS. From Schevana (MIT), whose desktop's windows are a
+  zstack's children. `examples/raise_demo` and its spec show it.
+- **`vg.nodes_publish(canvas, json)` and `vg.nodes_wanted()`**: a canvas drawn
+  with no scene behind it can answer the driver's `GET /canvas/{id}/nodes`.
+  From the Slint ports. `canvasresetclip_demo` and its spec show it.
+- **`canvas_waits_for_focus(cid)`: a canvas that takes text and doesn't take
+  the keyboard by itself.** One with a key or text handler has it as soon as
+  it is on screen, so of several drawn fields the last one had it. All five
+  backends; run on GTK4, macOS and Windows, compiled for iOS. From Schevana.
+  `canvasinput_demo` and its spec show it.
 - **`AETHER_UI_OPT` for `build.sh`**: how the C is optimised, `AETHER_UI_OPT=-O2
   ./build.sh app.ae` for an app that does real work of its own. Unset, macOS,
   Linux and FreeBSD build at `-O0` as before, and Windows at `-O2`.
@@ -622,6 +635,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A text area's and a picker's colours, on GTK4.** `bg_color` and
+  `text_color` coloured the scrolled window or the drop-down and not the text
+  view or the button that the theme paints over it, so both stayed white in a
+  dark app. The caret takes the text's colour too. Found, and first mended, by
+  Schevana. `aecs_dark_demo`'s test reads both from the window's pixels.
+- **A queued dialog answer is used in a shown window.** `POST /prompts/answer`
+  was heard only under `AETHER_UI_HEADLESS`, so a spec with a window on screen
+  got the real file dialog, waiting for a person. On all five backends;
+  `spec_shown_prompt` covers it. From the Slint ports, for GTK4.
+- **The driver's `/widget/{id}/a11y` gives up to 4095 bytes of a description**,
+  not 511. Reported by the Slint ports.
+- **A text field as low as it is asked to be, on GTK4.** The theme's own
+  minimum (34px in Adwaita) was a floor under `set_height`. `pinsize_demo` and
+  its spec have one 22px high. From Schevana.
 - **GTK: an item of a popped menu (`menu_popup`) runs when a person chooses
   it.** The menu was taken down before its item was activated, so a click or
   Return on one did nothing; the driver's `/menu` route went round it.

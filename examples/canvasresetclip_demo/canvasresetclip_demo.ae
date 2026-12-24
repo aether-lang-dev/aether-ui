@@ -18,6 +18,7 @@ import ui
 import ui (window, vstack, text, root_vstack,
     canvas_create, canvas_clip_rect, canvas_reset_clip, canvas_fill_rect,
     enable_test_server_root)
+import vg
 import std.os (os_getenv)
 
 main() {
@@ -40,6 +41,10 @@ main() {
     app = ui.app_create("Canvas reset-clip demo", 320, 240)
     if os_getenv("AETHER_UI_TEST_PORT") != null {
         enable_test_server_root(9222, main_root)
+        // No vg scene drew this canvas, so it says itself what is on it.
+        if vg.nodes_wanted() == 1 {
+            vg.nodes_publish(cv, "[{\"kind\":\"rect\",\"name\":\"red quadrant\"}]")
+        }
     }
     ui.app_start(app, main_root)
 }

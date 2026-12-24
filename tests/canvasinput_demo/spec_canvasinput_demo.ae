@@ -16,6 +16,7 @@
 import std.spec
 import uidriver
 import std.string
+import std.json
 import std.os
 
 // The text of the label that starts with `prefix` ("" when there is none).
@@ -44,6 +45,20 @@ wait_label(prefix: string, want: string) -> string {
     return got
 }
 
+// The widget with this accessible name, or 0.
+named(name: string) -> int {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "a11y_name"), name) == 1 {
+            found = uidriver.field_int(w, "id")
+        }
+    }
+    json.json_free(v)
+    return found
+}
+
 alive() -> int { return uidriver.get_status("/widgets") }
 
 backend() -> string {
@@ -63,6 +78,20 @@ real_keys() -> int {
 main() {
     fw = spec.init()
     uidriver.wait_server()
+
+    spec.describe(fw, "a canvas that waits for the keyboard") {
+        spec.it("doesn't take it when it appears, though it takes text") callback {
+            id = named("waiting")
+            spec.assert_true(id != 0, "it is there")
+            spec.assert_true(uidriver.focused_widget() != id, "another has it")
+        }
+        spec.it("has it once it is given it") callback {
+            had = uidriver.focused_widget()
+            uidriver.focus_widget(named("waiting"))
+            spec.assert_eq(uidriver.focused_widget(), named("waiting"), "now it has")
+            if had > 0 { uidriver.focus_widget(had) }
+        }
+    }
 
     spec.describe(fw, "a canvas with no input handlers (#213)") {
         spec.it("survives a real wheel turn, which it does not handle") callback {

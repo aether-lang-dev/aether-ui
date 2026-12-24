@@ -1,0 +1,39 @@
+// raise_demo — two panels of a zstack that overlap; pressing one's button
+// brings that panel to the front (zstack_raise). The text field keeps what
+// was typed in it, and the keyboard, since the panel is never taken out.
+import ui (window, vstack, zstack, zstack_place, zstack_raise, text, btn,
+    textfield, weight, width, height, bg_color, edge_insets, enable_test_server)
+import std.os (os_getenv)
+
+main() {
+    window("raise demo", 420, 300) {
+        desk = zstack() {
+            weight(1)   // it holds placed panels, which give it no height
+            vstack(0) { bg_color(0.13, 0.14, 0.2, 1.0) }
+        }
+        green = vstack(desk as int, 6) {
+            width(220)
+            height(160)
+            bg_color(0.62, 0.81, 0.42, 1.0)
+            text("green")
+            textfield("typed in green") callback |t: string| { }
+        }
+        violet = vstack(desk as int, 6) {
+            width(220)
+            height(160)
+            bg_color(0.73, 0.6, 0.97, 1.0)
+            text("violet")
+        }
+        btn(green as int, "raise green") callback {
+            _g = zstack_raise(green)
+        }
+        btn(violet as int, "raise violet") callback {
+            _v = zstack_raise(violet)
+        }
+        edge_insets(green, 8, 8, 8, 8)
+        edge_insets(violet, 8, 8, 8, 8)
+        _pg = zstack_place(green, 30, 30)
+        _pv = zstack_place(violet, 120, 90)
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}

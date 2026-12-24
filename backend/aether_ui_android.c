@@ -3040,6 +3040,7 @@ JMETHOD(M_View_requestFocus, C_View, "requestFocus", "()Z");
 JMETHOD(M_View_requestFocusDir, C_View, "requestFocus", "(I)Z");
 JMETHOD(M_View_requestFocusFromTouch, C_View, "requestFocusFromTouch", "()Z");
 JMETHOD(M_View_requestLayout, C_View, "requestLayout", "()V");
+JMETHOD(M_View_bringToFront, C_View, "bringToFront", "()V");
 JMETHOD(M_View_setContentDescription, C_View, "setContentDescription", "(Ljava/lang/CharSequence;)V");
 JMETHOD(M_View_announceForAccessibility, C_View, "announceForAccessibility", "(Ljava/lang/CharSequence;)V");
 JMETHOD(M_View_setAccessibilityDelegate, C_View, "setAccessibilityDelegate",
@@ -4991,6 +4992,18 @@ void aether_ui_zstack_place(int handle, int x, int y) {
     aeui_unframe(env);
 }
 
+// zstack_raise: the last child of a frame is drawn, and touched, on top.
+void aether_ui_zstack_raise(int handle) {
+    AeuiWidget* w = live_widget(handle);
+    if (!w || !w->parent || !w->view) return;
+    AeuiWidget* p = live_widget(w->parent);
+    if (!p || p->type != AUI_ZSTACK) return;
+    JNIEnv* env = aeui_frame(16);
+    if (!env) return;
+    JV(w->view, M_View_bringToFront);
+    aeui_unframe(env);
+}
+
 // click_through: the pointer passes through the widget (and what is in it) to
 // what lies beneath. A container takes no touches of its own; a canvas
 // (AetherCanvas) is told to pass them on; the driver's pick skips it.
@@ -6166,7 +6179,8 @@ static void aeui_pick_run(void* arg) {
 }
 
 static char* aeui_pick(int prompt_kind, int kind, const char* title, const char* detail) {
-    if (aeui_is_headless()) return aether_ui_prompt_headless(prompt_kind, title, detail);
+    if (aether_ui_prompt_unattended(prompt_kind, aeui_is_headless()))
+        return aether_ui_prompt_headless(prompt_kind, title, detail);
     AeuiPick p = { kind, title, detail, NULL };
     aeui_android_run_sync(aeui_pick_run, &p);
     return p.out ? p.out : strdup("");
@@ -9318,6 +9332,9 @@ void aether_ui_canvas_on_key_release_impl(int canvas_id, void* boxed_closure) {
 // input method (onCreateInputConnection, commitText) and hands a hardware
 // key's character over too (AetherCanvas.typed); both reach
 // native_canvas_text.
+// A View here takes the keyboard on a touch, not when it appears.
+void aether_ui_canvas_waits_for_focus_impl(int canvas_id) { (void)canvas_id; }
+
 void aether_ui_canvas_on_text_impl(int canvas_id, void* boxed_closure) {
     CanvasState* cs = get_canvas_state(canvas_id);
     if (!cs || !boxed_closure) return;
