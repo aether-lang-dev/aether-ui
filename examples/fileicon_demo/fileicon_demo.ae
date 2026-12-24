@@ -13,16 +13,71 @@
 
 import ui
 import ui (NO_WIDGET, window, vstack, hstack, text, btn, divider, file_icon,
-    set_file_icon, image_size, image_tint, enable_test_server)
+    set_file_icon, image_size, image_tint, file_icon_rgba, image_thumbnail,
+    png_base64, canvas_create, canvas_draw_image_ptr, enable_test_server)
 import std.os (os_getenv)
+import std.mem
+import std.fs
+import std.string
+import std.encoding (base64_decode)
+
+// A picture 200 by 100, red on the left and half-clear blue on the right,
+// written as a PNG for image_thumbnail to read.
+write_picture(path: string) {
+    pix = malloc(200 * 100 * 4)
+    for (i = 0; i < 200 * 100; i++) {
+        if i % 200 < 100 { mem.set_int(pix, i * 4, 0xFF0000FF as int) } else { mem.set_int(pix, i * 4, 0x80FF0000 as int) }
+    }
+    raw, _err = base64_decode(png_base64(pix, 200, 100))
+    _w = fs.write_binary(path, string.bytes(raw))
+    free(pix)
+}
+
+// The pixel at (x, y): "r,g,b,a".
+pixel(pix: ptr, w: int, x: int, y: int) -> string {
+    at = (y * w + x) * 4
+    return "${mem.get_byte(pix, at)},${mem.get_byte(pix, at + 1)},${mem.get_byte(pix, at + 2)},${mem.get_byte(pix, at + 3)}"
+}
+
+// The two as pixels, drawn side by side, and what they came out as.
+show_pixels(cv: int, said: Widget, path: string) {
+    icon, iw, ih = file_icon_rgba("notes.txt", 48)
+    solid = 0
+    if icon != null {
+        for (i = 0; i < iw * ih; i++) { if mem.get_byte(icon, i * 4 + 3) > 0 { solid = solid + 1 } }
+        canvas_draw_image_ptr(cv, 0.0, 0.0, iw, ih, icon, iw * ih * 4)
+        free(icon)
+    }
+    drawn = "drawn"
+    if solid == 0 || solid == iw * ih { drawn = "not drawn" }
+    thumb, tw, th = image_thumbnail(path, 40)
+    colours = "none"
+    if thumb != null {
+        colours = "${pixel(thumb, tw, 5, 10)} ${pixel(thumb, tw, 35, 10)}"
+        canvas_draw_image_ptr(cv, 60.0, 0.0, tw, th, thumb, tw * th * 4)
+        free(thumb)
+    }
+    absent, nw, _nh = image_thumbnail("/no/such.png", 40)
+    if absent != null { nw = 1 }
+    ui.set_text(said, "icon ${iw}x${ih} ${drawn}, thumb ${tw}x${th} ${colours}, missing ${nw}")
+}
 
 main() {
     swapper = NO_WIDGET
     rebound = NO_WIDGET
 
-    window("file icons", 420, 340) {
+    window("file icons", 420, 520) {
         vstack(8) {
             text("The platform's icon for each kind of entry")
+            // An icon and a picture's thumbnail as pixels, on a canvas.
+            cv = canvas_create(110, 48)
+            said = text("")
+            dir = os_getenv("TMPDIR")
+            if dir == null { dir = os_getenv("TEMP") }
+            if dir == null { dir = "/tmp" }
+            path = "${dir}/aeui_thumb.png"
+            write_picture(path)
+            show_pixels(cv, said, path)
             divider()
 
             hstack(8) {

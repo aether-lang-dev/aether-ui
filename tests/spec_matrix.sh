@@ -97,6 +97,7 @@ SUITES=(
   "each|examples/each_demo|each_demo/spec_each_demo|"
   "clearchildren|examples/rebuild_demo|rebuild_demo/spec_rebuild_demo|"
   "fileicon|examples/fileicon_demo|fileicon_demo/spec_fileicon_demo|"
+  "richtext|examples/richtext_demo|richtext_demo/spec_richtext_demo|AETHER_UI_HEADLESS=1"
   "scrollbg|examples/scrollbg_demo|scrollbg_demo/spec_scrollbg_demo|"
   "dropon|examples/dropon_demo|dropon_demo/spec_dropon_demo|"
   "markdown|examples/markdown_demo|markdown_demo/spec_markdown_demo|"

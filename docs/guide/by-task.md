@@ -38,6 +38,8 @@ The in-block words and their handle forms are tabled in
 | A list whose rows are built by a callback, and its selection | `examples/listbox_demo`; `apps/font_picker` for `listbox` with `on_select` |
 | A large virtualised grid configured in its own block | `examples/datagrid_demo`: `datagrid(…) { cells() callback …; headers() callback … }` |
 | A file list's icon beside each name, in a grid | `examples/datagrid_demo`, "Icons": `cell_icon(16) callback \|r: int, c: int\| { return png_base64 }`, "" for a cell with none |
+| The system's own icon for each file, or a small picture of it, in a grid or on a canvas | `examples/fileicon_demo`: `file_icon_rgba(path, 32)`, `image_thumbnail(path, 128)`; `png_base64(pix, w, h)` for `cell_icon` |
+| A label with some words bold, coloured or a link | `examples/richtext_demo`: `richtext(300) { span("Copied ", ""); span("12 files", "bold"); span_link("the log", url) }`, `richtext_on_link` |
 | A results grid that fills its region and takes a new result of any size | `examples/gridfill_demo`: `datagrid(0, 0, 0, 0, 0) { … }` (0 shown rows and columns: as many as fit), `datagrid_set_rows`, `datagrid_set_cols` |
 | A grid's row double-click | `examples/dblclick_demo` |
 | A multi-line editor with key handling | `examples/textarea_demo`: `text_editor(…) { onkey() callback … }`; `apps/maerkdown` for a whole editor |

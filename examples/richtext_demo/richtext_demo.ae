@@ -1,0 +1,43 @@
+// richtext_demo — a label with several kinds of words in it: richtext(wrap)
+// with span, span_color and span_link in its block. It wraps as one text and
+// is selected and copied as one. A link calls richtext_on_link, or opens. The
+// button writes the first one anew. Driven by tests/richtext_demo.
+import ui (window, vstack, text, btn, bind_text, ui_state_s, ui_set_s, richtext,
+    span, span_color, span_link, richtext_add, richtext_add_link, richtext_clear,
+    richtext_on_link, font_size, enable_test_server)
+import std.os (os_getenv)
+
+main() {
+    said = ui_state_s("followed: nothing")
+    window("rich text", 360, 320) {
+        vstack(10) {
+            note = richtext(300) {
+                span("Copied ", "")
+                span("12 files", "bold")
+                span(" and ", "")
+                span("skipped", "italic underline")
+                span(" 3 <older> & ", "")
+                span("same", "strike")
+                span(" ones to ", "")
+                span_link("Backup", "/Volumes/Backup")
+                span(" with ", "")
+                span("cp -R", "mono")
+                span(". ", "")
+                span_color("Nothing failed.", "bold", 0.1, 0.5, 0.2)
+            }
+            richtext_on_link(note) callback |to: string| { ui_set_s(said, "followed: ${to}") }
+            // All link, so a click anywhere on it is on the link.
+            only = richtext(300) { font_size(20.0); span_link("The whole line is a link", "here") }
+            richtext_on_link(only) callback |to: string| { ui_set_s(said, "followed: ${to}") }
+            // No on_link: it opens.
+            richtext(300) { span_link("The manual", "https://example.org/manual") }
+            bind_text(text(""), said)
+            btn("Write it anew") callback {
+                richtext_clear(note)
+                richtext_add(note, "Done", "bold")
+                richtext_add_link(note, " (log)", "log.txt")
+            }
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}

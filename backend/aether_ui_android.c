@@ -842,6 +842,7 @@ static void aeui_retire_tree(JNIEnv* env, int handle) {
         if (widgets[i].parent == handle && widgets[i].view) aeui_retire_tree(env, i + 1);
     AeuiWidget* w = widget_at(handle);
     if (!w || !w->view) return;
+    aether_ui_richtext_forget(handle);
     (*env)->DeleteGlobalRef(env, w->view);
     w->view = NULL;
     if (w->orig_bg) { (*env)->DeleteGlobalRef(env, w->orig_bg); w->orig_bg = NULL; }
@@ -1992,6 +1993,75 @@ int aether_ui_text_create(const char* text) { return make_text(text, -1); }
 // tall as its lines, as UIKit's preferredMaxLayoutWidth + width pin does.
 int aether_ui_text_wrapped_create(const char* text, int wrap_width_px) {
     return make_text(text, wrap_width_px > 0 ? wrap_width_px : 0);
+}
+
+// The spans as HTML, which the platform makes into styled text. A link opens
+// there by itself: on_link is only the driver's here so far.
+JCLASS(C_Html, "android/text/Html");
+JSTATIC(M_Html_from, C_Html, "fromHtml", "(Ljava/lang/String;I)Landroid/text/Spanned;");
+JCLASS(C_LinkMove, "android/text/method/LinkMovementMethod");
+JSTATIC(M_LinkMove_get, C_LinkMove, "getInstance", "()Landroid/text/method/MovementMethod;");
+JMETHOD(M_TV_setMovement, C_TextView, "setMovementMethod", "(Landroid/text/method/MovementMethod;)V");
+JMETHOD(M_TV_setSelectable, C_TextView, "setTextIsSelectable", "(Z)V");
+
+int aether_ui_richtext_create(int wrap_px) {
+    int h = make_text("", wrap_px > 0 ? wrap_px : 0);
+    AeuiWidget* w = live_widget(h);
+    JNIEnv* env = w ? aeui_frame(8) : NULL;
+    if (!env) return h;
+    JV(w->view, M_TV_setSelectable, JNI_TRUE);
+    jobject move = JSO(M_LinkMove_get);
+    if (move) JV(w->view, M_TV_setMovement, move);
+    aeui_unframe(env);
+    return h;
+}
+
+static char* aeui_html_put(char* o, const char* s) {
+    for (; *s; s++) {
+        if (*s == '&') o += sprintf(o, "&amp;");
+        else if (*s == '<') o += sprintf(o, "&lt;");
+        else if (*s == '>') o += sprintf(o, "&gt;");
+        else if (*s == '"') o += sprintf(o, "&quot;");
+        else if (*s == '\n') o += sprintf(o, "<br>");
+        else if (*s == ' ') o += sprintf(o, "&#32;");
+        else *o++ = *s;
+    }
+    *o = 0;
+    return o;
+}
+
+void aether_ui_richtext_render_impl(int handle) {
+    AeuiWidget* w = live_widget(handle);
+    if (!w || w->type != AUI_TEXT) return;
+    int n = aether_ui_richtext_count(handle);
+    size_t room = 1;
+    for (int i = 0; i < n; i++)
+        room += (strlen(aether_ui_richtext_text(handle, i)) + strlen(aether_ui_richtext_link(handle, i))) * 6 + 160;
+    char* html = (char*)malloc(room);
+    JNIEnv* env = html ? aeui_frame(8) : NULL;
+    if (!env) { free(html); return; }
+    char* o = html;
+    *o = 0;
+    for (int i = 0; i < n; i++) {
+        int st = aether_ui_richtext_style(handle, i), rgb = aether_ui_richtext_rgb(handle, i);
+        const char* to = aether_ui_richtext_link(handle, i);
+        if (to[0]) { o += sprintf(o, "<a href=\""); o = aeui_html_put(o, to); o += sprintf(o, "\">"); }
+        if (rgb >= 0) o += sprintf(o, "<font color=\"#%06x\">", rgb & 0xFFFFFF);
+        o += sprintf(o, "%s%s%s%s%s", st & AETHER_UI_SPAN_BOLD ? "<b>" : "", st & AETHER_UI_SPAN_ITALIC ? "<i>" : "",
+                     st & AETHER_UI_SPAN_MONO ? "<tt>" : "", st & AETHER_UI_SPAN_STRUCK ? "<strike>" : "",
+                     st & AETHER_UI_SPAN_UNDER ? "<u>" : "");
+        o = aeui_html_put(o, aether_ui_richtext_text(handle, i));
+        o += sprintf(o, "%s%s%s%s%s", st & AETHER_UI_SPAN_UNDER ? "</u>" : "", st & AETHER_UI_SPAN_STRUCK ? "</strike>" : "",
+                     st & AETHER_UI_SPAN_MONO ? "</tt>" : "", st & AETHER_UI_SPAN_ITALIC ? "</i>" : "",
+                     st & AETHER_UI_SPAN_BOLD ? "</b>" : "");
+        if (rgb >= 0) o += sprintf(o, "</font>");
+        if (to[0]) o += sprintf(o, "</a>");
+    }
+    jobject styled = JSO(M_Html_from, aeui_jstring(env, html), (jint)0);
+    if (styled) (*env)->CallVoidMethod(env, w->view, J.TextView_setText, styled);
+    aeui_check(env, "richtext");
+    aeui_unframe(env);
+    free(html);
 }
 
 void aether_ui_text_set_anchor(int handle, int anchor) {
@@ -10394,6 +10464,53 @@ int aether_ui_file_icon_create(const char* path) {
     if (w && env) aeui_set_file_icon(env, w, path);
     if (env) aeui_unframe(env);
     return h;
+}
+
+// An icon is a Drawable only a View draws here so far: no pixels.
+unsigned char* aether_ui_file_icon_rgba_impl(const char* path, int px, int* out_w, int* out_h) {
+    (void)path; (void)px;
+    *out_w = *out_h = 0;
+    return NULL;
+}
+
+// The whole picture decoded, then each pixel the mean of those it covers.
+unsigned char* aether_ui_image_thumbnail_impl(const char* path, int max_px, int* out_w, int* out_h) {
+    *out_w = *out_h = 0;
+    FILE* f = path && max_px > 0 ? fopen(path, "rb") : NULL;
+    if (!f) return NULL;
+    unsigned char *data = NULL, *full = NULL, *out = NULL;
+    long len = 0;
+    int fw = 0, fh = 0;
+    if (fseek(f, 0, SEEK_END) == 0 && (len = ftell(f)) > 0 && len < INT_MAX && fseek(f, 0, SEEK_SET) == 0
+        && (data = (unsigned char*)malloc((size_t)len)) && fread(data, 1, (size_t)len, f) == (size_t)len)
+        full = aether_ui_image_decode_rgba_impl(data, (int)len, &fw, &fh);
+    fclose(f);
+    free(data);
+    if (!full) return NULL;
+    int side = fw > fh ? fw : fh;
+    if (side <= max_px) { *out_w = fw; *out_h = fh; return full; }
+    int w = (int)((long long)fw * max_px / side), h = (int)((long long)fh * max_px / side);
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    out = (unsigned char*)malloc((size_t)w * (size_t)h * 4);
+    for (int y = 0; out && y < h; y++)
+        for (int x = 0; x < w; x++) {
+            int x0 = (int)((long long)x * fw / w), x1 = (int)((long long)(x + 1) * fw / w);
+            int y0 = (int)((long long)y * fh / h), y1 = (int)((long long)(y + 1) * fh / h);
+            unsigned long long sum[4] = { 0, 0, 0, 0 }, n = 0;
+            for (int yy = y0; yy < y1; yy++)
+                for (int xx = x0; xx < x1; xx++, n++) {
+                    const unsigned char* s = full + ((size_t)yy * (size_t)fw + (size_t)xx) * 4;
+                    for (int c = 0; c < 3; c++) sum[c] += (unsigned long long)s[c] * s[3];
+                    sum[3] += s[3];
+                }
+            unsigned char* d = out + ((size_t)y * (size_t)w + (size_t)x) * 4;
+            for (int c = 0; c < 3; c++) d[c] = sum[3] ? (unsigned char)(sum[c] / sum[3]) : 0;
+            d[3] = n ? (unsigned char)(sum[3] / n) : 0;
+        }
+    free(full);
+    if (out) { *out_w = w; *out_h = h; }
+    return out;
 }
 
 void aether_ui_file_icon_set(int handle, const char* path) {

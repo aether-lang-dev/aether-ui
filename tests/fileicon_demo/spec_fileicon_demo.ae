@@ -28,6 +28,13 @@ main() {
             spec.assert_eq(n, 6, "every path resolved to a platform icon")
         }
 
+        spec.it("an icon and a thumbnail come as pixels") callback {
+            b = uidriver.get_body("/widgets")
+            spec.assert_contains(b, "icon 48x48 drawn", "the icon at the size asked for, clear round its shape")
+            spec.assert_contains(b, "thumb 40x20 255,0,0,255 0,0,255,128", "the picture made small, its colours kept")
+            spec.assert_contains(b, "missing 0", "and nothing for no file")
+        }
+
         spec.it("the empty widget starts with no picture") callback {
             b = uidriver.get_body("/widgets")
             spec.assert_contains(b, "\"has_image\":false",

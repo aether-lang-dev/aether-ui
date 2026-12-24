@@ -423,6 +423,8 @@ typedef struct {
     // A textarea's editor state (selection, colour runs, key filter, gutter):
     // see "a textarea as an editor's text view". NULL for every other kind.
     struct W32Textarea* ta;
+    int rich;             // a richtext: a RichEdit, read only, its own size
+    COLORREF rich_ground, rich_ink;   // it is drawn with
 } Widget;
 static int w32_paint_decor_ground(HWND child, Widget* cw, HDC hdc, COLORREF ground);
 
@@ -1036,6 +1038,7 @@ static int w32_fills_cross(int kind) {
 // CURRENT rect, which is 0 until laid out — so nested stacks never grew,
 // every descendant inherited zero heights, and driver geometry (and real
 // rendering) was flat. Bottom-up natural sizing is how GTK/AppKit behave.
+static int  w32_rich_height(Widget* w, int width); /* fwd; beside aether_ui_richtext_create */
 static int  w32_measure_grid_natural(HWND grid_hwnd, int* out_w, int* out_h); /* fwd; grids live below */
 static int  w32_grid_next_cell(HWND grid_hwnd, int* out_row, int* out_col);     /* fwd; grids live below */
 static void measure_stack_natural(Widget* sw, int* out_w, int* out_h) {
@@ -1285,6 +1288,11 @@ static void measure_widget_intrinsic(Widget* w, int* out_w, int* out_h) {
         int cur_h = r.bottom - r.top;
         // Ask the control for its natural size via GetTextExtentPoint where it
         // makes sense, else fall back to current size.
+        if (w->kind == WK_TEXT && w->rich) {
+            *out_w = w->pref_width;
+            *out_h = w->pref_height > 0 ? w->pref_height : w32_rich_height(w, w->pref_width);
+            return;
+        }
         if (w->kind == WK_TEXT || w->kind == WK_BUTTON) {
             HDC hdc = GetDC(w->hwnd);
             HFONT font = w->custom_font ? w->custom_font
@@ -6377,6 +6385,170 @@ int aether_ui_textarea_create(const char* placeholder, void* boxed_closure) {
     SendMessageW(h, EM_SETEVENTMASK, 0, ENM_CHANGE);
     SetWindowSubclass(h, w32_ta_proc, 7, (DWORD_PTR)handle);
     return handle;
+}
+
+/* A richtext is a RichEdit too: read only, no frame, no scrolling, as tall as
+   its lines come out at the width it wraps at. */
+static int w32_rich_height(Widget* w, int width) {
+    HDC dc = GetDC(w->hwnd);
+    int dpi = GetDeviceCaps(dc, LOGPIXELSX);
+    FORMATRANGE fr;
+    memset(&fr, 0, sizeof(fr));
+    fr.hdc = fr.hdcTarget = dc;
+    fr.rc.right = MulDiv(width, 1440, dpi);
+    fr.rc.bottom = 0x7FFFFFF;
+    fr.rcPage = fr.rc;
+    fr.chrg.cpMax = -1;
+    SendMessageW(w->hwnd, EM_FORMATRANGE, FALSE, (LPARAM)&fr);
+    SendMessageW(w->hwnd, EM_FORMATRANGE, FALSE, 0);
+    ReleaseDC(w->hwnd, dc);
+    return MulDiv(fr.rc.bottom, dpi, 1440) + 2;
+}
+
+// The span with a link at a point of the control, or -1.
+static int w32_rich_link_at(int handle, HWND hwnd, int x, int y) {
+    POINTL p = { x, y }, at, next;
+    LONG c = (LONG)SendMessageW(hwnd, EM_CHARFROMPOS, 0, (LPARAM)&p);
+    SendMessageW(hwnd, EM_POSFROMCHAR, (WPARAM)&at, c);
+    // It answers with the nearest: past a line's end there is nothing.
+    SendMessageW(hwnd, EM_POSFROMCHAR, (WPARAM)&next, c + 1);
+    if (x < at.x && c > 0) { c--; next = at; SendMessageW(hwnd, EM_POSFROMCHAR, (WPARAM)&at, c); }
+    if (x < at.x || (next.y == at.y ? x > next.x : x > at.x + 12)) return -1;
+    LONG from = 0;
+    for (int i = 0; i < aether_ui_richtext_count(handle); i++) {
+        from += MultiByteToWideChar(CP_UTF8, 0, aether_ui_richtext_text(handle, i), -1, NULL, 0) - 1;
+        if (c < from) return aether_ui_richtext_link(handle, i)[0] ? i : -1;
+    }
+    return -1;
+}
+
+static void w32_rich_colors(Widget* w, COLORREF* ground, COLORREF* ink) {
+    if (w->bg.has_value) *ground = w->bg.color;
+    else if (!w32_ground_behind(w->hwnd, ground)) *ground = w32_system_ground();
+    *ink = w->fg.has_value ? w->fg.color : w32_legible_text(*ground);
+}
+
+static LRESULT CALLBACK w32_rich_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+                                      UINT_PTR id, DWORD_PTR ref) {
+    int handle = (int)ref;
+    switch (msg) {
+        case WM_NCDESTROY:
+            RemoveWindowSubclass(hwnd, w32_rich_proc, id);
+            break;
+        case WM_PAINT: {
+            Widget* w = widget_at(handle);
+            COLORREF ground, ink;
+            if (w) {
+                w32_rich_colors(w, &ground, &ink);
+                if (ground != w->rich_ground || ink != w->rich_ink) aether_ui_richtext_render_impl(handle);
+            }
+            break;
+        }
+        case WM_SETFONT: {
+            LRESULT r = DefSubclassProc(hwnd, msg, wp, lp);
+            aether_ui_richtext_render_impl(handle);
+            return r;
+        }
+        case WM_SETFOCUS: {
+            LRESULT r = DefSubclassProc(hwnd, msg, wp, lp);
+            HideCaret(hwnd);
+            return r;
+        }
+        case WM_MOUSEWHEEL: case WM_MOUSEHWHEEL:
+            return SendMessageW(GetParent(hwnd), msg, wp, lp);
+        case WM_SETCURSOR: {
+            POINT p;
+            GetCursorPos(&p);
+            ScreenToClient(hwnd, &p);
+            if (LOWORD(lp) == HTCLIENT && w32_rich_link_at(handle, hwnd, p.x, p.y) >= 0) {
+                SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_HAND));
+                return TRUE;
+            }
+            break;
+        }
+        case WM_LBUTTONUP: {
+            LRESULT r = DefSubclassProc(hwnd, msg, wp, lp);
+            CHARRANGE sel;
+            SendMessageW(hwnd, EM_EXGETSEL, 0, (LPARAM)&sel);
+            // Words dragged over are being selected, not followed.
+            int link = sel.cpMin == sel.cpMax ? w32_rich_link_at(handle, hwnd, GET_X_LPARAM(lp), GET_Y_LPARAM(lp)) : -1;
+            if (link >= 0) aether_ui_richtext_follow(handle, link);
+            return r;
+        }
+    }
+    return DefSubclassProc(hwnd, msg, wp, lp);
+}
+
+int aether_ui_richtext_create(int wrap_px) {
+    ensure_win_init();
+    const wchar_t* cls = w32_richedit_class();
+    if (!cls) return aether_ui_text_wrapped_create("", wrap_px);
+    HWND h = CreateWindowExW(0, cls, L"", WS_CHILD | WS_VISIBLE | ES_LEFT | ES_MULTILINE | ES_READONLY,
+                             0, 0, 0, 0, widget_holder, NULL, GetModuleHandleW(NULL), NULL);
+    if (!h) return 0;
+    SendMessageW(h, WM_SETFONT, (WPARAM)w32_ui_font(h), TRUE);
+    SendMessageW(h, EM_SETTARGETDEVICE, 0, 0);
+    int handle = register_widget_typed(h, WK_TEXT);
+    Widget* w = widget_at(handle);
+    if (!w) return handle;
+    w->rich = 1;
+    w->text_wrap = 1;
+    w->pref_width = wrap_px;
+    SetWindowSubclass(h, w32_rich_proc, 21, (DWORD_PTR)handle);
+    return handle;
+}
+
+void aether_ui_richtext_render_impl(int handle) {
+    Widget* w = widget_at(handle);
+    if (!w || w->kind != WK_TEXT || !w->hwnd) return;
+    size_t len = 1;
+    int n = aether_ui_richtext_count(handle);
+    for (int i = 0; i < n; i++) len += strlen(aether_ui_richtext_text(handle, i));
+    char* all = (char*)calloc(len, 1);
+    if (!all) return;
+    for (int i = 0; i < n; i++) strcat(all, aether_ui_richtext_text(handle, i));
+    if (!w->rich) { w32_set_text(w, all); free(all); return; }   // no RichEdit: the words
+    w32_cache_text(w, all);
+    free(all);
+    HWND h = w->hwnd;
+    w32_rich_colors(w, &w->rich_ground, &w->rich_ink);
+    SendMessageW(h, WM_SETREDRAW, FALSE, 0);
+    SendMessageW(h, EM_SETBKGNDCOLOR, 0, (LPARAM)w->rich_ground);
+    SETTEXTEX st = { ST_DEFAULT, 1200 };
+    SendMessageW(h, EM_SETTEXTEX, (WPARAM)&st, (LPARAM)L"");
+    CHARFORMAT2W plain;
+    memset(&plain, 0, sizeof(plain));
+    plain.cbSize = sizeof(plain);
+    SendMessageW(h, EM_GETCHARFORMAT, SCF_DEFAULT, (LPARAM)&plain);
+    for (int i = 0; i < n; i++) {
+        int style = aether_ui_richtext_style(handle, i), rgb = aether_ui_richtext_rgb(handle, i);
+        int link = aether_ui_richtext_link(handle, i)[0] != 0;
+        CHARFORMAT2W cf = plain;
+        cf.cbSize = sizeof(cf);
+        cf.dwMask = CFM_BOLD | CFM_ITALIC | CFM_STRIKEOUT | CFM_UNDERLINE | CFM_COLOR | CFM_FACE | CFM_SIZE;
+        cf.dwEffects &= ~(DWORD)CFE_AUTOCOLOR;
+        if (style & AETHER_UI_SPAN_BOLD) cf.dwEffects |= CFE_BOLD;
+        if (style & AETHER_UI_SPAN_ITALIC) cf.dwEffects |= CFE_ITALIC;
+        if (style & AETHER_UI_SPAN_STRUCK) cf.dwEffects |= CFE_STRIKEOUT;
+        if (link || (style & AETHER_UI_SPAN_UNDER)) cf.dwEffects |= CFE_UNDERLINE;
+        if (style & AETHER_UI_SPAN_MONO) wcscpy(cf.szFaceName, L"Consolas");
+        int dark = GetRValue(w->rich_ground) + GetGValue(w->rich_ground) + GetBValue(w->rich_ground) < 384;
+        cf.crTextColor = rgb >= 0 ? RGB((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255)
+                       : link ? (dark ? RGB(0x60, 0xCD, 0xFF) : RGB(0x00, 0x5F, 0xB8)) : w->rich_ink;
+        LONG units = 0;
+        wchar_t* t = w32_wide_heap(aether_ui_richtext_text(handle, i), &units);
+        if (!t) continue;
+        CHARRANGE end = { 0x7FFFFFFE, 0x7FFFFFFE };
+        SendMessageW(h, EM_EXSETSEL, 0, (LPARAM)&end);
+        SendMessageW(h, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
+        SendMessageW(h, EM_REPLACESEL, FALSE, (LPARAM)t);
+        free(t);
+    }
+    CHARRANGE top = { 0, 0 };
+    SendMessageW(h, EM_EXSETSEL, 0, (LPARAM)&top);
+    SendMessageW(h, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(h, NULL, TRUE);
+    w32_refit_text(w);
 }
 
 static void w32_ta_set_text(Widget* w, const char* text) {
@@ -11515,6 +11687,129 @@ int aether_ui_file_icon_create(const char* path) {
 }
 
 
+static HBITMAP w32_dib(HDC dc, int w, int h, unsigned char** px) {
+    BITMAPINFO bi;
+    memset(&bi, 0, sizeof(bi));
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = w;
+    bi.bmiHeader.biHeight = -h;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    return CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void**)px, NULL, 0);
+}
+
+// Drawn on black and on white: how much of the ground shows is what an old
+// icon's mask and a new one's alpha both say.
+unsigned char* aether_ui_file_icon_rgba_impl(const char* path, int px, int* out_w, int* out_h) {
+    *out_w = *out_h = 0;
+    if (!path || !*path || px <= 0 || px > 1024) return NULL;
+    HRESULT com = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    SHFILEINFOW sfi;
+    memset(&sfi, 0, sizeof(sfi));
+    DWORD real = GetFileAttributesW(utf8_to_wide(path));
+    DWORD attrs = real != INVALID_FILE_ATTRIBUTES ? real : FILE_ATTRIBUTE_NORMAL;
+    unsigned char* out = NULL;
+    if (SHGetFileInfoW(utf8_to_wide(path), attrs, &sfi, sizeof(sfi), SHGFI_SYSICONINDEX | SHGFI_USEFILEATTRIBUTES)) {
+        // The shell's lists: 16, 32, 48 and 256 px.
+        static const IID iid = {0x46EB5926,0x582E,0x4017,{0x9F,0xDF,0xE8,0x99,0x8D,0xAA,0x09,0x50}};   // IImageList
+        int list = px <= 16 ? 1 : px <= 32 ? 0 : px <= 48 ? 2 : 4;
+        void* il = NULL;
+        HICON icon = NULL;
+        if (SUCCEEDED(SHGetImageList(list, &iid, &il)) && il)
+            icon = ImageList_GetIcon((HIMAGELIST)il, sfi.iIcon, ILD_TRANSPARENT);
+        HDC dc = icon ? CreateCompatibleDC(NULL) : NULL;
+        unsigned char *black = NULL, *white = NULL;
+        HBITMAP b = dc ? w32_dib(dc, px, px, &black) : NULL;
+        HBITMAP w = dc ? w32_dib(dc, px, px, &white) : NULL;
+        size_t n = (size_t)px * (size_t)px;
+        if (b && w && (out = (unsigned char*)malloc(n * 4))) {
+            memset(white, 255, n * 4);
+            HGDIOBJ was = SelectObject(dc, b);
+            DrawIconEx(dc, 0, 0, icon, px, px, 0, NULL, DI_NORMAL);
+            SelectObject(dc, w);
+            DrawIconEx(dc, 0, 0, icon, px, px, 0, NULL, DI_NORMAL);
+            SelectObject(dc, was);
+            GdiFlush();
+            for (size_t i = 0; i < n; i++) {
+                int a = 255 - (white[i * 4 + 1] - black[i * 4 + 1]);
+                a = a < 0 ? 0 : a > 255 ? 255 : a;
+                for (int c = 0; c < 3; c++) {
+                    int v = a ? (black[i * 4 + 2 - c] * 255 + a / 2) / a : 0;
+                    out[i * 4 + (size_t)c] = (unsigned char)(v > 255 ? 255 : v);
+                }
+                out[i * 4 + 3] = (unsigned char)a;
+            }
+            *out_w = *out_h = px;
+        }
+        if (b) DeleteObject(b);
+        if (w) DeleteObject(w);
+        if (dc) DeleteDC(dc);
+        if (icon) DestroyIcon(icon);
+        if (il) ((IUnknown*)il)->lpVtbl->Release((IUnknown*)il);
+    }
+    if (SUCCEEDED(com)) CoUninitialize();
+    return out;
+}
+
+// Explorer's thumbnail, made and kept by the shell. No static buffer here:
+// this is called off the UI thread.
+unsigned char* aether_ui_image_thumbnail_impl(const char* path, int max_px, int* out_w, int* out_h) {
+    *out_w = *out_h = 0;
+    if (!path || !*path || max_px <= 0) return NULL;
+    wchar_t* wide = (wchar_t*)malloc(sizeof(wchar_t) * 2 * 4096);
+    if (!wide) return NULL;
+    wchar_t* full = wide + 4096;
+    DWORD len = MultiByteToWideChar(CP_UTF8, 0, path, -1, wide, 4096) > 0 ? GetFullPathNameW(wide, 4096, full, NULL) : 0;
+    DWORD attrs = len && len < 4096 ? GetFileAttributesW(full) : INVALID_FILE_ATTRIBUTES;
+    unsigned char* out = NULL;
+    if (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+        HRESULT com = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+        static const IID iid = {0xBCC18B79,0xBA16,0x442F,{0x80,0xC4,0x8A,0x59,0xC3,0x0C,0x46,0x3B}};   // IShellItemImageFactory
+        IShellItemImageFactory* make = NULL;
+        HBITMAP bmp = NULL;
+        // 0x400000 recall on data access, 0x1000 offline: contents not here,
+        // so only a thumbnail the shell has already.
+        SIIGBF how = SIIGBF_THUMBNAILONLY | ((attrs & (0x400000 | FILE_ATTRIBUTE_OFFLINE)) ? SIIGBF_INCACHEONLY : 0);
+        SIZE box = { max_px, max_px };
+        if (SUCCEEDED(SHCreateItemFromParsingName(full, NULL, &iid, (void**)&make)) && make) {
+            if (FAILED(make->lpVtbl->GetImage(make, box, how, &bmp))) bmp = NULL;
+            make->lpVtbl->Release(make);
+        }
+        BITMAP bm;
+        if (bmp && GetObjectW(bmp, sizeof(bm), &bm) && bm.bmWidth > 0 && bm.bmHeight != 0) {
+            int w = bm.bmWidth, h = bm.bmHeight < 0 ? -bm.bmHeight : bm.bmHeight;
+            size_t n = (size_t)w * (size_t)h;
+            HDC dc = CreateCompatibleDC(NULL);
+            BITMAPINFO bi;
+            memset(&bi, 0, sizeof(bi));
+            bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+            bi.bmiHeader.biWidth = w;
+            bi.bmiHeader.biHeight = -h;
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            out = (unsigned char*)malloc(n * 4);
+            if (out && dc && GetDIBits(dc, bmp, 0, (UINT)h, out, &bi, DIB_RGB_COLORS) == h) {
+                int any = 0;
+                for (size_t i = 0; i < n; i++) {
+                    unsigned char t = out[i * 4];
+                    out[i * 4] = out[i * 4 + 2];
+                    out[i * 4 + 2] = t;
+                    any |= out[i * 4 + 3];
+                }
+                if (any) aether_ui_rgba_unpremultiply(out, n);
+                else for (size_t i = 0; i < n; i++) out[i * 4 + 3] = 255;   // a picture with no alpha
+                *out_w = w;
+                *out_h = h;
+            } else { free(out); out = NULL; }
+            if (dc) DeleteDC(dc);
+        }
+        if (bmp) DeleteObject(bmp);
+        if (SUCCEEDED(com)) CoUninitialize();
+    }
+    free(wide);
+    return out;
+}
+
 int aether_ui_image_has_content(int handle) {
     Widget* w = widget_at(handle);
     if (!w || w->kind != WK_IMAGE || !w->hwnd) return 0;
@@ -16532,6 +16827,7 @@ static void w32_drain_graveyard(void) {
 // rows. A tinted list that repopulates often would eventually stop drawing.
 static void w32_release_handle_state(int h) {
     if (h < 1) return;
+    aether_ui_richtext_forget(h);
     w32_image_release(h);
     if (h <= w32_tint_len) {
         if (w32_tint_base[h - 1]) { DeleteObject(w32_tint_base[h - 1]);

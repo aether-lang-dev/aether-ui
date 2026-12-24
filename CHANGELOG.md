@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`richtext(wrap) { … }`**: a label with several kinds of words in it, by
+  `span("12 files", "bold")`, `span_color` and `span_link`. It wraps, is
+  selected and is copied as one text. A link opens, or calls
+  `richtext_on_link` (on Android a tap always opens it). The driver reports
+  `spans`, and `POST /widget/{id}/follow?i=N` follows a link.
+  `richtext_demo`.
+- **`file_icon_rgba(path, px)`** and **`image_thumbnail(path, max_px)`**: the
+  system's icon for a file, and a picture file made small, as pixels to draw on
+  a canvas; **`png_base64(pixels, w, h)`** makes them what a grid's
+  `cell_icon` takes. A thumbnail is read small where the format allows, off the
+  UI thread if wanted, and never fetches a file that is only in the cloud.
+  Android has thumbnails only. `fileicon_demo`.
 - **Tabs that come and go**: `tab(tv as int, "Notes") { … }` adds a page to
   tabs already built, and `tab_remove`, `tab_move`, `tab_set_title`,
   `tab_title` and `tab_count` do the rest. The page showing stays the one
@@ -741,6 +753,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **iOS: `file_icon("")` is empty**, as elsewhere, a tint is reported as its
+  colour, and a tinted icon keeps its tint when it is given another path.
 - **iOS and Android: `on_tab_change` runs only when the page changes**, as on
   the desktops; selecting the page already showing ran it again.
 - **GTK4: `focus` on a textarea lets it be typed in.** The focus went to the

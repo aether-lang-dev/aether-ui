@@ -709,6 +709,167 @@ int aether_ui_reveal(const char* path) {
     return 1;
 }
 
+// The spans of each rich label, in the order they are read. A label with none
+// yet has no entry until its first span or on_link.
+typedef struct { char* text; char* link; int style, rgb; } AeuiSpan;
+typedef struct { int handle; AeuiSpan* spans; int n; void* on_link; } AeuiRich;
+static AeuiRich* g_rich = NULL;
+static int g_rich_n = 0, g_rich_cap = 0;
+void aether_ui_richtext_render_impl(int handle);
+void aether_ui_open_url_impl(const char* url);
+
+static AeuiRich* rich_of(int handle, int make) {
+    for (int i = 0; i < g_rich_n; i++) if (g_rich[i].handle == handle) return &g_rich[i];
+    if (!make || handle < 1) return NULL;
+    if (g_rich_n == g_rich_cap) {
+        int cap = g_rich_cap ? g_rich_cap * 2 : 8;
+        AeuiRich* grown = (AeuiRich*)realloc(g_rich, sizeof(AeuiRich) * (size_t)cap);
+        if (!grown) return NULL;
+        g_rich = grown;
+        g_rich_cap = cap;
+    }
+    AeuiRich* r = &g_rich[g_rich_n++];
+    memset(r, 0, sizeof(*r));
+    r->handle = handle;
+    return r;
+}
+
+static void rich_empty(AeuiRich* r) {
+    for (int i = 0; i < r->n; i++) { free(r->spans[i].text); free(r->spans[i].link); }
+    free(r->spans);
+    r->spans = NULL;
+    r->n = 0;
+}
+
+void aether_ui_richtext_add(int handle, const char* text, int style, int rgb, const char* link) {
+    AeuiRich* r = text && text[0] ? rich_of(handle, 1) : NULL;
+    AeuiSpan* grown = r ? (AeuiSpan*)realloc(r->spans, sizeof(AeuiSpan) * (size_t)(r->n + 1)) : NULL;
+    if (!grown) return;
+    r->spans = grown;
+    AeuiSpan* s = &r->spans[r->n++];
+    s->text = prompt_dup(text);
+    s->link = prompt_dup(link);
+    s->style = style;
+    s->rgb = rgb;
+    aether_ui_richtext_render_impl(handle);
+}
+
+void aether_ui_richtext_clear(int handle) {
+    AeuiRich* r = rich_of(handle, 0);
+    if (!r) return;
+    rich_empty(r);
+    aether_ui_richtext_render_impl(handle);
+}
+
+void aether_ui_richtext_on_link(int handle, void* boxed) {
+    AeuiRich* r = rich_of(handle, 1);
+    if (r) r->on_link = boxed;
+}
+
+int aether_ui_richtext_follow(int handle, int span) {
+    AeuiRich* r = rich_of(handle, 0);
+    if (!r || span < 0 || span >= r->n || !r->spans[span].link || !r->spans[span].link[0]) return 0;
+    char* to = prompt_dup(r->spans[span].link);   // the closure may write the label anew
+    AeClosureLocal* c = (AeClosureLocal*)r->on_link;
+    if (c && c->fn) ((void(*)(void*, const char*))c->fn)(c->env, to);
+    else aether_ui_open_url_impl(to);
+    free(to);
+    return 1;
+}
+
+static AeuiSpan* rich_span(int handle, int span) {
+    AeuiRich* r = rich_of(handle, 0);
+    return r && span >= 0 && span < r->n ? &r->spans[span] : NULL;
+}
+int aether_ui_richtext_count(int handle) { AeuiRich* r = rich_of(handle, 0); return r ? r->n : -1; }
+const char* aether_ui_richtext_text(int handle, int span) { AeuiSpan* s = rich_span(handle, span); return s && s->text ? s->text : ""; }
+const char* aether_ui_richtext_link(int handle, int span) { AeuiSpan* s = rich_span(handle, span); return s && s->link ? s->link : ""; }
+int aether_ui_richtext_style(int handle, int span) { AeuiSpan* s = rich_span(handle, span); return s ? s->style : 0; }
+int aether_ui_richtext_rgb(int handle, int span) { AeuiSpan* s = rich_span(handle, span); return s ? s->rgb : -1; }
+
+void aether_ui_richtext_forget(int handle) {
+    AeuiRich* r = rich_of(handle, 0);
+    if (!r) return;
+    rich_empty(r);
+    *r = g_rich[--g_rich_n];
+}
+
+// A PNG whose data is stored, not compressed: these are icons and thumbnails,
+// decoded again at once, and the build needs no zlib.
+typedef struct { unsigned char* p; size_t n; } AeuiPng;
+static void png_u32(AeuiPng* o, uint32_t v) {
+    for (int s = 24; s >= 0; s -= 8) o->p[o->n++] = (unsigned char)(v >> s);
+}
+static void png_end_chunk(AeuiPng* o, size_t type_at) {
+    uint32_t c = 0xFFFFFFFFu;
+    for (size_t i = type_at; i < o->n; i++) {
+        c ^= o->p[i];
+        for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+    }
+    png_u32(o, ~c);
+}
+
+char* aether_ui_png_base64(const void* rgba, int w, int h) {
+    if (!rgba || w <= 0 || h <= 0 || w > 16384 || h > 16384) return prompt_dup("");
+    size_t row = (size_t)w * 4 + 1, raw = row * (size_t)h;
+    size_t blocks = (raw + 65534) / 65535;
+    size_t idat = 2 + blocks * 5 + raw + 4;
+    AeuiPng o = { (unsigned char*)malloc(idat + 128), 0 };
+    if (!o.p) return prompt_dup("");
+    memcpy(o.p, "\x89PNG\r\n\x1a\n", 8);
+    o.n = 8;
+    png_u32(&o, 13);
+    size_t at = o.n;
+    memcpy(o.p + o.n, "IHDR", 4); o.n += 4;
+    png_u32(&o, (uint32_t)w);
+    png_u32(&o, (uint32_t)h);
+    memcpy(o.p + o.n, "\x08\x06\0\0\0", 5); o.n += 5;
+    png_end_chunk(&o, at);
+    png_u32(&o, (uint32_t)idat);
+    at = o.n;
+    memcpy(o.p + o.n, "IDAT\x78\x01", 6); o.n += 6;
+    uint32_t a = 1, b = 0;
+    size_t left = raw, in_block = 0;
+    const unsigned char* px = (const unsigned char*)rgba;
+    for (size_t i = 0; i < raw; i++) {
+        if (in_block == 0) {
+            in_block = left > 65535 ? 65535 : left;
+            o.p[o.n++] = left == in_block;
+            o.p[o.n++] = (unsigned char)in_block;
+            o.p[o.n++] = (unsigned char)(in_block >> 8);
+            o.p[o.n++] = (unsigned char)~in_block;
+            o.p[o.n++] = (unsigned char)(~in_block >> 8);
+        }
+        unsigned char v = i % row == 0 ? 0 : *px++;   // each row begins with its filter, none
+        o.p[o.n++] = v;
+        a = (a + v) % 65521;
+        b = (b + a) % 65521;
+        in_block--; left--;
+    }
+    png_u32(&o, (b << 16) | a);
+    png_end_chunk(&o, at);
+    png_u32(&o, 0);
+    at = o.n;
+    memcpy(o.p + o.n, "IEND", 4); o.n += 4;
+    png_end_chunk(&o, at);
+
+    static const char d[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    char* out = (char*)malloc((o.n + 2) / 3 * 4 + 1);
+    size_t n = 0;
+    for (size_t i = 0; out && i < o.n; i += 3) {
+        uint32_t v = (uint32_t)o.p[i] << 16;
+        if (i + 1 < o.n) v |= (uint32_t)o.p[i + 1] << 8;
+        if (i + 2 < o.n) v |= o.p[i + 2];
+        out[n++] = d[v >> 18];
+        out[n++] = d[(v >> 12) & 63];
+        out[n++] = i + 1 < o.n ? d[(v >> 6) & 63] : '=';
+        out[n++] = i + 2 < o.n ? d[v & 63] : '=';
+    }
+    if (out) out[n] = 0;
+    free(o.p);
+    return out ? out : prompt_dup("");
+}
+
 int aether_ui_open_with(const char* path, const char* app) {
     if (!path || !path[0] || !app || !app[0]) return 0;
     const char* v = getenv("AETHER_UI_HEADLESS");

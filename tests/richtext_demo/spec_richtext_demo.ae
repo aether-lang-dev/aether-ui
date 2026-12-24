@@ -1,0 +1,51 @@
+// spec_richtext_demo.ae — richtext: its spans, its size, its links.
+//   UI_SPEC=richtext_demo/spec_richtext_demo tests/run_spec.sh
+import std.spec
+import uidriver
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "richtext over AetherUIDriver") {
+        spec.it("the spans are one text") callback {
+            id = uidriver.widget_id_by_text("Copied 12 files and skipped 3 <older> & same ones to Backup with cp -R. Nothing failed.")
+            spec.assert_gt(id, 0, "the whole of it")
+            b = uidriver.get_body("/widget/${id}")
+            spec.assert_contains(b, "{\"text\":\"12 files\",\"style\":1}", "a bold one")
+            spec.assert_contains(b, "{\"text\":\"skipped\",\"style\":18}", "one of two styles")
+            spec.assert_contains(b, "\"style\":1,\"color\":\"#197f33\"", "one of its own colour")
+            spec.assert_contains(b, "\"link\":\"/Volumes/Backup\"", "one that leads somewhere")
+        }
+
+        spec.it("it wraps at its width, as tall as its lines") callback {
+            note = uidriver.widget_id_by_text("Copied 12 files and skipped 3 <older> & same ones to Backup with cp -R. Nothing failed.")
+            short = uidriver.widget_id_by_text("The manual")
+            // Exactly that but on iOS, where a column stretches what is in it.
+            spec.assert_true(uidriver.widget_int_field_by_id(note, "w") >= 300, "300 wide")
+            one = uidriver.widget_int_field_by_id(short, "h")
+            all = uidriver.widget_int_field_by_id(note, "h")
+            spec.assert_gt(one, 10, "a line")
+            spec.assert_gt(all, one + one / 2, "more than one")
+            spec.assert_true(all < one * 5, "and no more than there are")
+        }
+
+        spec.it("a link is told of, by the driver and by a click") callback {
+            id = uidriver.widget_id_by_text("Copied 12 files and skipped 3 <older> & same ones to Backup with cp -R. Nothing failed.")
+            uidriver.post_ok("/widget/${id}/follow?i=7", "the seventh span")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "followed: /Volumes/Backup", 20), "where it leads")
+        }
+
+        spec.it("with nobody to tell, it opens") callback {
+            id = uidriver.widget_id_by_text("The manual")
+            uidriver.post_ok("/widget/${id}/follow?i=0", "the manual")
+            spec.assert_true(uidriver.wait_body_contains("/opened_urls", "https://example.org/manual", 20), "opened")
+        }
+
+        spec.it("written anew") callback {
+            uidriver.click_widget(uidriver.widget_id_by_text("Write it anew"))
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "\"text\":\"Done (log)\"", 20), "the new words")
+        }
+    }
+    return spec.run_summary(fw)
+}

@@ -638,6 +638,25 @@ static int widget_to_json(const AetherDriverHooks* h, int handle,
         }
         n += snprintf(buf + n, bufsize - n, "]");
     }
+    if (aether_ui_richtext_count(handle) >= 0) {
+        n += snprintf(buf + n, bufsize - n, ",\"spans\":[");
+        for (int i = 0; i < aether_ui_richtext_count(handle); i++) {
+            const char* t = aether_ui_richtext_text(handle, i);
+            const char* to = aether_ui_richtext_link(handle, i);
+            if ((size_t)(bufsize - n) < (strlen(t) + strlen(to)) * 6 + 640) break;
+            n += snprintf(buf + n, bufsize - n, "%s{\"text\":", i ? "," : "");
+            n = (int)json_put_str(buf, (size_t)n, t);
+            n += snprintf(buf + n, bufsize - n, ",\"style\":%d", aether_ui_richtext_style(handle, i));
+            if (aether_ui_richtext_rgb(handle, i) >= 0)
+                n += snprintf(buf + n, bufsize - n, ",\"color\":\"#%06x\"", aether_ui_richtext_rgb(handle, i) & 0xFFFFFF);
+            if (to[0]) {
+                n += snprintf(buf + n, bufsize - n, ",\"link\":");
+                n = (int)json_put_str(buf, (size_t)n, to);
+            }
+            buf[n++] = '}';
+        }
+        n += snprintf(buf + n, bufsize - n, "]");
+    }
     // Drag payload is reported after the per-type chain, because ANY widget
     // can be a drag source. Absent means not draggable, which is the default,
     // so an app that never calls draggable() sees no change in the JSON.
@@ -1620,6 +1639,14 @@ static void handle_request_inner(AeuiReply* out,
         char body[64];
         snprintf(body, sizeof(body), "{\"ok\":true,\"position\":%d}", ctx.retval);
         send_http(out, 200, "OK", "application/json", body);
+    } else if (method == 1 && strncmp(path, "/widget/", 8) == 0
+               && strstr(path, "/follow")) {
+        // POST /widget/{id}/follow?i=N — follow the link of a richtext's span
+        // N, as a click on it does. Requests run on the UI thread.
+        const char* i = extract_query_param(path, "i");
+        int ok = aether_ui_richtext_follow(extract_id_from_path(path, "/widget/"), i ? atoi(i) : -1);
+        send_http(out, ok ? 200 : 404, ok ? "OK" : "Not Found", "application/json",
+                  ok ? "{\"ok\":true}" : "{\"error\":\"no link there\"}");
     } else if (method == 1 && strncmp(path, "/widget/", 8) == 0
                && strstr(path, "/tab_select")) {
         // POST /widget/{id}/tab_select?i=N — switch the active tab. Marshaled

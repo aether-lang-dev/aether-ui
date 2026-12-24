@@ -78,6 +78,7 @@
 #include <dlfcn.h>
 #import <QuartzCore/QuartzCore.h>
 #import <CoreText/CoreText.h>
+#include <sys/stat.h>
 #import <ImageIO/ImageIO.h>
 #import <objc/runtime.h>          // objc_setAssociatedObject (a11y strings)
 #import <UserNotifications/UserNotifications.h>  // local notifications
@@ -1310,6 +1311,69 @@ int aether_ui_text_wrapped_create(const char* text, int wrap_width_px) {
     return register_widget_typed((__bridge void*)label, AUI_TEXT);
 }
 
+// A text view that does not scroll is as tall as its words.
+@interface AeuiRichLabel : UITextView <UITextViewDelegate>
+@property (strong) UIFont* baseFont;
+@property (strong) UIColor* baseInk;
+@end
+@implementation AeuiRichLabel
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"   // iOS 17 has another, and calls this one
+- (BOOL)textView:(UITextView*)tv shouldInteractWithURL:(NSURL*)url inRange:(NSRange)r
+     interaction:(UITextItemInteraction)how {
+    (void)tv; (void)r;
+    if (how == UITextItemInteractionInvokeDefaultAction)
+        aether_ui_richtext_follow(aether_ui_handle_for_widget((__bridge void*)self), url.resourceSpecifier.intValue);
+    return NO;
+}
+#pragma clang diagnostic pop
+@end
+
+int aether_ui_richtext_create(int wrap_px) {
+    AeuiRichLabel* l = [[AeuiRichLabel alloc] init];
+    l.translatesAutoresizingMaskIntoConstraints = NO;
+    l.editable = NO;
+    l.selectable = YES;
+    l.scrollEnabled = NO;
+    l.backgroundColor = [UIColor clearColor];
+    l.textContainerInset = UIEdgeInsetsZero;
+    l.textContainer.lineFragmentPadding = 0;
+    l.delegate = l;
+    l.font = [UIFont systemFontOfSize:[UIFont labelFontSize]];   // an empty one has none to resize
+    if (wrap_px > 0) [l.widthAnchor constraintEqualToConstant:(CGFloat)wrap_px].active = YES;
+    return register_widget_typed((__bridge void*)l, AUI_TEXT);
+}
+
+void aether_ui_richtext_render_impl(int handle) {
+    UIView* v = (__bridge UIView*)aether_ui_get_widget(handle);
+    if (![v isKindOfClass:[AeuiRichLabel class]]) return;
+    AeuiRichLabel* l = (AeuiRichLabel*)v;
+    // What it was given before its first words, which then are its font.
+    if (!l.baseFont) l.baseFont = l.font ?: [UIFont systemFontOfSize:[UIFont labelFontSize]];
+    if (!l.baseInk) l.baseInk = l.textColor ?: [UIColor labelColor];
+    NSMutableAttributedString* all = [[NSMutableAttributedString alloc] init];
+    for (int i = 0; i < aether_ui_richtext_count(handle); i++) {
+        int st = aether_ui_richtext_style(handle, i), rgb = aether_ui_richtext_rgb(handle, i);
+        UIFont* f = l.baseFont;
+        if (st & AETHER_UI_SPAN_MONO) f = [UIFont monospacedSystemFontOfSize:f.pointSize weight:UIFontWeightRegular];
+        UIFontDescriptorSymbolicTraits tr = f.fontDescriptor.symbolicTraits;
+        if (st & AETHER_UI_SPAN_BOLD) tr |= UIFontDescriptorTraitBold;
+        if (st & AETHER_UI_SPAN_ITALIC) tr |= UIFontDescriptorTraitItalic;
+        UIFontDescriptor* d = [f.fontDescriptor fontDescriptorWithSymbolicTraits:tr];
+        if (d) f = [UIFont fontWithDescriptor:d size:0];
+        NSMutableDictionary* at = [@{ NSFontAttributeName: f, NSForegroundColorAttributeName: l.baseInk } mutableCopy];
+        if (rgb >= 0) at[NSForegroundColorAttributeName] = aeui_rgb_uicolor(rgb);
+        if (st & AETHER_UI_SPAN_UNDER) at[NSUnderlineStyleAttributeName] = @(NSUnderlineStyleSingle);
+        if (st & AETHER_UI_SPAN_STRUCK) at[NSStrikethroughStyleAttributeName] = @(NSUnderlineStyleSingle);
+        if (aether_ui_richtext_link(handle, i)[0])
+            at[NSLinkAttributeName] = [NSURL URLWithString:[NSString stringWithFormat:@"aeui-span:%d", i]];
+        NSString* t = [NSString stringWithUTF8String:aether_ui_richtext_text(handle, i)];
+        if (t) [all appendAttributedString:[[NSAttributedString alloc] initWithString:t attributes:at]];
+    }
+    l.attributedText = all;
+    [l invalidateIntrinsicContentSize];
+}
+
 void aether_ui_text_set_anchor(int handle, int anchor) {
     UIView* v = (__bridge UIView*)aether_ui_get_widget(handle);
     if ([v isKindOfClass:[UIButton class]]) {
@@ -2202,9 +2266,11 @@ void aether_ui_image_set_tint(int handle, int on, double r, double g, double b) 
 
 int aether_ui_image_get_tint(int handle) {
     UIView* v = (__bridge UIView*)aether_ui_get_widget(handle);
-    if (!v || ![v isKindOfClass:[UIImageView class]]) return 0;
+    if (!v || ![v isKindOfClass:[UIImageView class]]) return -1;
     NSNumber* n = objc_getAssociatedObject(v, &kImgTint);
-    return (n && n.boolValue) ? 1 : 0;
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    if (!n || !n.boolValue || ![v.tintColor getRed:&r green:&g blue:&b alpha:&a]) return -1;
+    return (((int)(r * 255) & 255) << 16) | (((int)(g * 255) & 255) << 8) | ((int)(b * 255) & 255) | 0x1000000;
 }
 
 int aether_ui_image_has_content(int handle) {
@@ -7639,8 +7705,8 @@ char* aether_ui_file_pick_folder(const char* title, const char* start_dir) {
 
 // --- File icon — UIImageView from the file (image → itself; else a doc glyph)-
 static UIImage* aeui_file_icon(const char* path) {
-    UIImage* img = (path && path[0])
-        ? [UIImage imageWithContentsOfFile:[NSString stringWithUTF8String:path]] : nil;
+    if (!path || !path[0]) return nil;
+    UIImage* img = [UIImage imageWithContentsOfFile:[NSString stringWithUTF8String:path]];
     if (!img) { if (@available(iOS 13.0, *)) img = [UIImage systemImageNamed:@"doc"]; }
     return img;
 }
@@ -7652,8 +7718,79 @@ int aether_ui_file_icon_create(const char* path) {
 }
 void aether_ui_file_icon_set(int handle, const char* path) {
     UIView* v = (__bridge UIView*)aether_ui_get_widget(handle);
-    if (v && [v isKindOfClass:[UIImageView class]])
-        ((UIImageView*)v).image = aeui_file_icon(path);
+    if (!v || ![v isKindOfClass:[UIImageView class]]) return;
+    UIImage* img = aeui_file_icon(path);
+    if (aether_ui_image_get_tint(handle) >= 0) img = [img imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    ((UIImageView*)v).image = img;
+}
+
+// A CGImage as straight RGBA8, drawn w by h.
+static unsigned char* aeui_cg_rgba(CGImageRef cg, size_t w, size_t h, int* out_w, int* out_h) {
+    if (!cg || w == 0 || h == 0 || w * h > (size_t)(INT_MAX / 4)) return NULL;
+    unsigned char* out = (unsigned char*)calloc(w * h, 4);
+    if (!out) return NULL;
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(out, w, h, 8, w * 4, cs,
+        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(cs);
+    if (!ctx) { free(out); return NULL; }
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h), cg);
+    CGContextRelease(ctx);
+    aether_ui_rgba_unpremultiply(out, w * h);
+    *out_w = (int)w;
+    *out_h = (int)h;
+    return out;
+}
+
+unsigned char* aether_ui_image_thumbnail_impl(const char* path, int max_px, int* out_w, int* out_h) {
+    *out_w = *out_h = 0;
+    struct stat st;
+    // A dataless file's contents are in the cloud: reading it would fetch it.
+    if (!path || max_px <= 0 || stat(path, &st) != 0 || (st.st_flags & 0x40000000 /* SF_DATALESS */)) return NULL;
+    unsigned char* out = NULL;
+    @autoreleasepool {
+        NSURL* url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
+        CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
+        if (src) {
+            // The one a camera puts in the file is 160 px: enough up to that.
+            CFStringRef from = max_px <= 160 ? kCGImageSourceCreateThumbnailFromImageIfAbsent
+                                             : kCGImageSourceCreateThumbnailFromImageAlways;
+            NSDictionary* how = @{ (__bridge NSString*)from: @YES,
+                                   (__bridge NSString*)kCGImageSourceCreateThumbnailWithTransform: @YES,
+                                   (__bridge NSString*)kCGImageSourceThumbnailMaxPixelSize: @(max_px) };
+            CGImageRef cg = CGImageSourceCreateThumbnailAtIndex(src, 0, (__bridge CFDictionaryRef)how);
+            if (cg) out = aeui_cg_rgba(cg, CGImageGetWidth(cg), CGImageGetHeight(cg), out_w, out_h);
+            if (cg) CGImageRelease(cg);
+            CFRelease(src);
+        }
+    }
+    return out;
+}
+
+// A listing's icon: the system's folder or document symbol, whatever the kind.
+unsigned char* aether_ui_file_icon_rgba_impl(const char* path, int px, int* out_w, int* out_h) {
+    *out_w = *out_h = 0;
+    if (!path || !path[0] || px <= 0) return NULL;
+    unsigned char* out = NULL;
+    @autoreleasepool {
+        struct stat st;
+        int dir = stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+        UIImage* img = [UIImage systemImageNamed:dir ? @"folder" : @"doc"];
+        if (!img) return NULL;
+        UIGraphicsImageRendererFormat* f = [UIGraphicsImageRendererFormat preferredFormat];
+        f.scale = 1;
+        f.opaque = NO;
+        CGFloat k = MIN(px / img.size.width, px / img.size.height);
+        CGSize s = CGSizeMake(img.size.width * k, img.size.height * k);
+        UIImage* drawn = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(px, px) format:f]
+            imageWithActions:^(UIGraphicsImageRendererContext* c) {
+                (void)c;
+                [img drawInRect:CGRectMake((px - s.width) / 2, (px - s.height) / 2, s.width, s.height)];
+            }];
+        out = aeui_cg_rgba(drawn.CGImage, (size_t)px, (size_t)px, out_w, out_h);
+    }
+    return out;
 }
 
 // --- Local notifications (UNUserNotificationCenter) -------------------------
@@ -8445,6 +8582,7 @@ static void aeui_unregister_view_tree(UIView* v) {
     for (UIView* c in [v.subviews copy]) aeui_unregister_view_tree(c);
     int h = aether_ui_handle_for_widget((__bridge void*)v);
     if (h < 1) return;
+    aether_ui_richtext_forget(h);
     widgets[h - 1] = nil;
     widget_types[h - 1] = AUI_UNKNOWN;
     free(widget_classes[h - 1]);

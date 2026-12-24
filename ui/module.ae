@@ -24,7 +24,8 @@ exports (
     scrollview_on_scroll, zstack, zstack_place, zstack_raise, click_through, form, section, navstack,
     splitview, split_position, split_set_position, on_layout, weight, style_weight, rtl, wrap,
     tabs, tab, on_tab_change, tab_select, tab_selected,
-    tab_count, tab_remove, tab_move, tab_title, tab_set_title, open_with,
+    richtext, span, span_color, span_link, richtext_add, richtext_add_color,
+    richtext_add_link, richtext_clear, richtext_on_link, tab_count, tab_remove, tab_move, tab_title, tab_set_title, open_with,
     nav_push, nav_pop, nav_depth, nav_page,
     text, text_wrapped, text_anchor, text_truncate, button, button_set_content, btn, spacer, divider,
     textfield, textfield_bound, textfield_select, textfield_insert, textfield_caret, securefield, on_submit, onsubmit, vslider,
@@ -154,7 +155,7 @@ exports (
     vlist_scrollable, vlist_container,
     sheet_create, sheet_set_body, sheet_present, sheet_dismiss,
     image, image_from_bytes, image_from_bytes_ptr, image_size, image_fill, image_tint, image_untint,
-    file_icon, set_file_icon,
+    file_icon, set_file_icon, file_icon_rgba, image_thumbnail, png_base64,
     canvas_widget, canvas_create, canvas_size,
     native_view, native_view_widget, native_view_available, native_view_handle, native_view_kind,
     on_native_view_realize, on_native_view_resize, on_native_view_pixels,
@@ -284,6 +285,7 @@ import std.intarr (intarr_new_raw, intarr_get_raw, intarr_set_raw, intarr_free)
 import std.longarr (longarr_new_raw, longarr_get_raw, longarr_set_raw)   // the grid's style cache
 import std.fs      // load_styles (AeCS theme files)
 import std.worker  // background(): work off the UI thread, completion back on it
+import std.mem
 import std.encoding (base64_decode)   // datagrid_cell_picture's pictures
 import ui.contrast (contrast_ratio)    // scheme_contrast_issues
 
@@ -325,6 +327,10 @@ extern aether_ui_canvas_gesture_probe_impl(canvas_id: int, boxed_closure: ptr)
 
 extern aether_ui_text_create(label: string) -> Widget
 extern aether_ui_text_wrapped_create(label: string, wrap_px: int) -> Widget
+extern aether_ui_richtext_create(wrap_px: int) -> Widget
+extern aether_ui_richtext_add(handle: Widget, text: string, style: int, rgb: int, link: string)
+extern aether_ui_richtext_clear(handle: Widget)
+extern aether_ui_richtext_on_link(handle: Widget, boxed_closure: ptr)
 extern aether_ui_text_set_anchor(handle: Widget, anchor: int)
 extern aether_ui_text_set_truncate(handle: Widget, mode: int)
 extern aether_ui_text_set_string(handle: Widget, text: string)
@@ -704,6 +710,9 @@ extern aether_ui_image_set_fill(handle: Widget, mode: int)
 extern aether_ui_image_set_tint(handle: Widget, on: int, r: float, g: float, b: float)
 extern aether_ui_file_icon_create(path: string) -> Widget
 extern aether_ui_file_icon_set(handle: Widget, path: string)
+extern aether_ui_file_icon_rgba_impl(path: string, px: int, out_w: ptr, out_h: ptr) -> ptr
+extern aether_ui_image_thumbnail_impl(path: string, max_px: int, out_w: ptr, out_h: ptr) -> ptr
+extern aether_ui_png_base64(rgba: ptr, w: int, h: int) -> string @heap
 
 // Menus
 extern aether_ui_menu_bar_create() -> int
@@ -1872,6 +1881,66 @@ text(_ctx: ptr, label: string) {
     }
     _style_on_create(handle)   // use_styles: arrive themed
     return handle
+}
+
+// richtext(wrap_px) { … }: a label with several kinds of words in it, wrapped
+// at wrap_px (0: 320), its text selectable and copied as one:
+//   richtext(300) {
+//       span("Copied ", "")
+//       span("12 files", "bold")
+//       span(" to ", "")
+//       span_link("Backup", "/Volumes/Backup")
+//   }
+// A style is any of "bold", "italic", "mono", "strike" and "underline", as
+// "bold italic"; "" is plain. The spans are one text: a space between two is in
+// one of them, and "\n" begins a line. font_size() and text_color() come
+// before the first span. richtext_add, richtext_add_color, richtext_add_link
+// and richtext_clear write it anew later. The driver reports "spans" and
+// follows a link with POST /widget/{id}/follow?i=N.
+richtext(_ctx: ptr, wrap_px: int) {
+    if wrap_px <= 0 { wrap_px = 320 }
+    handle = aether_ui_richtext_create(wrap_px)
+    if _ctx != 0 {
+        aether_ui_widget_add_child_ctx(_ctx, handle)
+    }
+    _style_on_create(handle)   // use_styles: arrive themed
+    return handle
+}
+_span_style(style: string) -> int {
+    n = 0
+    if string.contains(style, "bold") == 1 { n = n + 1 }
+    if string.contains(style, "italic") == 1 { n = n + 2 }
+    if string.contains(style, "mono") == 1 { n = n + 4 }
+    if string.contains(style, "strike") == 1 { n = n + 8 }
+    if string.contains(style, "underline") == 1 { n = n + 16 }
+    return n
+}
+richtext_add(handle: Widget, words: string, style: string) {
+    aether_ui_richtext_add(handle, words, _span_style(style), -1, "")
+}
+// Words in a colour of their own, 0 to 1 each.
+richtext_add_color(handle: Widget, words: string, style: string, r: float, g: float, b: float) {
+    aether_ui_richtext_add(handle, words, _span_style(style),
+        (r * 255.0) as int * 65536 + (g * 255.0) as int * 256 + (b * 255.0) as int, "")
+}
+// Words that lead somewhere. A click opens it (open_url), or, once there is
+// one, calls richtext_on_link(h) callback |to: string| { … } instead (on
+// Android a tap always opens it).
+richtext_add_link(handle: Widget, words: string, to: string) {
+    aether_ui_richtext_add(handle, words, 0, -1, to)
+}
+richtext_clear(handle: Widget) { aether_ui_richtext_clear(handle) }
+richtext_on_link(handle: Widget, cb: fn) { aether_ui_richtext_on_link(handle, box_closure(cb)) }
+
+// The same, in a richtext's block.
+span(_ctx: ptr, words: string, style: string) {
+    richtext_add(aether_ui_ctx_to_handle_impl(_ctx), words, style)
+}
+span_color(_ctx: ptr, words: string, style: string, r: float, g: float, b: float) {
+    richtext_add_color(aether_ui_ctx_to_handle_impl(_ctx), words, style, r, g, b)
+}
+span_link(_ctx: ptr, words: string, to: string) {
+    richtext_add_link(aether_ui_ctx_to_handle_impl(_ctx), words, to)
 }
 
 // text_wrapped(label, wrap_px): a multi-line label that wraps at wrap_px.
@@ -12785,6 +12854,39 @@ file_icon(_ctx: ptr, path: string) {
 set_file_icon(handle: Widget, path: string) {
     aether_ui_file_icon_set(handle, path)
 }
+
+// The same icon as pixels, to draw on a canvas or in a scene: px wide and
+// tall, straight RGBA, 4 bytes a pixel, the caller's to free(); null, 0, 0
+// when there is none (Android). iOS has two, a folder's and a document's.
+//   pix, w, h = file_icon_rgba(path, 32)
+//   if pix != null { canvas_draw_image_ptr(cv, x, y, w, h, pix, w * h * 4); free(pix) }
+// Icons repeat, so keep one for each kind of file. On the UI thread.
+file_icon_rgba(path: string, px: int) -> (ptr, int, int) {
+    wh = malloc(8)
+    pix = aether_ui_file_icon_rgba_impl(path, px, wh, mem.long_to_ptr(mem.ptr_to_long(wh) + 4))
+    w = mem.get_int(wh, 0)
+    h = mem.get_int(wh, 4)
+    free(wh)
+    return pix, w, h
+}
+
+// A picture file made small, its longer side at most max_px (never enlarged)
+// and the right way up: pixels as file_icon_rgba's, null when it is no
+// picture, or when its contents are only in the cloud, which is not fetched.
+// Much quicker than decoding a camera's picture whole. From any thread, so in
+// background() for a folder of them.
+image_thumbnail(path: string, max_px: int) -> (ptr, int, int) {
+    wh = malloc(8)
+    pix = aether_ui_image_thumbnail_impl(path, max_px, wh, mem.long_to_ptr(mem.ptr_to_long(wh) + 4))
+    w = mem.get_int(wh, 0)
+    h = mem.get_int(wh, 4)
+    free(wh)
+    return pix, w, h
+}
+
+// Pixels as a PNG in base64, "" for none: what datagrid_cell_icon and
+// datagrid_cell_picture take. For icons and thumbnails; it does not compress.
+png_base64(rgba: ptr, w: int, h: int) -> string { return aether_ui_png_base64(rgba, w, h) }
 
 // --- Canvas drawing (Group 6) ---
 

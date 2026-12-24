@@ -958,6 +958,49 @@ int aether_ui_text_wrapped_create(const char* text, int wrap_width_px) {
     return aether_ui_register_widget(label);
 }
 
+static gboolean on_rich_link(GtkLabel* label, const char* uri, gpointer data) {
+    (void)data;
+    for (int i = 0; i < widget_count; i++)
+        if (widgets[i] == GTK_WIDGET(label)) { aether_ui_richtext_follow(i + 1, atoi(uri)); break; }
+    return TRUE;
+}
+
+int aether_ui_richtext_create(int wrap_px) {
+    int h = aether_ui_text_wrapped_create("", wrap_px);
+    GtkWidget* label = aether_ui_get_widget(h);
+    if (!label) return h;
+    gtk_label_set_selectable(GTK_LABEL(label), TRUE);
+    // Else one that is given the focus, a window's first say, selects itself.
+    g_object_set(gtk_widget_get_settings(label), "gtk-label-select-on-focus", FALSE, NULL);
+    g_signal_connect(label, "activate-link", G_CALLBACK(on_rich_link), NULL);
+    return h;
+}
+
+void aether_ui_richtext_render_impl(int handle) {
+    GtkWidget* w = aether_ui_get_widget(handle);
+    if (!w || !GTK_IS_LABEL(w)) return;
+    GString* m = g_string_new("");
+    for (int i = 0; i < aether_ui_richtext_count(handle); i++) {
+        int st = aether_ui_richtext_style(handle, i), rgb = aether_ui_richtext_rgb(handle, i);
+        int link = aether_ui_richtext_link(handle, i)[0] != 0;
+        if (link) g_string_append_printf(m, "<a href=\"%d\">", i);
+        g_string_append(m, "<span");
+        if (st & AETHER_UI_SPAN_BOLD) g_string_append(m, " weight=\"bold\"");
+        if (st & AETHER_UI_SPAN_ITALIC) g_string_append(m, " style=\"italic\"");
+        if (st & AETHER_UI_SPAN_MONO) g_string_append(m, " font_family=\"monospace\"");
+        if (st & AETHER_UI_SPAN_STRUCK) g_string_append(m, " strikethrough=\"true\"");
+        if (st & AETHER_UI_SPAN_UNDER) g_string_append(m, " underline=\"single\"");
+        if (rgb >= 0) g_string_append_printf(m, " foreground=\"#%06x\"", rgb & 0xFFFFFF);
+        g_string_append(m, ">");
+        char* t = g_markup_escape_text(aether_ui_richtext_text(handle, i), -1);
+        g_string_append(m, t);
+        g_free(t);
+        g_string_append(m, link ? "</span></a>" : "</span>");
+    }
+    gtk_label_set_markup(GTK_LABEL(w), m->str);
+    g_string_free(m, TRUE);
+}
+
 // The label an anchor is about: the widget itself, or a button's caption.
 static GtkWidget* aeui_anchor_label(int handle) {
     GtkWidget* w = aether_ui_get_widget(handle);
@@ -7975,6 +8018,60 @@ void aether_ui_file_icon_set(int handle, const char* path) {
     }
 }
 
+static unsigned char* aeui_pixbuf_rgba(GdkPixbuf* pb, int* out_w, int* out_h) {
+    int w = gdk_pixbuf_get_width(pb), h = gdk_pixbuf_get_height(pb);
+    int ch = gdk_pixbuf_get_n_channels(pb), stride = gdk_pixbuf_get_rowstride(pb);
+    const guchar* px = gdk_pixbuf_read_pixels(pb);
+    unsigned char* out = w > 0 && h > 0 ? (unsigned char*)malloc((size_t)w * (size_t)h * 4) : NULL;
+    if (!out) return NULL;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            const guchar* s = px + (size_t)y * (size_t)stride + (size_t)x * (size_t)ch;
+            unsigned char* d = out + ((size_t)y * (size_t)w + (size_t)x) * 4;
+            d[0] = s[0]; d[1] = s[1]; d[2] = s[2];
+            d[3] = ch == 4 ? s[3] : 255;
+        }
+    *out_w = w;
+    *out_h = h;
+    return out;
+}
+
+unsigned char* aether_ui_file_icon_rgba_impl(const char* path, int px, int* out_w, int* out_h) {
+    *out_w = *out_h = 0;
+    ensure_gtk_init();
+    GdkDisplay* display = gdk_display_get_default();
+    GIcon* icon = px > 0 && display ? aeui_gicon_for_path(path) : NULL;
+    if (!icon) return NULL;
+    GtkIconPaintable* found = gtk_icon_theme_lookup_by_gicon(gtk_icon_theme_get_for_display(display),
+                                                             icon, px, 1, GTK_TEXT_DIR_NONE, 0);
+    g_object_unref(icon);
+    // The theme's own file, a picture or a drawing, read at the size asked for.
+    GFile* file = found ? gtk_icon_paintable_get_file(found) : NULL;
+    GInputStream* in = file ? G_INPUT_STREAM(g_file_read(file, NULL, NULL)) : NULL;
+    GdkPixbuf* pb = in ? gdk_pixbuf_new_from_stream_at_scale(in, px, px, TRUE, NULL, NULL) : NULL;
+    unsigned char* out = pb ? aeui_pixbuf_rgba(pb, out_w, out_h) : NULL;
+    g_clear_object(&pb);
+    g_clear_object(&in);
+    g_clear_object(&file);
+    g_clear_object(&found);
+    return out;
+}
+
+unsigned char* aether_ui_image_thumbnail_impl(const char* path, int max_px, int* out_w, int* out_h) {
+    *out_w = *out_h = 0;
+    int w = 0, h = 0;
+    if (!path || max_px <= 0 || !gdk_pixbuf_get_file_info(path, &w, &h) || w <= 0 || h <= 0) return NULL;
+    int side = w > h ? w : h;
+    if (side > max_px) side = max_px;
+    GdkPixbuf* pb = gdk_pixbuf_new_from_file_at_scale(path, side, side, TRUE, NULL);
+    if (!pb) return NULL;
+    GdkPixbuf* up = gdk_pixbuf_apply_embedded_orientation(pb);
+    unsigned char* out = aeui_pixbuf_rgba(up ? up : pb, out_w, out_h);
+    if (up) g_object_unref(up);
+    g_object_unref(pb);
+    return out;
+}
+
 int aether_ui_image_has_content(int handle) {
     GtkWidget* w = aether_ui_get_widget(handle);
     if (!w) return 0;
@@ -11190,7 +11287,7 @@ static void unregister_widget_tree(GtkWidget* w) {
         c = next;
     }
     for (int i = 0; i < widget_count; i++) {
-        if (widgets[i] == w) { widgets[i] = NULL; break; }
+        if (widgets[i] == w) { widgets[i] = NULL; aether_ui_richtext_forget(i + 1); break; }
     }
 }
 

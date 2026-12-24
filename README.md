@@ -293,6 +293,7 @@ a live window has "a life of its own" that ends on an external event, so only
 | Widget      | Aether function                                       | GTK4               | AppKit                  | Win32                      |
 |-------------|-------------------------------------------------------|--------------------|-------------------------|----------------------------|
 | Text        | `ui.text("label")`                             | GtkLabel           | NSTextField (label)     | STATIC                     |
+| Mixed text  | `ui.richtext(300) { span("12 files", "bold") span_link("the log", url) }` | GtkLabel (markup) | NSTextField (attributed) | RichEdit, read only |
 | Button      | `ui.button("label") callback { }`              | GtkButton          | NSButton                | BUTTON (BS_PUSHBUTTON)     |
 | VStack      | `ui.vstack(spacing) { children }`              | GtkBox vertical    | NSStackView vertical    | AetherUIStack (custom)     |
 | HStack      | `ui.hstack(spacing) { children }`              | GtkBox horizontal  | NSStackView horizontal  | AetherUIStack (custom)     |
