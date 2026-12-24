@@ -5,7 +5,7 @@
 // The driver fires keys via POST /window/key?combo=... and reads a status
 // label to see which handlers ran.
 import ui
-import ui (window, vstack, text, btn, shortcut, shortcut_when, shortcut_chord,
+import ui (window, vstack, text, btn, shortcut, shortcut_when, shortcut_chord, window_on_key, key_claim,
     ui_state_b, ui_get_b, ui_set_b, enable_test_server)
 import std.os (os_getenv)
 import std.string
@@ -66,6 +66,11 @@ main() {
             shortcut("Ctrl+Shift+/") callback { ui.set_text(status, "status: by its key") }
             shortcut("Ctrl+Shift+1") callback { ui.set_text(status, "status: a digit") }
             shortcut("Ctrl+>") callback { ui.set_text(status, "status: by itself") }
+            // Both of these want it, and the shortcut comes first.
+            shortcut("Ctrl+M") callback { ui.set_text(status, "status: the shortcut") }
+            window_on_key(|k: string, m: int| {
+                if string.equals(k, "m") == 1 && m == 2 { ui.set_text(status, "status: the handler"); key_claim() }
+            })
             // No keyboard has this one: refused, with a line on stderr.
             shortcut("Ctrl+Foo") callback { ui.set_text(status, "status: Foo") }
         }

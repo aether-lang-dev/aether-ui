@@ -5975,7 +5975,7 @@ int aether_ui_overlay_exit_played_impl(int overlay_handle) {
 }
 
 // ---------------------------------------------------------------------------
-// Shortcuts (item 9) — a window-scoped GLOBAL GtkShortcutController:
+// Shortcuts (item 9) — a GtkShortcutController on the window:
 // Swing InputMap WHEN_IN_FOCUSED_WINDOW semantics. Fires no matter which
 // widget has focus (an entry swallows plain keys but not modified combos;
 // controllers, never gestures — the sommelier focus-click lesson).
@@ -6069,15 +6069,21 @@ static GtkShortcutTrigger* aeui_gtk_trigger(const char* trig) {
     return u ? gtk_alternative_trigger_new(t, u) : t;
 }
 
+// The window's shortcut controller. LOCAL to the window: every key bubbles up
+// to it, and it is asked before the any-key handlers, added earlier
+// (on_activate). A GLOBAL one is run by the window's own manager, after them
+// all, so a datagrid's claim on Ctrl+A or Space beat the app's shortcut.
+static void aeui_shortcut_ctl_ready(void) {
+    if (aeui_shortcut_ctl) return;
+    aeui_shortcut_ctl = GTK_SHORTCUT_CONTROLLER(gtk_shortcut_controller_new());
+    gtk_shortcut_controller_set_scope(aeui_shortcut_ctl, GTK_SHORTCUT_SCOPE_LOCAL);
+    gtk_widget_add_controller(GTK_WIDGET(primary_window),
+                              GTK_EVENT_CONTROLLER(aeui_shortcut_ctl));
+}
+
 static void aeui_attach_shortcut(AeuiShortcut* s) {
     if (!primary_window || s->attached) return;
-    if (!aeui_shortcut_ctl) {
-        aeui_shortcut_ctl = GTK_SHORTCUT_CONTROLLER(gtk_shortcut_controller_new());
-        gtk_shortcut_controller_set_scope(aeui_shortcut_ctl,
-                                          GTK_SHORTCUT_SCOPE_GLOBAL);
-        gtk_widget_add_controller(GTK_WIDGET(primary_window),
-                                  GTK_EVENT_CONTROLLER(aeui_shortcut_ctl));
-    }
+    aeui_shortcut_ctl_ready();
     GtkShortcutTrigger* trig = aeui_gtk_trigger(s->trigger_str);
     if (!trig) {
         fprintf(stderr, "[aeui-shortcut] unparseable combo '%s' ('%s')\n",
@@ -6411,13 +6417,7 @@ static void aeui_attach_pending_shortcuts(void) {
     for (int i = 0; i < aeui_shortcut_count; i++) {
         aeui_attach_shortcut(&aeui_shortcuts[i]);
     }
-    if (!aeui_shortcut_ctl) {
-        aeui_shortcut_ctl = GTK_SHORTCUT_CONTROLLER(gtk_shortcut_controller_new());
-        gtk_shortcut_controller_set_scope(aeui_shortcut_ctl,
-                                          GTK_SHORTCUT_SCOPE_GLOBAL);
-        gtk_widget_add_controller(GTK_WIDGET(primary_window),
-                                  GTK_EVENT_CONTROLLER(aeui_shortcut_ctl));
-    }
+    aeui_shortcut_ctl_ready();
     // Now the controller exists, wire any chord keys registered pre-window.
     for (int i = 0; i < aeui_chord_count; i++) {
         aeui_register_chord_key(aeui_chords[i].prefix_trig);

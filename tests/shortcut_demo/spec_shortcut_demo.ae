@@ -92,6 +92,10 @@ main() {
             pressed("Ctrl+Shift+period", "by itself")
             pressed("Ctrl+Shift+1", "a digit")
         }
+        // On GTK a handler that claims a key had it before the shortcut did.
+        spec.it("a shortcut has its key before a window_on_key handler") callback {
+            pressed("Ctrl+M", "the shortcut")
+        }
         spec.it("a combo no keyboard has is refused, not kept") callback {
             for (i = 0; i < 2; i++) {
                 real = ""

@@ -622,6 +622,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **GTK: a shortcut has its key before a `window_on_key` handler does**, as on
+  the other platforms. A datagrid with the focus claimed Ctrl+A, Space and Ctrl
+  with an arrow, and an app's shortcut for one never ran. Found by Grove.
 - **Win32: a scrollbar given a length keeps it.** It asked for the window's
   spare room as well, and so did the grid round it: `datagrid_set_height(g,
   240)` came out 256.
