@@ -38,7 +38,7 @@ exports (
     create_aevg_context, aevg,
     // Exported so a renderer can ask an SVG for its aspect ratio without
     // re-implementing viewBox parsing (see loader.svg_aspect_ratio).
-    parse_view_box, vb4_width, vb4_height
+    parse_view_box, vb4_min_x, vb4_min_y, vb4_width, vb4_height
 )
 
 import std.string

@@ -1,0 +1,108 @@
+// vg/test/test_image_turned.ae — vg.image under a rotation, a mirroring and a
+// slant, with its fit and its mask, drawn into pixels by vg.backend.pixels.
+
+import std.string
+import std.mem
+import vg
+import vg.offscreen
+
+extern exit(code: int)
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+
+ok(label: string, yes: int) {
+    if yes == 1 { println("  PASS: ${label}") } else { println("  FAIL: ${label}"); exit(1) }
+}
+near(got: int, want: int, by: int) -> int {
+    d = got - want
+    return d <= by && d >= 0 - by
+}
+is(off: ptr, label: string, x: int, y: int, r: int, g: int, b: int, a: int) {
+    r1, g1, b1, a1 = offscreen.pixel_at(off, x, y)
+    ok("${label}: ${r1} ${g1} ${b1} ${a1}", near(a1, a, 3) && (a == 0 || (near(r1, r, 3) && near(g1, g, 3) && near(b1, b, 3))))
+}
+px(p: ptr, i: int, r: int, g: int, b: int, a: int) {
+    _1 = mem.set_byte(p, i * 4, r)
+    _2 = mem.set_byte(p, i * 4 + 1, g)
+    _3 = mem.set_byte(p, i * 4 + 2, b)
+    _4 = mem.set_byte(p, i * 4 + 3, a)
+}
+
+main() {
+    // Red, green / blue, white: which way up it is can be told.
+    q = malloc(16)
+    px(q, 0, 255, 0, 0, 255)
+    px(q, 1, 0, 255, 0, 255)
+    px(q, 2, 0, 0, 255, 255)
+    px(q, 3, 255, 255, 255, 255)
+    off = offscreen.offscreen(200, 200)
+
+    println("a quarter turn, about its middle")
+    offscreen.frame(off) {
+        vg.image(50, 50, 100, 100) { image_pixels(q, 2, 2); image_rendering("pixelated"); transform("rotate(90 100 100)") }
+    }
+    _p = offscreen.pixels(off)
+    is(off, "top left is the bottom left", 60, 60, 0, 0, 255, 255)
+    is(off, "top right is the top left", 140, 60, 255, 0, 0, 255)
+    is(off, "bottom right is the top right", 140, 140, 0, 255, 0, 255)
+    is(off, "bottom left is the bottom right", 60, 140, 255, 255, 255, 255)
+    is(off, "nothing beside it", 45, 100, 0, 0, 0, 0)
+
+    println("an eighth of a turn")
+    offscreen.frame(off) {
+        vg.image(50, 50, 100, 100) { image_pixels(q, 2, 2); image_rendering("pixelated"); transform("rotate(45 100 100)") }
+    }
+    _p = offscreen.pixels(off)
+    is(off, "up is the top left", 100, 60, 255, 0, 0, 255)
+    is(off, "right is the top right", 140, 100, 0, 255, 0, 255)
+    is(off, "left is the bottom left", 60, 100, 0, 0, 255, 255)
+    is(off, "down is the bottom right", 100, 140, 255, 255, 255, 255)
+    is(off, "past its own corners, nothing", 55, 55, 0, 0, 0, 0)
+    is(off, "nor there", 145, 145, 0, 0, 0, 0)
+    // Its area is what it was, however it is turned.
+    total = 0
+    for (y = 0; y < 200; y++) { for (x = 0; x < 200; x++) { _r, _g, _b, a = offscreen.pixel_at(off, x, y); total += a } }
+    ok("its area is kept: ${total / 255}", near(total / 255, 10000, 30))
+
+    println("mirrored")
+    offscreen.frame(off) {
+        vg.image(50, 50, 100, 100) { image_pixels(q, 2, 2); image_rendering("pixelated"); transform("translate(200 0) scale(-1 1)") }
+    }
+    _p = offscreen.pixels(off)
+    is(off, "left is what was right", 60, 60, 0, 255, 0, 255)
+    is(off, "right is what was left", 140, 60, 255, 0, 0, 255)
+
+    println("smoothed, faded, changed in place, off the canvas")
+    big = malloc(64 * 64 * 4)
+    for (i = 0; i < 4096; i++) { px(big, i, 10, 200, 90, 255) }
+    offscreen.frame(off) {
+        vg.image(-50, -50, 100, 100) { image_pixels(big, 64, 64); transform("rotate(30)"); opacity(0.5) }
+        vg.image(120, 120, 20, 20) { image_pixels(big, 64, 64); transform("rotate(30 130 130)") }
+    }
+    _p = offscreen.pixels(off)
+    is(off, "the part on the canvas", 10, 10, 10, 200, 90, 128)
+    is(off, "one made smaller", 130, 130, 10, 200, 90, 255)
+    for (i = 0; i < 4096; i++) { px(big, i, 250, 0, 0, 255) }
+    _p = offscreen.pixels(off)
+    is(off, "its pixels changed", 130, 130, 250, 0, 0, 255)
+
+    println("with its fit and its mask")
+    m = malloc(8)
+    px(m, 0, 0, 0, 0, 255)
+    px(m, 1, 0, 0, 0, 0)
+    wide = malloc(8)
+    px(wide, 0, 255, 0, 0, 255)
+    px(wide, 1, 0, 0, 255, 255)
+    offscreen.frame(off) {
+        vg.image(0, 0, 80, 80) { image_pixels(wide, 2, 1); image_rendering("pixelated"); image_fit("contain"); transform("rotate(90 40 40)") }
+        vg.image(100, 100, 80, 80) { image_pixels(big, 64, 64); image_mask(m, 2, 1); transform("rotate(90 140 140)") }
+    }
+    _p = offscreen.pixels(off)
+    is(off, "contain: the middle band, now upright", 40, 10, 255, 0, 0, 255)
+    is(off, "its other end", 40, 70, 0, 0, 255, 255)
+    is(off, "and beside the band nothing", 10, 40, 0, 0, 0, 0)
+    is(off, "the mask turns with it: shown at the top", 140, 105, 250, 0, 0, 255)
+    is(off, "and hidden at the bottom", 140, 175, 0, 0, 0, 0)
+    free(q)
+    println("all pass")
+}

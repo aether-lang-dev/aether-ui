@@ -35,7 +35,8 @@ exports (
     mapping_scale, mapping_offset_x, mapping_offset_y,
     mapping_vb_min_x, mapping_vb_min_y, mapping_vb_width, mapping_vb_height,
     mapping_transform, ctx_mapping, ctx_tracked_elements,
-    ctx_track_element, ctx_untrack_element,
+    ctx_track_element, ctx_untrack_element, ctx_set_mapping, ctx_one_colour, ctx_set_one_colour,
+    ctx_defined, ctx_set_defined, ctx_free,
 
     // Gradient registry
     register_gradient, get_gradient, has_gradient,
@@ -73,6 +74,8 @@ import std.string
 import vg.geom.transform
 
 extern malloc(size: int) -> ptr
+extern free(p: ptr)
+extern string_release(s: string)
 
 // ─── ViewBoxMapping ──────────────────────────────────────────────
 //
@@ -138,6 +141,8 @@ struct AevgContext {
     when_stack: ptr         // std.list of `fn` predicates (closures)
     binding_regions: ptr    // std.list of *BindingRegion ptrs (bind.ae)
     path_store: ptr         // paths kept between paints (flatpath.ae), or null
+    defined: int            // 1: its definitions are all registered; pass by them
+    one_colour: string      // what every paint but "none" is drawn in, "" for its own
 }
 
 // Construct a context with empty registries and a single identity
@@ -156,6 +161,8 @@ new_context(mapping_handle: @keep ptr) -> ptr {
     c.when_stack = list.new()
     c.binding_regions = list.new()
     c.path_store = null
+    c.one_colour = ""
+    c.defined = 0
 
     // Seed the transform stack with identity (matches TS:
     // transformStack: Transform2D[] = [AffineMatrix.identity()]).
@@ -175,6 +182,42 @@ new_context(mapping_handle: @keep ptr) -> ptr {
 
 ctx_path_store(c: ptr) -> ptr { x = c as *AevgContext; return x.path_store }
 ctx_set_path_store(c: ptr, s: @keep ptr) { x = c as *AevgContext; x.path_store = s }
+
+ctx_set_mapping(c: ptr, m: @keep ptr) { x = c as *AevgContext; x.mapping = m }
+ctx_defined(c: ptr) -> int { x = c as *AevgContext; return x.defined }
+ctx_set_defined(c: ptr, on: int) { x = c as *AevgContext; x.defined = on }
+ctx_one_colour(c: ptr) -> string { x = c as *AevgContext; return x.one_colour }
+ctx_set_one_colour(c: ptr, colour: string) { x = c as *AevgContext; x.one_colour = string.copy(colour) }
+
+// ctx_free(c, …) — let go of a context that shares nothing: its registries
+// and stacks, each definition by the function given for its kind (a node, the
+// mapping and the kept paths are not its own).
+ctx_free(c: ptr, gradient: fn, filter: fn, clip: fn) {
+    x = c as *AevgContext
+    _free_each(x.gradients, gradient)
+    _free_each(x.filters, filter)
+    _free_each(x.clip_paths, clip)
+    _free_each(x.css_rules, |m: ptr| { map.free(m) })
+    map.free(x.nodes_by_id)
+    for (i = 0; i < list.size(x.style_stack); i++) { m, _ = list.get(x.style_stack, i); map.free(m) }
+    for (i = 0; i < list.size(x.transform_stack); i++) { t, _ = list.get(x.transform_stack, i); free(t) }
+    list.free(x.style_stack)
+    list.free(x.transform_stack)
+    list.free(x.tracked_elements)
+    list.free(x.when_stack)
+    list.free(x.binding_regions)
+    string_release(x.one_colour)
+    free(c)
+}
+_free_each(m: ptr, give_up: fn) {
+    ks, _ = map.keys(m)
+    for (i = 0; i < map.keys_size(ks); i++) {
+        v, _ = map.get(m, map.keys_get(ks, i))
+        if v != null { give_up(v) }
+    }
+    map.keys_free(ks)
+    map.free(m)
+}
 
 ctx_mapping(c: ptr) -> ptr { x = c as *AevgContext; return x.mapping }
 

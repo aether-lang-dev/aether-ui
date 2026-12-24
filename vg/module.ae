@@ -44,6 +44,7 @@ exports (
     // Raster element: image(x, y, w, h) { image_pixels(...) / image_bytes(...) / image_fit(...) }
     // and the same three from anywhere later, by the node image() returned.
     image, image_pixels, image_bytes, image_bytes_str, image_fit, image_rendering, image_mask, image_mask_bytes, image_mask_bytes_str,
+    icon, icon_open, icon_free, icon_w, icon_h,
     image_set_pixels, image_set_bytes, image_set_fit, image_pixel_w, image_pixel_h, image_box,
     use_font, typeface, outline_font, text_paths, text_paths_width, text_paths_ascent, text_paths_descent,
     font_open, text_paths_in, text_path_in, text_paths_width_in, text_paths_ascent_in, text_paths_descent_in, text_path, text_path_anchored,
@@ -83,6 +84,7 @@ exports (
 )
 
 import std.string
+import std.math
 import vg.geom.polypath
 import std.map
 import std.list
@@ -203,6 +205,7 @@ struct VgPending {
     anchor: string  // text only: "" (start) | "middle" | "end" (text-anchor)
     tracked: int    // 1 once track_element'd (re-flush must not double-track)
     group: ptr      // *VgGroup the shape was made inside (null = scene root)
+    drawing: ptr    // an icon's SVG (loader.drawing_open), borrowed; else null
 }
 
 // A g() scope on the deferred path. Its modifiers that act on the group AS
@@ -558,11 +561,11 @@ path(_ctx: ptr, d: string) -> ptr {
 // the moment the flush returns. image_bytes decodes into a buffer the
 // element OWNS (freed with it). No pixels yet: the element draws nothing.
 //
-// A transform maps the box's corners and the image is drawn into their
-// axis-aligned bounds: translate and scale are exact; a rotation draws the
-// unrotated image into the rotated box's bounds (the backends' blit takes a
-// rect), which is the same answer a bitmap <image> gets from several SVG
-// renderers and is documented here so nobody expects otherwise.
+// A transform acts on the image as on any shape: moved, scaled, turned,
+// mirrored, slanted, its mask and fit with it. The toolkits' own blit takes a
+// rect, so a turned one is worked out here, the same on every backend, and
+// kept until its pixels or its place change. Its bounds, for on_click and
+// the driver, are the rect round it.
 
 image(_ctx: ptr, x: float, y: float, w: float, h: float) -> ptr {
     scene = node_scene(_ctx)
@@ -582,6 +585,94 @@ image(_ctx: ptr, x: float, y: float, w: float, h: float) -> ptr {
     draw_image_el(scene_ctx(scene), scene_backend(scene), a, el)
     map.free(a)
     return mk_node(scene, el)
+}
+
+// ─── icon(doc, x, y, w, h) — an SVG in a box, in one colour ──────────────────
+//
+//   save = icon_open("<svg viewBox=\"0 0 24 24\">…</svg>")   // once: an SVG's text
+//   …
+//   icon(save, 10, 10, 24, 24) { fill("#2563eb") }
+//
+// Drawn as shapes, so sharp at any size, turned or not; as large as the box
+// lets it be with its own proportions, in the middle. fill(colour) draws all
+// of it in that colour, its strokes, gradients and `currentColor` too: of
+// the SVG's paints only what is "none" stays so. With no fill it has its own
+// colours. fill's own alpha and opacity() are the whole icon's: parts that
+// overlap do not show through each other. bind_fill, on_click, transform and
+// the rest are as on any other shape.
+//
+// icon_open reads the SVG once, however often it is drawn, in any number of
+// scenes; null when the text holds no drawing with a size, and an icon of
+// null draws nothing. Free it (icon_free) only when no scene has an icon of
+// it any more. icon_w and icon_h are its own size (its view box).
+icon_open(svg: string) -> ptr { return loader.drawing_open(svg) }
+icon_free(doc: ptr) { loader.drawing_free(doc) }
+icon_w(doc: ptr) -> float { if doc == null { return 0.0 }; return loader.drawing_w(doc) }
+icon_h(doc: ptr) -> float { if doc == null { return 0.0 }; return loader.drawing_h(doc) }
+
+icon(_ctx: ptr, doc: @keep ptr, x: float, y: float, w: float, h: float) -> ptr {
+    scene = node_scene(_ctx)
+    a = map.new()
+    put_f(a, "x", x)
+    put_f(a, "y", y)
+    put_f(a, "width", w)
+    put_f(a, "height", h)
+    if scene_is_deferred(scene) == 1 {
+        n = record_shape(_ctx, scene, 8, a)
+        s = scene as *VgScene
+        item, _ = list.get(s.pending, list.size(s.pending) - 1)
+        p = item as *VgPending
+        p.drawing = doc
+        return n
+    }
+    // Eager: drawn now, before its block can say a colour.
+    el = element.element_new(null)
+    _draw_icon(scene_ctx(scene), scene_backend(scene), a, el, doc)
+    map.free(a)
+    return mk_node(scene, el)
+}
+
+_draw_icon(ctx: ptr, be: ptr, a: ptr, el: ptr, doc: ptr) {
+    _x, _y, bw, bh = _box_bounds(ctx, a, el)
+    if doc == null || bw <= 0.0 || bh <= 0.0 { return }
+    x = attr_f(a, "x")
+    y = attr_f(a, "y")
+    w = attr_f(a, "width")
+    h = attr_f(a, "height")
+    alpha = 1.0
+    if element.element_has_opacity(el) == 1 { alpha = element.element_last_opacity(el) }
+    // The colour's own alpha is the layer's too, and the shapes are opaque.
+    colour = element.element_last_fill(el)
+    if string.equals(colour, "none") == 1 { return }
+    if string.length(colour) > 0 {
+        c = rasterize.parse_color_to_rgba(colour)
+        if c != null {
+            if rasterize.rgba_a(c) < 255 {
+                alpha = alpha * rasterize.rgba_a(c) / 255.0
+                colour = "rgb(${rasterize.rgba_r(c)},${rasterize.rgba_g(c)},${rasterize.rgba_b(c)})"
+            }
+            free(c as ptr)
+        }
+    }
+    if alpha <= 0.0 { return }
+    tf = element.element_last_transform(el)
+    if string.length(tf) > 0 { rendering.push_transform_str(ctx, tf) }
+    layer = 0
+    if alpha < 1.0 || loader.drawing_spills(doc) == 1 { layer = 1; _begin_layer(be) }
+    if loader.drawing_spills(doc) == 1 {      // nothing outside the view box shows
+        s = w / loader.drawing_w(doc)
+        if h / loader.drawing_h(doc) < s { s = h / loader.drawing_h(doc) }
+        vw = loader.drawing_w(doc) * s
+        vh = loader.drawing_h(doc) * s
+        l = x + (w - vw) / 2.0
+        t = y + (h - vh) / 2.0
+        r = l + vw
+        b = t + vh
+        _emit_clip(ctx, be, "M ${l} ${t} L ${r} ${t} L ${r} ${b} L ${l} ${b} Z", 0, 0.0, 0.0, 0.0, 0.0)
+    }
+    loader.drawing_paint(doc, ctx, be, x, y, w, h, colour)
+    if layer == 1 { _end_layer(be, alpha) }
+    if string.length(tf) > 0 { rendering.pop_transform(ctx) }
 }
 
 // image_pixels(rgba, pw, ph) — the buffer this image draws, BORROWED (see
@@ -714,10 +805,9 @@ image_box(node: ptr, x: float, y: float, w: float, h: float) {
     }
 }
 
-// draw_image_el(ctx, be, attrs, el) — map the box through the current
-// transform, fit the pixels into it, blit, and give the element the box's
-// canvas bounds for hit-testing. Shared by the eager verb and the flush.
-draw_image_el(ctx: ptr, be: ptr, a: ptr, el: ptr) {
+// The canvas px a box element (an image, an icon) takes through the current
+// transform and its own, given to it for hit-testing.
+_box_bounds(ctx: ptr, a: ptr, el: ptr) -> (float, float, float, float) {
     tf, _tfe = map.get_string(a, "transform")
     did_push = 0
     if tf != null { rendering.push_transform_str(ctx, tf); did_push = 1 }
@@ -756,6 +846,121 @@ draw_image_el(ctx: ptr, be: ptr, a: ptr, el: ptr) {
     if element.element_shape_type(el) == element.SHAPE_NONE {
         element.element_set_shape_rect(el, x, y, w, h)
     }
+    return bx, by, bw, bh
+}
+
+// draw_image_el(ctx, be, attrs, el) — map the box through the current
+// transform, fit the pixels into it, blit, and give the element the box's
+// canvas bounds for hit-testing. Shared by the eager verb and the flush.
+draw_image_el(ctx: ptr, be: ptr, a: ptr, el: ptr) {
+    bx, by, bw, bh = _box_bounds(ctx, a, el)
+    // Turned, mirrored or slanted: fitted into a box of its own size standing
+    // straight at (0, 0), then drawn by where that box's corners are (at).
+    at = _turned_corners(ctx, a)
+    if at != null {
+        bx = 0.0
+        by = 0.0
+        bw = _length(floatarr.get_unchecked(at, 2), floatarr.get_unchecked(at, 3))
+        bh = _length(floatarr.get_unchecked(at, 4), floatarr.get_unchecked(at, 5))
+    }
+    _draw_image_in(ctx, be, el, bx, by, bw, bh, at)
+    if at != null { floatarr.free(at) }
+}
+
+_length(x: float, y: float) -> float { return math.sqrt(x * x + y * y) }
+
+// Where a box is on the canvas when its sides are not along it, or it is
+// mirrored: its top left, then the way along its top and down its left side,
+// as x and y. null for one that stands straight.
+_turned_corners(ctx: ptr, a: ptr) -> ptr {
+    tf, _e = map.get_string(a, "transform")
+    if tf != null { rendering.push_transform_str(ctx, tf) }
+    x = attr_f(a, "x")
+    y = attr_f(a, "y")
+    p1_x, p1_y = rendering.map_xy(ctx, x, y)
+    p2_x, p2_y = rendering.map_xy(ctx, x + attr_f(a, "width"), y)
+    p3_x, p3_y = rendering.map_xy(ctx, x, y + attr_f(a, "height"))
+    if tf != null { rendering.pop_transform(ctx) }
+    if math.abs_float(p2_y - p1_y) < 0.01 && math.abs_float(p3_x - p1_x) < 0.01 && p2_x >= p1_x && p3_y >= p1_y { return null }
+    at, _ = floatarr.new(6)
+    floatarr.set_unchecked(at, 0, p1_x)
+    floatarr.set_unchecked(at, 1, p1_y)
+    floatarr.set_unchecked(at, 2, p2_x - p1_x)
+    floatarr.set_unchecked(at, 3, p2_y - p1_y)
+    floatarr.set_unchecked(at, 4, p3_x - p1_x)
+    floatarr.set_unchecked(at, 5, p3_y - p1_y)
+    return at
+}
+
+// Draw the sw x sh window at (sx, sy) of `src` (pw x ph) where opts' x, y, w
+// and h put it: as they say, or turned with the box `at` tells of, bw x bh.
+_blit(ctx: ptr, be: ptr, el: ptr, opts: ptr, src: ptr, pw: int, ph: int,
+      sx: int, sy: int, sw: int, sh: int, at: ptr, bw: float, bh: float) {
+    if at == null {
+        _1 = map.put(opts, "pw", string.from_int(sw))
+        _2 = map.put(opts, "ph", string.from_int(sh))
+        if sw == pw && sh == ph {
+            _3 = dispatch.dispatch_image(be, opts, src, pw * ph * 4)
+            return
+        }
+        crop = crop_rgba(src, pw, sx, sy, sw, sh)
+        _4 = dispatch.dispatch_image(be, opts, crop, sw * sh * 4)
+        free(crop)
+        return
+    }
+    // One canvas px along the box's top, and one down its side.
+    ex = floatarr.get_unchecked(at, 2) / bw
+    ey = floatarr.get_unchecked(at, 3) / bw
+    fx = floatarr.get_unchecked(at, 4) / bh
+    fy = floatarr.get_unchecked(at, 5) / bh
+    dx = attr_f(opts, "x")
+    dy = attr_f(opts, "y")
+    dw = attr_f(opts, "w")
+    dh = attr_f(opts, "h")
+    ox = floatarr.get_unchecked(at, 0) + dx * ex + dy * fx
+    oy = floatarr.get_unchecked(at, 1) + dx * ey + dy * fy
+    // What of the canvas it is on.
+    x0 = math.floor(ox + _least(dw * ex) + _least(dh * fx)) as int
+    y0 = math.floor(oy + _least(dw * ey) + _least(dh * fy)) as int
+    x1 = math.ceil(ox + _most(dw * ex) + _most(dh * fx)) as int
+    y1 = math.ceil(oy + _most(dw * ey) + _most(dh * fy)) as int
+    m = context.ctx_mapping(ctx)
+    cw = math.ceil(context.mapping_canvas_width(m)) as int
+    ch = math.ceil(context.mapping_canvas_height(m)) as int
+    if x0 < 0 { x0 = 0 }
+    if y0 < 0 { y0 = 0 }
+    if x1 > cw { x1 = cw }
+    if y1 > ch { y1 = ch }
+    if x1 <= x0 || y1 <= y0 { return }
+    // Two pixels a canvas px, for a screen that has them, where the picture
+    // has as many to show.
+    f = 1
+    if sw / dw >= 1.5 || sh / dh >= 1.5 { f = 2 }
+    ow = (x1 - x0) * f
+    oh = (y1 - y0) * f
+    nearest = element.element_raster_pixelated(el)
+    key = "${pixmap.sum_bytes(src, pw * ph * 4)} ${pw} ${sx} ${sy} ${sw} ${sh} ${nearest} ${ox} ${oy} ${ex} ${ey} ${fx} ${fy} ${dw} ${dh} ${x0} ${y0} ${ow} ${oh}"
+    out = element.element_turned(el, key)
+    if out == null {
+        out = pixmap.turned(src, pw, sx, sy, sw, sh, nearest, (ox - x0) * f, (oy - y0) * f,
+            ex * dw / sw * f, ey * dw / sw * f, fx * dh / sh * f, fy * dh / sh * f, ow, oh)
+        if out == null { return }
+        element.element_set_turned(el, key, out)
+    }
+    put_f(opts, "x", x0 * 1.0)
+    put_f(opts, "y", y0 * 1.0)
+    put_f(opts, "w", (x1 - x0) * 1.0)
+    put_f(opts, "h", (y1 - y0) * 1.0)
+    _5 = map.put(opts, "pw", string.from_int(ow))
+    _6 = map.put(opts, "ph", string.from_int(oh))
+    _7 = map.put(opts, "pixelated", "0")
+    _8 = dispatch.dispatch_image(be, opts, out, ow * oh * 4)
+}
+_least(v: float) -> float { if v < 0.0 { return v }; return 0.0 }
+_most(v: float) -> float { if v > 0.0 { return v }; return 0.0 }
+
+// Fit the image's pixels into the box (bx, by, bw, bh) and draw them.
+_draw_image_in(ctx: ptr, be: ptr, el: ptr, bx: float, by: float, bw: float, bh: float, at: ptr) {
     pix = element.element_raster_pixels(el)
     pw = element.element_raster_w(el)
     ph = element.element_raster_h(el)
@@ -814,32 +1019,25 @@ draw_image_el(ctx: ptr, be: ptr, a: ptr, el: ptr) {
     put_f(opts, "y", dy)
     put_f(opts, "w", dw)
     put_f(opts, "h", dh)
-    _o1 = map.put(opts, "pw", string.from_int(sw))
-    _o2 = map.put(opts, "ph", string.from_int(sh))
     ov = element.element_last_opacity(el)
     if element.element_has_opacity(el) == 1 { if ov < 1.0 { put_f(opts, "opacity", ov) } }
     if element.element_raster_pixelated(el) == 1 { _o3 = map.put(opts, "pixelated", "1") }
     mask = element.element_mask_pixels(el)
     if mask != null && element.element_mask_w(el) > 0 && element.element_mask_h(el) > 0 {
-        _draw_masked(be, el, opts, sx, sy, sw, sh, (dx - bx) / bw, (dy - by) / bh, (dx + dw - bx) / bw, (dy + dh - by) / bh, dw, dh)
+        _draw_masked(ctx, be, el, opts, sx, sy, sw, sh, (dx - bx) / bw, (dy - by) / bh, (dx + dw - bx) / bw, (dy + dh - by) / bh, dw, dh, at, bw, bh)
         map.free(opts)
         return
     }
-    if sw == pw && sh == ph {
-        _d1 = dispatch.dispatch_image(be, opts, pix, pw * ph * 4)
-    } else {
-        crop = crop_rgba(pix, pw, sx, sy, sw, sh)
-        _d2 = dispatch.dispatch_image(be, opts, crop, sw * sh * 4)
-        free(crop)
-    }
+    _blit(ctx, be, el, opts, pix, pw, ph, sx, sy, sw, sh, at, bw, bh)
     map.free(opts)
 }
 
 // Draw an image through its mask: the window (sx, sy, sw, sh) of its pixels,
 // which goes in the part (u0, v0)-(u1, v1) of its box, dw x dh canvas px. The
 // result is kept until the pixels, the mask or the sizes change.
-_draw_masked(be: ptr, el: ptr, opts: ptr, sx: int, sy: int, sw: int, sh: int,
-             u0: float, v0: float, u1: float, v1: float, dw: float, dh: float) {
+_draw_masked(ctx: ptr, be: ptr, el: ptr, opts: ptr, sx: int, sy: int, sw: int, sh: int,
+             u0: float, v0: float, u1: float, v1: float, dw: float, dh: float,
+             at: ptr, bw: float, bh: float) {
     pix = element.element_raster_pixels(el)
     pw = element.element_raster_w(el)
     ph = element.element_raster_h(el)
@@ -854,9 +1052,7 @@ _draw_masked(be: ptr, el: ptr, opts: ptr, sx: int, sy: int, sw: int, sh: int,
         out = pixmap.masked(pix, pw, sx, sy, sw, sh, element.element_raster_pixelated(el), mask, mw, mh, u0, v0, u1, v1, ow, oh)
         element.element_set_masked(el, key, out)
     }
-    _1 = map.put(opts, "pw", string.from_int(ow))
-    _2 = map.put(opts, "ph", string.from_int(oh))
-    _3 = dispatch.dispatch_image(be, opts, out, ow * oh * 4)
+    _blit(ctx, be, el, opts, out, ow, oh, 0, 0, ow, oh, at, bw, bh)
 }
 
 // A sw x sh window of a pw-wide RGBA8 buffer, at (sx, sy), as a new buffer.
@@ -1174,6 +1370,7 @@ record_group_marker(scene: ptr, kind: int, alpha: float, grp: @keep ptr) {
     pend.anchor = ""
     pend.tracked = 0
     pend.group = grp
+    pend.drawing = null
     _gm = list.add(s.pending, pend as ptr)
 }
 
@@ -1620,6 +1817,7 @@ record_shape(_ctx: ptr, scene: @keep ptr, kind: int, attrs: @keep ptr) -> ptr {
     p.content = ""
     p.tracked = 0
     p.group = node_group(_ctx)
+    p.drawing = null
     _ = list.add(s.pending, p)
     n = _mk_recorded_node(scene, el) as *VgNode
     n.group = p.group
@@ -1646,6 +1844,7 @@ record_text(_ctx: ptr, scene: @keep ptr, x: float, y: float, size: float, anchor
     p.anchor = string.copy(anchor)
     p.tracked = 0
     p.group = node_group(_ctx)
+    p.drawing = null
     _ = list.add(s.pending, p)
     n = _mk_recorded_node(scene, el) as *VgNode
     n.group = p.group
@@ -1746,6 +1945,7 @@ _node_kind(k: int) -> string {
     if k == 3 { return "path" }
     if k == 4 { return "text" }
     if k == 7 { return "image" }
+    if k == 8 { return "icon" }
     return ""     // 5/6: a group layer's begin/end markers, not nodes
 }
 
@@ -2255,7 +2455,7 @@ _pending_bbox(pend: *VgPending) -> (int, float, float, float, float) {
         r = attr_f(a, "r")
         return 1, attr_f(a, "cx") - r, attr_f(a, "cy") - r, r * 2.0, r * 2.0
     }
-    if pend.kind == 1 || pend.kind == 7 {
+    if pend.kind == 1 || pend.kind == 7 || pend.kind == 8 {
         return 1, attr_f(a, "x"), attr_f(a, "y"), attr_f(a, "width"), attr_f(a, "height")
     }
     if pend.kind == 2 {
@@ -2351,6 +2551,11 @@ _flush_one_body(ctx: ptr, be: ptr, p: ptr, es: ptr) {
         draw_image_el(ctx, be, a, el)
         return
     }
+    if pend.kind == 8 {
+        if glass != null { _glass_draw(be, el, glass) }
+        _draw_icon(ctx, be, a, el, pend.drawing)
+        return
+    }
     // Drop shadow (vg.shadow): draw the cached blurred mask UNDER the shape.
     // Rects (kind 1) and circles (kind 0) v1.
     if element.element_shadow_on(el) == 1 {
@@ -2438,7 +2643,7 @@ _flush_one_body(ctx: ptr, be: ptr, p: ptr, es: ptr) {
 _outline_of(pend: *VgPending) -> string {
     a = pend.attrs
     if pend.kind == 0 { r = attr_f(a, "r"); return utils.ellipse_to_path(attr_f(a, "cx"), attr_f(a, "cy"), r, r) }
-    if pend.kind == 1 || pend.kind == 7 {
+    if pend.kind == 1 || pend.kind == 7 || pend.kind == 8 {
         w = attr_f(a, "width")
         h = attr_f(a, "height")
         rx = attr_f(a, "rx")
@@ -2507,7 +2712,7 @@ sync_attrs_from_geo(a: ptr, el: ptr, kind: int) {
         ig1 = map.put(a, "cy", string.from_float(g1))
         ig2 = map.put(a, "r",  string.from_float(g2))
     }
-    if kind == 1 || kind == 7 {
+    if kind == 1 || kind == 7 || kind == 8 {
         ig0 = map.put(a, "x",      string.from_float(g0))
         ig1 = map.put(a, "y",      string.from_float(g1))
         ig2 = map.put(a, "width",  string.from_float(g2))

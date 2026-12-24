@@ -4,7 +4,7 @@
 //
 // Buffers are straight (not premultiplied) RGBA8 in and out, rows packed.
 
-exports (Area, backdrop_area, blur_scale, blurred, box_radius, box_end, masked, masked_size, sum_bytes)
+exports (Area, backdrop_area, blur_scale, blurred, box_radius, box_end, masked, masked_size, turned, sum_bytes)
 
 import std.mem
 import std.math
@@ -216,6 +216,96 @@ masked(src: ptr, pw: int, sx: int, sy: int, sw: int, sh: int, nearest: int,
     }
     free(px)
     return out
+}
+
+// ─── a picture turned ────────────────────────────────────────────
+
+_dist(x: float, y: float) -> float { return math.sqrt(x * x + y * y) }
+_part(v: float) -> float {
+    if v <= 0.0 { return 0.0 }
+    if v >= 1.0 { return 1.0 }
+    return v
+}
+
+// The sw x sh window at (sx, sy) of the pw-wide picture `src`, drawn with its
+// top left at (ox, oy), one pixel across it being (ux, uy) and one down
+// (vx, vy): turned, mirrored or slanted as those say. The result is ow x oh
+// from (0, 0), clear outside the picture and with smooth edges. A new buffer;
+// null for a picture with no area.
+turned(src: ptr, pw: int, sx: int, sy: int, sw: int, sh: int, nearest: int,
+       ox: float, oy: float, ux: float, uy: float, vx: float, vy: float,
+       ow: int, oh: int) -> ptr {
+    det = ux * vy - uy * vx
+    if math.abs_float(det) < 0.0000001 { return null }
+    // From a pixel of the result back to one of the picture.
+    ax = vy / det;       ay = 0.0 - vx / det
+    bx = 0.0 - uy / det; by = ux / det
+    kx = _dist(ax, ay)       // picture px a result px spans, across and down
+    ky = _dist(bx, by)
+    smooth = kx <= 1.0 && ky <= 1.0
+    out = malloc(ow * oh * 4)
+    px = malloc(16)
+    for (y = 0; y < oh; y++) {
+        for (x = 0; x < ow; x++) {
+            t = (y * ow + x) * 4
+            qx = x + 0.5 - ox
+            qy = y + 0.5 - oy
+            u = ax * qx + ay * qy
+            v = bx * qx + by * qy
+            // How much of the pixel the picture covers: by its distance, in
+            // result px, from each of the four edges.
+            c = _part(u / kx + 0.5) * _part((sw - u) / kx + 0.5) * _part(v / ky + 0.5) * _part((sh - v) / ky + 0.5)
+            if c <= 0.0 {
+                _0 = mem.set_int_unchecked(out, t, 0)
+                continue
+            }
+            if nearest == 1 {
+                o = ((sy + _clamp(math.floor(v) as int, 0, sh - 1)) * pw + sx + _clamp(math.floor(u) as int, 0, sw - 1)) * 4
+                _1 = mem.set_int_unchecked(out, t, mem.get_int_unchecked(src, o))
+            } else {
+                if smooth { _between(src, pw, sx, sy, sw, sh, u - 0.5, v - 0.5, px) }
+                else { _colour_at(src, pw, sx, sy, sw, sh, u - kx / 2.0, v - ky / 2.0, kx, ky, px) }
+                _2 = mem.set_int_unchecked(out, t, mem.get_int_unchecked(px, 0))
+            }
+            if c < 1.0 { _3 = mem.set_byte_unchecked(out, t + 3, (mem.get_byte_unchecked(out, t + 3) * c + 0.5) as int) }
+        }
+    }
+    free(px)
+    return out
+}
+
+// The colour at (x, y), between the four pixels round it.
+_between(s: ptr, pw: int, sx: int, sy: int, sw: int, sh: int, x: float, y: float, out: ptr) {
+    fx = math.floor(x)
+    fy = math.floor(y)
+    x0 = sx + _clamp(fx as int, 0, sw - 1)
+    x1 = sx + _clamp(fx as int + 1, 0, sw - 1)
+    r0 = (sy + _clamp(fy as int, 0, sh - 1)) * pw
+    r1 = (sy + _clamp(fy as int + 1, 0, sh - 1)) * pw
+    c00 = mem.get_int_unchecked(s, (r0 + x0) * 4)
+    c10 = mem.get_int_unchecked(s, (r0 + x1) * 4)
+    c01 = mem.get_int_unchecked(s, (r1 + x0) * 4)
+    c11 = mem.get_int_unchecked(s, (r1 + x1) * 4)
+    if c00 == c10 && c00 == c01 && c00 == c11 {
+        _0 = mem.set_int_unchecked(out, 0, c00)
+        return
+    }
+    wx = ((x - fx) * 256.0) as int
+    wy = ((y - fy) * 256.0) as int
+    w00 = (256 - wx) * (256 - wy) * ((c00 >> 24) & 255) / 256
+    w10 = wx * (256 - wy) * ((c10 >> 24) & 255) / 256
+    w01 = (256 - wx) * wy * ((c01 >> 24) & 255) / 256
+    w11 = wx * wy * ((c11 >> 24) & 255) / 256
+    a = w00 + w10 + w01 + w11
+    if a <= 0 {
+        _0 = mem.set_int_unchecked(out, 0, 0)
+        return
+    }
+    for (i = 0; i < 24; i += 8) {
+        c = ((c00 >> i) & 255) * w00 + ((c10 >> i) & 255) * w10 + ((c01 >> i) & 255) * w01 + ((c11 >> i) & 255) * w11
+        _1 = mem.set_byte_unchecked(out, i / 8, (c + a / 2) / a)
+    }
+    _2 = mem.set_byte_unchecked(out, 3, (a + 128) / 256)
 }
 
 // Where sample `i` of `n` falls for a span of `k` source px from `at`:

@@ -1,0 +1,52 @@
+// vgicon_demo — SVG icons in any colour (vg.icon), and pictures turned
+// (vg.image under a rotation).
+//
+// An SVG is read once (icon_open) and drawn as often as wanted, in a box, in
+// the colour fill() says or in its own. The first icon turns red when it is
+// clicked. Below, one picture as it is, turned, and mirrored.
+//
+//   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server.
+
+import ui
+import ui (window, vstack, text, enable_test_server)
+import vg.live (vg)
+import vg
+import vg (view_box, rect, fill, opacity, transform, icon, icon_open, image, image_pixels,
+           image_rendering, on_click_recolor)
+import std.mem
+import std.os (os_getenv)
+
+extern malloc(size: int) -> ptr
+
+// A tray with an arrow into it: strokes, a filled part, a gradient.
+const TRAY = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#7c3aed\"/><stop offset=\"1\" stop-color=\"#db2777\"/></linearGradient></defs><g fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 3v8\"/><path d=\"M8 9l4 4 4-4\"/></g><rect x=\"2\" y=\"15\" width=\"20\" height=\"6\" rx=\"1\" fill=\"url(#g)\"/></svg>"
+
+main() {
+    tray = icon_open(TRAY)
+    // Red, green / blue, black, so that which way up it is can be seen.
+    quad = malloc(16)
+    _0 = mem.set_int(quad, 0, 0xff0000ff)
+    _1 = mem.set_int(quad, 4, 0xff00ff00)
+    _2 = mem.set_int(quad, 8, 0xffff0000)
+    _3 = mem.set_int(quad, 12, 0xff000000)
+
+    window("SVG icons", 340, 300) {
+        vstack(4) {
+            text("Click the first icon")
+            vg(view_box(0, 0, 300, 200), 300, 200) {
+                rect(0, 0, 300, 200) { fill("#ffffff") }
+                icon(tray, 10, 10, 48, 48) {
+                    fill("#2563eb")
+                    on_click_recolor("#dc2626")
+                }
+                icon(tray, 80, 10, 48, 48) { fill("#16a34a"); opacity(0.5) }
+                icon(tray, 150, 10, 48, 48)
+                icon(tray, 220, 10, 48, 48) { fill("#000000"); transform("rotate(180 244 34)") }
+                image(10, 100, 60, 60) { image_pixels(quad, 2, 2); image_rendering("pixelated") }
+                image(110, 100, 60, 60) { image_pixels(quad, 2, 2); image_rendering("pixelated"); transform("rotate(45 140 130)") }
+                image(210, 100, 60, 60) { image_pixels(quad, 2, 2); image_rendering("pixelated"); transform("translate(480 0) scale(-1 1)") }
+            }
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}

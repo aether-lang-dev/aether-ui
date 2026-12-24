@@ -121,7 +121,7 @@ exports (
     element_set_raster_fit, element_raster_fit,
     element_set_raster_pixelated, element_raster_pixelated,
     element_set_mask, element_mask_pixels, element_mask_w, element_mask_h,
-    element_masked, element_set_masked,
+    element_masked, element_set_masked, element_turned, element_set_turned,
     element_set_backdrop, element_backdrop,
     element_set_text_pos, element_text_moved,
     RASTER_STRETCH, RASTER_CONTAIN, RASTER_COVER, RASTER_ORIGINAL
@@ -257,6 +257,9 @@ struct AevgElement {
     msk_owned: int
     msk_out: ptr
     msk_key: string
+    // The picture as last turned (vg.image under a rotation), and what for.
+    trn_out: ptr
+    trn_key: string
     backdrop: float         // vg.backdrop_blur, in viewBox units; 0 = none
     text_moved: int         // 1: a text drawn at geo0/geo1, not where it was made
 }
@@ -349,6 +352,8 @@ element_new(underlying: @keep ptr) -> ptr {
     e.msk_owned = 0
     e.msk_out = null
     e.msk_key = ""
+    e.trn_out = null
+    e.trn_key = ""
     e.backdrop = 0.0
     e.text_moved = 0
     return e
@@ -678,6 +683,8 @@ element_release(p: ptr) {
     if e.msk_owned == 1 { if e.msk_pix != null { free(e.msk_pix) } }
     if e.msk_out != null { free(e.msk_out) }
     string_release(e.msk_key)
+    if e.trn_out != null { free(e.trn_out) }
+    string_release(e.trn_key)
     string_release(e.last_fill)
     string_release(e.last_stroke_color)
     string_release(e.last_text)
@@ -725,6 +732,19 @@ element_set_masked(p: ptr, key: string, out: @keep ptr) {
     string_release(e.msk_key)
     e.msk_out = out
     e.msk_key = string.copy(key)
+}
+// The same for a picture turned.
+element_turned(p: ptr, key: string) -> ptr {
+    e = p as *AevgElement
+    if string.equals(e.trn_key, key) == 1 { return e.trn_out }
+    return null
+}
+element_set_turned(p: ptr, key: string, out: @keep ptr) {
+    e = p as *AevgElement
+    if e.trn_out != null { free(e.trn_out) }
+    string_release(e.trn_key)
+    e.trn_out = out
+    e.trn_key = string.copy(key)
 }
 element_set_backdrop(p: ptr, blur: float) { e = p as *AevgElement; e.backdrop = blur }
 element_backdrop(p: ptr) -> float         { e = p as *AevgElement; return e.backdrop }

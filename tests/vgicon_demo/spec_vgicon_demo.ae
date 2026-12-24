@@ -1,0 +1,93 @@
+// spec_vgicon_demo.ae — vg.icon in one colour and its own, and vg.image
+// turned and mirrored, on a real canvas, by its pixels.
+//
+//   AETHER_UI_TEST_PORT=9222 ./build/vgicon_demo &
+//   UI_SPEC=vgicon_demo/spec_vgicon_demo tests/run_spec.sh
+
+import std.spec
+import std.json
+import std.string
+import uidriver
+
+// One channel (0 red, 1 green, 2 blue) of the scene's (x, y). A vg canvas
+// scales its scene to the room it has: the background, 300 units wide, says
+// by how much and from where.
+px(x: float, y: float, ch: int) -> int {
+    n, _e1 = json.parse(uidriver.get_body("/canvas/1/nodes"))
+    bg, _e2 = json.array_get(n, 0)
+    k = num(bg, "w") / 300.0
+    cx = (num(bg, "x") + x * k) as int
+    cy = (num(bg, "y") + y * k) as int
+    json.json_free(n)
+    v, _e = json.parse(uidriver.get_body("/canvas/1/pixel?x=${cx}&y=${cy}&w=1000&h=1000"))
+    if v == null { return -1 }
+    p = uidriver.field_int(v, "pixel")
+    json.json_free(v)
+    return (p >> (16 - 8 * ch)) & 255
+}
+
+num(o: ptr, key: string) -> float {
+    v, _e = json.object_get(o, key)
+    return json.get_number(v)
+}
+
+near(got: int, want: int, by: int, what: string) {
+    spec.assert_true(got >= want - by && got <= want + by, "${what}: ${got}, about ${want}")
+}
+
+// The pixel at (x, y) is about (r, g, b).
+is(x: float, y: float, r: int, g: int, b: int, what: string) {
+    near(px(x, y, 0), r, 12, "${what}, red")
+    near(px(x, y, 1), g, 12, "${what}, green")
+    near(px(x, y, 2), b, 12, "${what}, blue")
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "SVG icons and turned pictures over AetherUIDriver") {
+        spec.it("draws every part of an icon in the one colour") callback {
+            is(34, 46, 37, 99, 235, "the gradient bar")
+            is(34, 20, 37, 99, 235, "the arrow's line")
+            is(14, 14, 255, 255, 255, "beside it")
+        }
+        spec.it("half see-through as one") callback {
+            is(104, 46, 138, 209, 164, "the bar")
+            is(104, 20, 138, 209, 164, "the line")
+        }
+        spec.it("in its own colours with no fill") callback {
+            is(174, 20, 0, 0, 0, "currentColor")
+            spec.assert_true(px(156, 46, 2) > 190 && px(192, 46, 2) < 150, "the gradient, purple to pink")
+        }
+        spec.it("turned as any shape is") callback {
+            is(244, 22, 0, 0, 0, "the bar, now on top")
+            is(244, 48, 0, 0, 0, "the line, below")
+        }
+        spec.it("in a new colour when it is clicked") callback {
+            n, _e1 = json.parse(uidriver.get_body("/canvas/1/nodes"))
+            k, _e2 = json.array_get(n, 1)
+            kind, _e3 = json.object_get(k, "kind")
+            ks, _e4 = json.get_string(kind)
+            spec.assert_str_eq(ks, "icon", "a node of its own")
+            cx = num(k, "x") + num(k, "w") / 2.0
+            cy = num(k, "y") + num(k, "h") / 2.0
+            json.json_free(n)
+            uidriver.post_ok("/canvas/1/click?x=${cx}&y=${cy}", "POST canvas click")
+            for (i = 0; i < 30; i++) { if px(34, 46, 0) > 200 { break }; sleep(50) }
+            is(34, 46, 220, 38, 38, "the bar")
+        }
+        spec.it("draws a picture upright, turned and mirrored") callback {
+            is(25, 115, 255, 0, 0, "upright: top left")
+            is(55, 115, 0, 255, 0, "top right")
+            is(140, 106, 255, 0, 0, "turned an eighth: red is up")
+            is(164, 130, 0, 255, 0, "green to the right")
+            is(116, 130, 0, 0, 255, "blue to the left")
+            is(140, 154, 0, 0, 0, "black down")
+            is(114, 104, 255, 255, 255, "and its corner is not there")
+            is(225, 115, 0, 255, 0, "mirrored: green on the left")
+            is(255, 115, 255, 0, 0, "red on the right")
+        }
+    }
+    return spec.run_summary(fw)
+}

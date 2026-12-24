@@ -1,0 +1,88 @@
+// vg/test/test_icon.ae — vg.icon: an SVG drawn in a box, in one colour or
+// its own, at every frame without keeping anything.
+
+import std.string
+import vg
+import vg.offscreen
+
+extern exit(code: int)
+
+ok(label: string, yes: int) {
+    if yes == 1 { println("  PASS: ${label}") } else { println("  FAIL: ${label}"); exit(1) }
+}
+// The pixel at (x, y) is `want`, "r g b a", each within 3.
+is(off: ptr, label: string, x: int, y: int, r: int, g: int, b: int, a: int) {
+    r1, g1, b1, a1 = offscreen.pixel_at(off, x, y)
+    ok("${label}: ${r1} ${g1} ${b1} ${a1}", near(r1, r) && near(g1, g) && near(b1, b) && near(a1, a))
+}
+near(got: int, want: int) -> int {
+    d = got - want
+    return d <= 3 && d >= -3
+}
+
+// Everything an SVG has to say a colour with: none at all, an attribute, a
+// style attribute, a class, a gradient, currentColor, and a stroke.
+const KINDS = "<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 80 20\"><style>.c { fill: #0000ff }</style><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#ff0000\"/><stop offset=\"1\" stop-color=\"#ff0000\"/></linearGradient></defs><rect x=\"0\" y=\"0\" width=\"10\" height=\"20\"/><rect x=\"10\" y=\"0\" width=\"10\" height=\"20\" fill=\"#00ff00\"/><rect x=\"20\" y=\"0\" width=\"10\" height=\"20\" style=\"fill:#ffff00\"/><rect x=\"30\" y=\"0\" width=\"10\" height=\"20\" class=\"c\"/><rect x=\"40\" y=\"0\" width=\"10\" height=\"20\" fill=\"url(#g)\"/><path d=\"M50 0H60V20H50Z\" fill=\"currentColor\"/><g fill=\"none\" stroke=\"#ff00ff\" stroke-width=\"4\"><line x1=\"65\" y1=\"0\" x2=\"65\" y2=\"20\"/><rect x=\"72\" y=\"2\" width=\"6\" height=\"16\" stroke=\"none\"/></g></svg>"
+
+// Two squares, one over the other in the middle; a view box not at 0.
+const OVER = "<svg viewBox=\"100 100 30 10\"><rect x=\"100\" y=\"100\" width=\"20\" height=\"10\"/><circle cx=\"120\" cy=\"105\" r=\"5\"/></svg>"
+
+main() {
+    kinds = vg.icon_open(KINDS)
+    over = vg.icon_open(OVER)
+    ok("read", kinds != null && over != null)
+    ok("its own size", vg.icon_w(kinds) == 80.0 && vg.icon_h(over) == 10.0)
+    ok("what is not an SVG is not read", vg.icon_open("hello") == null && vg.icon_open("") == null)
+    ok("nor is one with nothing in it", vg.icon_open("<svg></svg>") == null)
+
+    println("its own colours")
+    off = offscreen.offscreen(160, 160)
+    offscreen.frame(off) { vg.icon(kinds, 0, 0, 160, 40) }
+    _p = offscreen.pixels(off)
+    is(off, "no fill is black", 10, 20, 0, 0, 0, 255)
+    is(off, "an attribute", 30, 20, 0, 255, 0, 255)
+    is(off, "a style", 50, 20, 255, 255, 0, 255)
+    is(off, "a class", 70, 20, 0, 0, 255, 255)
+    is(off, "a gradient", 90, 20, 255, 0, 0, 255)
+    is(off, "currentColor is black", 110, 20, 0, 0, 0, 255)
+    is(off, "a stroke", 130, 20, 255, 0, 255, 255)
+    is(off, "none", 150, 20, 0, 0, 0, 0)
+
+    println("one colour, in the middle of its box, turned, twice")
+    offscreen.frame(off) {
+        vg.icon(kinds, 0, 0, 80, 80) { fill("#2563eb") }
+        vg.icon(kinds, 100, 100, 40, 10) { fill("#ffffff"); transform("rotate(90 120 105)") }
+    }
+    _p = offscreen.pixels(off)
+    for (i = 0; i < 6; i++) { is(off, "part ${i}", i * 10 + 5, 40, 37, 99, 235, 255) }
+    is(off, "the stroke too", 65, 40, 37, 99, 235, 255)
+    is(off, "what is none is still not drawn", 75, 40, 0, 0, 0, 0)
+    is(off, "above it, nothing: its proportions are kept", 5, 20, 0, 0, 0, 0)
+    is(off, "nor below", 5, 60, 0, 0, 0, 0)
+    is(off, "the turned one's start is at its top", 120, 88, 255, 255, 255, 255)
+    is(off, "and beside it nothing", 103, 105, 0, 0, 0, 0)
+
+    println("see-through as one")
+    offscreen.frame(off) {
+        vg.icon(over, 0, 0, 90, 30) { fill("rgba(255,0,0,0.5)") }
+        vg.icon(over, 0, 50, 90, 30) { fill("#ff0000"); opacity(0.5) }
+        vg.icon(over, 0, 100, 90, 30) { fill("none") }
+        vg.icon(null, 0, 100, 90, 30) { fill("#ff0000") }
+    }
+    _p = offscreen.pixels(off)
+    is(off, "where one part is", 10, 15, 255, 0, 0, 128)
+    is(off, "and where two are", 55, 15, 255, 0, 0, 128)
+    is(off, "by opacity as well", 55, 65, 255, 0, 0, 128)
+    is(off, "none, and no icon, draw nothing", 10, 115, 0, 0, 0, 0)
+
+    println("what is outside the view box does not show")
+    spill = vg.icon_open("<svg viewBox=\"0 0 10 10\"><circle cx=\"5\" cy=\"5\" r=\"20\"/></svg>")
+    offscreen.frame(off) { vg.icon(spill, 50, 50, 20, 20) { fill("#00ff00") } }
+    _p = offscreen.pixels(off)
+    is(off, "inside", 52, 52, 0, 255, 0, 255)
+    is(off, "outside", 45, 60, 0, 0, 0, 0)
+    vg.icon_free(spill)
+    vg.icon_free(over)
+    vg.icon_free(kinds)
+    println("all pass")
+}

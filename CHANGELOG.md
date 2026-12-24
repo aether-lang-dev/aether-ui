@@ -23,6 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   real dialogs run on GTK4, macOS and Windows, answered by a queued path on
   iOS, not compiled for Android. `GET /prompts` lists the types asked for.
   `prompt_demo` and its specs show them; `maerkdown` uses them.
+- **`vg.icon`: an SVG in a box, in one colour.** `save = icon_open(svg_text)`
+  reads it once; `icon(save, x, y, w, h) { fill("#2563eb") }` draws it as
+  shapes, sharp at any size, all in that colour whatever the SVG says of its
+  own, or in its own colours with no `fill`. A see-through colour or
+  `opacity` is the whole icon's. `vgicon_demo` shows it.
+- **`vg.image` turns.** A picture under `rotate`, a mirroring or a slant is
+  drawn so, with its fit and mask, on every backend; it was drawn unturned.
 - **A window's events, size and state.** `window_on_close(win, cb)` hears a
   window close however it is closed; `window_on_resize(win, cb)` its content's
   size; `window_is_open`, `window_min_size`, `window_minimize`,
@@ -662,6 +669,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **vg: an SVG or an offscreen frame drawn again and again keeps nothing.**
+  Each shape the SVG loader drew, each shape with a `style` attribute, and
+  each op of an offscreen surface left some memory behind at every paint.
+  `currentColor` in an SVG is black, as it is meant to be to begin with.
 - **GTK: an app whose windows are all closed ends.** A window opened after
   another had closed could be taken for the closed one, and then its own
   closing was missed: `/windows` said it was open, and the app never ended.

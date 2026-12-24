@@ -272,7 +272,10 @@ _oi(opts: ptr, key: string, dflt: int) -> int {
     return parsed
 }
 
-_fresh() -> ptr { return malloc(8) }
+// Something to hand back for what was drawn: nothing here is ever looked up
+// by it, so it is the same each time, never freed and never piling up.
+const DRAWN: long = 1
+_fresh() -> ptr { return mem.long_to_ptr(DRAWN) }
 
 // Set a solid paint from a CSS colour; 0 when there is nothing to paint
 // ("" / "none" / fully transparent).

@@ -547,6 +547,20 @@ a bitmap, so `image_fill` and `image_tint` have nothing to act on; size it at
 the call. A file that cannot be read returns handle 0 rather than taking the
 window down.
 
+### SVG icons in a scene, in one colour
+
+```aether
+save = icon_open("<svg viewBox=\"0 0 24 24\">...</svg>")   // once, from the SVG's text
+
+vg(view_box(0, 0, 300, 200), 300, 200) {
+    icon(save, 10, 10, 24, 24) { fill("#2563eb") }     // all of it in this colour
+    icon(save, 40, 10, 24, 24)                         // in its own colours
+}
+```
+
+An icon is an AeVG shape: `on_click`, `transform`, `opacity`, `bind_fill` and
+the rest are as on any other. See `examples/vgicon_demo`.
+
 ### Pixels in a scene: `vg.image`
 
 The other way round from `ui.svg`: a buffer of pixels a program computes,
@@ -584,9 +598,9 @@ asks every backend for nearest-neighbour sampling, each source pixel a
 crisp square, for that image; it is `canvas_image_smoothing(cid, 0)`, the
 web canvas's `imageSmoothingEnabled`, around the one blit
 (`examples/pixelated_demo`). A transform
-maps the box's corners and draws into their axis-aligned bounds: translate
-and scale are exact, a rotation draws the unrotated image into the rotated
-box's bounds. `examples/vg_image_demo` and `tests/vg_image_demo` are the
+moves, scales, turns, mirrors or slants the picture as it does any shape
+(`examples/vgicon_demo`); a turned one is worked out once and kept until its
+pixels or its place change. `examples/vg_image_demo` and `tests/vg_image_demo` are the
 example and the pixel-reading spec; sae's `vg.raster` / `vg.image` sit on it.
 
 `image_mask(rgba, w, h)` shows an image only where another picture has ink:

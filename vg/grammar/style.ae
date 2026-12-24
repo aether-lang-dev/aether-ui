@@ -135,10 +135,8 @@ push_style(ctx: ptr, attrs: ptr, tag: string, class_name: string) {
     // The `style` attribute is a sub-mini-language: parse it into a
     // separate map and use it as the second-priority source.
     inline_style_str, _ = map.get_string(attrs, "style")
-    inline_style = map.new()
-    if inline_style_str != null {
-        inline_style = utils.parse_style_attr(inline_style_str)
-    }
+    inline_style = null
+    if inline_style_str != null { inline_style = utils.parse_style_attr(inline_style_str) } else { inline_style = map.new() }
 
     css = css_props_for(ctx, attrs, tag, class_name)
 
@@ -160,13 +158,17 @@ push_style(ctx: ptr, attrs: ptr, tag: string, class_name: string) {
     cascade_one(merged, "filter",         attrs, inline_style, css, parent)
     cascade_one(merged, "clip-path",      attrs, inline_style, css, parent)
 
+    map.free(inline_style)   // merged has copies, as in resolve_style
+    map.free(css)
     context.style_push(ctx, merged)
 }
 
 pop_style(ctx: ptr) {
     // Preserve the bottom (matches TS: only pop if length > 1).
     if context.style_depth(ctx) > 1 {
+        top = context.style_top(ctx)
         context.style_pop(ctx)
+        map.free(top)
     }
 }
 
@@ -185,10 +187,8 @@ resolve_style(ctx: ptr, attrs: ptr, tag: string, class_name: string) -> ptr {
     merged = map.new()
 
     inline_style_str, _ = map.get_string(attrs, "style")
-    inline_style = map.new()
-    if inline_style_str != null {
-        inline_style = utils.parse_style_attr(inline_style_str)
-    }
+    inline_style = null
+    if inline_style_str != null { inline_style = utils.parse_style_attr(inline_style_str) } else { inline_style = map.new() }
 
     css = css_props_for(ctx, attrs, tag, class_name)
 
@@ -216,7 +216,27 @@ resolve_style(ctx: ptr, attrs: ptr, tag: string, class_name: string) -> ptr {
     map.free(inline_style)
     map.free(css)
 
+    _one_colour(merged, "fill", context.ctx_one_colour(ctx))
+    _one_colour(merged, "stroke", context.ctx_one_colour(ctx))
     return merged
+}
+
+// A drawing in one colour (vg.icon): whatever is painted is painted in it,
+// a gradient or no `fill` at all (black) included, and what is "none" is
+// not. Without one, `currentColor` is black, as CSS has it to begin with.
+_one_colour(style: ptr, key: string, colour: string) {
+    v, _ = map.get_string(style, key)
+    if string.length(colour) == 0 {
+        if v == null { return }
+        if string.equals(string.to_lower(v), "currentcolor") == 1 { _ = map.put(style, key, "black") }
+        return
+    }
+    if v == null {
+        if string.equals(key, "fill") == 0 { return }
+    } else {
+        if string.equals(v, "none") == 1 { return }
+    }
+    _ = map.put(style, key, string.copy(colour))
 }
 
 // ─── style_get / style_has ───────────────────────────────────────

@@ -29,6 +29,7 @@
 //     (canvas defaults: 400×400)
 
 exports ( load_svg, load_svg_default, register_defs_into,
+    drawing_open, drawing_free, drawing_paint, drawing_w, drawing_h, drawing_spills,
           svg_aspect_ratio )
 
 import std.string
@@ -43,6 +44,11 @@ import vg.grammar.style
 import vg.grammar.rendering
 import vg.geom.bbox
 import vg.grammar.css
+import vg.grammar.element
+import vg.geom.transform
+
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
 
 extern malloc(size: int) -> ptr
 
@@ -62,9 +68,16 @@ attr_get(node_h: ptr, name: string) -> string {
 // grammar_shapes factory. Unknown / unsupported tags walk their
 // children (matches TS source's default branch).
 
+// What a shape factory says it drew: nobody here wants it, and a drawing
+// painted at every frame must not keep it.
+_drawn(el: ptr) { if el != null { element.element_release(el) } }
+
 walk_node(ctx: ptr, backend: ptr, node_h: ptr) {
     tag = parser.node_tag(node_h)
     attrs = parser.node_attrs(node_h)
+    if context.ctx_defined(ctx) == 1 {
+        if string.equals(tag, "defs") == 1 || _is_definition(tag) == 1 { return }
+    }
 
     // ─── Group / nested-svg / unknown: descend into children ─
     is_group = 0
@@ -87,19 +100,19 @@ walk_node(ctx: ptr, backend: ptr, node_h: ptr) {
 
     // ─── Leaf shapes ─────────────────────────────────────────────
     if string.equals(tag, "circle") == 1 {
-        _ = shapes.shape_circle(ctx, backend, attrs)
+        _drawn(shapes.shape_circle(ctx, backend, attrs))
         return
     }
     if string.equals(tag, "rect") == 1 {
-        _ = shapes.shape_rectangle(ctx, backend, attrs)
+        _drawn(shapes.shape_rectangle(ctx, backend, attrs))
         return
     }
     if string.equals(tag, "line") == 1 {
-        _ = shapes.shape_line(ctx, backend, attrs)
+        _drawn(shapes.shape_line(ctx, backend, attrs))
         return
     }
     if string.equals(tag, "path") == 1 {
-        _ = shapes.shape_path(ctx, backend, attrs)
+        _drawn(shapes.shape_path(ctx, backend, attrs))
         return
     }
 
@@ -171,7 +184,7 @@ walk_node(ctx: ptr, backend: ptr, node_h: ptr) {
         return
     }
     if string.equals(tag, "text") == 1 {
-        _ = shapes.shape_text(ctx, backend, node_h)
+        _drawn(shapes.shape_text(ctx, backend, node_h))
         return
     }
     if string.equals(tag, "ellipse") == 1 {
@@ -327,7 +340,8 @@ emit_poly(ctx: ptr, backend: ptr, attrs: ptr, closed: int) {
     // (so fill/stroke/style/transform survive), replace `points`
     // with `d`. Simplest: clone, then set d.
     fresh = clone_attrs_replacing_points(attrs, d)
-    _ = shapes.shape_path(ctx, backend, fresh)
+    _drawn(shapes.shape_path(ctx, backend, fresh))
+    map.free(fresh)
 }
 
 // <ellipse cx cy rx ry> (and <ellipse>-as-circle) → a two-arc <path>, so it
@@ -342,7 +356,8 @@ emit_ellipse(ctx: ptr, backend: ptr, attrs: ptr) {
     if ry <= 0.0 { return }
     d = utils.ellipse_to_path(cx, cy, rx, ry)
     fresh = clone_attrs_replacing_points(attrs, d)
-    _ = shapes.shape_path(ctx, backend, fresh)
+    _drawn(shapes.shape_path(ctx, backend, fresh))
+    map.free(fresh)
 }
 
 ellipse_num(attrs: ptr, key: string) -> float {
@@ -443,9 +458,9 @@ svg_aspect_ratio(svg_string: string) -> float {
 // *AevgContext — caller can inspect `backend_call_count(backend)`
 // etc. for tests, or pass it on to a real backend wiring.
 
-load_svg(backend: ptr, svg_string: string, canvas_w: float, canvas_h: float) -> ptr {
-    root = parser.parse_svg(svg_string)
-
+// The root's view box as "minX minY w h", "" when it has none and holds
+// nothing to measure.
+root_view_box(root: ptr) -> string {
     // Determine viewBox: explicit attr > width/height > computed content
     // bounds (intrinsic sizing) > canvas default.
     vb_str = ""
@@ -478,6 +493,13 @@ load_svg(backend: ptr, svg_string: string, canvas_w: float, canvas_h: float) -> 
             }
         }
     }
+    return vb_str
+}
+
+load_svg(backend: ptr, svg_string: string, canvas_w: float, canvas_h: float) -> ptr {
+    root = parser.parse_svg(svg_string)
+
+    vb_str = root_view_box(root)
 
     opts = factories.opts_new()
     factories.opts_set_view_box(opts, vb_str)
@@ -619,7 +641,7 @@ seed_root_style(ctx: ptr, root: ptr) {
 
 seed_one(base: ptr, root: ptr, key: string) {
     if parser.node_has_attr(root, key) == 1 {
-        _ = map.put(base, key, parser.node_attr(root, key))
+        _ = map.put(base, key, string.copy(parser.node_attr(root, key)))
     }
 }
 
@@ -643,4 +665,106 @@ intrinsic_view_box(root: ptr) -> string {
     s = string.concat(s, " ")
     s = string.concat(s, float_to_str(h))
     return s
+}
+
+// ─── a drawing kept, and painted into any scene (vg.icon) ────────
+//
+// load_svg reads, maps and draws at once. A Drawing is read once and painted
+// at every frame that wants it: the tree, and a context of its own with what
+// the SVG defines (gradients, ids, CSS), so that nothing of one drawing is
+// seen by another, or by the scene it is painted in.
+
+struct Drawing {
+    root: ptr
+    ctx: ptr
+    x: float          // its view box
+    y: float
+    w: float
+    h: float
+    spills: int       // something of it may be outside its view box
+}
+
+// null when `svg` holds no drawing with a size.
+drawing_open(svg: string) -> ptr {
+    if string.contains(svg, "<svg") == 0 { return null }
+    root = parser.parse_svg(svg)
+    vb = factories.parse_view_box(root_view_box(root))
+    if vb == null || factories.vb4_width(vb) <= 0.0 || factories.vb4_height(vb) <= 0.0 {
+        if vb != null { free(vb) }
+        parser.node_free(root)
+        return null
+    }
+    d = malloc(sizeof(Drawing)) as *Drawing
+    d.root = root
+    d.x = factories.vb4_min_x(vb)
+    d.y = factories.vb4_min_y(vb)
+    d.w = factories.vb4_width(vb)
+    d.h = factories.vb4_height(vb)
+    free(vb)
+    d.ctx = context.new_context(null)
+    seed_root_style(d.ctx, root)
+    index_nodes(d.ctx, root)
+    _define(d.ctx, root)
+    context.ctx_set_defined(d.ctx, 1)
+    b = bbox.compute_content_bounds(root)
+    d.spills = 0
+    if bbox.bounds_is_null(b) == 0 {
+        if bbox.bounds_min_x(b) < d.x || bbox.bounds_min_y(b) < d.y ||
+           bbox.bounds_max_x(b) > d.x + d.w || bbox.bounds_max_y(b) > d.y + d.h { d.spills = 1 }
+    }
+    free(b)
+    return d
+}
+
+drawing_free(p: ptr) {
+    if p == null { return }
+    d = p as *Drawing
+    context.ctx_free(d.ctx, |g: ptr| { defs.gradient_free(g) }, |f: ptr| { free(f) }, |c: ptr| { defs.clip_path_free(c) })
+    parser.node_free(d.root)
+    free(p)
+}
+
+drawing_w(p: ptr) -> float { d = p as *Drawing; return d.w }
+drawing_h(p: ptr) -> float { d = p as *Drawing; return d.h }
+drawing_spills(p: ptr) -> int { d = p as *Drawing; return d.spills }
+
+// Its <style> rules and definitions, once: painting walks past them.
+_define(ctx: ptr, node_h: ptr) {
+    if string.equals(parser.node_tag(node_h), "style") == 1 {
+        text = parser.node_text(node_h)
+        if string.length(text) > 0 { css.register_css_style(ctx, text) }
+        return
+    }
+    if _is_definition(parser.node_tag(node_h)) == 1 {
+        register_defs_walk(ctx, node_h)
+        return
+    }
+    for (i = 0; i < parser.node_child_count(node_h); i++) { _define(ctx, parser.node_child_at(node_h, i)) }
+}
+
+_is_definition(tag: string) -> int {
+    if string.equals(tag, "linearGradient") == 1 || string.equals(tag, "radialGradient") == 1 { return 1 }
+    if string.equals(tag, "filter") == 1 || string.equals(tag, "clipPath") == 1 { return 1 }
+    return string.equals(tag, "style")
+}
+
+// Paint it as large as the box (x, y, w, h) of `scene`'s space lets it be,
+// its shape kept, in the middle; in `colour`, or in its own colours for "".
+drawing_paint(p: ptr, scene: ptr, backend: ptr, x: float, y: float, w: float, h: float, colour: string) {
+    d = p as *Drawing
+    s = w / d.w
+    if h / d.h < s { s = h / d.h }
+    if s <= 0.0 { return }
+    fit = transform.affine_new(s, 0.0, 0.0, s, x + (w - d.w * s) / 2.0 - d.x * s, y + (h - d.h * s) / 2.0 - d.y * s)
+    context.ctx_set_mapping(d.ctx, context.ctx_mapping(scene))
+    context.ctx_set_path_store(d.ctx, context.ctx_path_store(scene))
+    context.ctx_set_one_colour(d.ctx, colour)
+    context.transform_push(d.ctx, transform.affine_mul_p(rendering.current_transform(scene), fit))
+    free(fit as ptr)
+    for (i = 0; i < parser.node_child_count(d.root); i++) { walk_node(d.ctx, backend, parser.node_child_at(d.root, i)) }
+    rendering.pop_transform(d.ctx)
+    // The paths it kept are the scene's; so is the mapping.
+    context.ctx_set_path_store(scene, context.ctx_path_store(d.ctx))
+    context.ctx_set_path_store(d.ctx, null)
+    context.ctx_set_mapping(d.ctx, null)
 }

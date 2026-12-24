@@ -28,7 +28,7 @@
 // exported `*_get` accessors. Stops are a std.list of *GradientStop.
 
 exports (
-    parse_gradient,
+    parse_gradient, gradient_free, clip_path_free,
     GRADIENT_LINEAR, GRADIENT_RADIAL,
     gradient_type, gradient_units, gradient_spread_method,
     gradient_x1, gradient_y1, gradient_x2, gradient_y2,
