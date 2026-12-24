@@ -727,6 +727,46 @@ int  aether_ui_window_is_open_impl(int win_handle);
  * window is not hidden and its scene is in the foreground. Android: the
  * window is mounted (the activity's body is in its host, a dialog is shown). */
 int  aether_ui_window_mapped_impl(int win_handle);
+
+/* --- A window's events and state ---------------------------------------
+ * All of these take the driver's handle (1 primary, 2.. extras). window_ref
+ * makes one from what an app holds: 0 for the main window, else what
+ * window_create returned, which is numbered differently on each backend. It
+ * answers 0 for a window that is closed or was never there.
+ *
+ * What the app asked for is kept in aether_ui_system_extras.c, since the main
+ * window is made only when the app runs. A backend is told to carry it out
+ * (window_apply) when it is asked for and again when it makes the window, and
+ * says how the window really is (window_state_now, window_on_top_now), or -1
+ * when there is no window on screen to ask: then the asked-for state stands. */
+#define AEUI_WINDOW_NORMAL     0
+#define AEUI_WINDOW_MINIMIZED  1
+#define AEUI_WINDOW_MAXIMIZED  2
+#define AEUI_WINDOW_FULLSCREEN 3
+#define AEUI_WINDOW_WANT_MIN_SIZE 1
+#define AEUI_WINDOW_WANT_STATE    2
+#define AEUI_WINDOW_WANT_ON_TOP   4
+#define AEUI_WINDOW_WANT_ALL      7
+/* each backend */
+int  aether_ui_window_ref_impl(int win);
+void aether_ui_window_apply_impl(int win_handle, int what);
+int  aether_ui_window_state_now_impl(int win_handle);
+int  aether_ui_window_on_top_now_impl(int win_handle);
+/* shared (aether_ui_system_extras.c) */
+void aether_ui_window_on_close_impl(int win_handle, void* boxed_closure);
+void aether_ui_window_on_resize_impl(int win_handle, void* boxed_closure);
+void aether_ui_window_set_min_size_impl(int win_handle, int w, int h);
+void aether_ui_window_set_state_impl(int win_handle, int state);
+int  aether_ui_window_state_impl(int win_handle);
+void aether_ui_window_set_on_top_impl(int win_handle, int on);
+int  aether_ui_window_on_top_impl(int win_handle);
+/* What a backend calls: the size of a window's content (points), told to the
+ * app when it differs from the last; and that a window has closed, once. */
+void aether_ui_window_resized(int win_handle, int w, int h);
+void aether_ui_window_closed(int win_handle);
+/* What was asked for (what: 0 min width, 1 min height, 2 state, 3 on top) and
+ * the size last told (4 width, 5 height; 0 before the first). */
+int  aether_ui_window_wants(int win_handle, int what);
 int  aether_ui_widget_window_impl(int widget_handle);   /* widget's window, 0=none */
 void aether_ui_close_window_by_handle_impl(int win_handle);
 

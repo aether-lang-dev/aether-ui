@@ -428,7 +428,12 @@ static int widget_capacity = 0;
 // The message loop stays alive while ≥1 window is live; WM_DESTROY quits only
 // when the last one closes (was: quit on ANY window destroy).
 // ---------------------------------------------------------------------------
-typedef struct { HWND hwnd; char* title; int live; } W32Window;
+typedef struct {
+    HWND hwnd; char* title; int live;
+    int full;                 // full screen now: what it was before is below
+    LONG_PTR full_style;
+    WINDOWPLACEMENT full_was;
+} W32Window;
 static W32Window* w32_windows = NULL;
 static int w32_window_count = 0, w32_window_capacity = 0;
 
@@ -441,8 +446,17 @@ static int w32_window_register(HWND hwnd, const char* title) {
     e->hwnd = hwnd;
     e->title = _strdup(title ? title : "");
     e->live = 1;
+    e->full = 0;
     return w32_window_count;  // 1-based
 }
+// The live window's handle, 0 for one that is not (Windows uses HWNDs again).
+static int w32_window_id(HWND hwnd) {
+    for (int i = 0; i < w32_window_count; i++)
+        if (w32_windows[i].hwnd == hwnd && w32_windows[i].live) return i + 1;
+    return 0;
+}
+static void w32_window_report(HWND hwnd);
+static SIZE w32_window_min_frame(HWND hwnd);
 static int w32_live_window_count(void) {
     int n = 0;
     for (int i = 0; i < w32_window_count; i++) if (w32_windows[i].live) n++;
@@ -3088,6 +3102,7 @@ static LRESULT CALLBACK app_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                                  SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
                 }
             }
+            w32_window_report(hwnd);
             return 0;
         }
         case WM_GETMINMAXINFO: {
@@ -3100,6 +3115,9 @@ static LRESULT CALLBACK app_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             MINMAXINFO* mmi = (MINMAXINFO*)lp;
             mmi->ptMaxTrackSize.x = 32000;
             mmi->ptMaxTrackSize.y = 32000;
+            SIZE least = w32_window_min_frame(hwnd);
+            if (least.cx > mmi->ptMinTrackSize.x) mmi->ptMinTrackSize.x = least.cx;
+            if (least.cy > mmi->ptMinTrackSize.y) mmi->ptMinTrackSize.y = least.cy;
             return 0;
         }
         case WM_DPICHANGED: {
@@ -3131,8 +3149,13 @@ static LRESULT CALLBACK app_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             mark_subtree_dead(hwnd);
             // Multi-window: mark this window dead; quit the loop only when the
             // last live window is gone.
-            for (int i = 0; i < w32_window_count; i++)
-                if (w32_windows[i].hwnd == hwnd) { w32_windows[i].live = 0; break; }
+            {
+                int id = w32_window_id(hwnd);
+                if (id) {
+                    w32_windows[id - 1].live = 0;
+                    aether_ui_window_closed(id);   // may open another
+                }
+            }
             if (w32_live_window_count() == 0) PostQuitMessage(0);
             return 0;
         case WM_COMMAND: {
@@ -3700,6 +3723,8 @@ void aether_ui_app_run_raw(int app_handle) {
     w32_flush_layout();   // everything built so far is placed before it is seen
     ShowWindow(e->hwnd, show_mode);
     if (show_mode == SW_SHOW) UpdateWindow(e->hwnd);
+    aether_ui_window_apply_impl(1, AEUI_WINDOW_WANT_ALL);   // asked before it was made
+    w32_window_report(e->hwnd);
 
     // A canvas that registered on_key wants the initial keyboard focus so
     // arrow keys work before the user clicks anything (gp/falling_blocks).
@@ -10032,6 +10057,100 @@ int aether_ui_window_mapped_impl(int win_handle) {
     W32Window* e = &w32_windows[win_handle - 1];
     return (e->live && e->hwnd && IsWindowVisible(e->hwnd)) ? 1 : 0;
 }
+
+// ---- A window's events and state (aether_ui_backend.h) ---------------------
+
+int aether_ui_window_ref_impl(int win) {   // window_create gives a widget handle here
+    if (win == 0) return w32_window_count == 0 || w32_windows[0].live ? 1 : 0;
+    Widget* w = widget_at(win);
+    return w && w->hwnd ? w32_window_id(w->hwnd) : 0;
+}
+
+static void w32_window_report(HWND hwnd) {
+    int id = w32_window_id(hwnd);
+    RECT r;
+    if (!id || IsIconic(hwnd) || !GetClientRect(hwnd, &r)) return;
+    int dpi = (int)GetDpiForWindow(hwnd);
+    aether_ui_window_resized(id, MulDiv(r.right, 96, dpi), MulDiv(r.bottom, 96, dpi));
+}
+
+// The least size asked for its content, as the size of the whole window.
+static SIZE w32_window_min_frame(HWND hwnd) {
+    SIZE out = { 0, 0 };
+    int id = w32_window_id(hwnd);
+    int mw = aether_ui_window_wants(id, 0), mh = aether_ui_window_wants(id, 1);
+    if ((!mw && !mh) || w32_windows[id - 1].full) return out;
+    UINT dpi = GetDpiForWindow(hwnd);
+    RECT rc = { 0, 0, MulDiv(mw, (int)dpi, 96), MulDiv(mh, (int)dpi, 96) };
+    AdjustWindowRectExForDpi(&rc, (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE), GetMenu(hwnd) != NULL,
+                             (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE), dpi);
+    if (mw) out.cx = rc.right - rc.left;
+    if (mh) out.cy = rc.bottom - rc.top;
+    return out;
+}
+
+static void w32_window_full(W32Window* e, int on) {
+    if (e->full == on) return;
+    if (on) {
+        e->full_was.length = sizeof(e->full_was);
+        GetWindowPlacement(e->hwnd, &e->full_was);
+        e->full_style = GetWindowLongPtrW(e->hwnd, GWL_STYLE);
+        MONITORINFO mi = { .cbSize = sizeof(mi) };
+        if (!GetMonitorInfoW(MonitorFromWindow(e->hwnd, MONITOR_DEFAULTTONEAREST), &mi)) return;
+        e->full = 1;
+        SetWindowLongPtrW(e->hwnd, GWL_STYLE, e->full_style & ~(LONG_PTR)WS_OVERLAPPEDWINDOW);
+        SetWindowPos(e->hwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top,
+                     mi.rcMonitor.right - mi.rcMonitor.left, mi.rcMonitor.bottom - mi.rcMonitor.top,
+                     SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+    } else {
+        e->full = 0;
+        SetWindowLongPtrW(e->hwnd, GWL_STYLE, e->full_style | WS_VISIBLE);
+        SetWindowPlacement(e->hwnd, &e->full_was);
+        SetWindowPos(e->hwnd, NULL, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+    }
+}
+
+void aether_ui_window_apply_impl(int id, int what) {
+    if (id < 1 || id > w32_window_count || !w32_windows[id - 1].live) return;
+    HWND hwnd = w32_windows[id - 1].hwnd;
+    if (what & AEUI_WINDOW_WANT_MIN_SIZE) {
+        SIZE least = w32_window_min_frame(hwnd);
+        RECT r;
+        GetWindowRect(hwnd, &r);
+        int w = r.right - r.left, h = r.bottom - r.top;
+        if (!IsIconic(hwnd) && (w < least.cx || h < least.cy))
+            SetWindowPos(hwnd, NULL, 0, 0, w < least.cx ? least.cx : w, h < least.cy ? least.cy : h,
+                         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    if (what & AEUI_WINDOW_WANT_ON_TOP) {
+        int on = aether_ui_window_wants(id, 3);
+        if (on != aether_ui_window_on_top_now_impl(id))
+            SetWindowPos(hwnd, on ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+    int now = aether_ui_window_state_now_impl(id), want = aether_ui_window_wants(id, 2);
+    if (!(what & AEUI_WINDOW_WANT_STATE) || now < 0 || now == want) return;
+    if (want == AEUI_WINDOW_MINIMIZED) { ShowWindow(hwnd, SW_MINIMIZE); return; }
+    if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);   // to what it was, maximised say
+    w32_window_full(&w32_windows[id - 1], want == AEUI_WINDOW_FULLSCREEN);
+    if (want == AEUI_WINDOW_MAXIMIZED) ShowWindow(hwnd, SW_MAXIMIZE);
+    if (want == AEUI_WINDOW_NORMAL && IsZoomed(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+}
+
+int aether_ui_window_state_now_impl(int id) {
+    if (id < 1 || id > w32_window_count || !w32_windows[id - 1].live) return -1;
+    HWND hwnd = w32_windows[id - 1].hwnd;
+    if (!IsWindowVisible(hwnd)) return -1;
+    if (IsIconic(hwnd)) return AEUI_WINDOW_MINIMIZED;
+    if (w32_windows[id - 1].full) return AEUI_WINDOW_FULLSCREEN;
+    return IsZoomed(hwnd) ? AEUI_WINDOW_MAXIMIZED : AEUI_WINDOW_NORMAL;
+}
+int aether_ui_window_on_top_now_impl(int id) {
+    if (id < 1 || id > w32_window_count || !w32_windows[id - 1].live) return -1;
+    return GetWindowLongPtrW(w32_windows[id - 1].hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST ? 1 : 0;
+}
+
 int aether_ui_widget_window_impl(int widget_handle) {
     Widget* w = widget_at(widget_handle);
     if (!w || !w->hwnd) return 0;
@@ -10854,14 +10973,20 @@ int aether_ui_vg_tooltip_drawn_impl(void) {
 void aether_ui_window_show_impl(int win_handle) {
     Widget* w = widget_at(win_handle);
     if (!w) return;
-    if (aeui_is_headless()) return;   // realized but not shown, like the primary
+    if (aeui_is_headless()) {   // realized but not shown, like the primary
+        w32_window_report(w->hwnd);
+        return;
+    }
+    int first = !IsWindowVisible(w->hwnd);
     ShowWindow(w->hwnd, SW_SHOW);
     UpdateWindow(w->hwnd);
+    if (first) aether_ui_window_apply_impl(w32_window_id(w->hwnd), AEUI_WINDOW_WANT_ALL);
+    w32_window_report(w->hwnd);
 }
 
 void aether_ui_window_close_impl(int win_handle) {
     Widget* w = widget_at(win_handle);
-    if (w) DestroyWindow(w->hwnd);
+    if (w && w32_window_id(w->hwnd)) DestroyWindow(w->hwnd);   // not closed already
 }
 
 int aether_ui_sheet_create_impl(const char* title, int width, int height) {

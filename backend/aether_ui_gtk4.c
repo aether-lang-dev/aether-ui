@@ -6792,6 +6792,8 @@ static GApplication* aeui_held_app(void) {
 }
 
 static void unregister_widget_tree(GtkWidget* w);
+static int  aeui_window_id(GtkWindow* w);
+static void on_window_realized(GtkWidget* w, gpointer data);
 
 static void on_extra_window_destroyed(GtkWindow* w, gpointer data) {
     (void)data;
@@ -6806,24 +6808,139 @@ static void on_extra_window_destroyed(GtkWindow* w, gpointer data) {
     GtkWidget* child = gtk_window_get_child(w);
     if (child) unregister_widget_tree(child);
 
-    int was_live = 0;
-    if (primary_window == w) { was_live = primary_live; primary_live = 0; }
-    else {
-        for (int i = 0; i < extra_window_count; i++)
-            if (extra_windows[i].window == w) {
-                was_live = extra_windows[i].live; extra_windows[i].live = 0; break;
-            }
+    // The entry of a closed window forgets its address: GTK gives it to a new
+    // one, whose closing was then taken for the old one's, and an app whose
+    // windows had all closed was held open for ever.
+    int id = aeui_window_id(w), was_live = 0;
+    if (id == 1) { was_live = primary_live; primary_live = 0; }
+    else if (id > 1) {
+        was_live = extra_windows[id - 2].live;
+        extra_windows[id - 2].live = 0;
+        extra_windows[id - 2].window = NULL;
     }
+    if (was_live) aether_ui_window_closed(id);
     GApplication* app = aeui_held_app();
     if (was_live && app) g_application_release(app);  // may exit the loop at 0
 }
+
+// ---- A window's events and state (aether_ui_backend.h) ---------------------
+
+static GtkWindow* aeui_window_by_id(int id) {   // NULL once it is closed
+    if (id == 1) return primary_live ? primary_window : NULL;
+    if (id < 2 || id - 2 >= extra_window_count || !extra_windows[id - 2].live) return NULL;
+    return extra_windows[id - 2].window;
+}
+
+static int aeui_window_id(GtkWindow* w) {
+    if (w == primary_window && primary_live) return 1;
+    for (int i = 0; i < extra_window_count; i++)
+        if (extra_windows[i].window == w) return i + 2;
+    return 0;
+}
+
+int aether_ui_window_ref_impl(int win) {
+    if (win == 0) return !primary_window || primary_live ? 1 : 0;
+    return win > 0 && win <= extra_window_count && extra_windows[win - 1].live ? win + 1 : 0;
+}
+
+// What the window has besides its content: a title bar, where GTK draws it.
+static void aeui_window_apply_min(GtkWindow* w, int id) {
+    int mw = aether_ui_window_wants(id, 0), mh = aether_ui_window_wants(id, 1);
+    if (!mw && !mh && !g_object_get_data(G_OBJECT(w), "aeui-min")) return;
+    g_object_set_data(G_OBJECT(w), "aeui-min", GINT_TO_POINTER(1));
+    GtkWidget* child = gtk_window_get_child(w);
+    int dx = 0, dy = 0;
+    if (child && gtk_widget_get_height(child) > 0) {
+        dx = gtk_widget_get_width(GTK_WIDGET(w)) - gtk_widget_get_width(child);
+        dy = gtk_widget_get_height(GTK_WIDGET(w)) - gtk_widget_get_height(child);
+    }
+    gtk_widget_set_size_request(GTK_WIDGET(w), mw ? mw + MAX(dx, 0) : -1,
+                                mh ? mh + MAX(dy, 0) : -1);
+}
+
+// The content's size, once the window has been laid out at its new one.
+static gboolean aeui_window_report_size(gpointer data) {
+    GtkWindow* w = GTK_WINDOW(data);
+    g_object_set_data(G_OBJECT(w), "aeui-size-due", NULL);
+    int id = aeui_window_id(w);
+    GtkWidget* child = id && aeui_window_by_id(id) == w ? gtk_window_get_child(w) : NULL;
+    if (child) {
+        aeui_window_apply_min(w, id);
+        aether_ui_window_resized(id, gtk_widget_get_width(child), gtk_widget_get_height(child));
+    }
+    return G_SOURCE_REMOVE;
+}
+static void aeui_window_size_due(GtkWindow* w) {
+    if (g_object_get_data(G_OBJECT(w), "aeui-size-due")) return;
+    g_object_set_data(G_OBJECT(w), "aeui-size-due", GINT_TO_POINTER(1));
+    g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, aeui_window_report_size,
+                    g_object_ref(w), g_object_unref);
+}
+static void on_window_surface_layout(GdkSurface* s, int w, int h, gpointer win) {
+    (void)s; (void)w; (void)h;
+    aeui_window_size_due(GTK_WINDOW(win));
+}
+// Out of full screen, a window is again what it was before, maximised say,
+// and only then can the rest of what was asked for be done. Into it by other
+// means, that is how it is wanted now.
+static gboolean aeui_window_after_fullscreen(gpointer data) {
+    int id = aeui_window_id(GTK_WINDOW(data));
+    if (id) aether_ui_window_apply_impl(id, AEUI_WINDOW_WANT_STATE);
+    return G_SOURCE_REMOVE;
+}
+static void on_window_fullscreened(GtkWindow* w, GParamSpec* spec, gpointer data) {
+    (void)spec; (void)data;
+    if (gtk_window_is_fullscreen(w))
+        aether_ui_window_set_state_impl(aeui_window_id(w), AEUI_WINDOW_FULLSCREEN);
+    else   // when GTK has read the rest of the new state too
+        g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, aeui_window_after_fullscreen,
+                        g_object_ref(w), g_object_unref);
+}
+static void on_window_realized(GtkWidget* w, gpointer data) {
+    (void)data;
+    g_signal_connect(w, "notify::fullscreened", G_CALLBACK(on_window_fullscreened), NULL);
+    GdkSurface* s = gtk_native_get_surface(GTK_NATIVE(w));
+    if (s) g_signal_connect_object(s, "layout", G_CALLBACK(on_window_surface_layout), w, 0);
+}
+
+void aether_ui_window_apply_impl(int id, int what) {
+    GtkWindow* w = aeui_window_by_id(id);
+    if (!w) return;
+    if (what & AEUI_WINDOW_WANT_MIN_SIZE) aeui_window_apply_min(w, id);
+    // Kept on top: GTK 4 has no such request, so window_on_top says 0.
+    if (!(what & AEUI_WINDOW_WANT_STATE) || aeui_is_headless()) return;
+    int want = aether_ui_window_wants(id, 2);
+    int now = aether_ui_window_state_now_impl(id);
+    if (want == AEUI_WINDOW_NORMAL && now < 0) return;
+    if (want != AEUI_WINDOW_FULLSCREEN && gtk_window_is_fullscreen(w)) gtk_window_unfullscreen(w);
+    if (want == AEUI_WINDOW_MINIMIZED) { gtk_window_minimize(w); return; }
+    gtk_window_unminimize(w);
+    if (want == AEUI_WINDOW_NORMAL && gtk_window_is_maximized(w)) gtk_window_unmaximize(w);
+    if (want == AEUI_WINDOW_MAXIMIZED) gtk_window_maximize(w);
+    if (want == AEUI_WINDOW_FULLSCREEN) gtk_window_fullscreen(w);
+}
+
+int aether_ui_window_state_now_impl(int id) {
+    GtkWindow* w = aeui_window_by_id(id);
+    GdkSurface* s = w && gtk_widget_get_mapped(GTK_WIDGET(w)) && !aeui_is_headless()
+        ? gtk_native_get_surface(GTK_NATIVE(w)) : NULL;
+    if (!s || !GDK_IS_TOPLEVEL(s)) return -1;
+    GdkToplevelState st = gdk_toplevel_get_state(GDK_TOPLEVEL(s));
+    if (st & GDK_TOPLEVEL_STATE_MINIMIZED) return AEUI_WINDOW_MINIMIZED;
+    if (st & GDK_TOPLEVEL_STATE_FULLSCREEN) return AEUI_WINDOW_FULLSCREEN;
+    if (st & GDK_TOPLEVEL_STATE_MAXIMIZED) return AEUI_WINDOW_MAXIMIZED;
+    return AEUI_WINDOW_NORMAL;
+}
+int aether_ui_window_on_top_now_impl(int id) { (void)id; return 0; }
 
 static void aeui_register_primary_window(GtkWindow* w, const char* title) {
     primary_title = strdup(title ? title : "");
     primary_live = 1;
     g_signal_connect(w, "destroy", G_CALLBACK(on_extra_window_destroyed), NULL);
+    g_signal_connect_after(w, "realize", G_CALLBACK(on_window_realized), NULL);
     GApplication* app = aeui_held_app();
     if (app) g_application_hold(app);
+    aether_ui_window_apply_impl(1, AEUI_WINDOW_WANT_ALL);   // asked before it was made
 }
 
 // Resolve an overlay window handle: 0 = the primary app window; >0 indexes
@@ -6831,6 +6948,7 @@ static void aeui_register_primary_window(GtkWindow* w, const char* title) {
 static GtkWindow* aeui_resolve_window(int win_handle) {
     if (win_handle == 0) return primary_window;
     if (win_handle < 1 || win_handle > extra_window_count) return NULL;
+    if (!extra_windows[win_handle - 1].live) return NULL;   // closed: GTK freed it
     return extra_windows[win_handle - 1].window;
 }
 
@@ -6855,6 +6973,7 @@ int aether_ui_window_create_impl(const char* title, int width, int height) {
     e->live = 1;
     g_signal_connect(win, "destroy",
                      G_CALLBACK(on_extra_window_destroyed), NULL);
+    g_signal_connect_after(win, "realize", G_CALLBACK(on_window_realized), NULL);
     GApplication* gapp = aeui_held_app();
     if (gapp) g_application_hold(gapp);  // released when this window closes
     return extra_window_count; // 1-based (overlay space)
@@ -6869,7 +6988,7 @@ void aether_ui_window_set_body_impl(int win_handle, int root_handle) {
 }
 
 void aether_ui_window_show_impl(int win_handle) {
-    if (win_handle < 1 || win_handle > extra_window_count) return;
+    if (win_handle < 1 || win_handle > extra_window_count || !extra_windows[win_handle - 1].live) return;
     const char* headless = getenv("AETHER_UI_HEADLESS");
     if (headless && headless[0] && headless[0] != '0') {
         gtk_widget_realize(GTK_WIDGET(extra_windows[win_handle - 1].window));
@@ -6948,14 +7067,13 @@ int aether_ui_widget_window_impl(int widget_handle) {
 // close_window by the DRIVER handle (1 = primary, 2.. = extras).
 void aether_ui_close_window_by_handle_impl(int win_handle) {
     GtkWindow* gw = NULL;
-    if (win_handle == 1) gw = primary_window;
-    else if (win_handle - 2 >= 0 && win_handle - 2 < extra_window_count)
-        gw = extra_windows[win_handle - 2].window;
+    if (win_handle >= 1) gw = aeui_window_by_id(win_handle);
     if (gw) gtk_window_destroy(gw);
 }
 
 void aether_ui_window_close_impl(int win_handle) {
-    if (win_handle < 1 || win_handle > extra_window_count) return;
+    // The person may have closed it already, and GTK freed it.
+    if (win_handle < 1 || win_handle > extra_window_count || !extra_windows[win_handle - 1].live) return;
     gtk_window_close(extra_windows[win_handle - 1].window);
 }
 

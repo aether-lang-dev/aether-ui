@@ -1054,6 +1054,21 @@ void aether_ui_app_run_raw(int app_handle) {
 
 void aether_ui_app_run_headless_impl(void) { /* no UI loop under headless */ }
 
+// window_on_resize: the body and the margin aeui_mount_body puts round it,
+// once the platform has laid it out.
+static void aeui_report_size(void* env) {
+    (void)env;
+    int w = aether_ui_get_width_impl(g_root_handle), h = aether_ui_get_height_impl(g_root_handle);
+    if (w > 0 && h > 0) aether_ui_window_resized(1, w + 32, h + 32);
+}
+static void aeui_report_size_soon(void) {
+    void** box = (void**)malloc(2 * sizeof(void*));
+    if (!box) return;
+    box[0] = (void*)aeui_report_size;
+    box[1] = NULL;
+    aether_ui_timer_once_impl(100, box);
+}
+
 #define AUI_SURFACE_WINDOW 0
 #define AUI_SURFACE_RENDER 1
 #define AUI_SURFACE_RECORD 2
@@ -5514,7 +5529,19 @@ static void aeui_wrec_close(JNIEnv* env, AeuiWinRec* r) {
         r->root = 0;
     }
     if (was_live && r->dialog) JV(r->dialog, M_Dlg_dismiss);
+    for (int i = 0; was_live && r->kind == WREC_WINDOW && i < nwrecs; i++)
+        if (&wrecs[i] == r) { aether_ui_window_closed(i + 2); break; }
 }
+
+// A window's events and state (aether_ui_backend.h): the system sizes the
+// windows, and an app has no say in it.
+int  aether_ui_window_ref_impl(int win) {
+    if (win == 0) win = 1;
+    return win == 1 || aether_ui_window_is_open_impl(win) ? win : 0;
+}
+void aether_ui_window_apply_impl(int win_handle, int what) { (void)win_handle; (void)what; }
+int  aether_ui_window_state_now_impl(int win_handle) { (void)win_handle; return AEUI_WINDOW_NORMAL; }
+int  aether_ui_window_on_top_now_impl(int win_handle) { (void)win_handle; return 0; }
 
 int aether_ui_window_create_impl(const char* title, int width, int height) {
     AeuiWinRec* r = aeui_wrec_new(&wrecs, &nwrecs, WREC_WINDOW, title, width, height);
@@ -10812,6 +10839,7 @@ static void JNICALL native_start(JNIEnv* env, jclass cls, jobject activity,
     aether_aeui_app_main();
     AEUI_LOGI("main() returned; %d widgets, body %s", widget_count,
               g_mounted ? "mounted" : "NOT mounted");
+    aeui_report_size_soon();
 }
 
 static void JNICALL native_lifecycle(JNIEnv* env, jclass cls, jint event, jboolean finishing) {
@@ -10821,6 +10849,7 @@ static void JNICALL native_lifecycle(JNIEnv* env, jclass cls, jint event, jboole
         case 2: AEUI_LOGI("lifecycle: resume"); break;
         case 3:
             AEUI_LOGI("lifecycle: configuration change");
+            aeui_report_size_soon();
             aeui_appearance_config_changed();
             break;
         case 4:

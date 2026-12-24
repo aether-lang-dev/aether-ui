@@ -439,6 +439,9 @@ dir  = ui.pick_folder("New file in", "")   // native folder chooser
 | `image_tint(h, r, g, b)` / `image_untint(h)` | CSS colour of a symbolic `GIcon` | template image + `contentTintColor` | bitmap recoloured once, original kept for untint |
 | `file_icon(path)` / `set_file_icon(h, path)` | `GIcon` from the content type | `NSWorkspace iconForFile` | `SHGetFileInfoW` |
 | `pick_folder(title, start_dir)` | `SELECT_FOLDER` chooser | `NSOpenPanel` (directories) | `SHBrowseForFolderW` |
+| `window_on_close(win, cb)`, `window_on_resize(win, cb)` | `destroy`, the surface's `layout` | `windowWillClose:`, `windowDidResize:` | `WM_DESTROY`, `WM_SIZE` |
+| `window_minimize` / `_maximize` / `_fullscreen` / `_restore`, `window_state(win)` | `GtkWindow`, `GdkToplevelState` | `NSWindow` | `ShowWindow`; full screen is the window without its frame |
+| `window_min_size(win, w, h)`, `window_keep_on_top(win, on)` | a size request; not kept on top (GTK 4 has no way) | constraints; the floating level | `WM_GETMINMAXINFO`; `HWND_TOPMOST` |
 | `window_on_key(cb)` / `on_key(widget, cb)` | BUBBLE-phase key controller | `NSEvent` local monitor | `WM_KEYDOWN` translated ahead of `IsDialogMessageW` |
 | `on_file_drop(cb)` | `GtkDropTarget` over `GDK_TYPE_FILE_LIST` | `NSPasteboardTypeFileURL` | `DragAcceptFiles` + `WM_DROPFILES` |
 | `draggable(h, path)` | `GtkDragSource` over a `GFile` | `NSDraggingSession` over an `NSURL` | OLE `DoDragDrop` offering `CF_HDROP` |

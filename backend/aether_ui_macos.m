@@ -579,6 +579,9 @@ void aether_ui_bind_hidden_impl(int state_handle, int widget_handle, int invert)
 // App lifecycle
 // ---------------------------------------------------------------------------
 
+static void aeui_window_watch(NSWindow* w);
+static void aeui_window_report(NSWindow* w);
+
 @interface AetherAppDelegate : NSObject <NSApplicationDelegate>
 @property (strong) NSWindow* window;
 @property (assign) int rootHandle;
@@ -859,6 +862,8 @@ static NSLayoutConstraint* aeui_win_cap_h = nil;
         [self.window makeKeyAndOrderFront:nil];
         [NSApp activateIgnoringOtherApps:YES];
     }
+    aether_ui_window_apply_impl(1, AEUI_WINDOW_WANT_ALL);   // asked before it ran
+    aeui_window_report(self.window);
 }
 
 // The last window closed, Quit, or the driver's /shutdown: the run loop
@@ -886,6 +891,7 @@ static NSLayoutConstraint* aeui_win_cap_h = nil;
 
 static AetherAppDelegate* app_delegate = nil;
 static NSWindow* primary_window = nil;
+static int primary_open = 0;   // from app_create until it closes
 
 @interface AeuiFocusObserver : NSObject
 @end
@@ -962,6 +968,9 @@ int aether_ui_app_create(const char* title, int width, int height) {
     app_delegate.wantW = width;
     app_delegate.wantH = height;
     primary_window = window;
+    primary_open = 1;
+    [window setReleasedWhenClosed:NO];   // ours to keep, as the extras are
+    aeui_window_watch(window);
     // on_focus_change: the window's first responder is where focus moved
     // (it does not change when the app is merely deactivated).
     static AeuiFocusObserver* focus_observer;
@@ -6453,13 +6462,34 @@ static NSMutableArray<NSNumber*>* extra_window_live = nil;
 static NSMutableArray<NSWindow*>* sheet_windows = nil;
 
 static void unregister_view_tree(NSView* v);
+static int  aeui_window_id(NSWindow* w);
+static void aeui_window_note_state(int id);
 
 @interface AetherWindowDelegate : NSObject <NSWindowDelegate>
 @end
 @implementation AetherWindowDelegate
+- (void)windowDidResize:(NSNotification*)n { aeui_window_report([n object]); }
+- (void)windowDidExitFullScreen:(NSNotification*)n {
+    // Leaving full screen takes a moment, and the rest of what was asked for
+    // (maximised, say) waits for it.
+    aether_ui_window_apply_impl(aeui_window_id([n object]), AEUI_WINDOW_WANT_STATE);
+}
+- (void)windowDidEnterFullScreen:(NSNotification*)n {
+    // Entered with its own button: not something to be undone by the above.
+    aeui_window_note_state(aeui_window_id([n object]));
+}
 - (void)windowWillClose:(NSNotification*)n {
     NSWindow* w = [n object];
     if (!w) return;
+    if (w == primary_window) {
+        if (!primary_open) return;
+        primary_open = 0;
+        aether_ui_window_closed(1);
+        return;
+    }
+    [self extraWillClose:w];
+}
+- (void)extraWillClose:(NSWindow*)w {
     NSUInteger i = extra_windows ? [extra_windows indexOfObjectIdenticalTo:w]
                                  : NSNotFound;
     if (i != NSNotFound) {
@@ -6481,6 +6511,7 @@ static void unregister_view_tree(NSView* v);
         for (NSView* sub in [[cv subviews] copy]) unregister_view_tree(sub);
         unregister_view_tree(cv);
     }
+    if (i != NSNotFound) aether_ui_window_closed((int)i + 2);
 }
 @end
 static AetherWindowDelegate* aeui_window_delegate = nil;
@@ -6523,6 +6554,7 @@ int aether_ui_window_create_impl(const char* title, int width, int height) {
     NSRect frame = NSMakeRect(250, 250, width, height);
     NSWindowStyleMask style = NSWindowStyleMaskTitled |
                                NSWindowStyleMaskClosable |
+                               NSWindowStyleMaskMiniaturizable |
                                NSWindowStyleMaskResizable;
     NSWindow* win = [[NSWindow alloc] initWithContentRect:frame
                                                 styleMask:style
@@ -6556,7 +6588,12 @@ void aether_ui_window_show_impl(int win_handle) {
     // closing it read as the last visible window closing.
     const char* h = getenv("AETHER_UI_HEADLESS");
     if (h && h[0] && h[0] != '0') return;
-    [extra_windows[win_handle - 1] makeKeyAndOrderFront:nil];
+    if (![extra_window_live[win_handle - 1] intValue]) return;   // closed for good
+    NSWindow* win = extra_windows[win_handle - 1];
+    BOOL first = ![win isVisible] && ![win isMiniaturized];
+    [win makeKeyAndOrderFront:nil];
+    if (first) aether_ui_window_apply_impl(win_handle + 1, AEUI_WINDOW_WANT_ALL);
+    aeui_window_report(win);
 }
 
 // -[NSWindow close] must run on the main thread; the driver's /window/{id}/close
@@ -6609,6 +6646,126 @@ static NSWindow* mac_window_for_handle(int win_handle) {
     if (!extra_windows || idx < 0 || idx >= (int)[extra_windows count]) return nil;
     return extra_windows[idx];
 }
+
+// ---- A window's events and state (aether_ui_backend.h) ---------------------
+
+static int aeui_window_id(NSWindow* w) {
+    if (!w) return 0;
+    if (w == primary_window) return 1;
+    NSUInteger i = extra_windows ? [extra_windows indexOfObjectIdenticalTo:w] : NSNotFound;
+    return i == NSNotFound ? 0 : (int)i + 2;
+}
+
+static void aeui_window_watch(NSWindow* w) {
+    if (!aeui_window_delegate) aeui_window_delegate = [[AetherWindowDelegate alloc] init];
+    [w setDelegate:aeui_window_delegate];
+    [w setCollectionBehavior:[w collectionBehavior] | NSWindowCollectionBehaviorFullScreenPrimary];
+}
+
+static void aeui_window_report(NSWindow* w) {
+    int id = aeui_window_id(w);
+    if (!id || [w isMiniaturized]) return;
+    NSSize s = [[w contentView] bounds].size;
+    aether_ui_window_resized(id, (int)lround(s.width), (int)lround(s.height));
+}
+
+int aether_ui_window_ref_impl(int win) {
+    if (win == 0) return !primary_window || primary_open ? 1 : 0;
+    return aether_ui_window_is_open_impl(win + 1) ? win + 1 : 0;
+}
+
+static int aeui_window_on_screen(NSWindow* w) {
+    return w && !aeui_is_headless() && ([w isVisible] || [w isMiniaturized]);
+}
+
+// Maximised: as large as its screen lets it be. Not -isZoomed, which says yes
+// of any window whose layout holds it at the size it has.
+static int aeui_window_fills_screen(NSWindow* w) {
+    NSSize s = [w frame].size, all = [([w screen] ?: [NSScreen mainScreen]) visibleFrame].size;
+    return all.width > 0 && s.width >= all.width - 2 && s.height >= all.height - 2;
+}
+
+static char aeui_window_unzoomed_key;   // the frame to go back to
+static void aeui_window_maximize(NSWindow* w, BOOL on) {
+    if (on) {
+        // A size the driver pinned the content at (/window/resize) gives way.
+        if (w == primary_window) { aeui_win_cap_w.active = NO; aeui_win_cap_h.active = NO; }
+        objc_setAssociatedObject(w, &aeui_window_unzoomed_key,
+            [NSValue valueWithRect:[w frame]], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [w setFrame:[([w screen] ?: [NSScreen mainScreen]) visibleFrame] display:YES];
+        return;
+    }
+    NSValue* was = objc_getAssociatedObject(w, &aeui_window_unzoomed_key);
+    if (was) [w setFrame:[was rectValue] display:YES];
+    else [w zoom:nil];   // the person's own zoom: AppKit knows the way back
+}
+
+static int aeui_window_state_of(NSWindow* w) {
+    if ([w isMiniaturized]) return AEUI_WINDOW_MINIMIZED;
+    if ([w styleMask] & NSWindowStyleMaskFullScreen) return AEUI_WINDOW_FULLSCREEN;
+    if (aeui_window_fills_screen(w)) return AEUI_WINDOW_MAXIMIZED;
+    return AEUI_WINDOW_NORMAL;
+}
+static void aeui_window_note_state(int id) {
+    if (id) aether_ui_window_set_state_impl(id, aeui_window_state_of(mac_window_for_handle(id)));
+}
+
+void aether_ui_window_apply_impl(int id, int what) {
+    NSWindow* w = aether_ui_window_is_open_impl(id) ? mac_window_for_handle(id) : nil;
+    if (!w) return;
+    NSView* host = [w contentView];
+    if ((what & AEUI_WINDOW_WANT_MIN_SIZE) && host) {
+        // A constraint, which holds the layout and the app's own resizing to
+        // it as well as a person's; contentMinSize is for the last alone.
+        int mw = aether_ui_window_wants(id, 0), mh = aether_ui_window_wants(id, 1);
+        static char key;
+        for (NSLayoutConstraint* c in objc_getAssociatedObject(host, &key)) c.active = NO;
+        NSArray* held = mw || mh ? @[[host.widthAnchor constraintGreaterThanOrEqualToConstant:mw],
+                                     [host.heightAnchor constraintGreaterThanOrEqualToConstant:mh]] : nil;
+        for (NSLayoutConstraint* c in held) c.active = YES;
+        objc_setAssociatedObject(host, &key, held, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [w setContentMinSize:NSMakeSize(mw, mh)];
+        NSSize now = [host frame].size;
+        if (now.width < mw || now.height < mh)
+            [w setContentSize:NSMakeSize(MAX(now.width, mw), MAX(now.height, mh))];
+    }
+    if (what & AEUI_WINDOW_WANT_ON_TOP)
+        [w setLevel:aether_ui_window_wants(id, 3) ? NSFloatingWindowLevel : NSNormalWindowLevel];
+    if (!(what & AEUI_WINDOW_WANT_STATE) || !aeui_window_on_screen(w)) return;
+    int want = aether_ui_window_wants(id, 2), now = aeui_window_state_of(w);
+    if (want == now) return;
+    if (now == AEUI_WINDOW_FULLSCREEN) {   // the rest at windowDidExitFullScreen:
+        [w toggleFullScreen:nil];
+        return;
+    }
+    if (now == AEUI_WINDOW_MINIMIZED) {
+        [w deminiaturize:nil];
+        now = aeui_window_fills_screen(w) ? AEUI_WINDOW_MAXIMIZED : AEUI_WINDOW_NORMAL;
+    }
+    if (want == AEUI_WINDOW_MINIMIZED) [w miniaturize:nil];
+    else if (want == AEUI_WINDOW_FULLSCREEN) [w toggleFullScreen:nil];
+    else if (want != now) aeui_window_maximize(w, want == AEUI_WINDOW_MAXIMIZED);
+}
+
+int aether_ui_window_state_now_impl(int id) {
+    __block int r = -1;
+    void (^ask)(void) = ^{
+        NSWindow* w = aether_ui_window_is_open_impl(id) ? mac_window_for_handle(id) : nil;
+        if (aeui_window_on_screen(w)) r = aeui_window_state_of(w);
+    };
+    if ([NSThread isMainThread]) ask(); else dispatch_sync(dispatch_get_main_queue(), ask);
+    return r;
+}
+int aether_ui_window_on_top_now_impl(int id) {
+    __block int r = -1;
+    void (^ask)(void) = ^{
+        NSWindow* w = aether_ui_window_is_open_impl(id) ? mac_window_for_handle(id) : nil;
+        if (w) r = [w level] > NSNormalWindowLevel;
+    };
+    if ([NSThread isMainThread]) ask(); else dispatch_sync(dispatch_get_main_queue(), ask);
+    return r;
+}
+
 int aether_ui_window_count_impl(void) {
     return 1 + (extra_windows ? (int)[extra_windows count] : 0);
 }
@@ -6625,7 +6782,7 @@ void aether_ui_window_set_title_impl(int win_handle, const char* title) {
     [w setTitle:[NSString stringWithUTF8String:title ? title : ""]];
 }
 int aether_ui_window_is_open_impl(int win_handle) {
-    if (win_handle == 1) return primary_window ? 1 : 0;
+    if (win_handle == 1) return primary_window && primary_open ? 1 : 0;
     // Extras answer from the recorded flag, not from -isVisible: headless never
     // orders a window onto the desktop, so visibility cannot tell an open
     // window from a closed one there. windowWillClose: is what clears it, so a

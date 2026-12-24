@@ -23,6 +23,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   real dialogs run on GTK4, macOS and Windows, answered by a queued path on
   iOS, not compiled for Android. `GET /prompts` lists the types asked for.
   `prompt_demo` and its specs show them; `maerkdown` uses them.
+- **A window's events, size and state.** `window_on_close(win, cb)` hears a
+  window close however it is closed; `window_on_resize(win, cb)` its content's
+  size; `window_is_open`, `window_min_size`, `window_minimize`,
+  `window_maximize`, `window_restore`, `window_fullscreen`, `window_state`,
+  `window_keep_on_top` and `window_is_on_top` do as they say. `win` is 0 for
+  the main window, else `window_create`'s. All five backends; run on GTK4,
+  macOS and Windows. GTK 4 can not keep a window on top, and says so. The
+  driver's `GET /windows` has each window's state, size and least size.
+  `windowstate_demo` and its spec show them.
 - **`canvas_render_range_rgba` on Windows** (GDI+), so `ui.frames` keeps a
   frame that has not changed there too, instead of drawing it at every paint.
   A range that stops inside a group now shows what the group has so far, on
@@ -653,6 +662,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **GTK: an app whose windows are all closed ends.** A window opened after
+  another had closed could be taken for the closed one, and then its own
+  closing was missed: `/windows` said it was open, and the app never ended.
+  Closing or showing a window the person had closed used freed memory.
+- **macOS: a second window can be minimised**, as on Linux and Windows, and
+  `/windows` says when the main one has closed.
 - **Windows: a file dialog leaves the app's working folder alone.** After one
   the app was in the folder the person had looked at, and its relative paths
   no longer led anywhere.

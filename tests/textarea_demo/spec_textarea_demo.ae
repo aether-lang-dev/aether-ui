@@ -254,6 +254,9 @@ main() {
         // menu the key did nothing, and neither did Command-C, -V, -X or -Z.
         // Elsewhere the toolkit's own text view takes Ctrl+A.
         spec.it("selects all on the platform's Select All key, as a person presses it") callback {
+            // A Mac sends menu keys to the program in front only, and not at
+            // all while its screen is locked.
+            _f = uidriver.post_body("/window/front")
             ta = editor()
             uidriver.focus_widget(ta)
             sleep(200)

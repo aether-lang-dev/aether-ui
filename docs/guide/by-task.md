@@ -55,6 +55,7 @@ The in-block words and their handle forms are tabled in
 |---|---|
 | Work off the UI thread, the result back on it | `apps/LisMusic`, `lis_net.ae`: `worker.run(|| { … }, |r| { … })`; the done closure runs on the UI thread |
 | A lookup at each keystroke, where only the latest answer may be shown | `background_keyed("search", results, work, done, dropped)`: starting work under a key cancels the work in flight under it; `tests/background_keyed` |
+| Know when a window closes or changes size; a least size, maximised, full screen, minimised, kept on top | `examples/windowstate_demo`: `window_on_close(win, cb)`, `window_on_resize`, `window_min_size`, `window_maximize`, `window_state` |
 | Open and save dialogs, for some kinds of file or for several at once, answerable from a test | `examples/prompt_demo`: `open_file`, `open_files`, `save_file_types`, and the driver's queued answers |
 | Keyboard shortcuts, chords, shortcuts in a scope | `examples/shortcut_demo` |
 | A context menu | `examples/context_menu` |

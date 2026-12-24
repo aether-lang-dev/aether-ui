@@ -1,0 +1,131 @@
+// spec_windowstate_demo.ae -- a window's size, state and closing.
+//
+// What a window manager does with a request differs (Xvfb has none, and
+// Wayland hides that a window is minimised), so the states are asked for
+// only where they can come true: WINDOW_STATES=1 for maximised and full
+// screen (which a Mac refuses while its screen is locked), WINDOW_MINIMIZES=1
+// for minimised and kept on top.
+import std.spec
+import uidriver
+import std.string
+import std.os (os_getenv)
+
+click(label: string) { uidriver.click_widget(uidriver.widget_id_by_text(label)) }
+
+// The label that starts with `head`, once it reads `want`; else what it reads.
+reads(id: int, want: string) -> string {
+    seen = ""
+    for (i = 0; i < 60; i++) {
+        seen = uidriver.widget_text_by_id(id)
+        if string.equals(seen, want) == 1 { return seen }
+        sleep(50)
+    }
+    return seen
+}
+
+windows_say(what: string) -> int { return uidriver.wait_body_contains("/windows", what, 60) }
+
+asked(name: string) -> int {
+    v = os_getenv(name)
+    if v == null { return 0 }
+    return string.equals(v, "1")
+}
+
+// The main window's part of GET /windows.
+main_window() -> string {
+    b = uidriver.get_body("/windows")
+    end = string.index_of(b, "}")
+    return string.substring(b, 0, end)
+}
+main_is(want: string) -> int {
+    for (i = 0; i < 60; i++) {
+        if string.contains(main_window(), "\"state\":\"${want}\"") == 1 { return 1 }
+        sleep(50)
+    }
+    return 0
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    // Labels by place: size, state, then the preview's.
+    label = uidriver.widget_id_by_text("Show preview")
+    said = uidriver.widget_id_by_text("state: ?")
+    size = said - 1
+    // GTK draws the title bar itself on Wayland, inside the size asked for.
+    bar = 0
+    if string.contains(main_window(), "\"h\":400") == 0 { bar = 39 }
+    tall = 400 - bar
+
+    spec.describe(fw, "window state over AetherUIDriver") {
+        spec.it("hears the size it opens at, and each new one") callback {
+            spec.assert_true(windows_say("\"w\":520,\"h\":${tall}"), "/windows has the opening size: ${main_window()}")
+            spec.assert_str_eq(reads(size, "size: 520 x ${tall}"), "size: 520 x ${tall}", "opened")
+            uidriver.resize_window(600, 400)
+            spec.assert_str_eq(reads(size, "size: 600 x ${tall}"), "size: 600 x ${tall}", "resized")
+        }
+
+        spec.it("can not be made smaller than its least size") callback {
+            spec.assert_true(windows_say("\"min_w\":420,\"min_h\":340"), "the least size is known")
+            uidriver.resize_window(200, 100)
+            spec.assert_str_eq(reads(size, "size: 420 x 340"), "size: 420 x 340", "held at it")
+            uidriver.resize_window(520, 400)
+        }
+
+        spec.it("hears the preview close, whoever closes it") callback {
+            click("Preview")
+            spec.assert_str_eq(reads(label, "Close preview"), "Close preview", "open")
+            click("How is it?")
+            spec.assert_str_eq(reads(said, "state: normal, on top 0, preview open 1"),
+                "state: normal, on top 0, preview open 1", "and the app knows")
+            click("Preview")
+            spec.assert_str_eq(reads(label, "Show preview"), "Show preview", "closed by the app")
+            click("Preview")
+            spec.assert_str_eq(reads(label, "Close preview"), "Close preview", "open again")
+            uidriver.post_ok("/window/3/close", "close it as its own button does")
+            spec.assert_str_eq(reads(label, "Show preview"), "Show preview", "closed from outside")
+            click("How is it?")
+            spec.assert_str_eq(reads(said, "state: normal, on top 0, preview open 0"),
+                "state: normal, on top 0, preview open 0", "and the app knows")
+        }
+
+        spec.it("closing it twice is harmless, and it opens a third time") callback {
+            uidriver.post_ok("/window/3/close", "close what is closed")
+            click("Preview")
+            spec.assert_str_eq(reads(label, "Close preview"), "Close preview", "open")
+            click("Preview")
+            spec.assert_str_eq(reads(label, "Show preview"), "Show preview", "closed")
+        }
+
+        if asked("WINDOW_STATES") == 1 {
+            spec.it("is maximised, given the screen, and put back") callback {
+                click("Maximise")
+                spec.assert_true(main_is("maximized") == 1, "maximised: ${main_window()}")
+                sleep(400)
+                click("Full screen")
+                spec.assert_true(main_is("fullscreen") == 1, "full screen: ${main_window()}")
+                sleep(1200)
+                click("Leave full screen")
+                spec.assert_true(main_is("normal") == 1, "as it was: ${main_window()}")
+                sleep(400)
+                spec.assert_str_eq(reads(size, "size: 520 x ${tall}"), "size: 520 x ${tall}", "and the size it was")
+            }
+        }
+        if asked("WINDOW_MINIMIZES") == 1 {
+            spec.it("is minimised, and put back") callback {
+                click("Minimise")
+                spec.assert_true(main_is("minimized") == 1, "minimised: ${main_window()}")
+                sleep(400)
+                click("Restore")
+                spec.assert_true(main_is("normal") == 1, "back: ${main_window()}")
+            }
+            spec.it("is kept on top, and let go") callback {
+                click("Keep on top")
+                spec.assert_true(windows_say("\"on_top\":true"), "on top")
+                click("Keep on top")
+                spec.assert_true(windows_say("\"on_top\":false"), "let go")
+            }
+        }
+    }
+    return spec.run_summary(fw)
+}

@@ -1635,3 +1635,101 @@ int aether_ui_scroll_natural_impl(void) { return g_scroll_natural; }
 static int g_key_claimed = 0;
 void aether_ui_key_claim_impl(void) { g_key_claimed = 1; }
 int aether_ui_key_claim_take(void) { int c = g_key_claimed; g_key_claimed = 0; return c; }
+
+// ---------------------------------------------------------------------------
+// A window's events and state (see aether_ui_backend.h). UI thread, but for
+// the reads the driver makes.
+// ---------------------------------------------------------------------------
+typedef struct {
+    int min_w, min_h, state, on_top;
+    int w, h;
+    void* on_close;
+    void* on_resize;
+} WindowWants;
+static WindowWants* g_wins = NULL;
+static int g_wins_n = 0;
+
+static WindowWants* window_wants(int id) {
+    if (id < 1) return NULL;
+    if (id > g_wins_n) {
+        int n = id + 4;
+        WindowWants* grown = (WindowWants*)realloc(g_wins, sizeof(WindowWants) * (size_t)n);
+        if (!grown) return NULL;
+        memset(grown + g_wins_n, 0, sizeof(WindowWants) * (size_t)(n - g_wins_n));
+        g_wins = grown;
+        g_wins_n = n;
+    }
+    return &g_wins[id - 1];
+}
+
+int aether_ui_window_wants(int id, int what) {
+    if (id < 1 || id > g_wins_n) return 0;
+    const WindowWants* w = &g_wins[id - 1];
+    switch (what) {
+        case 0: return w->min_w;
+        case 1: return w->min_h;
+        case 2: return w->state;
+        case 3: return w->on_top;
+        case 4: return w->w;
+        case 5: return w->h;
+    }
+    return 0;
+}
+
+void aether_ui_window_on_close_impl(int id, void* boxed) {
+    WindowWants* w = window_wants(id);
+    if (!w) { aeui_box_release(boxed); return; }
+    w->on_close = boxed;
+}
+void aether_ui_window_on_resize_impl(int id, void* boxed) {
+    WindowWants* w = window_wants(id);
+    if (!w) { aeui_box_release(boxed); return; }
+    w->on_resize = boxed;
+}
+void aether_ui_window_set_min_size_impl(int id, int mw, int mh) {
+    WindowWants* w = window_wants(id);
+    if (!w) return;
+    w->min_w = mw > 0 ? mw : 0;
+    w->min_h = mh > 0 ? mh : 0;
+    aether_ui_window_apply_impl(id, AEUI_WINDOW_WANT_MIN_SIZE);
+}
+void aether_ui_window_set_state_impl(int id, int state) {
+    WindowWants* w = window_wants(id);
+    if (!w || state < AEUI_WINDOW_NORMAL || state > AEUI_WINDOW_FULLSCREEN) return;
+    w->state = state;
+    aether_ui_window_apply_impl(id, AEUI_WINDOW_WANT_STATE);
+}
+int aether_ui_window_state_impl(int id) {
+    int now = aether_ui_window_state_now_impl(id);
+    return now >= 0 ? now : aether_ui_window_wants(id, 2);
+}
+void aether_ui_window_set_on_top_impl(int id, int on) {
+    WindowWants* w = window_wants(id);
+    if (!w) return;
+    w->on_top = on ? 1 : 0;
+    aether_ui_window_apply_impl(id, AEUI_WINDOW_WANT_ON_TOP);
+}
+int aether_ui_window_on_top_impl(int id) {
+    int now = aether_ui_window_on_top_now_impl(id);
+    return now >= 0 ? now : aether_ui_window_wants(id, 3);
+}
+
+void aether_ui_window_resized(int id, int cw, int ch) {
+    WindowWants* w = cw > 0 && ch > 0 ? window_wants(id) : NULL;
+    if (!w || (w->w == cw && w->h == ch)) return;
+    w->w = cw;
+    w->h = ch;
+    AeClosureLocal* c = (AeClosureLocal*)w->on_resize;
+    if (c && c->fn) ((void (*)(void*, intptr_t, intptr_t))c->fn)(c->env, cw, ch);
+}
+
+void aether_ui_window_closed(int id) {
+    if (id < 1 || id > g_wins_n) return;
+    void* box = g_wins[id - 1].on_close;
+    void* sized = g_wins[id - 1].on_resize;
+    g_wins[id - 1].on_close = g_wins[id - 1].on_resize = NULL;   // it closes once
+    aeui_box_release(sized);
+    AeClosureLocal* c = (AeClosureLocal*)box;
+    if (c && c->fn) ((void (*)(void*))c->fn)(c->env);
+    aeui_box_release(box);
+}

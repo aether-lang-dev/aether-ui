@@ -114,6 +114,9 @@ exports (
     timer, timer_cancel, backend_name,
     timer_once, on_frame, frame_cancel, frame_source, frame_count,
     window_create, window_set_body, window_show, window_close, app_quit,
+    window_on_close, window_on_resize, window_is_open, window_min_size,
+    window_minimize, window_maximize, window_restore, window_fullscreen,
+    window_state, window_keep_on_top, window_is_on_top,
     set_width, set_height, set_min_width, set_min_height, min_width, min_height, detach,
     get_width, get_height, get_min_width, get_min_height,
     widget_rect, widget_shown_rect,
@@ -593,6 +596,14 @@ extern aether_ui_window_create_impl(title: string, width: int, height: int) -> i
 extern aether_ui_window_set_body_impl(win_handle: int, root_handle: Widget)
 extern aether_ui_window_show_impl(win_handle: int)
 extern aether_ui_window_close_impl(win_handle: int)
+extern aether_ui_window_ref_impl(win: int) -> int
+extern aether_ui_window_on_close_impl(win_handle: int, closure: ptr)
+extern aether_ui_window_on_resize_impl(win_handle: int, closure: ptr)
+extern aether_ui_window_set_min_size_impl(win_handle: int, w: int, h: int)
+extern aether_ui_window_set_state_impl(win_handle: int, want: int)
+extern aether_ui_window_state_impl(win_handle: int) -> int
+extern aether_ui_window_set_on_top_impl(win_handle: int, on: int)
+extern aether_ui_window_on_top_impl(win_handle: int) -> int
 extern aether_ui_app_quit_impl()
 extern aether_ui_set_width_impl(handle: Widget, px: int)
 extern aether_ui_set_height_impl(handle: Widget, px: int)
@@ -6027,10 +6038,92 @@ window_show(win_handle: int) {
     aether_ui_window_show_impl(win_handle)
 }
 
-// window_close(h) — close a window. Handle 1 is the PRIMARY window, matching
-// window_count / window_title / window_is_open; 2.. are the extras (#93).
+// window_close(win) closes a window that window_create made. One that is
+// closed already is left alone. (app_quit ends the app, main window and all.)
 window_close(win_handle: int) {
     aether_ui_window_close_impl(win_handle)
+}
+
+// A window's events, size and state. `win` is 0 for the main window, else
+// what window_create returned. Any of these may be called inside the
+// window(...) block, before the main window is on screen: what they ask for is
+// done when it appears. On a closed window they do nothing.
+//
+//   window("Notes", 640, 480) {
+//       window_min_size(0, 320, 240)
+//       window_on_resize(0, |w: int, h: int| { ui_set_i(narrow, w < 500) })
+//       ...
+//   }
+//   preview = window_create("Preview", 400, 300)
+//   window_on_close(preview, || { ui_set_s(label, "Show preview") })
+
+// cb() once, when the window has closed: by its own close button, by
+// window_close, or by the driver. Its widgets are gone by then. The app ends
+// when the last window closes, after this has run; app_quit closes nothing.
+window_on_close(win: int, cb: fn) {
+    id = aether_ui_window_ref_impl(win)
+    if id > 0 { aether_ui_window_on_close_impl(id, box_closure(cb)) }
+}
+
+// cb(w, h), the size of the window's content in points, when it opens and
+// each time it changes: dragged, maximised, turned on a phone.
+window_on_resize(win: int, cb: fn) {
+    id = aether_ui_window_ref_impl(win)
+    if id > 0 { aether_ui_window_on_resize_impl(id, box_closure(cb)) }
+}
+
+// 1 from window_create until the window closes, whoever closes it.
+window_is_open(win: int) -> int {
+    if aether_ui_window_ref_impl(win) > 0 { return 1 }
+    return 0
+}
+
+// The least size its content can be made, in points; 0 for no limit of the
+// app's own. A window smaller than that grows to it.
+window_min_size(win: int, w: int, h: int) {
+    id = aether_ui_window_ref_impl(win)
+    if id > 0 { aether_ui_window_set_min_size_impl(id, w, h) }
+}
+
+// Ask for the window to be minimised, maximised, given the whole screen, or
+// put back as it was. The system does it, sometimes a moment later or not at
+// all (a phone, a tiling desktop): window_state says how the window is.
+window_minimize(win: int) { _window_state_ask(win, 1) }
+window_maximize(win: int) { _window_state_ask(win, 2) }
+window_restore(win: int) { _window_state_ask(win, 0) }
+window_fullscreen(win: int, on: int) {
+    if on != 0 { _window_state_ask(win, 3) }
+    else if window_state(win) == "fullscreen" { _window_state_ask(win, 0) }
+}
+_window_state_ask(win: int, want: int) {
+    id = aether_ui_window_ref_impl(win)
+    if id > 0 { aether_ui_window_set_state_impl(id, want) }
+}
+
+// "normal", "minimized", "maximized" or "fullscreen", however it came to be
+// so. Wayland does not tell a program that it is minimised. With no window on
+// screen (AETHER_UI_HEADLESS, or before it opens) it is what was asked for.
+window_state(win: int) -> string {
+    id = aether_ui_window_ref_impl(win)
+    if id == 0 { return "normal" }
+    now = aether_ui_window_state_impl(id)
+    if now == 1 { return "minimized" }
+    if now == 2 { return "maximized" }
+    if now == 3 { return "fullscreen" }
+    return "normal"
+}
+
+// Keep the window above other programs' windows, or stop. window_is_on_top
+// says whether it is: always 0 on Linux, where GTK 4 has no way to ask, and
+// on phones.
+window_keep_on_top(win: int, on: int) {
+    id = aether_ui_window_ref_impl(win)
+    if id > 0 { aether_ui_window_set_on_top_impl(id, on) }
+}
+window_is_on_top(win: int) -> int {
+    id = aether_ui_window_ref_impl(win)
+    if id == 0 { return 0 }
+    return aether_ui_window_on_top_impl(id)
 }
 
 // app_quit() — stop the run loop and return from app_run / app_start, so an

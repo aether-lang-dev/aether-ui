@@ -1957,7 +1957,7 @@ static void handle_request_inner(AeuiReply* out,
         // Every top-level window: 1=primary, 2..=extras. "live": it exists and is not
         // closed; "mapped": the OS has it on screen (backend hook window_mapped_impl).
         int nw = aether_ui_window_count_impl();
-        char* body = (char*)malloc(64 + nw * 256);
+        char* body = (char*)malloc(64 + nw * 512);
         int pos = sprintf(body, "[");
         for (int i = 1; i <= nw; i++) {
             if (i > 1) pos += sprintf(body + pos, ",");
@@ -1969,6 +1969,14 @@ static void handle_request_inner(AeuiReply* out,
                 i, aether_ui_window_title_impl(i),
                 aether_ui_window_is_open_impl(i) ? "true" : "false",
                 mapped < 0 ? "null" : mapped ? "true" : "false");
+            pos--;   // into the object again: how it is, and its content's size
+            static const char* const states[] = { "normal", "minimized", "maximized", "fullscreen" };
+            pos += snprintf(body + pos, 200,
+                ",\"state\":\"%s\",\"on_top\":%s,\"w\":%d,\"h\":%d,\"min_w\":%d,\"min_h\":%d}",
+                states[aether_ui_window_state_impl(i) & 3],
+                aether_ui_window_on_top_impl(i) ? "true" : "false",
+                aether_ui_window_wants(i, 4), aether_ui_window_wants(i, 5),
+                aether_ui_window_wants(i, 0), aether_ui_window_wants(i, 1));
         }
         sprintf(body + pos, "]");
         send_http(out, 200, "OK", "application/json", body);

@@ -358,6 +358,11 @@ static int aeui_program_started;
 @end
 @implementation AeuiRootVC
 - (BOOL)prefersPointerLocked { return self.aeuiLockPointer; }
+- (void)viewDidLayoutSubviews {   // window_on_resize: opened, turned, or split
+    [super viewDidLayoutSubviews];
+    CGSize s = self.view.bounds.size;
+    aether_ui_window_resized(1, (int)lround(s.width), (int)lround(s.height));
+}
 @end
 
 static UIViewController* aeui_build_root_vc(void) {
@@ -6400,6 +6405,13 @@ int aether_ui_window_mapped_impl(int win_handle) {
     return r;
 }
 void aether_ui_window_show_impl(int win_handle) { (void)win_handle; }
+
+// A window's events and state (aether_ui_backend.h): the system sizes the one
+// window and never closes it, so there is a size to tell and nothing to do.
+int  aether_ui_window_ref_impl(int win) { return win == 0 || win == 1 ? 1 : 0; }
+void aether_ui_window_apply_impl(int win_handle, int what) { (void)win_handle; (void)what; }
+int  aether_ui_window_state_now_impl(int win_handle) { (void)win_handle; return AEUI_WINDOW_NORMAL; }
+int  aether_ui_window_on_top_now_impl(int win_handle) { (void)win_handle; return 0; }
 void aether_ui_window_close_impl(int win_handle) { (void)win_handle; }
 void aether_ui_close_window_by_handle_impl(int win_handle) { (void)win_handle; }
 void aether_ui_window_set_title_impl(int win_handle, const char* title) {

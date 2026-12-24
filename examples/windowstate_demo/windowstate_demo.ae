@@ -1,0 +1,66 @@
+// A window's size and state, and hearing that a window has closed.
+//
+// The main window has a least size, says how large it is, and can be
+// maximised, given the whole screen, minimised and kept on top. "Preview"
+// opens a second window or closes it, and the line above it says which; it is
+// right however the window is closed, its own close button included, which is
+// what window_on_close is for.
+//
+//   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server
+//   (9222). GET /windows has every window's state, size and least size.
+
+import ui
+import ui (window, vstack, hstack, text, btn, spacer, bind_text,
+    ui_state_s, ui_set_s, ui_state_i, ui_get_i, ui_set_i, root_vstack, enable_test_server,
+    window_create, window_set_body, window_show, window_close,
+    window_on_close, window_on_resize, window_is_open, window_min_size,
+    window_minimize, window_maximize, window_restore, window_fullscreen,
+    window_state, window_keep_on_top, window_is_on_top)
+import std.os (os_getenv)
+
+main() {
+    size = ui_state_s("size: not yet")
+    how = ui_state_s("state: ?")
+    preview = ui_state_i(-1)      // its window, or -1 while there is none
+    label = ui_state_s("Show preview")
+
+    window("Window state", 520, 400) {
+        window_min_size(0, 420, 340)
+        window_on_resize(0, |w: int, h: int| {
+            ui_set_s(size, "size: ${w} x ${h}")
+        })
+        vstack(8) {
+            bind_text(text(""), size)
+            bind_text(text(""), how)
+            hstack(8) {
+                btn("Maximise") callback { window_maximize(0) }
+                btn("Full screen") callback { window_fullscreen(0, 1) }
+                btn("Leave full screen") callback { window_fullscreen(0, 0) }
+            }
+            hstack(8) {
+                btn("Minimise") callback { window_minimize(0) }
+                btn("Restore") callback { window_restore(0) }
+            }
+            btn("Keep on top") callback { window_keep_on_top(0, 1 - window_is_on_top(0)) }
+            btn("How is it?") callback {
+                ui_set_s(how, "state: ${window_state(0)}, on top ${window_is_on_top(0)}, preview open ${window_is_open(ui_get_i(preview))}")
+            }
+            bind_text(text(""), label)
+            btn("Preview") callback {
+                if window_is_open(ui_get_i(preview)) == 1 {
+                    window_close(ui_get_i(preview))
+                    return
+                }
+                body = root_vstack(8) { text("The preview") }
+                win = window_create("Preview", 260, 160)
+                window_set_body(win, body)
+                window_on_close(win, || { ui_set_s(label, "Show preview") })
+                window_show(win)
+                ui_set_i(preview, win)
+                ui_set_s(label, "Close preview")
+            }
+            spacer()
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}
