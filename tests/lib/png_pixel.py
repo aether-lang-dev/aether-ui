@@ -10,6 +10,8 @@
 #       rectangle are that colour, within 60 a channel
 #       png_pixel.py FILE.png inkrows X Y W H  -> "first last": the rows of that
 #       rectangle with ink on them (90 or more from the ground), from its top
+#       png_pixel.py FILE.png inkbox X Y W H  -> "left top right bottom" of the ink in
+#       that rectangle, from its corner (-1s: none)
 import os, struct, sys, zlib
 
 def load(path):
@@ -67,6 +69,13 @@ elif sys.argv[2] == 'like':
     x0, y0, rw, rh = [int(v) for v in sys.argv[4:8]]
     print(sum(1 for y in range(max(0, y0), min(y0 + rh, h)) for x in range(max(0, x0), min(x0 + rw, w))
               if all(abs(rows[y][x * bpp + k] - want[k]) <= 60 for k in range(3))))
+elif sys.argv[2] == 'inkbox':
+    x0, y0, rw, rh = [int(v) for v in sys.argv[3:7]]
+    lum = lambda p: (p[0] * 299 + p[1] * 587 + p[2] * 114) // 1000
+    ground = lum(rows[y0][x0 * bpp:x0 * bpp + 3])
+    ink = [(x, y) for y in range(rh) for x in range(rw)
+           if abs(lum(rows[y0 + y][(x0 + x) * bpp:(x0 + x) * bpp + 3]) - ground) >= 90]
+    print(*((min(p[0] for p in ink), min(p[1] for p in ink), max(p[0] for p in ink), max(p[1] for p in ink)) if ink else (-1, -1, -1, -1)))
 elif sys.argv[2] == 'inkrows':
     x0, y0, rw, rh = [int(v) for v in sys.argv[3:7]]
     lum = lambda p: (p[0] * 299 + p[1] * 587 + p[2] * 114) // 1000

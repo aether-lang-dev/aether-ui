@@ -589,6 +589,10 @@ static int widget_to_json(const AetherDriverHooks* h, int handle,
                       aether_ui_scrollbar_info(handle, 0), aether_ui_scrollbar_info(handle, 1),
                       aether_ui_scrollbar_info(handle, 2), aether_ui_scrollbar_info(handle, 3),
                       aether_ui_scrollbar_info(handle, 4), aether_ui_scrollbar_info(handle, 5));
+    } else if (strcmp(type, "scrollview") == 0) {
+        // How far down its content it is, and how far it can go, in points.
+        n += snprintf(buf + n, bufsize - n, ",\"value\":%d,\"max\":%d",
+                      aether_ui_scrollview_pos_impl(handle), aether_ui_scrollview_range_impl(handle));
     } else if (strcmp(type, "numberfield") == 0) {
         // The committed value (the buffer is "text"), the range, the step,
         // the digits shown, and how many commits the program has heard.
@@ -1494,7 +1498,7 @@ static void handle_request_inner(AeuiReply* out,
         if (v) ctx.dval = atof(v);
         // A scrollbar's value is set as a person moves it (on_change told).
         const char* ty = ctx.handle > 0 ? h->widget_type(ctx.handle) : "";
-        if (ty && strcmp(ty, "scrollbar") == 0) ctx.action = AETHER_DRV_SCROLLBAR_SET;
+        if (ty && (strcmp(ty, "scrollbar") == 0 || strcmp(ty, "scrollview") == 0)) ctx.action = AETHER_DRV_SCROLLBAR_SET;
         // A number field's value is committed as a person's.
         if (ty && strcmp(ty, "numberfield") == 0) { ctx.action = AETHER_DRV_NUMBERFIELD; ctx.ival = 3; }
         dispatch_and_reply(out, h, &ctx, "set");

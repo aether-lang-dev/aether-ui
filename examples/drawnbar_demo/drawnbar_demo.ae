@@ -1,0 +1,78 @@
+// drawnbar_demo: a scroll bar of the app's own. The scrollview's is off
+// (scrollview_bar), and a canvas beside it draws one from what
+// scrollview_on_scroll says, its name running up its side
+// (canvas_fill_text_turned), and scrolls the log when it is pressed.
+//
+//   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server (9222).
+import ui (NO_WIDGET, window, vstack, hstack, text, btn, weight, width, height,
+    scrollview, scrollview_range, scrollview_scroll_to, scrollview_bar, scrollview_on_scroll,
+    canvas_create, canvas_widget, canvas_width, canvas_height, canvas_on_click, canvas_on_resize,
+    canvas_clear, canvas_fill_rect, canvas_fill_text, canvas_fill_text_turned, canvas_redraw,
+    style_width, ui_state_s, ui_set_s, bind_text, enable_test_server)
+import std.os (os_getenv)
+
+struct Bar { cv: int; pos: int; range: int }
+
+draw(b: *Bar) {
+    w = canvas_width(b.cv)
+    h = canvas_height(b.cv)
+    if w <= 0 || h <= 0 { return }
+    canvas_clear(b.cv)
+    canvas_fill_rect(b.cv, 0.0, 0.0, w as float, h as float, 0.93, 0.93, 0.95, 1.0)
+    if b.range > 0 {
+        thumb = h * h / (h + b.range)
+        if thumb < 24 { thumb = 24 }
+        y = (h - thumb) * b.pos / b.range
+        canvas_fill_rect(b.cv, w - 12.0, y as float, 10.0, thumb as float, 0.75, 0.25, 0.2, 1.0)
+    }
+    canvas_fill_text(b.cv, "Log", 2.0, 16.0, 12.0, 0, "", 0.0, 0.0, 0.0, 1.0)
+    canvas_fill_text_turned(b.cv, -90.0, "reading the log", 18.0, 160.0, 14.0, 0, "", 0.0, 0.0, 0.0, 1.0)
+    canvas_redraw(b.cv)
+}
+
+main() {
+    b = heap.new(Bar)
+    b.pos = 0
+    b.range = 0
+    window("a scroll bar of its own", 420, 360) {
+        said = ui_state_s("not told yet")
+        log = NO_WIDGET
+        rows = NO_WIDGET
+        bar = 0
+        hstack(6) { height(40); bind_text(text(""), said) }
+        hstack(0) {
+            weight(1)
+            log = scrollview() {
+                rows = vstack(2) {
+                    for (i = 0; i < 40; i++) { text("line ${i}") }
+                }
+            }
+            bar = canvas_create(48, 200)
+            style_width(canvas_widget(bar), 48)
+        }
+        b.cv = bar
+        scrollview_bar(log, 0)
+        scrollview_on_scroll(log) callback |pos: int, range: int| {
+            b.pos = pos
+            b.range = range
+            ui_set_s(said, "at ${pos} of ${range}")
+            draw(b)
+        }
+        canvas_on_resize(bar) callback |w: float, h: float| { draw(b) }
+        canvas_on_click(bar) callback |x: float, y: float| {
+            h = canvas_height(bar)
+            if h > 0 { scrollview_scroll_to(log, ((y * scrollview_range(log)) as int) / h) }
+        }
+        hstack(6) {
+            btn("Top") callback { scrollview_scroll_to(log, 0) }
+            // The end counts the lines added just before.
+            btn("Add ten") callback {
+                for (i = 0; i < 10; i++) { text(rows as int, "one more") }
+                scrollview_scroll_to(log, 1000000)
+            }
+            btn("Their bar") callback { scrollview_bar(log, 1) }
+            btn("My bar") callback { scrollview_bar(log, 0) }
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}

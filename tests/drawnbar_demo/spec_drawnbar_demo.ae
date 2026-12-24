@@ -1,0 +1,119 @@
+// spec_drawnbar_demo.ae — a scrollview's place asked for, set and listened to
+// (scrollview_pos / _range / _scroll_to / _bar / _on_scroll), a canvas's size
+// (canvas_width / canvas_height) and turned canvas text, read off /screenshot.
+//
+//   AETHER_UI_TEST_PORT=9222 ./build/drawnbar_demo &
+//   UI_SPEC=drawnbar_demo/spec_drawnbar_demo tests/run_spec.sh
+import std.spec
+import uidriver
+import std.string
+import std.os
+import std.fs
+
+f(id: int, name: string) -> int { return uidriver.widget_int_field_by_id(id, name) }
+log() -> int { return uidriver.widget_id_of("scrollview", "") }
+bar() -> int { return uidriver.widget_id_of("canvas", "") }
+press(label: string) { uidriver.click_widget(uidriver.widget_id_of("button", label)) }
+
+// The label the app writes from on_scroll's two numbers.
+told(pos: int, range: int) {
+    t = "at ${pos} of ${range}"
+    spec.assert_true(uidriver.wait_body_contains("/widgets", "\"text\":\"${t}\"", 40), "told \"${t}\"")
+}
+at_end(where: string) {
+    for (i = 0; i < 40 && (f(log(), "max") <= 0 || f(log(), "value") != f(log(), "max")); i++) { sleep(50) }
+    spec.assert_true(f(log(), "max") > 0, "${where}: there is further to go (${f(log(), "max")})")
+    spec.assert_eq(f(log(), "value"), f(log(), "max"), "${where}: at the end")
+    told(f(log(), "max"), f(log(), "max"))
+}
+
+// The ink of the canvas's rectangle (points from its corner): its width and
+// height in points, -1 where the picture is not at a whole scale of the window.
+ink(png: string, x: int, y: int, w: int, h: int) -> (int, int) {
+    sw, _se = os.exec("python3 -I ../lib/png_pixel.py ${png} width")
+    pw, _pe = string.to_int(string.trim(sw))
+    rw = f(1, "w") + 2 * f(1, "x")
+    if rw <= 0 || pw <= 0 || pw % rw != 0 { return -1, -1 }
+    k = pw / rw
+    c = bar()
+    out, _e = os.exec("python3 -I ../lib/png_pixel.py ${png} inkbox ${(f(c, "x") + x) * k} ${(f(c, "y") + y) * k} ${w * k} ${h * k}")
+    parts = string.string_split(string.trim(out), " ")
+    a, _a = string.to_int(string.string_array_get(parts, 0))
+    b, _b = string.to_int(string.string_array_get(parts, 1))
+    c2, _c = string.to_int(string.string_array_get(parts, 2))
+    d, _d = string.to_int(string.string_array_get(parts, 3))
+    string.string_array_free(parts)
+    return (c2 - a + 1) / k, (d - b + 1) / k
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "a scrollview's place") {
+        spec.it("starts at the top, and says how far it can go") callback {
+            spec.assert_eq(f(log(), "value"), 0, "at the top")
+            spec.assert_gt(f(log(), "max"), 100, "with further to go")
+            told(0, f(log(), "max"))
+        }
+        // On AppKit it was as wide as its longest line.
+        spec.it("has the row to itself but for the bar") callback {
+            row = f(log(), "parent")
+            spec.assert_true(f(log(), "w") >= f(row, "w") - f(bar(), "w") - 2,
+                "${f(log(), "w")} wide beside ${f(bar(), "w")}, in ${f(row, "w")}")
+        }
+        spec.it("moved as a person moves it, the app hears where it is") callback {
+            uidriver.post_ok("/widget/${log()}/set_value?v=60", "scroll to 60")
+            told(60, f(log(), "max"))
+            spec.assert_eq(f(log(), "value"), 60, "and it is there")
+        }
+        spec.it("sent past the end it stops at it, and at the top the other way") callback {
+            uidriver.post_ok("/widget/${log()}/set_value?v=99999", "past the end")
+            at_end("past the end")
+            press("Top")
+            told(0, f(log(), "max"))
+        }
+        spec.it("sent to the end as lines are added, it shows the last of them") callback {
+            was = f(log(), "max")
+            press("Add ten")
+            told_more = 0
+            for (i = 0; i < 40 && told_more == 0; i++) {
+                if f(log(), "max") > was { told_more = 1 } else { sleep(50) }
+            }
+            spec.assert_gt(f(log(), "max"), was, "ten lines more to scroll")
+            at_end("after adding")
+        }
+        spec.it("with the system's bar and without it, it scrolls the same") callback {
+            press("Their bar")
+            press("Top")
+            told(0, f(log(), "max"))
+            press("My bar")
+            uidriver.post_ok("/widget/${log()}/set_value?v=30", "scroll to 30")
+            told(30, f(log(), "max"))
+        }
+    }
+
+    spec.describe(fw, "the app's own bar") {
+        spec.it("a press on it scrolls by the canvas's height") callback {
+            press("Top")
+            told(0, f(log(), "max"))
+            h = f(bar(), "h")
+            uidriver.post_ok("/canvas/1/click?x=40&y=${h / 2}", "half way down")
+            half = f(log(), "max") * (h / 2) / h
+            for (i = 0; i < 40 && f(log(), "value") == 0; i++) { sleep(50) }
+            v = f(log(), "value")
+            spec.assert_true(v >= half - 1 && v <= half + 1, "half way: ${v} for ${half}")
+        }
+        spec.it("its name runs up its side, and the other text along the top") callback {
+            _mk = fs.mkdir_p("target")
+            _o, _c = os.exec("curl -s -o target/drawnbar.png ${uidriver.url_of("/screenshot")}")
+            w, h = ink("target/drawnbar.png", 0, 2, 34, 20)
+            if w == -1 { return }
+            spec.assert_true(w > h, "\"Log\" is wider than it is tall (${w} x ${h})")
+            tw, th = ink("target/drawnbar.png", 0, 30, 34, 134)
+            spec.assert_gt(th, 60, "\"reading the log\" is long, up the page (${tw} x ${th})")
+            spec.assert_true(tw > 5 && tw < 22, "and a line's height across")
+        }
+    }
+    return spec.run_summary(fw)
+}

@@ -64,6 +64,8 @@ The in-block words and their handle forms are tabled in
 | A context menu | `examples/context_menu` |
 | A command palette over every command | `examples/palette_demo`: `command_palette("Primary+Shift+P")` |
 | A popover beside its button: below it, above it near the bottom, kept in the window | `examples/popover_demo`: `overlay_beside(0, card, anchor, "bottom", "center")`; `overlay_beside_rect` beside a caret or a point |
+| A scroll bar of your own, or a log that stays at its end | `examples/drawnbar_demo`: `scrollview_on_scroll(h) callback \|pos, range\|`, `scrollview_scroll_to(h, y)`, `scrollview_bar(h, 0)` |
+| Text up the side of a drawing | `examples/drawnbar_demo`: `canvas_fill_text_turned(cv, -90.0, …)` |
 | An app that is light or dark by its own choice, whatever the system's | `examples/appearance_demo`: `set_appearance("light" \| "dark" \| "system")`, for every window and sheet; `is_dark_mode()` and `use_styles_pair` go by it |
 | Motion that stops when the person asked their OS for less | `reduced_motion()`; `transition` and overlay tweens already do |
 | A row of actions the keyboard reaches as one Tab stop, arrows across it | `examples/toolbar_demo`: `toolbar("Format") { btn(…); btn(…) }` (`toolbar_vertical` for a column); `toolbar_active(tb)` is the Tab stop |

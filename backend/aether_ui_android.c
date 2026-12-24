@@ -711,6 +711,7 @@ typedef struct {
     AeClosure** hovers; int nhovers;
     AeClosure* dbl;
     AeClosure* layout_cb; int layout_w, layout_h;
+    AeClosure* scrolled; int told_pos, told_range;   // scrollview: on_scroll, and what it last heard
     int bound_state;           // bind_value: the string state this field writes back
     double smin, smax;         // slider range
     double sval; int sval_steps; // the last value set from code, and the step it sits at
@@ -1725,6 +1726,7 @@ static jmethodID g_canvas_pass = NULL; // AetherCanvas.setPassThrough(boolean)
 static jmethodID g_atext_init = NULL, g_atext_typo = NULL, g_atext_middle = NULL;
 static jmethodID g_sbar_init = NULL, g_sbar_set = NULL;
 static jmethodID g_scroll_init = NULL, g_host_init = NULL;
+static jmethodID g_scroll_seek = NULL, g_scroll_range = NULL, g_scroll_watch = NULL;
 
 int aether_ui_scrollview_create(void) {
     JNIEnv* env = aeui_frame(8);
@@ -1746,6 +1748,61 @@ int aether_ui_scrollview_create(void) {
     return h;
 }
 
+// The view of a scrollview made as the shim's AetherScroll, NULL otherwise.
+static jobject aeui_scrollview(JNIEnv* env, int handle) {
+    AeuiWidget* w = widget_at(handle);
+    if (!w || w->type != AUI_SCROLLVIEW || !w->view || !g_scroll_watch) return NULL;
+    return (*env)->IsInstanceOf(env, w->view, g_scroll_class) ? w->view : NULL;
+}
+JMETHOD(M_V_getScrollY, C_View, "getScrollY", "()I");
+JMETHOD(M_V_setVerticalScrollBarEnabled, C_View, "setVerticalScrollBarEnabled", "(Z)V");
+int aether_ui_scrollview_pos_impl(int handle) {
+    JNIEnv* env = aeui_frame(4);
+    if (!env) return -1;
+    jobject v = aeui_scrollview(env, handle);
+    int y = v ? aeui_px_to_dp(JI(v, M_V_getScrollY)) : -1;
+    aeui_unframe(env);
+    return y;
+}
+int aether_ui_scrollview_range_impl(int handle) {
+    JNIEnv* env = aeui_frame(4);
+    if (!env) return -1;
+    jobject v = aeui_scrollview(env, handle);
+    int r = v ? aeui_px_to_dp((*env)->CallIntMethod(env, v, g_scroll_range)) : -1;
+    aeui_check(env, "AetherScroll.range");
+    aeui_unframe(env);
+    return r;
+}
+void aether_ui_scrollview_scroll_to_impl(int handle, int y) {
+    JNIEnv* env = aeui_frame(4);
+    if (!env) return;
+    jobject v = aeui_scrollview(env, handle);
+    if (y > 1000000) y = 1000000;   // "to the end", in pixels still an int
+    if (v) (*env)->CallVoidMethod(env, v, g_scroll_seek, (jint)aeui_dp(y < 0 ? 0 : y));
+    aeui_check(env, "AetherScroll.seek");
+    aeui_unframe(env);
+}
+void aether_ui_scrollview_bar_impl(int handle, int shown) {
+    JNIEnv* env = aeui_frame(4);
+    if (!env) return;
+    jobject v = aeui_scrollview(env, handle);
+    if (v) JV(v, M_V_setVerticalScrollBarEnabled, (jboolean)(shown ? JNI_TRUE : JNI_FALSE));
+    aeui_unframe(env);
+}
+void aether_ui_scrollview_on_scroll_impl(int handle, void* boxed) {
+    JNIEnv* env = aeui_frame(4);
+    if (!env) return;
+    jobject v = aeui_scrollview(env, handle);
+    if (v) {
+        AeuiWidget* w = widget_at(handle);
+        w->scrolled = (AeClosure*)boxed;
+        w->told_pos = w->told_range = -1;
+        (*env)->CallVoidMethod(env, v, g_scroll_watch, (jint)handle);
+        aeui_check(env, "AetherScroll.watch");
+    }
+    aeui_unframe(env);
+}
+
 // ===========================================================================
 // Listeners. One AetherListener per (View, kind of event), carrying the
 // widget's HANDLE: everything an event means -- which closures run, with
@@ -1760,7 +1817,8 @@ enum { AEUI_EV_CLICK = 1, AEUI_EV_TEXT = 2, AEUI_EV_CHECK = 3, AEUI_EV_SEEK = 4,
        AEUI_EV_FILE_DRAG = 21, AEUI_EV_FILE_DROP = 22, AEUI_EV_SUBMIT = 23,
        AEUI_EV_WDRAG = 24, AEUI_EV_FOCUS = 25,
        AEUI_EV_STACK_DRAG = 26, AEUI_EV_STACK_DROP = 27,
-       AEUI_EV_TA_SELECT = 28, AEUI_EV_TA_SCROLL = 29 };   // AetherTextArea.EV_*
+       AEUI_EV_TA_SELECT = 28, AEUI_EV_TA_SCROLL = 29,   // AetherTextArea.EV_*
+       AEUI_EV_SCROLLED = 30 };                             // AetherScroll.EV_SCROLLED
 
 static jobject aeui_listener(JNIEnv* env, int handle, int kind) {
     jobject l = (*env)->NewObject(env, J.Listener, J.Listener_init, (jint)handle, (jint)kind);
@@ -8332,6 +8390,7 @@ JMETHOD(M_GC_saveLayerAlpha, C_GCanvas, "saveLayerAlpha", "(Landroid/graphics/Re
 JMETHOD(M_GC_clipRect, C_GCanvas, "clipRect", "(FFFF)Z");
 JMETHOD(M_GC_clipPath, C_GCanvas, "clipPath", "(Landroid/graphics/Path;)Z");
 JMETHOD(M_GC_translate, C_GCanvas, "translate", "(FF)V");
+JMETHOD(M_GC_rotate, C_GCanvas, "rotate", "(F)V");
 JMETHOD(M_GC_scale, C_GCanvas, "scale", "(FF)V");
 JMETHOD(M_GC_drawPath, C_GCanvas, "drawPath", "(Landroid/graphics/Path;Landroid/graphics/Paint;)V");
 JMETHOD(M_GC_drawRect, C_GCanvas, "drawRect", "(FFFFLandroid/graphics/Paint;)V");
@@ -8689,7 +8748,11 @@ static void cv_draw_text(CvReplay* r, const CanvasCmd* c, int stroke) {
     JV(r->paint, M_GPt_setColor, cv_argb(c->r, c->g, c->b, c->a));
     if (stroke) cv_set_stroke(r, c->h, 1, 1);   // round, as GTK4's text outline
     else JV(r->paint, M_GPt_setStyle, r->s_fill);
-    JV(r->canvas, M_GC_drawText, s, (jfloat)c->x, (jfloat)c->y, r->paint);
+    int level = JI(r->canvas, M_GC_save);
+    JV(r->canvas, M_GC_translate, (jfloat)c->x, (jfloat)c->y);
+    if (c->a0 != 0.0) JV(r->canvas, M_GC_rotate, (jfloat)c->a0);
+    JV(r->canvas, M_GC_drawText, s, (jfloat)0, (jfloat)0, r->paint);
+    JV(r->canvas, M_GC_restoreToCount, (jint)level);
     (*env)->DeleteLocalRef(env, s);
 }
 
@@ -9572,6 +9635,14 @@ void aether_ui_canvas_stroke_text_impl(int canvas_id, const char* text, double x
         .r = r, .g = g, .b = b, .a = a,
         .font_family = (font_family && font_family[0]) ? strdup(font_family) : NULL,
         .text = text ? strdup(text) : NULL });
+}
+
+// Turns the text command just added: its angle rides in a0, unused by text.
+void aether_ui_canvas_turn_text_impl(int canvas_id, double degrees) {
+    CanvasState* cs = get_canvas_state(canvas_id);
+    if (!cs || cs->count < 1) return;
+    CanvasCmd* c = &cs->cmds[cs->count - 1];
+    if (c->type == CANVAS_FILL_TEXT || c->type == CANVAS_STROKE_TEXT) c->a0 = degrees;
 }
 
 static void cv_add_image(int canvas_id, double x, double y, double dw, double dh, int iw, int ih,
@@ -11116,6 +11187,14 @@ static void JNICALL native_event(JNIEnv* env, jclass cls, jint handle, jint kind
         case AEUI_EV_HOVER:
             aether_ui_hover_tell_impl(handle, a);
             break;
+        case AEUI_EV_SCROLLED: {   // a, b: the place and the range, in dp
+            if (!w->scrolled || (a == w->told_pos && b == w->told_range)) break;
+            w->told_pos = a;
+            w->told_range = b;
+            AeClosure* c = w->scrolled;
+            if (c->fn) ((void (*)(void*, intptr_t, intptr_t))c->fn)(c->env, (intptr_t)a, (intptr_t)b);
+            break;
+        }
         case AEUI_EV_LAYOUT: {
             if (w->face) aeui_place_face(env, handle);
             int wd = aeui_px_to_dp(a), ht = aeui_px_to_dp(b);
@@ -11260,7 +11339,12 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
     g_vseek_class = aeui_find_class(env, "dev/aether/ui/AetherVSeekBar");
     if (g_vseek_class) g_vseek_init = M(g_vseek_class, "<init>", "(Landroid/content/Context;)V");
     g_scroll_class = aeui_find_class(env, "dev/aether/ui/AetherScroll");
-    if (g_scroll_class) g_scroll_init = M(g_scroll_class, "<init>", "(Landroid/content/Context;)V");
+    if (g_scroll_class) {
+        g_scroll_init = M(g_scroll_class, "<init>", "(Landroid/content/Context;)V");
+        g_scroll_seek = M(g_scroll_class, "seek", "(I)V");
+        g_scroll_range = M(g_scroll_class, "range", "()I");
+        g_scroll_watch = M(g_scroll_class, "watch", "(I)V");
+    }
     g_host_class = aeui_find_class(env, "dev/aether/ui/AetherHost");
     if (g_host_class) g_host_init = M(g_host_class, "<init>", "(Landroid/content/Context;)V");
     g_print_class = aeui_find_class(env, "dev/aether/ui/AetherPrint");

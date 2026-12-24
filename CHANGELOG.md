@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A scrollview's place**: `scrollview_pos(h)`, `scrollview_range(h)`,
+  `scrollview_scroll_to(h, y)` (lines just added count, so a large y shows the
+  end), `scrollview_on_scroll(h) callback |pos: int, range: int|`, and
+  `scrollview_bar(h, 0)` for an app that draws its own bar. The driver reports
+  `value` and `max` on a scrollview and takes `set_value?v=N`. `drawnbar_demo`.
+- **Canvas text can be turned**: `canvas_fill_text_turned(cv, degrees, …)` and
+  `canvas_stroke_text_turned`, clockwise about the text's start.
+- **`canvas_width(cv)` and `canvas_height(cv)`**: a canvas's size now.
 - **`set_appearance("light" | "dark" | "system")`: an app chooses its own
   appearance**, whatever the system's, for every window and sheet it has and
   will open. Buttons, fields and their hints, scroll bars, menus and title bars
@@ -695,6 +703,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A filling datagrid fills its region however few rows it has.** One that had
+  never held a screenful was only as tall as its rows.
+- **macOS: a scrollview in a row takes the room there is**, as on the other
+  platforms; it was as wide as its longest line.
+- **GTK: outlined canvas text is freed when the canvas is cleared.**
 - **A datagrid's text is half way down its row on macOS and Windows**, as it was
   on Linux and iOS; it sat at the top. `vertical-align: top` in a cell's style
   puts it back.

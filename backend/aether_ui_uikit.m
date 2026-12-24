@@ -3142,10 +3142,77 @@ static int aeui_textarea_real_key(const char* key, int mods) {
 
 // --- Scroll view — UIScrollView ---------------------------------------------
 // Content is attached to the content/frame layout guides by aeui_scroll_attach.
+// It lays out again for a scroll, more content and a resize alike, which is
+// where on_scroll is told from.
+@interface AeuiScrollView : UIScrollView
+@property (nonatomic, assign) AeClosure* cb;
+@property (nonatomic, assign) int handle, pos, range;
+@property (nonatomic, assign) BOOL due;
+@end
+@implementation AeuiScrollView
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (!self.cb || self.due) return;
+    self.due = YES;
+    __weak AeuiScrollView* me = self;
+    dispatch_async(dispatch_get_main_queue(), ^{ [me tell]; });
+}
+- (void)tell {
+    self.due = NO;
+    int p = aether_ui_scrollview_pos_impl(self.handle), r = aether_ui_scrollview_range_impl(self.handle);
+    if (p < 0 || (p == self.pos && r == self.range)) return;
+    self.pos = p;
+    self.range = r;
+    AeClosure* c = self.cb;
+    if (c && c->fn) ((void(*)(void*, intptr_t, intptr_t))c->fn)(c->env, (intptr_t)p, (intptr_t)r);
+}
+- (void)dealloc { aeui_release_boxed_later(_cb); }
+@end
 int aether_ui_scrollview_create(void) {
-    UIScrollView* sv = [[UIScrollView alloc] init];
+    AeuiScrollView* sv = [[AeuiScrollView alloc] init];
     sv.translatesAutoresizingMaskIntoConstraints = NO;
-    return register_widget_typed((__bridge void*)sv, AUI_SCROLLVIEW);
+    sv.handle = register_widget_typed((__bridge void*)sv, AUI_SCROLLVIEW);
+    return sv.handle;
+}
+
+static AeuiScrollView* aeui_scrollview(int handle) {
+    if (get_widget_type(handle) != AUI_SCROLLVIEW) return nil;
+    return (__bridge AeuiScrollView*)aether_ui_get_widget(handle);
+}
+int aether_ui_scrollview_range_impl(int handle) {
+    AeuiScrollView* sv = aeui_scrollview(handle);
+    if (!sv) return -1;
+    UIEdgeInsets in = sv.adjustedContentInset;
+    int r = (int)lround(sv.contentSize.height + in.top + in.bottom - sv.bounds.size.height);
+    return r > 0 ? r : 0;
+}
+int aether_ui_scrollview_pos_impl(int handle) {
+    AeuiScrollView* sv = aeui_scrollview(handle);
+    if (!sv) return -1;
+    // Pulled past an end it springs back: the end, meanwhile.
+    int y = (int)lround(sv.contentOffset.y + sv.adjustedContentInset.top);
+    int r = aether_ui_scrollview_range_impl(handle);
+    return y < 0 ? 0 : y > r ? r : y;
+}
+void aether_ui_scrollview_scroll_to_impl(int handle, int y) {
+    AeuiScrollView* sv = aeui_scrollview(handle);
+    if (!sv) return;
+    [sv layoutIfNeeded];   // content added this turn counts
+    int range = aether_ui_scrollview_range_impl(handle);
+    if (y > range) y = range;
+    if (y < 0) y = 0;
+    [sv setContentOffset:CGPointMake(sv.contentOffset.x, y - sv.adjustedContentInset.top) animated:NO];
+}
+void aether_ui_scrollview_bar_impl(int handle, int shown) {
+    aeui_scrollview(handle).showsVerticalScrollIndicator = shown ? YES : NO;
+}
+void aether_ui_scrollview_on_scroll_impl(int handle, void* boxed) {
+    AeuiScrollView* sv = aeui_scrollview(handle);
+    if (!sv) { aeui_release_boxed_later((AeClosure*)boxed); return; }
+    aeui_release_boxed_later(sv.cb);
+    sv.cb = (AeClosure*)boxed;
+    sv.pos = sv.range = -1;
+    [sv setNeedsLayout];
 }
 
 // --- Picker — a UIButton driving a UIMenu (iPad-friendly; iOS 14+) ----------
@@ -3620,8 +3687,11 @@ static void canvas_replay_range(CGContextRef cg, CanvasState* cs,
                         NSStrokeWidthAttributeName: @(pct)
                     };
                     CGFloat ascent = [font ascender];
-                    [s2 drawAtPoint:CGPointMake(c->x, c->y - ascent)
-                        withAttributes:attrs];
+                    CGContextSaveGState(cg);
+                    CGContextTranslateCTM(cg, c->x, c->y);
+                    if (c->a0 != 0.0) CGContextRotateCTM(cg, c->a0 * M_PI / 180.0);
+                    [s2 drawAtPoint:CGPointMake(0, -ascent) withAttributes:attrs];
+                    CGContextRestoreGState(cg);
                 }
                 break;
             }
@@ -3638,8 +3708,11 @@ static void canvas_replay_range(CGContextRef cg, CanvasState* cs,
                     // cairo's text origin is the baseline; NSString draws
                     // from the top-left, so offset up by the ascender.
                     CGFloat ascent = [font ascender];
-                    [s drawAtPoint:CGPointMake(c->x, c->y - ascent)
-                        withAttributes:attrs];
+                    CGContextSaveGState(cg);
+                    CGContextTranslateCTM(cg, c->x, c->y);
+                    if (c->a0 != 0.0) CGContextRotateCTM(cg, c->a0 * M_PI / 180.0);
+                    [s drawAtPoint:CGPointMake(0, -ascent) withAttributes:attrs];
+                    CGContextRestoreGState(cg);
                 }
                 break;
             }
@@ -4668,6 +4741,14 @@ void aether_ui_canvas_stroke_text_impl(int canvas_id, const char* text,
         .font_family = (font_family && font_family[0]) ? strdup(font_family) : NULL,
         .text = text ? strdup(text) : NULL
     });
+}
+
+// Turns the text command just added: its angle rides in a0, unused by text.
+void aether_ui_canvas_turn_text_impl(int canvas_id, double degrees) {
+    CanvasState* cs = get_canvas_state(canvas_id);
+    if (!cs || cs->count < 1) return;
+    CanvasCmd* c = &cs->cmds[cs->count - 1];
+    if (c->type == CANVAS_FILL_TEXT || c->type == CANVAS_STROKE_TEXT) c->a0 = degrees;
 }
 
 double aether_ui_text_measure(double size, const char* text) {

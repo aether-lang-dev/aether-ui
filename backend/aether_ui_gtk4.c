@@ -3713,7 +3713,103 @@ int aether_ui_scrollview_create(void) {
                                     GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
     gtk_widget_set_vexpand(scrolled, TRUE);
     gtk_widget_set_hexpand(scrolled, TRUE);
-    return aether_ui_register_widget(scrolled);
+    int h = aether_ui_register_widget(scrolled);
+    g_object_set_data(G_OBJECT(scrolled), "aeui-scrollview", GINT_TO_POINTER(1));
+    return h;
+}
+
+static GtkAdjustment* aeui_scrollview_adj(int handle) {
+    GtkWidget* w = aether_ui_get_widget(handle);
+    if (!w || !g_object_get_data(G_OBJECT(w), "aeui-scrollview")) return NULL;
+    return gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(w));
+}
+static int aeui_adj_range(GtkAdjustment* a) {
+    int r = (int)lround(gtk_adjustment_get_upper(a) - gtk_adjustment_get_page_size(a));
+    return r > 0 ? r : 0;
+}
+int aether_ui_scrollview_pos_impl(int handle) {
+    GtkAdjustment* a = aeui_scrollview_adj(handle);
+    return a ? (int)lround(gtk_adjustment_get_value(a)) : -1;
+}
+int aether_ui_scrollview_range_impl(int handle) {
+    GtkAdjustment* a = aeui_scrollview_adj(handle);
+    return a ? aeui_adj_range(a) : -1;
+}
+
+// Content added this turn is in the range only once it has been allocated:
+// the place asked for is asked for again over the next frames.
+typedef struct { int y, frames; } AeuiScrollWant;
+static gboolean aeui_scroll_want_tick(GtkWidget* w, GdkFrameClock* fc, gpointer data) {
+    (void)fc;
+    AeuiScrollWant* want = (AeuiScrollWant*)data;
+    GtkAdjustment* a = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(w));
+    gtk_adjustment_set_value(a, want->y);
+    if (++want->frames < 3) return G_SOURCE_CONTINUE;
+    g_object_set_data(G_OBJECT(w), "aeui-scroll-tick", NULL);
+    return G_SOURCE_REMOVE;
+}
+void aether_ui_scrollview_scroll_to_impl(int handle, int y) {
+    GtkAdjustment* a = aeui_scrollview_adj(handle);
+    if (!a) return;
+    if (y < 0) y = 0;
+    GtkWidget* w = aether_ui_get_widget(handle);
+    guint old = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(w), "aeui-scroll-tick"));
+    if (old) gtk_widget_remove_tick_callback(w, old);
+    g_object_set_data(G_OBJECT(w), "aeui-scroll-tick", NULL);
+    int late = y > aeui_adj_range(a);
+    gtk_adjustment_set_value(a, y);
+    if (!late) return;
+    AeuiScrollWant* want = g_new0(AeuiScrollWant, 1);
+    want->y = y;
+    g_object_set_data(G_OBJECT(w), "aeui-scroll-tick",
+        GUINT_TO_POINTER(gtk_widget_add_tick_callback(w, aeui_scroll_want_tick, want, g_free)));
+}
+void aether_ui_scrollview_bar_impl(int handle, int shown) {
+    if (!aeui_scrollview_adj(handle)) return;
+    // EXTERNAL: scrolls as before, with no bar.
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(aether_ui_get_widget(handle)),
+                                   GTK_POLICY_AUTOMATIC, shown ? GTK_POLICY_AUTOMATIC : GTK_POLICY_EXTERNAL);
+}
+
+// on_scroll, told from an idle: the adjustment changes inside an allocation.
+typedef struct { AeClosure* cb; int pos, range; guint idle; int handle; } AeuiScrollHook;
+static void aeui_scroll_hook_free(gpointer data) {
+    AeuiScrollHook* k = (AeuiScrollHook*)data;
+    if (k->idle) g_source_remove(k->idle);
+    aeui_release_boxed(k->cb, NULL);
+    g_free(k);
+}
+static gboolean aeui_scroll_hook_tell(gpointer data) {
+    AeuiScrollHook* k = (AeuiScrollHook*)data;
+    k->idle = 0;
+    int pos = aether_ui_scrollview_pos_impl(k->handle), range = aether_ui_scrollview_range_impl(k->handle);
+    if (pos < 0 || (pos == k->pos && range == k->range)) return G_SOURCE_REMOVE;
+    k->pos = pos;
+    k->range = range;
+    if (k->cb && k->cb->fn) ((void(*)(void*, intptr_t, intptr_t))k->cb->fn)(k->cb->env, pos, range);
+    return G_SOURCE_REMOVE;
+}
+static void aeui_scroll_hook_moved(GtkAdjustment* a, gpointer scrolled) {
+    (void)a;
+    AeuiScrollHook* k = (AeuiScrollHook*)g_object_get_data(G_OBJECT(scrolled), "aeui-scroll-hook");
+    // Ahead of the frame's own work, so what is drawn from it is not a frame behind.
+    if (k && !k->idle) k->idle = g_idle_add_full(G_PRIORITY_HIGH_IDLE, aeui_scroll_hook_tell, k, NULL);
+}
+void aether_ui_scrollview_on_scroll_impl(int handle, void* boxed) {
+    GtkAdjustment* a = aeui_scrollview_adj(handle);
+    if (!a) { aeui_release_boxed(boxed, NULL); return; }
+    GtkWidget* w = aether_ui_get_widget(handle);
+    int had = g_object_get_data(G_OBJECT(w), "aeui-scroll-hook") != NULL;
+    AeuiScrollHook* k = g_new0(AeuiScrollHook, 1);
+    k->cb = (AeClosure*)boxed;
+    k->handle = handle;
+    k->pos = k->range = -1;
+    g_object_set_data_full(G_OBJECT(w), "aeui-scroll-hook", k, aeui_scroll_hook_free);
+    if (!had) {
+        g_signal_connect_object(a, "value-changed", G_CALLBACK(aeui_scroll_hook_moved), w, 0);
+        g_signal_connect_object(a, "changed", G_CALLBACK(aeui_scroll_hook_moved), w, 0);
+    }
+    aeui_scroll_hook_moved(a, w);
 }
 
 // Progressbar
@@ -7942,8 +8038,12 @@ static void canvas_replay_range(cairo_t* cr, CanvasState* cs,
                 canvas_select_font_family(cr, c->iw, c->font_family);
                 cairo_set_source_rgba(cr, c->r, c->g, c->b, c->a);
                 cairo_set_font_size(cr, c->w);
-                cairo_move_to(cr, c->x, c->y);
+                cairo_save(cr);
+                cairo_translate(cr, c->x, c->y);
+                if (c->a0 != 0.0) cairo_rotate(cr, c->a0 * G_PI / 180.0);
+                cairo_move_to(cr, 0, 0);
                 if (c->text) cairo_show_text(cr, c->text);
+                cairo_restore(cr);
                 cairo_new_path(cr); // show_text leaves a path; clear it
                 break;
             case CANVAS_STROKE_TEXT: {
@@ -7961,9 +8061,13 @@ static void canvas_replay_range(cairo_t* cr, CanvasState* cs,
                 cairo_set_line_width(cr, c->h);
                 cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
                 cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-                cairo_move_to(cr, c->x, c->y);
+                cairo_save(cr);
+                cairo_translate(cr, c->x, c->y);
+                if (c->a0 != 0.0) cairo_rotate(cr, c->a0 * G_PI / 180.0);
+                cairo_move_to(cr, 0, 0);
                 if (c->text) cairo_text_path(cr, c->text);
                 cairo_stroke(cr);   // consumes the path
+                cairo_restore(cr);
                 cairo_set_line_join(cr, pj);
                 cairo_set_line_cap(cr, pc);
                 break;
@@ -9677,6 +9781,14 @@ void aether_ui_canvas_stroke_text_impl(int canvas_id, const char* text,
     });
 }
 
+// Turns the text command just added: its angle rides in a0, unused by text.
+void aether_ui_canvas_turn_text_impl(int canvas_id, double degrees) {
+    CanvasState* cs = get_canvas_state(canvas_id);
+    if (!cs || cs->count < 1) return;
+    CanvasCmd* c = &cs->cmds[cs->count - 1];
+    if (c->type == CANVAS_FILL_TEXT || c->type == CANVAS_STROKE_TEXT) c->a0 = degrees;
+}
+
 // ─── Text metrics ────────────────────────────────────────────────
 //
 // Measurement must work HEADLESS (no window, no canvas) — the layout code
@@ -9841,7 +9953,7 @@ void aether_ui_canvas_clear_impl(int canvas_id) {
         for (int i = 0; i < cs->count; i++) {
             CanvasCmd* c = &cs->cmds[i];
             if (c->font_family) { free(c->font_family); c->font_family = NULL; }
-            if (c->type == CANVAS_FILL_TEXT && c->text) {
+            if ((c->type == CANVAS_FILL_TEXT || c->type == CANVAS_STROKE_TEXT) && c->text) {
                 free(c->text); c->text = NULL;
             }
             if (c->type == CANVAS_DRAW_IMAGE && c->pixels) {

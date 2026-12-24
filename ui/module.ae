@@ -20,7 +20,8 @@ exports (
     canvas_capture_pointer, canvas_pointer_captured,
     _surface_window_factory, _surface_render_factory, _surface_record_factory,
     app_run, app_create, app_start,
-    vstack, hstack, scrollview, zstack, zstack_place, zstack_raise, click_through, form, section, navstack,
+    vstack, hstack, scrollview, scrollview_pos, scrollview_range, scrollview_scroll_to, scrollview_bar,
+    scrollview_on_scroll, zstack, zstack_place, zstack_raise, click_through, form, section, navstack,
     splitview, split_position, split_set_position, on_layout, weight, style_weight, rtl, wrap,
     tabs, tab, on_tab_change, tab_select, tab_selected,
     nav_push, nav_pop, nav_depth, nav_page,
@@ -169,6 +170,7 @@ exports (
     canvas_draw_image_borrowed_ptr, canvas_draw_image_scaled_borrowed_ptr,
     canvas_draw_image_scaled_ptr, canvas_image_smoothing,
     canvas_arc, canvas_close_path, canvas_fill, canvas_fill_text, canvas_stroke_text,
+    canvas_fill_text_turned, canvas_stroke_text_turned, canvas_width, canvas_height,
     canvas_group_begin, canvas_group_end, canvas_read_pixel,
     canvas_draw_image, canvas_draw_image_scaled, canvas_fill_linear_gradient, canvas_fill_radial_gradient,
     on_hover, on_double_click, on_click, on_drag, ondrag, pointer_cursor, pointer_shape,
@@ -458,6 +460,12 @@ extern aether_ui_textarea_on_change_impl(handle: Widget, boxed_closure: ptr)
 extern aether_ui_textarea_on_scroll_impl(handle: Widget, boxed_closure: ptr)
 
 extern aether_ui_scrollview_create() -> Widget
+extern aether_ui_scrollview_pos_impl(handle: Widget) -> int
+extern aether_ui_scrollview_range_impl(handle: Widget) -> int
+extern aether_ui_scrollview_scroll_to_impl(handle: Widget, y: int)
+extern aether_ui_scrollview_bar_impl(handle: Widget, shown: int)
+extern aether_ui_scrollview_on_scroll_impl(handle: Widget, boxed_closure: ptr)
+extern aether_ui_canvas_turn_text_impl(canvas_id: int, degrees: float)
 extern aether_ui_progressbar_create(fraction: float) -> Widget
 extern aether_ui_progressbar_set_fraction(handle: Widget, fraction: float)
 
@@ -1504,6 +1512,37 @@ scrollview(_ctx: ptr) {
     if _ctx != 0 {
         aether_ui_widget_add_child_ctx(_ctx, handle)
     }
+    return handle
+}
+
+// scrollview_pos(h): how far down its content a scrollview is, in points;
+// scrollview_range(h): how far down it can go, 0 when all of it shows. (-1 from
+// both for a widget that is not a scrollview.)
+scrollview_pos(handle: Widget) -> int { return aether_ui_scrollview_pos_impl(handle) }
+scrollview_range(handle: Widget) -> int { return aether_ui_scrollview_range_impl(handle) }
+
+// scrollview_scroll_to(h, y): scrolls so that y points of the content are above
+// the top, no further than there is. Rows just added count, so
+//   scrollview_scroll_to(log, 1000000)
+// after adding one shows the end.
+scrollview_scroll_to(handle: Widget, y: int) -> Widget {
+    aether_ui_scrollview_scroll_to_impl(handle, y)
+    return handle
+}
+
+// scrollview_bar(h, 0): no scroll bar, the wheel and a finger still scroll it;
+// 1 brings the system's back.
+scrollview_bar(handle: Widget, shown: int) -> Widget {
+    aether_ui_scrollview_bar_impl(handle, shown)
+    return handle
+}
+
+// scrollview_on_scroll(h) callback |pos: int, range: int| { … }: told once
+// shown, and whenever either changes: a scroll by any means, content added or
+// taken away, a resize. With scrollview_bar(h, 0), what a bar of the app's own
+// is drawn from.
+scrollview_on_scroll(handle: Widget, cb: fn) -> Widget {
+    aether_ui_scrollview_on_scroll_impl(handle, box_closure(cb))
     return handle
 }
 
@@ -9264,9 +9303,11 @@ _datagrid_row_h(g: *DataGrid, r: int) -> int {
 }
 
 // The height the grid's rows take: what datagrid_set_height gave, or all
-// vis_rows of the grid's row height (never more: no more rows are made).
+// vis_rows of the grid's row height (never more: no more rows are made). A
+// filling grid's is its room's, however few rows it has to put there.
 _datagrid_full_h(g: *DataGrid) -> int {
     full = g.vis_rows * g.row_h
+    if g.fill == 1 && g.ask_rows <= 0 && g.height_px > 0 { return g.height_px }
     if g.height_px > 0 && g.height_px < full { return g.height_px }
     return full
 }
@@ -12662,6 +12703,27 @@ canvas_stroke_text(cid: int, text: string, x: float, y: float, font_size: float,
                    r: float, g: float, b: float, a: float) {
     aether_ui_canvas_stroke_text_impl(cid, text, x, y, font_size, line_width, font_flags, font_family, r, g, b, a)
 }
+
+// canvas_fill_text_turned / canvas_stroke_text_turned: the same, the text turned
+// about (x, y) by `degrees`, clockwise: -90 reads up the page, 90 down it.
+canvas_fill_text_turned(cid: int, degrees: float, text: string, x: float, y: float, font_size: float,
+                        font_flags: int, font_family: string,
+                        r: float, g: float, b: float, a: float) {
+    aether_ui_canvas_fill_text_impl(cid, text, x, y, font_size, font_flags, font_family, r, g, b, a)
+    aether_ui_canvas_turn_text_impl(cid, degrees)
+}
+canvas_stroke_text_turned(cid: int, degrees: float, text: string, x: float, y: float, font_size: float,
+                          line_width: float, font_flags: int, font_family: string,
+                          r: float, g: float, b: float, a: float) {
+    aether_ui_canvas_stroke_text_impl(cid, text, x, y, font_size, line_width, font_flags, font_family, r, g, b, a)
+    aether_ui_canvas_turn_text_impl(cid, degrees)
+}
+
+// canvas_width(cid) / canvas_height(cid): the size the canvas has now, in the
+// units it is drawn in; 0 before it is first laid out. canvas_on_resize says
+// when it changes.
+canvas_width(cid: int) -> int { return get_width(canvas_widget(cid)) }
+canvas_height(cid: int) -> int { return get_height(canvas_widget(cid)) }
 
 // Blit an RGBA8888 pixel buffer (iw×ih, byte_len = iw*ih*4) at canvas
 // position (x, y). `rgba` carries the raw bytes as a binary string.

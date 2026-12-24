@@ -114,6 +114,11 @@ double aether_ui_scrollbar_info(int handle, int what) {
 }
 
 void aether_ui_scrollbar_user_set(int handle, double value) {
+    // The driver's set_value on a scrollview: the same, on its own bar.
+    if (aether_ui_scrollview_range_impl(handle) >= 0) {
+        aether_ui_scrollview_scroll_to_impl(handle, (int)value);
+        return;
+    }
     AeuiScrollbar* s = aeui_sb_get(handle);
     if (!s) return;
     double v = aeui_sb_clamp(s, value);

@@ -302,6 +302,18 @@ void aether_ui_textarea_on_scroll_impl(int handle, void* boxed_closure);
 void aether_ui_textarea_on_click_impl(int handle, void* boxed_closure);
 
 int aether_ui_scrollview_create(void);
+/* A scrollview's place down its content, in points. pos is how far its top is
+   from the content's; range how far that can go, 0 when it all shows (both -1
+   for a handle that is not a scrollview). scroll_to keeps y between 0 and the
+   range, counting content added in the same turn. bar shown = 0 takes its bar
+   away, the wheel and a finger still scrolling it. on_scroll: cb(pos, range)
+   on a later turn of the event loop, whenever either is not what it was last
+   told: a scroll, more content, a resize. */
+int  aether_ui_scrollview_pos_impl(int handle);
+int  aether_ui_scrollview_range_impl(int handle);
+void aether_ui_scrollview_scroll_to_impl(int handle, int y);
+void aether_ui_scrollview_bar_impl(int handle, int shown);
+void aether_ui_scrollview_on_scroll_impl(int handle, void* boxed_closure);
 int aether_ui_progressbar_create(double fraction);
 void aether_ui_progressbar_set_fraction(int handle, double fraction);
 
@@ -1209,6 +1221,9 @@ void aether_ui_canvas_stroke_text_impl(int canvas_id, const char* text,
                                         double line_width, int font_flags,
                                         const char* font_family,
                                         double r, double g, double b, double a);
+/* Turns the text just queued (the canvas's last command, a fill or a stroke of
+   text) about its own (x, y), clockwise, in degrees. */
+void aether_ui_canvas_turn_text_impl(int canvas_id, double degrees);
 void aether_ui_canvas_draw_image_impl(int canvas_id, double x, double y,
                                        int iw, int ih,
                                        const unsigned char* rgba, int byte_len);

@@ -242,6 +242,11 @@ typedef struct {
     int disclosure;            // button: 1 = a tree row's chevron, 2 = expanded
     int tab_active;            // a tab strip's selected button: bold, accent underline
     int scroll_y;              // scrollview: how far its document is scrolled up
+    int scroll_range;          //   ... how far it can be
+    int scroll_no_bar;         //   ... its bar taken away
+    AeClosure* on_scrolled;    //   ... on_scroll(pos, range)
+    int told_pos, told_range;  //   ... and what it was last told
+    int tell_due;              //   ... a WM_AEUI_SCROLLED on its way
     int hover_set;             // interaction states (0=hover, 1=active)
     COLORREF hover_bg;
     int active_set;
@@ -972,6 +977,14 @@ static int w32_text_spans_cross(const Widget* w) {
 // nested row spans its column's width, as on GTK) — only leaf widgets
 // shrink to their measured size for alignment.
 static void w32_note_layout(HWND hwnd, int w, int h);    // fwd (on_layout)
+// A scrollview's on_scroll is told from a message of its own: its place
+// changes inside a layout, and what hears it may ask for another.
+#define WM_AEUI_SCROLLED (WM_APP + 0x3A3)
+static void w32_scrolled_soon(Widget* sv) {
+    if (!sv->on_scrolled || sv->tell_due) return;
+    if (sv->scroll_y == sv->told_pos && sv->scroll_range == sv->told_range) return;
+    sv->tell_due = PostMessageW(sv->hwnd, WM_AEUI_SCROLLED, 0, 0) ? 1 : 0;
+}
 static void measure_widget_intrinsic(Widget* w, int* out_w, int* out_h);
 
 // A FLOOR, not a pin (#136): min_width/min_height raise what a widget
@@ -1662,6 +1675,8 @@ static void stack_do_layout(HWND stack_hwnd) {
             sw->scroll_y = 0;
         }
         if (sw->scroll_y < 0) sw->scroll_y = 0;
+        sw->scroll_range = doc_h > avail_h ? doc_h - avail_h : 0;
+        w32_scrolled_soon(sw);
         memset(&si, 0, sizeof(si));
         si.cbSize = sizeof(si);
         si.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
@@ -1670,7 +1685,7 @@ static void stack_do_layout(HWND stack_hwnd) {
         si.nPage = (UINT)(avail_h > 0 ? avail_h : 0);
         si.nPos = sw->scroll_y;
         SetScrollInfo(stack_hwnd, SB_VERT, &si, TRUE);
-        ShowScrollBar(stack_hwnd, SB_VERT, doc_h > avail_h);
+        ShowScrollBar(stack_hwnd, SB_VERT, doc_h > avail_h && !sw->scroll_no_bar);
         // The bar takes its width from the client area once shown, so the
         // document is laid out against the client as it is now.
         GetClientRect(stack_hwnd, &client);
@@ -2340,8 +2355,47 @@ static Widget* w32_scrollview_under(POINT screen) {
     return NULL;
 }
 
+int aether_ui_scrollview_pos_impl(int handle) {
+    Widget* w = widget_at(handle);
+    return w && w->kind == WK_SCROLLVIEW ? w->scroll_y : -1;
+}
+int aether_ui_scrollview_range_impl(int handle) {
+    Widget* w = widget_at(handle);
+    return w && w->kind == WK_SCROLLVIEW ? w->scroll_range : -1;
+}
+void aether_ui_scrollview_scroll_to_impl(int handle, int y) {
+    // Clamped in the layout it asks for, which measures the content afresh.
+    w32_scrollview_to(widget_at(handle), y);
+}
+void aether_ui_scrollview_bar_impl(int handle, int shown) {
+    Widget* w = widget_at(handle);
+    if (!w || w->kind != WK_SCROLLVIEW || w->scroll_no_bar == !shown) return;
+    w->scroll_no_bar = !shown;
+    stack_do_layout(w->hwnd);
+}
+void aether_ui_scrollview_on_scroll_impl(int handle, void* boxed) {
+    Widget* w = widget_at(handle);
+    AeClosure* c = (AeClosure*)boxed;
+    if (!w || w->kind != WK_SCROLLVIEW) { w32_release_box(&c); return; }
+    w32_release_box(&w->on_scrolled);
+    w->on_scrolled = c;
+    w->told_pos = w->told_range = -1;
+    w32_scrolled_soon(w);
+}
+
 static LRESULT CALLBACK stack_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
+        case WM_AEUI_SCROLLED: {
+            Widget* sv = widget_at(handle_for_hwnd(hwnd));
+            if (!sv) return 0;
+            sv->tell_due = 0;
+            AeClosure* c = sv->on_scrolled;
+            if (!c || !c->fn || (sv->scroll_y == sv->told_pos && sv->scroll_range == sv->told_range)) return 0;
+            sv->told_pos = sv->scroll_y;
+            sv->told_range = sv->scroll_range;
+            ((void (*)(void*, intptr_t, intptr_t))c->fn)(c->env, sv->told_pos, sv->told_range);
+            return 0;
+        }
         case WM_NCHITTEST:
             if (w32_click_through(hwnd)) return HTTRANSPARENT;
             break;
@@ -12889,6 +12943,15 @@ void aether_ui_canvas_stroke_text_impl(int canvas_id, const char* text,
     canvas_add_cmd(canvas_id, c);
 }
 
+// Turns the text command just added: its angle rides in a0, unused by text.
+void aether_ui_canvas_turn_text_impl(int canvas_id, double degrees) {
+    if (canvas_id < 1 || canvas_id > canvas_count) return;
+    Canvas* cv = &canvases[canvas_id - 1];
+    if (cv->cmd_count < 1) return;
+    CanvasCmd* c = &cv->cmds[cv->cmd_count - 1];
+    if (c->k == CV_FILL_TEXT || c->k == CV_STROKE_TEXT) c->a0 = (float)degrees;
+}
+
 // Text metrics — REAL via GDI (2026-07-20). A screen-DC scratch font at the
 // requested pixel size (negative lfHeight = character height, matching the
 // px semantics GTK4's cairo path uses); width via GetTextExtentPoint32W,
@@ -13479,7 +13542,8 @@ static void canvas_replay_to_dc_gdi(Canvas* cv, HDC mem, int width, int height, 
                 if (cmd->text) {
                     int ri = (int)(cmd->cr * 255), gi = (int)(cmd->cg * 255),
                         bi = (int)(cmd->cb * 255);
-                    HFONT font = CreateFontA((int)cmd->p2, 0, 0, 0, FW_NORMAL,
+                    int tenths = (int)lround(-cmd->a0 * 10.0);   // GDI turns the other way
+                    HFONT font = CreateFontA((int)cmd->p2, 0, tenths, tenths, FW_NORMAL,
                         FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                         CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH, NULL);
                     HFONT oldfont = (HFONT)SelectObject(mem, font);
@@ -13487,7 +13551,8 @@ static void canvas_replay_to_dc_gdi(Canvas* cv, HDC mem, int width, int height, 
                     SetBkMode(mem, TRANSPARENT);
                     // cairo origin is baseline; GDI TextOut is top-left.
                     // Offset up by ~font ascent (≈0.8 of size) for parity.
-                    TextOutA(mem, (int)cmd->p0, (int)(cmd->p1 - cmd->p2 * 0.8f),
+                    double turn = cmd->a0 * 3.14159265358979 / 180.0, up = cmd->p2 * 0.8;
+                    TextOutA(mem, (int)(cmd->p0 + up * sin(turn)), (int)(cmd->p1 - up * cos(turn)),
                              cmd->text, (int)strlen(cmd->text));
                     SelectObject(mem, oldfont);
                     DeleteObject(font);
@@ -14030,6 +14095,27 @@ __declspec(dllimport) int __stdcall GdipGetWorldTransform(GpGraphics* g,
 __declspec(dllimport) int __stdcall GdipSetWorldTransform(GpGraphics* g,
     GpMatrix* matrix);
 #define GDIP_MATRIX_PREPEND 0
+// The graphics turned clockwise about (x, y); what it was, for w32_turn_back
+// (NULL and nothing done for no turn).
+static GpMatrix* w32_turn_about(GpGraphics* g, float x, float y, float degrees) {
+    GpMatrix *was = NULL, *now = NULL;
+    if (degrees == 0.0f || GdipCreateMatrix(&was) != 0) return NULL;
+    GdipGetWorldTransform(g, was);
+    if (GdipCreateMatrix(&now) == 0) {
+        GdipGetWorldTransform(g, now);
+        GdipTranslateMatrix(now, x, y, GDIP_MATRIX_PREPEND);
+        GdipRotateMatrix(now, degrees, GDIP_MATRIX_PREPEND);
+        GdipTranslateMatrix(now, -x, -y, GDIP_MATRIX_PREPEND);
+        GdipSetWorldTransform(g, now);
+        GdipDeleteMatrix(now);
+    }
+    return was;
+}
+static void w32_turn_back(GpGraphics* g, GpMatrix* was) {
+    if (!was) return;
+    GdipSetWorldTransform(g, was);
+    GdipDeleteMatrix(was);
+}
 /* Stroke a path with a pen -- the gradient-stroke case. Declared here rather
    than with the other pen functions because GpPath is only typedef'd above. */
 __declspec(dllimport) int __stdcall GdipDrawPath(GpGraphics* g, GpPen* pen,
@@ -15394,8 +15480,10 @@ static void canvas_replay_gdiplus(Canvas* cv, GpGraphics* base, int start, int e
                            too far right. GenericTypographic has no padding. */
                         GpStringFormat* fmt = NULL;
                         GdipStringFormatGetGenericTypographic(&fmt);
+                        GpMatrix* level = w32_turn_about(g, cmd->p0, cmd->p1, cmd->a0);
                         GdipDrawString(g, (const unsigned short*)w, -1, font,
                                        &layout, fmt, br);
+                        w32_turn_back(g, level);
                         GdipDeleteBrush(br);
                     }
                     GdipDeleteFont(font);
@@ -15456,7 +15544,9 @@ static void canvas_replay_gdiplus(Canvas* cv, GpGraphics* base, int start, int e
                         if (GdipCreatePen1(gdip_argb(cmd), lw,
                                            GDIP_UNIT_PIXEL, &tpen) == 0 && tpen) {
                             GdipSetSmoothingMode(g, GDIP_SMOOTHING_AA);
+                            GpMatrix* level = w32_turn_about(g, cmd->p0, cmd->p1, cmd->a0);
                             GdipDrawPath(g, tpen, tp);
+                            w32_turn_back(g, level);
                             GdipDeletePen(tpen);
                         }
                     }
@@ -16163,6 +16253,7 @@ static void w32_release_handle_state(int h) {
         w32_release_box(&w->on_submit);
         w32_release_box(&w->on_drop);
         w32_release_box(&w->on_scroll);
+        w32_release_box(&w->on_scrolled);
         w32_release_box(&w->on_layout);
         // A context menu's items each carry a box, and a row that has one is
         // rebuilt with the rest of the list, so these accumulated per rebuild.

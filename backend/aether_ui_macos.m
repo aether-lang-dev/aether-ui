@@ -4876,6 +4876,90 @@ int aether_ui_scrollview_create(void) {
     return register_widget_typed((__bridge void*)sv, AUI_SCROLLVIEW);
 }
 
+static NSScrollView* aeui_scrollview(int handle) {
+    if (get_widget_type(handle) != AUI_SCROLLVIEW) return nil;
+    return (__bridge NSScrollView*)aether_ui_get_widget(handle);
+}
+int aether_ui_scrollview_pos_impl(int handle) {
+    NSScrollView* sv = aeui_scrollview(handle);
+    return sv ? (int)lround([[sv contentView] bounds].origin.y) : -1;
+}
+int aether_ui_scrollview_range_impl(int handle) {
+    NSScrollView* sv = aeui_scrollview(handle);
+    if (!sv) return -1;
+    int r = (int)lround(NSHeight([[sv documentView] frame]) - NSHeight([[sv contentView] bounds]));
+    return r > 0 ? r : 0;
+}
+void aether_ui_scrollview_scroll_to_impl(int handle, int y) {
+    NSScrollView* sv = aeui_scrollview(handle);
+    if (!sv) return;
+    [sv layoutSubtreeIfNeeded];   // content added this turn counts
+    int range = aether_ui_scrollview_range_impl(handle);
+    if (y > range) y = range;
+    if (y < 0) y = 0;
+    [[sv contentView] scrollToPoint:NSMakePoint([[sv contentView] bounds].origin.x, y)];
+    [sv reflectScrolledClipView:[sv contentView]];
+}
+void aether_ui_scrollview_bar_impl(int handle, int shown) {
+    [aeui_scrollview(handle) setHasVerticalScroller:shown ? YES : NO];
+}
+
+// on_scroll: the clip view's bounds move with a scroll, its frame with a
+// resize, the document's frame with its content. Told once a turn.
+@interface AeuiScrollHook : NSObject
+@property (nonatomic, assign) AeClosure* cb;
+@property (nonatomic, assign) int handle, pos, range;
+@property (nonatomic, assign) BOOL due;
+@property (nonatomic, weak) NSView* doc;
+@end
+@implementation AeuiScrollHook
+- (void)moved:(NSNotification*)n {
+    (void)n;
+    if (self.due) return;
+    self.due = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{ [self tell]; });
+}
+- (void)watchDocument {
+    // The content arrives in the block, after on_scroll may have been said.
+    NSView* d = [aeui_scrollview(self.handle) documentView];
+    if (!d || d == self.doc) return;
+    self.doc = d;
+    [d setPostsFrameChangedNotifications:YES];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(moved:)
+                                                 name:NSViewFrameDidChangeNotification object:d];
+}
+- (void)tell {
+    self.due = NO;
+    [self watchDocument];
+    int p = aether_ui_scrollview_pos_impl(self.handle), r = aether_ui_scrollview_range_impl(self.handle);
+    if (p < 0 || (p == self.pos && r == self.range)) return;
+    self.pos = p;
+    self.range = r;
+    AeClosure* c = self.cb;
+    if (c && c->fn) ((void(*)(void*, intptr_t, intptr_t))c->fn)(c->env, (intptr_t)p, (intptr_t)r);
+}
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    aeui_release_boxed(_cb);
+}
+@end
+void aether_ui_scrollview_on_scroll_impl(int handle, void* boxed) {
+    NSScrollView* sv = aeui_scrollview(handle);
+    if (!sv) { aeui_release_boxed((AeClosure*)boxed); return; }
+    AeuiScrollHook* k = [[AeuiScrollHook alloc] init];
+    k.cb = (AeClosure*)boxed;
+    k.handle = handle;
+    k.pos = k.range = -1;
+    NSClipView* clip = [sv contentView];
+    [clip setPostsBoundsChangedNotifications:YES];
+    [clip setPostsFrameChangedNotifications:YES];
+    NSNotificationCenter* nc = [NSNotificationCenter defaultCenter];
+    [nc addObserver:k selector:@selector(moved:) name:NSViewBoundsDidChangeNotification object:clip];
+    [nc addObserver:k selector:@selector(moved:) name:NSViewFrameDidChangeNotification object:clip];
+    objc_setAssociatedObject(sv, "aeui_scroll_hook", k, OBJC_ASSOCIATION_RETAIN);
+    [k moved:nil];
+}
+
 int aether_ui_progressbar_create(double fraction) {
     NSProgressIndicator* bar = [[NSProgressIndicator alloc] init];
     [bar setStyle:NSProgressIndicatorStyleBar];
@@ -8387,8 +8471,11 @@ static void canvas_replay_range(CGContextRef cg, CanvasState* cs,
                         NSStrokeWidthAttributeName: @(pct)
                     };
                     CGFloat ascent = [font ascender];
-                    [s2 drawAtPoint:NSMakePoint(c->x, c->y - ascent)
-                        withAttributes:attrs];
+                    CGContextSaveGState(cg);
+                    CGContextTranslateCTM(cg, c->x, c->y);
+                    if (c->a0 != 0.0) CGContextRotateCTM(cg, c->a0 * M_PI / 180.0);
+                    [s2 drawAtPoint:NSMakePoint(0, -ascent) withAttributes:attrs];
+                    CGContextRestoreGState(cg);
                 }
                 break;
             }
@@ -8405,8 +8492,11 @@ static void canvas_replay_range(CGContextRef cg, CanvasState* cs,
                     // cairo's text origin is the baseline; NSString draws
                     // from the top-left, so offset up by the ascender.
                     CGFloat ascent = [font ascender];
-                    [s drawAtPoint:NSMakePoint(c->x, c->y - ascent)
-                        withAttributes:attrs];
+                    CGContextSaveGState(cg);
+                    CGContextTranslateCTM(cg, c->x, c->y);
+                    if (c->a0 != 0.0) CGContextRotateCTM(cg, c->a0 * M_PI / 180.0);
+                    [s drawAtPoint:NSMakePoint(0, -ascent) withAttributes:attrs];
+                    CGContextRestoreGState(cg);
                 }
                 break;
             }
@@ -9951,6 +10041,14 @@ void aether_ui_canvas_stroke_text_impl(int canvas_id, const char* text,
     });
 }
 
+// Turns the text command just added: its angle rides in a0, unused by text.
+void aether_ui_canvas_turn_text_impl(int canvas_id, double degrees) {
+    CanvasState* cs = get_canvas_state(canvas_id);
+    if (!cs || cs->count < 1) return;
+    CanvasCmd* c = &cs->cmds[cs->count - 1];
+    if (c->type == CANVAS_FILL_TEXT || c->type == CANVAS_STROKE_TEXT) c->a0 = degrees;
+}
+
 // ---------------------------------------------------------------------------
 // Text metrics (CoreText).
 //
@@ -11421,6 +11519,12 @@ void aether_ui_widget_add_child_ctx(void* parent_ctx, int child_handle) {
         [child.leadingAnchor constraintEqualToAnchor:clip.leadingAnchor].active = YES;
         [child.topAnchor constraintEqualToAnchor:clip.topAnchor].active = YES;
         [child.widthAnchor constraintEqualToAnchor:clip.widthAnchor].active = YES;
+        // The view gives its content its width, not the other way about: at
+        // its default hugging the content held the view, through that
+        // equality, to its own width, and a scrollview in a row was as wide
+        // as its longest line with the rest of the row empty.
+        [child setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
+        if ([child isKindOfClass:[AetherStackView class]]) [(AetherStackView*)child aeuiRepriceTree];
     } else if ([parent isKindOfClass:[NSBox class]]) {
         // shouldn't happen — section exposes its inner stack via handle+1
         [(NSBox*)parent setContentView:child];

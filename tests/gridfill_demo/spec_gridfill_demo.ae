@@ -116,6 +116,22 @@ fills(where: string) {
     spec.assert_true(f(query_box(), "y") >= rb - 1, "${where}: the query box is below the grid (${f(query_box(), "y")}, ${rb})")
 }
 
+// A grid with fewer rows than its room: its root is as tall as the region all
+// the same, its first row right under its header and the next right under that.
+tall(where: string) {
+    rg = region()
+    root = grid_root()
+    for (i = 0; i < 60 && f(root, "h") < f(rg, "h") - 2; i++) { sleep(50) }
+    spec.assert_true(f(root, "h") >= f(rg, "h") - 2, "${where}: the grid is as tall as its region (${f(root, "h")} of ${f(rg, "h")})")
+    spec.assert_true(f(root, "h") <= f(rg, "h") + 2, "${where}: and no taller")
+    hd = uidriver.widget_id_by_text("col 0")
+    a = uidriver.widget_id_by_text("r0c0")
+    b = uidriver.widget_id_by_text("r1c0")
+    under = f(a, "y") - (f(hd, "y") + f(hd, "h"))
+    spec.assert_true(under >= -2 && under <= 4, "${where}: the first row is right under the header (${under})")
+    spec.assert_true(f(b, "y") - f(a, "y") <= f(a, "h") + 2, "${where}: and the second right under it (${f(b, "y") - f(a, "y")}, ${f(a, "h")} high)")
+}
+
 main() {
     fw = spec.init()
     uidriver.wait_server()
@@ -133,6 +149,24 @@ main() {
             rr = f(region(), "x") + f(region(), "w")
             spec.assert_true(f(region(), "w") > 0 && rr >= f(dt, "x") - 1 && rr <= f(dt, "x"),
                 "the region reaches the detail column (${rr} of ${f(dt, "x")})")
+        }
+        // Before any big one: the rows a grid has built stay built, and with a
+        // screenful of them it was tall enough whatever it held.
+        spec.it("a small result first: the grid fills the region down, its rows at the top") callback {
+            click("small")
+            n = shows(6)
+            spec.assert_true(n == 6, "3 x 2 cells (${n})")
+            tall("small")
+            rg = region()
+            was = f(rg, "h")
+            if uidriver.resize_window(1500, 860) == 1 {
+                spec.assert_true(uidriver.wait_int_field_change(rg, "h", was, 30) == 1, "the region grew")
+                tall("small, grown")
+                grown = f(rg, "h")
+                if uidriver.resize_window(1424, 768) == 1 {
+                    _w = uidriver.wait_int_field_change(rg, "h", grown, 30)
+                }
+            }
         }
         spec.it("a big result fills it") callback {
             click("big")
