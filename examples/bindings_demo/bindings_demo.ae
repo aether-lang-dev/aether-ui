@@ -34,7 +34,7 @@ main() {
             // Two-way in one line: this field ⇄ `status`. Typing updates
             // status (so t3 above follows); ui_set_s(status, …) fills the
             // field. No callback — the SwiftUI TextField(text: $state) idiom.
-            _sf = textfield_bound("status…", status)
+            sf = textfield_bound("status…", status)
             // The multi-line twin: a textarea bound to `note`, and a label
             // that follows it.
             _ta = textarea_bound("note…", note)
@@ -64,6 +64,11 @@ main() {
             _inc = btn("+1") callback {
                 _i = ui_set_i(count, ui_get_i(count) + 1)
             }
+            // The field written by the app itself: its state follows.
+            _fill = btn("fill the field") callback { ui.set_text(sf, "filled in") }
+            // Hidden while it has the keyboard, it gives the keyboard up.
+            _hide = btn("hide the field") callback { ui.set_hidden(sf, 1) }
+            _show = btn("show the field") callback { ui.set_hidden(sf, 0) }
             _warm = btn("+0.7") callback {
                 _f = ui_set(temp, ui_get(temp) + 0.7)
             }

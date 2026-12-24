@@ -102,6 +102,27 @@ main() {
             spec.assert_true(okl, "the label bound to the same state also followed")
         }
 
+        spec.it("set_text on a bound field reaches its state too") callback {
+            f = uidriver.widget_id_by_text("fill the field")
+            uidriver.post_ok("/widget/${f}/click", "the app writes its field")
+            spec.assert_true(uidriver.wait_body_contains("/state/4", "filled in", 20), "the state has what the app wrote")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "\"type\":\"text\",\"text\":\"filled in\"", 20), "and the label bound to it follows")
+        }
+
+        spec.it("a field hidden while focused gives up the keyboard") callback {
+            fld = uidriver.widget_id_of("textfield", "")
+            uidriver.focus_widget(fld)
+            spec.assert_eq(uidriver.focused_widget(), fld, "the field has the keyboard")
+            h = uidriver.widget_id_by_text("hide the field")
+            uidriver.post_ok("/widget/${h}/click", "hide it")
+            // GTK moves the focus on with its next frame, not in the call.
+            tries = 0
+            while tries < 20 && uidriver.focused_widget() == fld { sleep(100); tries = tries + 1 }
+            spec.assert_true(uidriver.focused_widget() != fld, "and not once it is hidden")
+            s = uidriver.widget_id_by_text("show the field")
+            uidriver.post_ok("/widget/${s}/click", "show it again")
+        }
+
         spec.it("a textarea bound two-way: state → textarea, and textarea → state") callback {
             ta = uidriver.widget_id_of("textarea", "")
             spec.assert_gt(ta, 0, "the bound textarea exists")

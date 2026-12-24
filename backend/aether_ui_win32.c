@@ -4965,6 +4965,12 @@ void aether_ui_widget_set_hidden(int handle, int hidden) {
     // ends here, so the change below is the app's and stays the app's.
     w32_release_redraw(w);
     if (((GetWindowLongPtrW(w->hwnd, GWL_STYLE) & WS_VISIBLE) == 0) == (hidden != 0)) return;
+    // Windows leaves the keyboard in a control that is hidden, and what is
+    // typed goes on into it unseen. The window takes it, as on GTK4 and AppKit.
+    if (hidden) {
+        HWND f = GetFocus();
+        if (f && (f == w->hwnd || IsChild(w->hwnd, f))) SetFocus(GetAncestor(w->hwnd, GA_ROOT));
+    }
     ShowWindow(w->hwnd, hidden ? SW_HIDE : SW_SHOW);
     // The stack it sits in closes the gap, or opens one, and the view the
     // stack scrolls in learns its new height. In a stack that is a layout
@@ -5071,7 +5077,17 @@ void aether_ui_textfield_insert_impl(int handle, const char* text) {
 
 void aether_ui_textfield_set_text(int handle, const char* text) {
     Widget* w = widget_at(handle);
-    if (w) w32_set_text(w, text);
+    if (!w) return;
+    w32_set_text(w, text);
+    // A bound field's state follows it here as on GTK4 and AppKit: the
+    // EN_CHANGE of the app's own write is not passed on, so the state kept
+    // the old text and the next push of it undid this. Compared first, so a
+    // push from the state ends here.
+    if (w->bound_state > 0 && (w->kind == WK_TEXTFIELD || w->kind == WK_SECUREFIELD)) {
+        StateCell* sc = state_cell(w->bound_state);
+        if (sc && sc->type == AEUI_STATE_STRING && strcmp(sc->str ? sc->str : "", text ? text : "") != 0)
+            aether_ui_state_set_s(w->bound_state, text ? text : "");
+    }
 }
 
 /* Returns a buffer the CALLER owns, matching its textarea sibling and every

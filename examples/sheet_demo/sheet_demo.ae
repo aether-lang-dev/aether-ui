@@ -26,14 +26,22 @@ import ui (window, vstack, text, btn, root_vstack,
     sheet_create, sheet_set_body, sheet_present, sheet_dismiss,
     enable_test_server_root)
 import std.os (os_getenv)
-
+import std.string
 
 main() {
     sheet = 0
+    heard = 0
 
     main_root = root_vstack(10) {
         text("Sheet demo")
         status = text("status: idle")
+        keys = text("keys: none")
+        // The app's shortcut and its key handler: heard whichever of its
+        // windows the keyboard is in, the sheet too.
+        ui.shortcut("Ctrl+J") callback { heard = heard + 1; ui.set_text(keys, "keys: Ctrl+J ${heard}") }
+        ui.window_on_key() callback |name: string, _mods: int| {
+            if string.equals(name, "F7") == 1 { ui.set_text(keys, "keys: F7") }
+        }
 
         _open = btn("open sheet") callback {
             body = root_vstack(8) {

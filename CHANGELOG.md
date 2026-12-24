@@ -677,6 +677,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **GTK4: a shortcut and a `window_on_key` handler are heard in every window**,
+  a sheet and a second window too; only the first window had them. Escape
+  closes an overlay of the window it was pressed in. The driver's `/focus`,
+  `/focus/move` and `/window/key` act on the window the keyboard is in, and
+  `/window/key?real=1` no longer says a key was typed into a window that is
+  not shown. `sheet_demo` and its spec show it.
+- **Windows: `set_text` on a field bound to a state updates the state**, as on
+  GTK4 and macOS; **a field hidden while it has the keyboard gives it up**,
+  where typing went on into it unseen. `bindings_demo` and its spec show both.
 - **`on_hover` works on Windows and on an iPad.** On Windows it was stored and
   never called, for any widget; on UIKit it was called with no value and never
   for the pointer leaving. The driver's `/widget/{id}/hover` now calls it on

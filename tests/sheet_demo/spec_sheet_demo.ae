@@ -48,6 +48,13 @@ main() {
             spec.assert_true(ok, "the sheet body is registered while open")
         }
 
+        spec.it("a shortcut and a key handler are heard with the sheet in front") callback {
+            uidriver.post_ok("/window/key?combo=Ctrl%2BJ&real=1", "Ctrl+J typed in the sheet")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "keys: Ctrl+J 1", 30), "the shortcut ran, once")
+            uidriver.post_ok("/window/key?combo=F7&real=1", "F7 typed in the sheet")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "keys: F7", 30), "and the key handler heard F7")
+        }
+
         // The phantom entry: the discarded contentView registration showed up
         // from out here as an extra widget on the FALLBACK type that never
         // left. Asserted as "back to baseline after a dismiss", not "none

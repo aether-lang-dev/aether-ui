@@ -598,7 +598,9 @@ int aether_ui_surface_diag_count_impl(int container_handle) {
 
 static void aeui_attach_pending_shortcuts(void);
 static void aeui_attach_pending_menus(GtkApplication* app, GtkWindow* window);
-static void aeui_attach_window_key(void);
+static void aeui_window_hears_keys(GtkWindow* w);
+static GtkWindow* aeui_key_window(void);
+static GtkWindow* aeui_window_by_id(int id);
 static void aeui_register_primary_window(GtkWindow* w, const char* title);
 
 static void on_activate(GtkApplication* gtk_app, gpointer user_data) {
@@ -607,10 +609,7 @@ static void on_activate(GtkApplication* gtk_app, gpointer user_data) {
     gtk_window_set_title(GTK_WINDOW(window), entry->title);
     gtk_window_set_default_size(GTK_WINDOW(window), entry->width, entry->height);
     primary_window = GTK_WINDOW(window);   // overlay layer resolves handle 0 here
-    aeui_attach_window_key();   // handlers registered before the window
-    // on_focus_change: the window's focus widget is where focus moved (it
-    // does not change when the window merely stops being the active one).
-    g_signal_connect(window, "notify::focus-widget", G_CALLBACK(aeui_focus_notify), NULL);
+    aeui_window_hears_keys(GTK_WINDOW(window));
     aeui_register_primary_window(GTK_WINDOW(window), entry->title);  // = handle 1
     aeui_attach_pending_shortcuts();       // item 9: queued ui.shortcut regs
     aeui_attach_pending_menus(gtk_app, GTK_WINDOW(window));  // real menu bar
@@ -767,18 +766,17 @@ static int aeui_take_next_role(GtkAccessibleRole* out);
 
 // Checked once, from idle, where focus came to rest: a focus move can pass
 // through no widget at all on its way.
+static int aeui_focus_pending = 0;
 static gboolean aeui_focus_idle(gpointer d) {
     (void)d;
-    *(int*)g_object_get_data(G_OBJECT(primary_window), "aeui-focus-pending") = 0;
+    aeui_focus_pending = 0;
     aeui_focus_watch_check();
     return G_SOURCE_REMOVE;
 }
-static int aeui_focus_pending = 0;
 static void aeui_focus_notify(GObject* o, GParamSpec* p, gpointer d) {
     (void)o; (void)p; (void)d;
     if (aeui_focus_pending) return;
     aeui_focus_pending = 1;
-    g_object_set_data(G_OBJECT(primary_window), "aeui-focus-pending", &aeui_focus_pending);
     aeui_soon(aeui_focus_idle, NULL);
 }
 
@@ -6242,7 +6240,20 @@ typedef struct {
 } AeuiShortcut;
 static AeuiShortcut* aeui_shortcuts = NULL;
 static int aeui_shortcut_count = 0, aeui_shortcut_capacity = 0;
-static GtkShortcutController* aeui_shortcut_ctl = NULL;
+// The app's shortcuts, one list (of GtkShortcut) that every window's
+// controller matches against: they are the app's, not one window's, as on
+// AppKit and Win32. Only the first window had them, so a second window and a
+// sheet heard none.
+static GListStore* aeui_shortcut_list(void) {
+    static GListStore* all = NULL;
+    if (!all) all = g_list_store_new(GTK_TYPE_SHORTCUT);
+    return all;
+}
+static void aeui_shortcut_listed(GtkShortcutTrigger* trig, GtkShortcutFunc fn, gpointer data) {
+    GtkShortcut* s = gtk_shortcut_new(trig, gtk_callback_action_new(fn, data, NULL));
+    g_list_store_append(aeui_shortcut_list(), s);
+    g_object_unref(s);
+}
 
 static gboolean aeui_shortcut_activate(GtkWidget* widget, GVariant* args,
                                        gpointer data) {
@@ -6320,21 +6331,8 @@ static GtkShortcutTrigger* aeui_gtk_trigger(const char* trig) {
     return u ? gtk_alternative_trigger_new(t, u) : t;
 }
 
-// The window's shortcut controller. LOCAL to the window: every key bubbles up
-// to it, and it is asked before the any-key handlers, added earlier
-// (on_activate). A GLOBAL one is run by the window's own manager, after them
-// all, so a datagrid's claim on Ctrl+A or Space beat the app's shortcut.
-static void aeui_shortcut_ctl_ready(void) {
-    if (aeui_shortcut_ctl) return;
-    aeui_shortcut_ctl = GTK_SHORTCUT_CONTROLLER(gtk_shortcut_controller_new());
-    gtk_shortcut_controller_set_scope(aeui_shortcut_ctl, GTK_SHORTCUT_SCOPE_LOCAL);
-    gtk_widget_add_controller(GTK_WIDGET(primary_window),
-                              GTK_EVENT_CONTROLLER(aeui_shortcut_ctl));
-}
-
 static void aeui_attach_shortcut(AeuiShortcut* s) {
     if (!primary_window || s->attached) return;
-    aeui_shortcut_ctl_ready();
     GtkShortcutTrigger* trig = aeui_gtk_trigger(s->trigger_str);
     if (!trig) {
         fprintf(stderr, "[aeui-shortcut] unparseable combo '%s' ('%s')\n",
@@ -6343,10 +6341,7 @@ static void aeui_attach_shortcut(AeuiShortcut* s) {
     }
     // Pass the 1-based index (stable across realloc) as the callback data.
     int one_based = (int)(s - aeui_shortcuts) + 1;
-    gtk_shortcut_controller_add_shortcut(aeui_shortcut_ctl,
-        gtk_shortcut_new(trig,
-            gtk_callback_action_new(aeui_shortcut_activate,
-                                    GINT_TO_POINTER(one_based), NULL)));
+    aeui_shortcut_listed(trig, aeui_shortcut_activate, GINT_TO_POINTER(one_based));
     s->attached = 1;
 }
 
@@ -6479,24 +6474,39 @@ int aether_ui_modifiers_impl(void) {
     return mods;
 }
 
-// The window's any-key controller, once there are handlers and a window.
-// A handler is often registered before the window exists (a datagrid's,
-// made as the tree is built; a sae page's): it attached then only if the
-// window was already there, so on GTK a key really typed reached no
-// handler at all (the driver's keys call them directly, which hid it).
-static int aeui_window_key_attached = 0;
-static void aeui_attach_window_key(void) {
-    if (aeui_window_key_attached || !primary_window || aeui_window_key_closure_count == 0) return;
+// The window the keyboard is in: the active one, or with no window manager to
+// say so, the one shown last; the first when that has gone.
+static GtkWindow* aeui_front = NULL;   // weak
+static void aeui_window_is_front(GtkWindow* w) { g_set_weak_pointer(&aeui_front, w); }
+static void on_window_active(GtkWindow* w, GParamSpec* ps, gpointer data) {
+    (void)ps; (void)data;
+    if (gtk_window_is_active(w)) aeui_window_is_front(w);
+}
+static GtkWindow* aeui_key_window(void) {
+    if (aeui_front && gtk_widget_get_mapped(GTK_WIDGET(aeui_front))) return aeui_front;
+    return aeui_window_by_id(1);
+}
+
+// What every window of the app has, sheets included: the any-key handlers,
+// the shortcuts, and word of where the focus is (on_focus_change; it does not
+// change when the window merely stops being the active one). The shortcuts'
+// controller is LOCAL to the window: every key bubbles up to it, and added
+// last it is asked first. A GLOBAL one is run by the window's own manager,
+// after them all, so a datagrid's claim on Ctrl+A or Space beat the app's
+// shortcut.
+static void aeui_window_hears_keys(GtkWindow* w) {
     GtkEventController* key = gtk_event_controller_key_new();
-    gtk_event_controller_set_propagation_phase(key, GTK_PHASE_BUBBLE);
     g_signal_connect(key, "key-pressed", G_CALLBACK(on_window_any_key), NULL);
-    gtk_widget_add_controller(GTK_WIDGET(primary_window), key);
-    aeui_window_key_attached = 1;
+    gtk_widget_add_controller(GTK_WIDGET(w), key);
+    GtkEventController* cuts = gtk_shortcut_controller_new_for_model(G_LIST_MODEL(aeui_shortcut_list()));
+    gtk_shortcut_controller_set_scope(GTK_SHORTCUT_CONTROLLER(cuts), GTK_SHORTCUT_SCOPE_LOCAL);
+    gtk_widget_add_controller(GTK_WIDGET(w), cuts);
+    g_signal_connect(w, "notify::focus-widget", G_CALLBACK(aeui_focus_notify), NULL);
+    g_signal_connect(w, "notify::is-active", G_CALLBACK(on_window_active), NULL);
 }
 
 void aether_ui_window_on_key_impl(void* boxed_closure) {
     aeui_window_key_closure_add((AeClosure*)boxed_closure);
-    aeui_attach_window_key();   // or when the window appears (on_activate)
 }
 
 // Split a normalized trigger ("<Control>a") into modifier bits and bare key,
@@ -6585,13 +6595,10 @@ static gboolean aeui_chord_key_activate(GtkWidget* widget, GVariant* args,
 }
 
 static void aeui_register_chord_key(const char* norm_trig) {
-    if (!aeui_shortcut_ctl || !primary_window) return;  // attaches at activate
+    if (!primary_window) return;  // attaches at activate
     GtkShortcutTrigger* trig = aeui_gtk_trigger(norm_trig);
     if (!trig) return;
-    gtk_shortcut_controller_add_shortcut(aeui_shortcut_ctl,
-        gtk_shortcut_new(trig,
-            gtk_callback_action_new(aeui_chord_key_activate,
-                                    (gpointer)norm_trig, NULL)));
+    aeui_shortcut_listed(trig, aeui_chord_key_activate, (gpointer)norm_trig);
 }
 
 void aether_ui_shortcut_chord_impl(const char* first_combo,
@@ -6646,11 +6653,12 @@ void aether_ui_shortcut_when_impl(const char* combo, void* boxed_closure,
 // The same order as macOS and Win32: handlers, then the overlay. Delivered
 // here because this shortcut consumes the key, so on_window_any_key never
 // sees an Escape while an overlay is open.
+// `widget` is the window it was pressed in: its overlays, not another's.
 static gboolean aeui_escape_overlays(GtkWidget* widget, GVariant* args,
                                      gpointer data) {
-    (void)widget; (void)args; (void)data;
+    (void)args; (void)data;
     for (int i = overlay_count - 1; i >= 0; i--) {
-        if (overlays[i].live) {
+        if (overlays[i].live && (!widget || GTK_WIDGET(overlays[i].window) == widget)) {
             aether_ui_key_claim_take();
             aether_ui_window_key_deliver("Escape", 0);
             if (aether_ui_key_claim_take()) return TRUE;
@@ -6668,15 +6676,12 @@ static void aeui_attach_pending_shortcuts(void) {
     for (int i = 0; i < aeui_shortcut_count; i++) {
         aeui_attach_shortcut(&aeui_shortcuts[i]);
     }
-    aeui_shortcut_ctl_ready();
-    // Now the controller exists, wire any chord keys registered pre-window.
+    // Now there is a display, wire any chord keys registered pre-window.
     for (int i = 0; i < aeui_chord_count; i++) {
         aeui_register_chord_key(aeui_chords[i].prefix_trig);
         aeui_register_chord_key(aeui_chords[i].second_trig);
     }
-    gtk_shortcut_controller_add_shortcut(aeui_shortcut_ctl,
-        gtk_shortcut_new(gtk_shortcut_trigger_parse_string("Escape"),
-            gtk_callback_action_new(aeui_escape_overlays, NULL, NULL)));
+    aeui_shortcut_listed(gtk_shortcut_trigger_parse_string("Escape"), aeui_escape_overlays, NULL);
 }
 
 // The driver's /window/key: activate the registered shortcut whose
@@ -6703,7 +6708,8 @@ int aeui_window_key_fire(const char* combo) {
             fired = 1;
         }
     }
-    if (!fired && primary_window) {
+    GtkWindow* in = aeui_key_window();
+    if (!fired && in) {
         if (strcmp(want, "Tab") == 0 || strcmp(want, "<Shift>Tab") == 0) {
             // As a person's Tab: the window's key handlers see it first
             // (on_window_any_key), and one that used it claims it (a grid's
@@ -6716,7 +6722,7 @@ int aeui_window_key_fire(const char* combo) {
             if (aether_ui_key_claim_take()) {
                 fired = 1;
             } else {
-                fired = gtk_widget_child_focus(GTK_WIDGET(primary_window),
+                fired = gtk_widget_child_focus(GTK_WIDGET(in),
                     strcmp(want, "Tab") == 0 ? GTK_DIR_TAB_FORWARD : GTK_DIR_TAB_BACKWARD);
             }
         } else if (strcmp(want, "Escape") == 0) {
@@ -7068,6 +7074,7 @@ int aether_ui_window_create_impl(const char* title, int width, int height) {
     GtkWidget* win = app ? gtk_application_window_new(app) : gtk_window_new();
     gtk_window_set_title(GTK_WINDOW(win), title ? title : "");
     gtk_window_set_default_size(GTK_WINDOW(win), width, height);
+    aeui_window_hears_keys(GTK_WINDOW(win));
     WindowEntry* e = &extra_windows[extra_window_count++];
     e->window = GTK_WINDOW(win);
     e->title = strdup(title ? title : "");
@@ -7095,6 +7102,7 @@ void aether_ui_window_show_impl(int win_handle) {
     if (headless && headless[0] && headless[0] != '0') {
         gtk_widget_realize(GTK_WIDGET(extra_windows[win_handle - 1].window));
     } else {
+        aeui_window_is_front(extra_windows[win_handle - 1].window);
         gtk_window_present(extra_windows[win_handle - 1].window);
     }
 }
@@ -7187,6 +7195,7 @@ int aether_ui_sheet_create_impl(const char* title, int width, int height) {
     gtk_window_set_default_size(GTK_WINDOW(win), width, height);
     gtk_window_set_modal(GTK_WINDOW(win), TRUE);
     gtk_window_set_resizable(GTK_WINDOW(win), TRUE);
+    aeui_window_hears_keys(GTK_WINDOW(win));
     /* Same destroy hook the secondary windows get, so dismissing a sheet
        unregisters the widgets inside it. Without it the registry keeps raw,
        unreffed pointers to children GTK has already finalized. The handler
@@ -7219,6 +7228,7 @@ void aether_ui_sheet_present_impl(int handle) {
         gtk_widget_realize(win);
         return;
     }
+    aeui_window_is_front(GTK_WINDOW(win));
     gtk_window_present(GTK_WINDOW(win));
 }
 
@@ -11030,8 +11040,8 @@ static gboolean window_close_idle(gpointer data) {
 // Walks up from GTK's focus target to a tracked widget (GTK focuses the GtkText
 // inside a GtkEntry; we want the entry's handle).
 int aether_ui_focused_widget(void) {
-    if (!primary_window) return 0;
-    GtkWidget* f = gtk_window_get_focus(primary_window);
+    GtkWindow* in = aeui_key_window();
+    GtkWidget* f = in ? gtk_window_get_focus(in) : NULL;
     while (f) {
         int h = handle_for_widget(f);
         if (h > 0) return h;
@@ -11044,8 +11054,8 @@ static gboolean focus_query_idle(gpointer data) {
     FocusQuery* fq = (FocusQuery*)data;
     fq->handle = 0;
     strcpy(fq->type, "none");
-    if (primary_window) {
-        GtkWidget* f = gtk_window_get_focus(primary_window);
+    if (aeui_key_window()) {
+        GtkWidget* f = gtk_window_get_focus(aeui_key_window());
         // The registry tracks OUR widgets; GTK may focus an internal child
         // (e.g. the GtkText inside a GtkEntry) — walk up to a tracked one.
         while (f) {
@@ -11496,8 +11506,9 @@ static gboolean test_action_idle_body(gpointer data) {
         // ?real=1 into a focused textarea: the key as a person's, so its key
         // filter and the text view each see it as they would (see
         // aeui_textarea_real_key).
-        if (aether_ui_driver_real_events_now && primary_window) {
-            AeuiTa* fst = aeui_ta_of(gtk_root_get_focus(GTK_ROOT(primary_window)));
+        GtkWindow* in = aeui_key_window();
+        if (aether_ui_driver_real_events_now && in) {
+            AeuiTa* fst = aeui_ta_of(gtk_root_get_focus(GTK_ROOT(in)));
             if (fst) {
                 ta->retval = aeui_textarea_real_key(fst, ta->sval);
                 ta->result = 0;
@@ -11510,7 +11521,8 @@ static gboolean test_action_idle_body(gpointer data) {
             char* want = aeui_normalize_combo(NULL, ta->sval);
             char kname[64];
             int kmods = want ? aeui_trigger_split(want, kname, sizeof(kname)) : 0;
-            int sent = want && aeui_x11_real_key(GTK_WIDGET(primary_window), kname, kmods);
+            // (a window not shown has no focus to type into)
+            int sent = want && gtk_widget_get_mapped(GTK_WIDGET(in)) && aeui_x11_real_key(GTK_WIDGET(in), kname, kmods);
             free(want);
             if (sent) {
                 ta->retval = 1;
@@ -12602,15 +12614,16 @@ static int hook_canvas_paint_counters(int canvas_id, int* full_paints,
 static int aeui_menu_native_activate(int menu_handle, const char* label);
 
 // Focus moved as Tab / Shift+Tab move it: GTK's own focus chain over the
-// primary window, nothing before it (no key handler), wrapping at the end as
+// window the keyboard is in, nothing before it (no key handler), wrapping at the end as
 // GtkWindow's own Tab does (focus cleared, then in again from the other end).
 static int aeui_focus_move(int backward) {
-    if (!primary_window) return 0;
+    GtkWindow* in = aeui_key_window();
+    if (!in) return 0;
     GtkDirectionType dir = backward ? GTK_DIR_TAB_BACKWARD : GTK_DIR_TAB_FORWARD;
-    int moved = gtk_widget_child_focus(GTK_WIDGET(primary_window), dir) ? 1 : 0;
+    int moved = gtk_widget_child_focus(GTK_WIDGET(in), dir) ? 1 : 0;
     if (!moved) {
-        gtk_window_set_focus(GTK_WINDOW(primary_window), NULL);
-        moved = gtk_widget_child_focus(GTK_WIDGET(primary_window), dir) ? 1 : 0;
+        gtk_window_set_focus(in, NULL);
+        moved = gtk_widget_child_focus(GTK_WIDGET(in), dir) ? 1 : 0;
     }
     return moved;
 }
