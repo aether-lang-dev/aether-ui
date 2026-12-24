@@ -27,12 +27,14 @@ main() {
     zoom_out = 0
     label = NO_WIDGET
     moved = NO_WIDGET
+    keyed = NO_WIDGET
     cv = 0
 
     main_root = root_vstack(10) {
         text("Canvas scroll demo")
         label = text("in: 0 out: 0")
         moved = text("moves 0, keys 0")
+        keyed = text("no key")
         cv = canvas_create(240, 120)
     }
 
@@ -50,6 +52,10 @@ main() {
         if ui.scroll_natural() { by = dy }
         if !ui.scroll_in_points() { by = by * 16.0 }
         ui.set_text(moved, "moves ${by as int}, keys ${ui.modifiers()}")
+    }
+
+    ui.window_on_key() callback |k: string, _mods: int| {
+        ui.set_text(keyed, "key ${k} held ${ui.modifiers()}")
     }
 
     app = ui.app_create("Canvas scroll demo", 320, 240)

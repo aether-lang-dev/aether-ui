@@ -1985,6 +1985,14 @@ if [ "$SPEC_OK" -eq 1 ]; then
     UI_SPEC=canvasscroll_demo/spec_canvasscroll_demo \
     run_server_test "$(EX_BIN canvasscroll_demo)" \
                     "$SCRIPT_DIR/tests/run_spec.sh" canvasscroll_demo || FAIL=$((FAIL + 1))
+    if [ "$PLATFORM" = "linux" ] && [ "$LAUNCH_PREFIX" != "SKIP_RUNTIME" ]; then
+        # A key held on the real keyboard is not the driver's: Ctrl is held by
+        # XTEST, under an X server of its own.
+        # shellcheck disable=SC2086
+        $LAUNCH_PREFIX python3 "$SCRIPT_DIR/tests/canvasscroll_demo/held_key_x11.py" "$(EX_BIN canvasscroll_demo)" 9389
+        rc=$?
+        [ $rc -eq 0 ] || [ $rc -eq 77 ] || FAIL=$((FAIL + 1))
+    fi
 fi
 
 echo

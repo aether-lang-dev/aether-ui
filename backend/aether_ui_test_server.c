@@ -28,6 +28,12 @@
 #include "aether_ui_test_server.h"
 #include "aether_ui_backend.h"
 #include "aether_ui_system_extras.h"
+#ifdef __APPLE__
+#define AEUI_PRIMARY_IS_CMD 1
+#else
+#define AEUI_PRIMARY_IS_CMD 0
+#endif
+#include "aether_ui_combo.h"
 
 #include <stdio.h>
 #ifndef _WIN32
@@ -743,6 +749,29 @@ extern void* objc_autoreleasePoolPush(void);
 extern void objc_autoreleasePoolPop(void*);
 #endif
 
+/* The modifier keys a request's handlers read (modifiers()): its ?mods=N (1
+ * shift, 2 ctrl, 4 alt, 8 super/command), a key press's own
+ * ("?combo=Shift+Down"), and otherwise none -- never the ones held on the real
+ * keyboard, which made a spec's plain click a Cmd-click when somebody at the
+ * machine was typing. Set round the whole request, so no route can forget it.
+ * A GET runs no handler and leaves the keyboard's. */
+static void handle_request_with_mods(AeuiReply* out, const AetherDriverHooks* h,
+                                     int method, const char* path) {
+    if (method == 1) {
+        int mods = 0;
+        const char* q = extract_query_param(path, "mods");
+        if (q) mods = atoi(q);
+        else if (strncmp(path, "/window/key", 11) == 0) {
+            char combo[128] = "", key[64], why[160];
+            query_param_decoded(path, "combo", combo, sizeof(combo), 0);
+            if (!aeui_combo_parse(combo, &mods, key, sizeof(key), why, sizeof(why))) mods = 0;
+        }
+        aether_ui_modifiers_override_set(mods < 0 ? 0 : mods);
+    }
+    handle_request_inner(out, h, method, path);
+    aether_ui_modifiers_override_set(-1);
+}
+
 static void handle_request_trampoline(void* arg) {
     AeuiRequestCall* c = (AeuiRequestCall*)arg;
 #ifdef __APPLE__
@@ -751,7 +780,7 @@ static void handle_request_trampoline(void* arg) {
        not whenever the main run loop next turns (spec_driver_rss). */
     void* pool = objc_autoreleasePoolPush();
 #endif
-    handle_request_inner(c->out, c->h, c->method, c->path);
+    handle_request_with_mods(c->out, c->h, c->method, c->path);
 #ifdef __APPLE__
     objc_autoreleasePoolPop(pool);
 #endif
@@ -840,7 +869,7 @@ static void handle_request(aether_sock_t client_fd, const AetherDriverHooks* h) 
             AeuiRequestCall call = { &out, h, method, path };
             h->run_on_ui_thread(handle_request_trampoline, &call);
         } else {
-            handle_request_inner(&out, h, method, path);
+            handle_request_with_mods(&out, h, method, path);
         }
         // Written here, on the HTTP thread, after the handler has returned:
         // the UI thread is free again however slowly the client reads.
@@ -1272,8 +1301,7 @@ static void handle_request_inner(AeuiReply* out,
         AetherDriverActionCtx ctx = {0};
         ctx.action = AETHER_DRV_CLICK;
         ctx.handle = extract_id_from_path(path, "/widget/");
-        const char* mq = extract_query_param(path, "mods");
-        if (mq) aether_ui_modifiers_override_set(atoi(mq));
+        // (handle_request_with_mods.)
         // ?real=1: a real press and release through the platform's own
         // event dispatch, where the backend can make one (AppKit), rather
         // than the widget's click closure called.
@@ -1281,7 +1309,6 @@ static void handle_request_inner(AeuiReply* out,
         aether_ui_driver_real_events_now = rq && atoi(rq) ? 1 : 0;
         dispatch_and_reply(out, h, &ctx, "clicked");
         aether_ui_driver_real_events_now = 0;
-        if (mq) aether_ui_modifiers_override_set(-1);
     } else if (method == 1 && strncmp(path, "/widget/", 8) == 0
                && strstr(path, "/hover")) {
         // POST /widget/{id}/hover — put the pointer over a widget, so a spec
@@ -1342,10 +1369,7 @@ static void handle_request_inner(AeuiReply* out,
                      + (room > 0 ? d / room * (top - min) : 0.0);
         }
         // ?mods=N: the modifier keys the handler reads, as a click's.
-        const char* mq = extract_query_param(path, "mods");
-        if (mq) aether_ui_modifiers_override_set(atoi(mq));
         dispatch_and_reply(out, h, &ctx, "dragged");
-        if (mq) aether_ui_modifiers_override_set(-1);
     } else if (method == 1 && strncmp(path, "/widget/", 8) == 0
                && strstr(path, "/text_click")) {
         // POST /widget/{id}/text_click?at=N[&count=K][&button=B] -- a press
@@ -1823,8 +1847,6 @@ static void handle_request_inner(AeuiReply* out,
         // ?mods=N (1 shift, 2 ctrl, 4 alt, 8 super/command), as /widget's
         // click has it: the modifier keys the handler reads (modifiers()),
         // for this event only.
-        const char* mq = extract_query_param(path, "mods");
-        if (mq) aether_ui_modifiers_override_set(atoi(mq));
         // ?points=1 and ?natural=1 on /scroll: what scroll_in_points() and
         // scroll_natural() answer the handler.
         if (ctx.action == AETHER_DRV_CANVAS_SCROLL) {
@@ -1844,7 +1866,6 @@ static void handle_request_inner(AeuiReply* out,
         }
         h->dispatch_action(&ctx);
         aether_ui_driver_real_events_now = 0;
-        if (mq) aether_ui_modifiers_override_set(-1);
         if (ctx.action == AETHER_DRV_CANVAS_SCROLL) aeui_scroll_note(0, 0);
         if (right) aether_ui_secondary_from_driver = 0;
         if (ctx.result == 3) {

@@ -622,6 +622,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Driver: a request holds the modifier keys it names, or none.** Without
+  `?mods=` a handler's `modifiers()` read the real keyboard, so a spec's plain
+  click was a Cmd-click if somebody at the machine held Cmd. `mods=N` now works
+  on every POST, and `/window/key` holds its combo's own. Asked for by Grove.
 - **macOS, iOS: a picture decoded in `ui.background` gives its memory back**
   (`vg.image_bytes`, `vg.image_bytes_str`). Each one stayed for good: Grove,
   scrolling through 600 thumbnails, reached 8 GB. Found by Grove.

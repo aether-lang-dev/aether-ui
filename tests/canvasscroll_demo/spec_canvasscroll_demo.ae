@@ -99,6 +99,16 @@ main() {
             uidriver.post_ok("/canvas/1/scroll?dx=0&dy=-1", "with none")
             spec.assert_str_eq(moves(), "16, keys 0", "let go after")
         }
+
+        // modifiers() in a key handler: the press's own, as the handler's
+        // second argument has them. held_key_x11.py is the other half: what a
+        // person holds on the real keyboard is not the driver's.
+        spec.it("a key press has the modifiers it is written with") callback {
+            uidriver.post_body("/window/key?combo=Shift+F5")
+            spec.assert_true(uidriver.widget_id_by_text("key F5 held 1") > 0, "shift")
+            uidriver.post_body("/window/key?combo=F5")
+            spec.assert_true(uidriver.widget_id_by_text("key F5 held 0") > 0, "and none")
+        }
     }
     return spec.run_summary(fw)
 }
