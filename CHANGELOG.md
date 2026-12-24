@@ -625,6 +625,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **GTK: a shortcut has its key before a `window_on_key` handler does**, as on
   the other platforms. A datagrid with the focus claimed Ctrl+A, Space and Ctrl
   with an arrow, and an app's shortcut for one never ran. Found by Grove.
+- **`datagrid_cell_picture`: the cell under a picture hears the press**, the
+  drag and the menu, and the picture follows its column as it is dragged
+  wider. Reported by Grove.
+- **Win32: a picture keeps its transparency.** One with a fill or a size drew
+  its see-through pixels black. Over other widgets (in a `zstack`, a grid's
+  cell) it now covers what it draws and no more, and one taken away frees its
+  bitmaps: five GDI handles were lost with each.
+- **Win32: `click_through` on an image or a label works for a real press**; it
+  reached only the driver.
+- **macOS and iOS: `image_size` again resizes the image** by the constraints it
+  has. Each call added two more.
 - **Win32: a scrollbar given a length keeps it.** It asked for the window's
   spare room as well, and so did the grid round it: `datagrid_set_height(g,
   240)` came out 256.

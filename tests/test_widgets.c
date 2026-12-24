@@ -16,6 +16,10 @@
 #include <stdlib.h>  // getenv, setenv / _putenv
 #include <stdio.h>
 #include <string.h>  // strcmp
+#ifdef __APPLE__
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
 
 // Portable "set this env var if it isn't already set" — setenv() exists
 // on POSIX but MinGW's CRT doesn't declare it, so Windows uses _putenv.
@@ -384,6 +388,23 @@ static void test_sheets(void) {
     AE_CASE(1, "a second dismiss is a no-op, not a double free");
 }
 
+// image_set_size again and again (a grid does it for each picture at every
+// redraw) moves the size it has. AppKit's image was given two constraints
+// more by each call.
+static void test_image_set_size_again(void) {
+    AE_TEST(image_set_size_again);
+#ifdef __APPLE__
+    int im = aether_ui_image_create("");
+    unsigned long n[2];
+    for (int k = 0; k < 2; k++) {
+        for (int i = 0; i < 5; i++) aether_ui_image_set_size(im, 40 + i, 20 + i);
+        id cs = ((id (*)(id, SEL))objc_msgSend)((id)aether_ui_get_widget(im), sel_registerName("constraints"));
+        n[k] = ((unsigned long (*)(id, SEL))objc_msgSend)(cs, sel_registerName("count"));
+    }
+    AE_CASE(n[0] == 2 && n[1] == 2, "ten sizes leave a width and a height, no more");
+#endif
+}
+
 int main(void) {
     // Announce that we're running headless so every backend skips
     // modal UI (menu popups, file dialogs, alerts, sheets). Without
@@ -402,6 +423,7 @@ int main(void) {
     test_layout_containers();
     test_input_widgets();
     test_picker_set_selected();
+    test_image_set_size_again();
     test_button_face();
     test_canvas();
     test_styling();

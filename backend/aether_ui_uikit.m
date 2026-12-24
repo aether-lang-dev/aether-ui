@@ -2122,11 +2122,13 @@ int aether_ui_image_get_fill(int handle) {
     }
 }
 
+static void aeui_own_size(UIView* v, int vertical, int px);
 void aether_ui_image_set_size(int handle, int width, int height) {
     UIView* v = (__bridge UIView*)aether_ui_get_widget(handle);
     if (!v) return;
-    if (width > 0)  [v.widthAnchor  constraintEqualToConstant:width].active  = YES;
-    if (height > 0) [v.heightAnchor constraintEqualToConstant:height].active = YES;
+    // Moved, not added to, at each call: a grid sizes its pictures every redraw.
+    if (width > 0)  aeui_own_size(v, 0, width);
+    if (height > 0) aeui_own_size(v, 1, height);
 }
 
 void aether_ui_image_set_tint(int handle, int on, double r, double g, double b) {

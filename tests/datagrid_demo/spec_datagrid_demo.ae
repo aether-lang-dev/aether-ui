@@ -1278,6 +1278,50 @@ main() {
             cell = uidriver.widget_id_by_text("R2C5")
             spec.assert_eq(uidriver.widget_int_field_by_id(img, "x"), uidriver.widget_int_field_by_id(cell, "x"), "over R2C5")
             spec.assert_true(uidriver.widget_int_field_by_id(img, "w") <= uidriver.widget_int_field_by_id(cell, "w") + 1, "within it")
+            // The picture lets the pointer through: the cell beneath it is
+            // the one pressed (?real=1: a real press where a backend makes one).
+            cx = uidriver.widget_int_field_by_id(cell, "x")
+            cy = uidriver.widget_int_field_by_id(cell, "y")
+            cw = uidriver.widget_int_field_by_id(cell, "w")
+            ch = uidriver.widget_int_field_by_id(cell, "h")
+            spec.assert_true(pick_at(cx + cw / 2, cy + ch / 2) != img, "a press on the picture is not the picture's")
+            uidriver.post_ok("/widget/${uidriver.widget_id_by_text("R1C1")}/click", "click R1C1")
+            uidriver.post_ok("/widget/${cell}/click?real=1", "click R2C5")
+            // (Column E is the grid's fifth shown by now: it was moved.)
+            spec.assert_true(shows("clicked: 2,4") == 1, "and the cell hears it")
+            // In a wide column it covers no more than it draws: the cell's
+            // words show beside it.
+            drag_grip("E", 64)
+            i = 0
+            while i < 30 && uidriver.widget_int_field_by_id(cell, "w") == cw { sleep(100); i = i + 1 }
+            sleep(200)
+            ww = uidriver.widget_int_field_by_id(cell, "w")
+            spec.assert_eq(ww, cw + 64, "the column 64 wider")
+            spec.assert_eq(uidriver.widget_int_field_by_id(img, "w"), ww, "and the picture with it")
+            words = colour_in("picture-words", "${cx + 2}:${cy}:${ww / 2 - ch / 2 - 4}:${ch}", "000000")
+            red = colour_in("picture-red", "${cx + ww / 2 - 3}:${cy + ch / 2 - 3}:6:6", "c82828")
+            if string.length(words) > 0 {
+                dark, _de = string.to_int(string.trim(words))
+                spec.assert_gt(dark, 0, "the cell's words beside the picture")
+                drawn, _dr = string.to_int(string.trim(red))
+                spec.assert_gt(drawn, 20, "and the picture, red")
+            }
+            drag_grip("E", -64)
+            i = 0
+            while i < 30 && uidriver.widget_int_field_by_id(cell, "w") != cw { sleep(100); i = i + 1 }
+            spec.assert_eq(uidriver.widget_int_field_by_id(cell, "w"), cw, "and back")
+            // Its size follows its row's, there and back.
+            h0 = uidriver.widget_int_field_by_id(img, "h")
+            press("Rows 36")
+            i = 0
+            while i < 30 && uidriver.widget_int_field_by_id(cell, "h") == ch { sleep(100); i = i + 1 }
+            sleep(200)
+            spec.assert_eq(uidriver.widget_int_field_by_id(img, "h"), 36, "as high as its row, 36")
+            press("Rows 36")
+            i = 0
+            while i < 30 && uidriver.widget_int_field_by_id(cell, "h") != ch { sleep(100); i = i + 1 }
+            sleep(200)
+            spec.assert_eq(uidriver.widget_int_field_by_id(img, "h"), h0, "and ${h0} again")
             press("Picture")
             i = 0
             while i < 30 && count_of("image") != n0 { sleep(100); i = i + 1 }

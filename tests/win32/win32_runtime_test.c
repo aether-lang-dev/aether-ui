@@ -779,6 +779,17 @@ static DWORD WINAPI shot_thread(LPVOID p) {
     return 0;
 }
 
+// 8 x 8: the left half see-through, the right half red.
+static const unsigned char half_red_png[] = {
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+    0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x08,
+    0x08, 0x06, 0x00, 0x00, 0x00, 0xc4, 0x0f, 0xbe, 0x8b, 0x00, 0x00, 0x00,
+    0x13, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0x60, 0x40, 0x03, 0xff,
+    0x81, 0x08, 0x19, 0x33, 0x8c, 0x0c, 0x05, 0x00, 0xe3, 0xca, 0x3f, 0xc1,
+    0xb3, 0x52, 0x30, 0x7b, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44,
+    0xae, 0x42, 0x60, 0x82,
+};
+
 static void capture_stacks_widgets_as_the_screen_does(void) {
     int root = aether_ui_vstack_create(0);
     int z = aether_ui_zstack_create();
@@ -797,6 +808,27 @@ static void capture_stacks_widgets_as_the_screen_does(void) {
     aether_ui_set_height_impl(late, 150);
     aether_ui_set_bg_color(late, 0.0, 0.0, 1.0, 1.0);
 
+    // A picture 8 x 8, its left half see-through and its right red, 40 x 20
+    // over a green stack with a blue one in it: what it does not draw (the
+    // room beside it, its left half) shows what is under it, blue then green,
+    // where it was the green ground alone and black.
+    int under = aether_ui_vstack_create(0);
+    aether_ui_widget_add_child_ctx((void*)(intptr_t)z, under);
+    aether_ui_set_width_impl(under, 40);
+    aether_ui_set_height_impl(under, 40);
+    aether_ui_set_bg_color(under, 0.0, 1.0, 0.0, 1.0);
+    aether_ui_zstack_place(under, 220, 20);
+    int stripe = aether_ui_vstack_create(0);
+    aether_ui_widget_add_child_ctx((void*)(intptr_t)under, stripe);
+    aether_ui_set_width_impl(stripe, 40);
+    aether_ui_set_height_impl(stripe, 10);
+    aether_ui_set_bg_color(stripe, 0.0, 0.0, 1.0, 1.0);
+    int pic = aether_ui_image_from_bytes((const char*)half_red_png, sizeof(half_red_png));
+    aether_ui_widget_add_child_ctx((void*)(intptr_t)z, pic);
+    aether_ui_image_set_fill(pic, 1);
+    aether_ui_image_set_size(pic, 40, 20);
+    aether_ui_zstack_place(pic, 220, 20);
+
     const char* ps = getenv("AETHER_UI_TEST_PORT");
     ShotGet shot = { (ps && atoi(ps) > 0) ? atoi(ps) : 9437, NULL, 0 };   // the driver is up
     _putenv("AETHER_UI_HEADLESS=1");
@@ -811,7 +843,11 @@ static void capture_stacks_widgets_as_the_screen_does(void) {
     GetWindowRect(bh, &br);
     POINT at = { br.left, br.top };
     ScreenToClient(GetAncestor(bh, GA_ROOT), &at);
-    unsigned inside = 0, beside = 0;
+    unsigned inside = 0, beside = 0, room = 0, clear_top = 0, clear_low = 0, drawn = 0;
+    RECT pr;
+    GetWindowRect((HWND)aether_ui_get_widget(pic), &pr);
+    POINT pa = { pr.left, pr.top };
+    ScreenToClient(GetAncestor(bh, GA_ROOT), &pa);
     IStream* st = NULL;
     void* bmp = NULL;
     if (shot.png && CreateStreamOnHGlobal(NULL, TRUE, &st) == S_OK) {
@@ -823,6 +859,10 @@ static void capture_stacks_widgets_as_the_screen_does(void) {
         if (GdipCreateBitmapFromStream(st, &bmp) == 0 && bmp) {
             GdipBitmapGetPixel(bmp, at.x + 20, at.y + 20, &inside);
             GdipBitmapGetPixel(bmp, at.x + 60, at.y + 20, &beside);
+            GdipBitmapGetPixel(bmp, pa.x + 4, pa.y + 5, &room);
+            GdipBitmapGetPixel(bmp, pa.x + 14, pa.y + 5, &clear_top);
+            GdipBitmapGetPixel(bmp, pa.x + 14, pa.y + 15, &clear_low);
+            GdipBitmapGetPixel(bmp, pa.x + 26, pa.y + 5, &drawn);
             GdipDisposeImage(bmp);
         }
         st->lpVtbl->Release(st);
@@ -830,6 +870,62 @@ static void capture_stacks_widgets_as_the_screen_does(void) {
     free(shot.png);
     expect_eq(inside, RED, "capture: a box over a column stays over a row made after it");
     expect_eq(beside, BLUE, "capture: and the row shows beside it");
+    expect_eq(room, BLUE, "picture: what is under the room beside it shows");
+    expect_eq(clear_top, BLUE, "picture: and through its see-through half");
+    expect_eq(clear_low, 0xFF00FF00u, "picture: whatever is there");
+    expect_eq(drawn, RED, "picture: and the rest is drawn");
+}
+
+// A press on a widget the pointer passes through is the press of what is
+// under it: a grid cell's, under its picture. A label and an image leave
+// their mouse to the window that holds them, which looked for the target
+// under the point and stopped at the picture.
+static int under_clicks = 0;
+static void on_under_click(void* env) { (void)env; under_clicks++; }
+
+static void a_press_passes_through_a_picture(void) {
+    int z = aether_ui_zstack_create();
+    int label = aether_ui_text_create("under");
+    aether_ui_widget_add_child_ctx((void*)(intptr_t)z, label);
+    IdxClosure* box = (IdxClosure*)malloc(sizeof(IdxClosure));
+    box->fn = (void (*)(void*, intptr_t))(void*)on_under_click;
+    box->env = NULL;
+    aether_ui_on_click_impl(label, box);
+    int pic = aether_ui_image_from_bytes((const char*)half_red_png, sizeof(half_red_png));
+    aether_ui_widget_add_child_ctx((void*)(intptr_t)z, pic);
+    HWND zh = (HWND)aether_ui_get_widget(z);
+    SetWindowPos(zh, NULL, 0, 0, 100, 30, SWP_NOZORDER | SWP_NOACTIVATE);
+    SetWindowPos((HWND)aether_ui_get_widget(label), NULL, 0, 0, 100, 30, SWP_NOZORDER | SWP_NOACTIVATE);
+    SetWindowPos((HWND)aether_ui_get_widget(pic), HWND_TOP, 0, 0, 100, 30, SWP_NOACTIVATE);
+    LPARAM at = MAKELPARAM(75, 10);
+    SendMessageW(zh, WM_LBUTTONDOWN, MK_LBUTTON, at);
+    SendMessageW(zh, WM_LBUTTONUP, 0, at);
+    expect_eq((unsigned)under_clicks, 0u, "press: a picture over a label takes it");
+    aether_ui_set_click_through(pic, 1);
+    SendMessageW(zh, WM_LBUTTONDOWN, MK_LBUTTON, at);
+    SendMessageW(zh, WM_LBUTTONUP, 0, at);
+    expect_eq((unsigned)under_clicks, 1u, "press: click_through hands it to the label");
+}
+
+// A picture taken away takes its bitmaps with it. A grid makes and removes
+// one for each pictured cell scrolled by, and a process has 10,000 GDI
+// handles.
+static void a_removed_picture_frees_its_bitmaps(void) {
+    int col = aether_ui_vstack_create(0);
+    DWORD before = 0;
+    for (int i = 0; i < 120; i++) {
+        if (i == 20) before = GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS);
+        int pic = aether_ui_image_from_bytes((const char*)half_red_png, sizeof(half_red_png));
+        aether_ui_widget_add_child_ctx((void*)(intptr_t)col, pic);
+        aether_ui_image_set_fill(pic, 1);
+        aether_ui_image_set_size(pic, 40, 20);
+        aether_ui_image_set_size(pic, 60, 30);
+        aether_ui_remove_child_impl(col, pic);
+    }
+    DWORD after = GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS);
+    int grew = (int)after - (int)before;
+    printf("  (100 pictures made and removed: %d GDI objects more)\n", grew);
+    expect_eq((unsigned)(grew < 20), 1u, "picture: a removed one frees its bitmaps");
 }
 
 int main(void) {
@@ -857,6 +953,8 @@ int main(void) {
     button_face_is_the_buttons_size_and_centred();
     window_mapped_follows_the_os();
     scrollbar_with_a_length_asks_for_no_more();
+    a_press_passes_through_a_picture();
+    a_removed_picture_frees_its_bitmaps();
     capture_stacks_widgets_as_the_screen_does();   // last: it runs the app's loop
 
     if (failures) {

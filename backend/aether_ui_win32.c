@@ -309,6 +309,8 @@ typedef struct {
     int text_anchor;      // WK_TEXT: 0=start 1=middle 2=end
     int text_truncate;    // WK_TEXT: EFFECTIVE ellipsis 0=none 2=middle 3=tail
     int image_fill;       // WK_IMAGE: EFFECTIVE fill 0=original 3=stretch
+    int image_fit_w, image_fit_h;   // WK_IMAGE: the box its scaled bitmap was made for, 0 none
+    int image_rgn;        // WK_IMAGE: its window region is the picture's shape
     int drag_armed;       // draggable(): the drag-source subclass is installed
     int uia_armed;        // a11y_grid*: the UI Automation provider subclass is installed
     char* cursor_name;    // pointer_cursor's name, or NULL
@@ -545,6 +547,10 @@ static void w32_settle_owed_opacity(HWND top);
 static void w32_forget_system_dark(void);
 static int  w32_own_visible(HWND hwnd);
 static void w32_request_layout(HWND stack_hwnd);
+static HWND w32_child_at(HWND parent, POINT at);
+static void w32_static_set_bitmap(HWND hwnd, HBITMAP bmp);
+static void w32_image_apply_fill(int handle);
+static void w32_image_release(int handle);
 static int w32_click_through(HWND hwnd);   // the pointer passes through it (set_click_through)
 static void w32_relayout_parent(Widget* w);
 static void w32_flush_layout(void);
@@ -6647,6 +6653,25 @@ static int w32_click_through(HWND hwnd) {
     return 0;
 }
 
+// The child of `parent` a press at `at` (its client coordinates) is for, NULL
+// when that is parent itself: the topmost there, or, where that one lets the
+// pointer through, the next one under it that does not.
+static HWND w32_child_at(HWND parent, POINT at) {
+    HWND c = ChildWindowFromPointEx(parent, at, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED);
+    if (!c || c == parent) return NULL;
+    Widget* w = widget_at(handle_for_hwnd(c));
+    if (!w || !w->click_through) return c;
+    POINT sp = at;
+    ClientToScreen(parent, &sp);
+    while ((c = GetWindow(c, GW_HWNDNEXT)) != NULL) {
+        RECT r;
+        w = widget_at(handle_for_hwnd(c));
+        if (!w32_own_visible(c) || !IsWindowEnabled(c) || (w && w->click_through)) continue;
+        if (GetWindowRect(c, &r) && PtInRect(&r, sp)) return c;
+    }
+    return NULL;
+}
+
 void aether_ui_set_click_through(int handle, int on) {
     Widget* w = widget_at(handle);
     if (!w) return;
@@ -7214,6 +7239,7 @@ void aether_ui_set_bg_color(int handle, double r, double g, double b, double a) 
     if (!w) return;
     w->bg.has_value = 1;
     w->bg.color = rgb_from_doubles(r, g, b);
+    if (w->image_rgn) w32_image_apply_fill(handle);   // a ground of its own shows all round it
     w32_ensure_owner_draw(w);
     w32_repaint_with_children(w);
 }
@@ -8865,8 +8891,8 @@ static int w32_drag_begin(HWND hwnd, LPARAM lp) {
     POINT local = at;
     HWND deepest = hwnd;
     for (;;) {
-        HWND child = ChildWindowFromPointEx(deepest, local, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED);
-        if (!child || child == deepest) break;
+        HWND child = w32_child_at(deepest, local);
+        if (!child) break;
         MapWindowPoints(deepest, child, &local, 1);
         deepest = child;
     }
@@ -8968,8 +8994,8 @@ static int w32_set_cursor_under(HWND hwnd) {
     HWND deepest = hwnd;
     POINT local = at;
     for (;;) {
-        HWND child = ChildWindowFromPointEx(deepest, local, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED);
-        if (!child || child == deepest) break;
+        HWND child = w32_child_at(deepest, local);
+        if (!child) break;
         MapWindowPoints(deepest, child, &local, 1);
         deepest = child;
     }
@@ -9029,8 +9055,8 @@ static int w32_click_target_at(HWND hwnd, LPARAM lp) {
     POINT at = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
     HWND deepest = hwnd;
     for (;;) {
-        HWND child = ChildWindowFromPointEx(deepest, at, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED);
-        if (!child || child == deepest) break;
+        HWND child = w32_child_at(deepest, at);
+        if (!child) break;
         MapWindowPoints(deepest, child, &at, 1);
         deepest = child;
     }
@@ -10776,6 +10802,14 @@ static HBITMAP load_image_any_format(const wchar_t* filename) {
     return (HBITMAP)LoadImageW(NULL, filename, IMAGE_BITMAP, 0, 0, LR_LOADFROMFILE);
 }
 
+// Gives a STATIC a bitmap that is its alone from here on. Common Controls 6
+// shows a COPY of one that has any transparency and leaves the one it was
+// handed to the caller, who has no use for it.
+static void w32_static_set_bitmap(HWND hwnd, HBITMAP bmp) {
+    SendMessageW(hwnd, STM_SETIMAGE, IMAGE_BITMAP, (LPARAM)bmp);
+    if ((HBITMAP)SendMessageW(hwnd, STM_GETIMAGE, IMAGE_BITMAP, 0) != bmp) DeleteObject(bmp);
+}
+
 int aether_ui_image_create(const char* filepath) {
     ensure_win_init();
     HWND h = CreateWindowExW(0, L"STATIC", L"",
@@ -10783,7 +10817,7 @@ int aether_ui_image_create(const char* filepath) {
         0, 0, 0, 0, widget_holder, NULL, GetModuleHandleW(NULL), NULL);
     if (!h) return 0;
     HBITMAP bmp = load_image_any_format(utf8_to_wide(filepath));
-    if (bmp) SendMessageW(h, STM_SETIMAGE, IMAGE_BITMAP, (LPARAM)bmp);
+    if (bmp) w32_static_set_bitmap(h, bmp);
     return register_widget_typed(h, WK_IMAGE);
 }
 
@@ -10814,7 +10848,7 @@ int aether_ui_image_from_bytes(const char* data, int length) {
                     HBITMAP hbm = NULL;
                     GdipCreateHBITMAPFromBitmap(gdi_bitmap, &hbm, 0);
                     GdipDisposeImage(gdi_bitmap);
-                    if (hbm) SendMessageW(h, STM_SETIMAGE, IMAGE_BITMAP, (LPARAM)hbm);
+                    if (hbm) w32_static_set_bitmap(h, hbm);
                 }
                 stream->lpVtbl->Release(stream);
             }
@@ -11085,8 +11119,6 @@ void aether_ui_file_icon_set(int handle, const char* path) {
     InvalidateRect(w->hwnd, NULL, TRUE);
 }
 
-static void w32_image_apply_fill(int handle);  /* defined with the GDI+ decls below */
-
 void aether_ui_image_set_fill(int handle, int mode) {
     Widget* w = widget_at(handle);
     if (!w || w->kind != WK_IMAGE || !w->hwnd) return;
@@ -11109,6 +11141,8 @@ void aether_ui_image_set_size(int handle, int width, int height) {
     Widget* w = widget_at(handle);
     if (w) {
         w->pref_width = width; w->pref_height = height;
+        // The size it is already scaled to: a grid says it at every redraw.
+        if (width > 0 && height > 0 && w->image_fit_w == width && w->image_fit_h == height) return;
         if (w->kind == WK_IMAGE && w->image_fill != 3)
             w32_image_apply_fill(handle);   /* original/contain/cover derive at box size */
     }
@@ -13330,6 +13364,7 @@ __declspec(dllimport) int __stdcall GdipCreateBitmapFromScan0(int width, int hei
 __declspec(dllimport) int __stdcall GdipDrawImageRectI(GpGraphics* g, void* image,
     int x, int y, int width, int height);
 #define GDIP_FMT_32BPP_ARGB 0x0026200A
+#define GDIP_FMT_32BPP_PARGB 0x000E200B
 /* Offscreen group layers (CV_GROUP_BEGIN/END). A bitmap gets its own
    GpGraphics to draw into, then is composited back through an ImageAttributes
    colour matrix whose alpha row scales by the group alpha -- GDI+'s
@@ -13369,9 +13404,111 @@ static void w32_imgfill_slots(int handle) {
     w32_imgfill_len = want;
 }
 
+/* A bitmap's pixels as 32bpp rows from the top (malloc'd), and whether any
+   has an alpha: a bitmap without the channel reads 0 in every one. */
+static unsigned char* w32_bitmap_pixels(HBITMAP bmp, int* w, int* h, int* has_alpha) {
+    BITMAP bm;
+    if (!bmp || !GetObject(bmp, sizeof(bm), &bm) || bm.bmWidth <= 0 || bm.bmHeight <= 0) return NULL;
+    *w = bm.bmWidth;
+    *h = bm.bmHeight;
+    BITMAPINFO bi;
+    memset(&bi, 0, sizeof(bi));
+    bi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth       = *w;
+    bi.bmiHeader.biHeight      = -*h;
+    bi.bmiHeader.biPlanes      = 1;
+    bi.bmiHeader.biBitCount    = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    size_t n = (size_t)*w * (size_t)*h;
+    unsigned char* px = (unsigned char*)malloc(n * 4);
+    HDC dc = px ? GetDC(NULL) : NULL;
+    if (!dc) { free(px); return NULL; }
+    int got = GetDIBits(dc, bmp, 0, (UINT)*h, px, &bi, DIB_RGB_COLORS);
+    ReleaseDC(NULL, dc);
+    if (!got) { free(px); return NULL; }
+    *has_alpha = 0;
+    for (size_t i = 0; i < n && !*has_alpha; i++) *has_alpha = px[i * 4 + 3] != 0;
+    return px;
+}
+
+/* A picture laid over other widgets (a zstack's child) covers what it draws
+   and no more, as on GTK and AppKit: its window is the shape of its pixels.
+   A STATIC fills what it does not draw with the ground behind it, so the room
+   beside a grid cell's picture hid the cell's words. One with a ground or
+   rounded corners of its own keeps the window it has. `shown` is the bitmap
+   at the window's size, NULL for the whole window. */
+static void w32_image_shape(Widget* w, HBITMAP shown) {
+    COLORREF own;
+    if (w->corner_radius > 0) { w->image_rgn = 0; return; }
+    Widget* pw = widget_at(handle_for_hwnd(GetAncestor(w->hwnd, GA_PARENT)));
+    HRGN rgn = NULL;
+    int iw = 0, ih = 0, has_alpha = 0;
+    unsigned char* px = NULL;
+    if (shown && pw && pw->kind == WK_ZSTACK && !w32_own_ground(w, &own))
+        px = w32_bitmap_pixels(shown, &iw, &ih, &has_alpha);
+    if (px && has_alpha) {
+        /* Each row's runs of drawn pixels, a run the same as the row above's
+           lengthening that one. */
+        DWORD cap = 64, n = 0;
+        RGNDATA* rd = (RGNDATA*)malloc(sizeof(RGNDATAHEADER) + cap * sizeof(RECT));
+        for (int y = 0; rd && y < ih; y++) {
+            for (int x = 0; rd && x < iw; ) {
+                const unsigned char* a = px + ((size_t)y * iw) * 4 + 3;
+                while (x < iw && a[x * 4] == 0) x++;
+                int from = x;
+                while (x < iw && a[x * 4] != 0) x++;
+                if (x == from) break;
+                RECT* rs = (RECT*)rd->Buffer;
+                if (n && rs[n - 1].bottom == y && rs[n - 1].left == from && rs[n - 1].right == x) {
+                    rs[n - 1].bottom = y + 1;
+                    continue;
+                }
+                if (n == cap) {
+                    RGNDATA* more = (RGNDATA*)realloc(rd, sizeof(RGNDATAHEADER) + cap * 2 * sizeof(RECT));
+                    if (!more) { free(rd); rd = NULL; break; }
+                    rd = more;
+                    cap *= 2;
+                    rs = (RECT*)rd->Buffer;
+                }
+                SetRect(&rs[n++], from, y, x, y + 1);
+            }
+        }
+        if (rd) {
+            memset(&rd->rdh, 0, sizeof(rd->rdh));
+            rd->rdh.dwSize = sizeof(RGNDATAHEADER);
+            rd->rdh.iType = RDH_RECTANGLES;
+            rd->rdh.nCount = n;
+            SetRect(&rd->rdh.rcBound, 0, 0, iw, ih);
+            rgn = n ? ExtCreateRegion(NULL, (DWORD)(sizeof(RGNDATAHEADER) + n * sizeof(RECT)), rd)
+                    : CreateRectRgn(0, 0, 0, 0);
+            free(rd);
+        }
+    }
+    free(px);
+    if (rgn || w->image_rgn) SetWindowRgn(w->hwnd, rgn, TRUE);   /* the window owns rgn now */
+    w->image_rgn = rgn != NULL;
+}
+
+/* A picture going away: the bitmap it shows and the original kept beside it.
+   A STATIC frees neither. (A tinted one's are w32_release_handle_state's.) */
+static void w32_image_release(int handle) {
+    Widget* w = widget_at(handle);
+    if (!w || w->kind != WK_IMAGE || !w->hwnd) return;
+    HBITMAP orig = handle <= w32_imgfill_len ? w32_imgfill_orig[handle - 1] : NULL;
+    if ((GetWindowLongPtrW(w->hwnd, GWL_STYLE) & SS_TYPEMASK) == SS_BITMAP) {
+        HBITMAP shown = (HBITMAP)SendMessageW(w->hwnd, STM_SETIMAGE, IMAGE_BITMAP, 0);
+        if (shown && shown != orig) DeleteObject(shown);
+    }
+    if (orig) {
+        DeleteObject(orig);
+        w32_imgfill_orig[handle - 1] = NULL;
+    }
+}
+
 static void w32_image_apply_fill(int handle) {
     Widget* w = widget_at(handle);
     if (!w || w->kind != WK_IMAGE || !w->hwnd) return;
+    w->image_fit_w = w->image_fit_h = 0;
     w32_imgfill_slots(handle);
     LONG_PTR st = GetWindowLongPtrW(w->hwnd, GWL_STYLE);
     if ((st & SS_TYPEMASK) == SS_ICON) return;   /* file icons: no fill modes */
@@ -13402,20 +13539,31 @@ static void w32_image_apply_fill(int handle) {
         HBITMAP shown = (HBITMAP)SendMessageW(w->hwnd, STM_SETIMAGE,
                                               IMAGE_BITMAP, (LPARAM)orig);
         if (shown && shown != orig) DeleteObject(shown);
+        w32_image_shape(w, NULL);
         return;
     }
 
     ensure_gdiplus();
     void* src = NULL;
-    if (GdipCreateBitmapFromHBITMAP(orig, NULL, &src) != 0 || !src) return;
+    /* GdipCreateBitmapFromHBITMAP leaves the alpha out, and a see-through
+       pixel came out black: the pixels are handed over as they are (their
+       colours already multiplied by it) where there is one. GDI+ reads them
+       from px until src is disposed of. */
+    int pw = 0, ph = 0, has_alpha = 0;
+    unsigned char* px = w32_bitmap_pixels(orig, &pw, &ph, &has_alpha);
+    if (!(px && has_alpha
+          && GdipCreateBitmapFromScan0(pw, ph, pw * 4, GDIP_FMT_32BPP_PARGB, px, &src) == 0 && src)) {
+        src = NULL;
+        if (GdipCreateBitmapFromHBITMAP(orig, NULL, &src) != 0 || !src) { free(px); return; }
+    }
     UINT iw = 0, ih = 0;
     GdipGetImageWidth(src, &iw);
     GdipGetImageHeight(src, &ih);
-    if (iw == 0 || ih == 0) { GdipDisposeImage(src); return; }
+    if (iw == 0 || ih == 0) { GdipDisposeImage(src); free(px); return; }
 
     void* dstbmp = NULL;
     if (GdipCreateBitmapFromScan0(bw, bh, 0, GDIP_FMT_32BPP_ARGB, NULL, &dstbmp) != 0
-        || !dstbmp) { GdipDisposeImage(src); return; }
+        || !dstbmp) { GdipDisposeImage(src); free(px); return; }
     GpGraphics* g = NULL;
     if (GdipGetImageGraphicsContext(dstbmp, &g) == 0 && g) {
         double sx = (double)bw / iw, sy = (double)bh / ih;
@@ -13446,12 +13594,16 @@ static void w32_image_apply_fill(int handle) {
     GdipCreateHBITMAPFromBitmap(dstbmp, &derived, 0);
     GdipDisposeImage(dstbmp);
     GdipDisposeImage(src);
+    free(px);
     if (!derived) return;
     st &= ~SS_REALSIZECONTROL;
     SetWindowLongPtrW(w->hwnd, GWL_STYLE, st);
-    HBITMAP shown = (HBITMAP)SendMessageW(w->hwnd, STM_SETIMAGE,
-                                          IMAGE_BITMAP, (LPARAM)derived);
+    w32_image_shape(w, derived);
+    HBITMAP shown = (HBITMAP)SendMessageW(w->hwnd, STM_GETIMAGE, IMAGE_BITMAP, 0);
+    w32_static_set_bitmap(w->hwnd, derived);
     if (shown && shown != orig) DeleteObject(shown);
+    w->image_fit_w = w->pref_width;
+    w->image_fit_h = w->pref_height;
 }
 /* Path construction + clipping: what turns a gradient from "fill the bounding
    box" into "fill the actual shape". */
@@ -15575,6 +15727,7 @@ static void w32_drain_graveyard(void) {
 // rows. A tinted list that repopulates often would eventually stop drawing.
 static void w32_release_handle_state(int h) {
     if (h < 1) return;
+    w32_image_release(h);
     if (h <= w32_tint_len) {
         if (w32_tint_base[h - 1]) { DeleteObject(w32_tint_base[h - 1]);
                                     w32_tint_base[h - 1] = NULL; }
@@ -16864,6 +17017,13 @@ static void w32_print_children(HDC mem, HWND root, HWND parent, RECT clip) {
             SetViewportOrgEx(mem, tl.x, tl.y, NULL);
             IntersectClipRect(mem, vis.left - cr.left, vis.top - cr.top,
                               vis.right - cr.left, vis.bottom - cr.top);
+            // Its shape, where it has one (rounded corners, a picture's).
+            HRGN shape = CreateRectRgn(0, 0, 0, 0);
+            if (GetWindowRgn(c, shape) != ERROR) {
+                OffsetRgn(shape, tl.x, tl.y);
+                ExtSelectClipRgn(mem, shape, RGN_AND);
+            }
+            DeleteObject(shape);
             // WM_PRINT, not WM_PRINTCLIENT: the flags are WM_PRINT's, which
             // DefWindowProc turns into the erase (a stack's ground, a
             // spacer's), the frame (a field's edge) and then WM_PRINTCLIENT

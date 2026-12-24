@@ -7635,12 +7635,26 @@ int aether_ui_image_has_content(int handle) {
     return [(NSImageView*)v image] != nil ? 1 : 0;
 }
 
+static void aeui_image_side(NSView* v, NSLayoutAttribute attr, NSString* ident, int px) {
+    NSLayoutConstraint* c = aeui_own_size(v, attr, ident);
+    if (c) {
+        if (c.constant != px) c.constant = px;
+        return;
+    }
+    c = [(attr == NSLayoutAttributeWidth ? v.widthAnchor : v.heightAnchor) constraintEqualToConstant:px];
+    c.identifier = ident;
+    c.active = YES;
+}
+
 void aether_ui_image_set_size(int handle, int width, int height) {
     NSView* v = (__bridge NSView*)aether_ui_get_widget(handle);
     if (v) {
         [v setTranslatesAutoresizingMaskIntoConstraints:NO];
-        [v.widthAnchor constraintEqualToConstant:width].active = YES;
-        [v.heightAnchor constraintEqualToConstant:height].active = YES;
+        // The ones width() and height() keep, moved when there are some: two
+        // more were added at each call, and a grid makes one for every
+        // picture at every redraw.
+        aeui_image_side(v, NSLayoutAttributeWidth, @"aeui-width", width);
+        aeui_image_side(v, NSLayoutAttributeHeight, @"aeui-height", height);
     }
 }
 

@@ -10025,6 +10025,8 @@ _datagrid_pictures(g: *DataGrid) {
                     if derr == "" && string.length(raw) > 0 {
                         old = image_from_bytes(box as int, raw, string.length(raw))
                         image_fill(old, "contain")
+                        // The cell under it hears the press, the drag, the menu.
+                        aether_ui_set_click_through(old, 1)
                     }
                 }
                 intarr_set_raw(g.pic_view, i, old as int)
@@ -10038,7 +10040,9 @@ _datagrid_pictures(g: *DataGrid) {
 
 // datagrid_cell_picture(g) callback |r: int, c: int| -> string { ... }: a
 // cell's picture, its PNG, JPEG, GIF or BMP bytes in base64 ("" none),
-// drawn over the cell fitted to it, as Excel's Place in Cell does.
+// drawn over the cell fitted to it, as Excel's Place in Cell does. The
+// cell's text shows wherever the picture does not cover it, and a press on
+// the picture is a press on the cell.
 datagrid_cell_picture(gp: @keep ptr, fn_: @keep fn) -> ptr {
     g = gp as *DataGrid
     g.pic = box_closure(fn_)
@@ -10136,6 +10140,12 @@ _datagrid_size(g: *DataGrid) {
                 _cw = style_width(intarr_get_raw(g.cells, r * w + j) as Widget, cw)
                 _bw = style_width(intarr_get_raw(g.boxes, r * w + j) as Widget, cw)
                 intarr_set_raw(g.cell_w, r * w + j, cw)
+                // Its picture goes with it: a drag on the grip sizes the
+                // cells alone, with no redraw after it.
+                if g.pic != null {
+                    pv = intarr_get_raw(g.pic_view, r * w + j) as Widget
+                    if pv != 0 { image_size(pv, cw, intarr_get_raw(g.slot_h, r)) }
+                }
                 r = r + 1
             }
         }
