@@ -350,7 +350,10 @@ final class AetherListener implements View.OnClickListener, TextWatcher,
             paths.append(p);
         }
         if (paths.length() == 0) return false;
-        AetherActivity.nativeEvent(handle, FILE_DROP, 0, 0, paths.toString());
+        // Where, in the window, as a widget's place is given.
+        int[] at = new int[2];
+        v.getLocationInWindow(at);
+        AetherActivity.nativeEvent(handle, FILE_DROP, at[0] + (int) e.getX(), at[1] + (int) e.getY(), paths.toString());
         return true;
     }
 }

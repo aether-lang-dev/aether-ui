@@ -11,7 +11,7 @@
 // does a display with no GL device, so an app takes its software path there
 // instead of showing an empty rectangle.
 import ui
-import ui (window, vstack, hstack, text, gpuview_create, gpuview_widget,
+import ui (window, vstack, hstack, text, btn, set_text, gpuview_create, gpuview_widget,
     gpuview_available, gpuview_on_realize, gpuview_on_render, gpuview_on_resize,
     gpuview_read_pixel, gpuview_request_render, fill_width, fill_height,
     timer, timer_cancel, app_quit, enable_test_server, a11y_label)
@@ -22,9 +22,12 @@ import std.os (os_getenv)
 // zero, which reads exactly like a renderer that never ran.
 extern glClearColor(r: f32, g: f32, b: f32, a: f32)
 extern glClear(mask: int)
+extern glEnable(cap: int)
+extern glIsEnabled(cap: int) -> int
 extern glViewport(x: int, y: int, w: int, h: int)
 
 const GL_COLOR_BUFFER_BIT = 16384
+const GL_DEPTH_TEST = 2929
 
 main() {
     window("gpuview demo", 520, 380) {
@@ -42,7 +45,16 @@ main() {
                     // bottom-left quarter of a HiDPI viewport.
                     glViewport(0, 0, w, h)
                 }
+                // What a frame finds: depth testing off at first, on every
+                // backend, and then as the program last set it.
+                turn_on = 0
+                found = -1
                 gpuview_on_render(gpu) callback |_dt: float| {
+                    found = glIsEnabled(GL_DEPTH_TEST) & 255
+                    if turn_on == 1 {
+                        glEnable(GL_DEPTH_TEST)
+                        turn_on = 0
+                    }
                     // A flat green field. Trivial on purpose: the assertion is
                     // that the GPU produced these bytes, not that the scene is
                     // interesting.
@@ -51,6 +63,15 @@ main() {
                 }
 
                 _status = text("renderer: GPU")
+                depth = text("depth test: ?")
+                hstack(8) {
+                    btn("Depth on") callback {
+                        turn_on = 1
+                        gpuview_request_render(gpu)
+                    }
+                    btn("Draw") callback { gpuview_request_render(gpu) }
+                    btn("Probe") callback { set_text(depth, "depth test: ${found}") }
+                }
                 if os_getenv("AETHER_UI_TEST_PORT") == null {
                     tid = 0
                     tid = timer(300) callback {

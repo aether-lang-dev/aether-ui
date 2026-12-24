@@ -13,6 +13,18 @@ import std.spec
 import uidriver
 import std.string
 
+press(label: string) {
+    uidriver.click_widget(uidriver.widget_id_by_text(label))
+    sleep(300)
+}
+
+depth_found() -> string {
+    press("Probe")
+    if uidriver.widget_id_by_text("depth test: 1") > 0 { return "depth test: 1" }
+    if uidriver.widget_id_by_text("depth test: 0") > 0 { return "depth test: 0" }
+    return "depth test: ?"
+}
+
 main() {
     fw = spec.init()
     uidriver.wait_server()
@@ -37,6 +49,18 @@ main() {
                 // 0x00FF00FF = 16711935: opaque green, what on_render clears to.
                 spec.assert_true(string.contains(px, "16711935") == 1,
                     "the GPU rendered opaque green (got ${px})")
+            }
+        }
+
+        spec.it("a frame finds depth testing off, then as the program left it") callback {
+            body = uidriver.get_body("/widgets")
+            if string.contains(body, "viewport") == 0 {
+                spec.assert_true(1 == 1, "backend reports no GPU surface; nothing to render")
+            } else {
+                spec.assert_str_eq(depth_found(), "depth test: 0", "off at first")
+                press("Depth on")
+                press("Draw")
+                spec.assert_str_eq(depth_found(), "depth test: 1", "and on once turned on, a frame later")
             }
         }
     }

@@ -63,6 +63,8 @@ int aether_ui_text_wrapped_create(const char* text, int wrap_width_px);
 // cell). GTK4 and UIKit draw it there; an NSTextField, a STATIC and a TextView
 // put it at the top.
 void aether_ui_text_set_middle_impl(int handle);
+// Where a label's or a button's words sit across it: 0 start, 1 middle, 2 end.
+// A label begins at the start, a button in the middle.
 void aether_ui_text_set_anchor(int handle, int anchor);
 int aether_ui_text_get_wrap(int handle);
 // A label's text wrapped at its width onto at most `lines` lines (the last
@@ -136,6 +138,11 @@ int aether_ui_vslider_create(double min_val, double max_val, double initial, voi
 int aether_ui_textfield_create(const char* placeholder, void* boxed_closure);
 // cb(text) on Return in a textfield or securefield (ui.on_submit).
 void aether_ui_textfield_on_submit_impl(int handle, void* boxed_closure);
+/* A one-line field's keys before the field acts on them: closure(key, mods)
+ * -> int, 1 when it used the key. 1 when the backend hooks the field itself
+ * (GTK4, where a field types before the window hears the key); 0 where the
+ * window's key handlers come first, and on_key with key_claim does it. */
+int aether_ui_textfield_on_key_impl(int handle, void* boxed_closure);
 void aether_ui_textfield_set_text(int handle, const char* text);
 // Select characters [start, end) of a text field (start == end: the caret
 // there; either < 0 or past the text: its end). A field that is not being
@@ -1493,6 +1500,15 @@ void aether_ui_window_on_key_impl(void* boxed_closure);
  * still the current one, so a widget can tell a plain click from a
  * cmd-click without every click callback growing an argument. */
 int aether_ui_modifiers_impl(void);
+/* Where the files being delivered to on_file_drop were let go: from the top
+ * left of the window's content, in widget_rect's units; -1 at any other time.
+ * Shared: a backend notes the place round its delivery (aeui_drop_note). */
+int aether_ui_drop_x_impl(void);
+int aether_ui_drop_y_impl(void);
+/* How many of the screen's pixels one unit of width() and of a canvas is
+ * across, on the screen the widget is on: 2 on a Retina Mac. Always 1 on
+ * Win32, whose units are pixels. */
+double aether_ui_pixel_scale_impl(int handle);
 /* Of the scroll being delivered to canvas_on_scroll: 1 if its delta is in
  * points (a trackpad), 0 if in wheel steps; and 1 if the user scrolls
  * "naturally", what is under the fingers going with them. */

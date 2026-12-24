@@ -1329,12 +1329,14 @@ main() {
             spec.assert_true(shows("clicked: 2,4") == 1, "and the cell hears it")
             // In a wide column it covers no more than it draws: the cell's
             // words show beside it.
-            drag_grip("E", 64)
+            // (56, not more: the row then still fits an iPhone. One that does
+            // not has a column narrowed there, and UIKit picks which.)
+            drag_grip("E", 56)
             i = 0
-            while i < 30 && uidriver.widget_int_field_by_id(cell, "w") != cw + 64 { sleep(100); i = i + 1 }
+            while i < 30 && uidriver.widget_int_field_by_id(cell, "w") != cw + 56 { sleep(100); i = i + 1 }
             sleep(200)
             ww = uidriver.widget_int_field_by_id(cell, "w")
-            spec.assert_eq(ww, cw + 64, "the column 64 wider")
+            spec.assert_eq(ww, cw + 56, "the column 56 wider")
             spec.assert_eq(uidriver.widget_int_field_by_id(img, "w"), ww, "and the picture with it")
             words = colour_in("picture-words", "${cx + 2}:${cy}:${ww / 2 - ch / 2 - 4}:${ch}", "000000")
             red = colour_in("picture-red", "${cx + ww / 2 - 3}:${cy + ch / 2 - 3}:6:6", "c82828")
@@ -1344,7 +1346,7 @@ main() {
                 drawn, _dr = string.to_int(string.trim(red))
                 spec.assert_gt(drawn, 20, "and the picture, red")
             }
-            drag_grip("E", -64)
+            drag_grip("E", -56)
             i = 0
             while i < 30 && uidriver.widget_int_field_by_id(cell, "w") != cw { sleep(100); i = i + 1 }
             spec.assert_eq(uidriver.widget_int_field_by_id(cell, "w"), cw, "and back")

@@ -668,6 +668,7 @@ typedef struct {
 
     // --- text ---
     int wrap, anchor, truncate;
+    int anchored;           // text_anchor was given (a button is the theme's until then)
     char* text_override;       // a caption the display replaced (disclosure)
     char* placeholder;
 
@@ -1995,9 +1996,10 @@ int aether_ui_text_wrapped_create(const char* text, int wrap_width_px) {
 
 void aether_ui_text_set_anchor(int handle, int anchor) {
     AeuiWidget* w = live_widget(handle);
-    if (!w || w->type != AUI_TEXT) return;
+    if (!w || (w->type != AUI_TEXT && w->type != AUI_BUTTON)) return;
     JNIEnv* env = aeui_frame(4);
     if (!env) return;
+    w->anchored = 1;
     w->anchor = (anchor >= 0 && anchor <= 2) ? anchor : 0;
     aeui_apply_anchor(env, w);
     aeui_unframe(env);
@@ -2032,7 +2034,8 @@ void aether_ui_text_set_lines(int handle, int lines) {
 }
 int aether_ui_text_get_anchor(int handle) {
     AeuiWidget* w = live_widget(handle);
-    return (w && w->type == AUI_TEXT) ? w->anchor : 0;
+    if (w && w->type == AUI_BUTTON && !w->anchored) return 1;   // as the theme has it
+    return (w && (w->type == AUI_TEXT || w->type == AUI_BUTTON)) ? w->anchor : 0;
 }
 int aether_ui_text_get_truncate(int handle) {
     AeuiWidget* w = live_widget(handle);
@@ -3815,6 +3818,14 @@ int aether_ui_get_width_impl(int handle) { return aeui_extent(handle, 0); }
 int aether_ui_get_height_impl(int handle) { return aeui_extent(handle, 1); }
 
 JMETHOD(M_View_isShown, C_View, "isShown", "()Z");
+// The window's key handlers come before a field here: on_key serves.
+int aether_ui_textfield_on_key_impl(int handle, void* boxed_closure) {
+    (void)handle; (void)boxed_closure;
+    return 0;
+}
+
+double aether_ui_pixel_scale_impl(int handle) { (void)handle; return g_density; }
+
 int aether_ui_widget_rect_impl(int handle, int part) {
     AeuiWidget* wg = live_widget(handle);
     if (!wg || part < 0 || part > 7) return 0;
@@ -11216,7 +11227,9 @@ static void JNICALL native_event(JNIEnv* env, jclass cls, jint handle, jint kind
             return;
         case AEUI_EV_FILE_DROP: {
             char* paths = aeui_charseq_dup(env, s);
+            aeui_drop_note(aeui_px_to_dp(a), aeui_px_to_dp(b));
             aether_ui_window_file_drop_deliver(paths);
+            aeui_drop_note(-1, -1);
             free(paths);
             return;
         }

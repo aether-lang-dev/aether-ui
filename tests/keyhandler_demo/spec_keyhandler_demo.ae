@@ -64,6 +64,24 @@ main() {
             ok2 = uidriver.wait_body_contains("/widgets", "last key: Left", 20)
             spec.assert_true(ok2, "arrow keys arrive by name too")
         }
+
+        spec.it("a one-line field hears its keys before it types them") callback {
+            fl = uidriver.widget_id_of("textfield", "")
+            spec.assert_gt(fl, 0, "the field")
+            uidriver.focus_widget(fl)
+            sleep(200)
+            uidriver.type_key("x")
+            spec.assert_true(uidriver.wait_text_of(fl, "x", 20), "a letter is typed")
+            uidriver.type_key("5")
+            ok = uidriver.wait_body_contains("/widgets", "field key: 5 refused", 20)
+            spec.assert_true(ok, "the handler heard the digit")
+            uidriver.type_key("y")
+            spec.assert_true(uidriver.wait_text_of(fl, "xy", 20), "and it was not typed")
+            uidriver.type_key("Down")
+            ok2 = uidriver.wait_body_contains("/widgets", "field key: Down", 20)
+            spec.assert_true(ok2, "an arrow reached it")
+            spec.assert_eq(uidriver.focused_widget(), fl, "and moved no focus")
+        }
     }
     return spec.run_summary(fw)
 }

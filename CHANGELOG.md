@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`drop_position()`**: inside `on_file_drop`, where in the window the files
+  were let go, to compare with `widget_shown_rect`. The driver's
+  `/window/filedrop` takes `x=` and `y=`.
+- **`text_anchor` places a button's words too** ("start", "middle", "end"): a
+  sidebar's row is a button with its words at the start.
+- **`onkey()` in a one-line field's block**, as in a textarea's: it hears a key
+  before the field types it, and 1 keeps the key from the field.
+- **`pixel_scale(h)`**: the screen's pixels to one unit of width, for a picture
+  made a pixel each.
+- **`datagrid_set_hidden(g, 1)`** hides a grid and gives up its room.
+- **The driver's `shown`** on every widget: `visible` is the widget's own, and
+  `shown` is false for what is in a hidden box. `uidriver.type_key(combo)`
+  types a key into what has the focus, and `wait_text_of` waits for a text.
 - **`window_may_close(win) callback`: asked before a window closes** by its
   close button, its keys, Quit on macOS or Back on Android; 0 keeps it, for an
   app with work not yet saved.
@@ -722,6 +735,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **GTK4: `focus` on a textarea lets it be typed in.** The focus went to the
+  scrolled window around the text, and what was typed went nowhere until the
+  text was clicked. From Schevana. `textarea_demo` and its spec show it.
+- **Windows: files dropped on the window reach `on_file_drop`.** The window took
+  drops and nothing heard them: only the driver's ever arrived.
+- **macOS: a button given a colour keeps its padding.** It shrank to its words.
+- **macOS: `focused_widget` and Tab are about the sheet while one is up**, not
+  the window behind it.
+- **GTK4: a `gpuview` begins with depth testing off**, and then keeps what the
+  program sets, as on macOS. GTK turned it on for every frame with a depth
+  buffer nobody had cleared, so a shader over the whole view drew nothing. And
+  a ninth `gpuview` no longer leaves the others' callbacks pointing at freed
+  memory. Found by Schevana.
 - **`build.sh` compiles as `ae build` does**: with the flags `ae cflags` asks
   for (GCC 15 and 16 could pass a wrong constant at `-O2`), and on Windows with
   Aether's UTF-8 manifest where the release has it (0.1027.0), so a program can

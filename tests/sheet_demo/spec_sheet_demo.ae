@@ -55,6 +55,15 @@ main() {
             spec.assert_true(uidriver.wait_body_contains("/widgets", "keys: F7", 30), "and the key handler heard F7")
         }
 
+        spec.it("the focus asked after is the sheet's, not the window's behind it") callback {
+            o = uidriver.widget_id_by_text("open sheet")
+            uidriver.focus_widget(o)
+            ok = uidriver.widget_id_by_text("sheet ok")
+            uidriver.focus_widget(ok)
+            sleep(200)
+            spec.assert_eq(uidriver.focused_widget(), ok, "the sheet's button")
+        }
+
         // The phantom entry: the discarded contentView registration showed up
         // from out here as an extra widget on the FALLBACK type that never
         // left. Asserted as "back to baseline after a dismiss", not "none

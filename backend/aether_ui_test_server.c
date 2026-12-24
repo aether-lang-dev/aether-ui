@@ -381,12 +381,18 @@ static int widget_to_json(const AetherDriverHooks* h, int handle,
     int sealed    = aether_ui_test_server_is_sealed(handle);
     int is_banner = (handle == banner_handle) ? 1 : 0;
     int parent    = h->widget_parent(handle);
+    // "visible" is the widget's own; "shown" is that and every box it is in
+    // (a label in a hidden box is visible and not shown).
+    int shown = visible;
+    for (int p = parent, d = 0; shown && p > 0 && d < 256; p = h->widget_parent(p), d++)
+        shown = h->widget_visible(p);
 
     int n = snprintf(buf, bufsize,
-        "{\"id\":%d,\"type\":\"%s\",\"text\":\"%s\",\"visible\":%s,"
+        "{\"id\":%d,\"type\":\"%s\",\"text\":\"%s\",\"visible\":%s,\"shown\":%s,"
         "\"sealed\":%s,\"banner\":%s,\"parent\":%d,\"window\":%d",
         handle, type, esc,
         visible ? "true" : "false",
+        shown ? "true" : "false",
         sealed  ? "true" : "false",
         is_banner ? "true" : "false",
         parent,
@@ -543,6 +549,10 @@ static int widget_to_json(const AetherDriverHooks* h, int handle,
             (fl & AETHER_UI_TEXTAREA_LINE_NUMBERS) ? "true" : "false",
             (fl & AETHER_UI_TEXTAREA_HOST_UNDO) ? "true" : "false",
             fe, aether_ui_textarea_font_size_impl(handle));
+    } else if (strcmp(type, "button") == 0) {
+        static const char* an[] = {"start", "middle", "end"};
+        int a = aether_ui_text_get_anchor(handle);
+        n += snprintf(buf + n, bufsize - n, ",\"anchor\":\"%s\"", an[a < 0 || a > 2 ? 1 : a]);
     } else if (strcmp(type, "text") == 0) {
         static const char* an[] = {"start", "middle", "end"};
         static const char* tr[] = {"none", "head", "middle", "tail"};
@@ -1778,7 +1788,13 @@ static void handle_request_inner(AeuiReply* out,
         // single file with a strange name.
         char decoded[2048];
         query_param_decoded(path, "paths", decoded, sizeof(decoded), 0);
+        // x= and y= are where it is let go (drop_position), -1 when left out.
+        const char* dx = extract_query_param(path, "x");
+        int drop_x = dx ? atoi(dx) : -1;
+        const char* dy = extract_query_param(path, "y");
+        aeui_drop_note(drop_x, dy ? atoi(dy) : -1);
         int fired = aether_ui_window_file_drop_deliver(decoded);
+        aeui_drop_note(-1, -1);
         char body[64];
         snprintf(body, sizeof(body), "{\"fired\":%s}", fired ? "true" : "false");
         send_http(out, 200, "OK", "application/json", body);

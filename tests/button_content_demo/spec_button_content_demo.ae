@@ -135,6 +135,41 @@ main() {
             spec.assert_gt(nxt, 0, "Tab moves on from it")
             spec.assert_true(nxt != b, "to another widget")
         }
+
+        spec.it("a button's words go to its start, and a colour keeps its size") callback {
+            b = uidriver.widget_id_of("button", "Row")
+            spec.assert_str_eq(uidriver.widget_str_field_by_id(b, "anchor"), "start", "at the start")
+            spec.assert_str_eq(uidriver.widget_str_field_by_id(uidriver.widget_id_of("button", "Raise"), "anchor"), "middle", "others in the middle")
+            _mk = fs.mkdir_p("target")
+            _o, _oe = os.exec("curl -s -o target/row.png ${uidriver.url_of("/screenshot")}")
+            sw, _se = os.exec("python3 -I ../lib/png_pixel.py target/row.png width")
+            pw, _pe = string.to_int(string.trim(sw))
+            spec.assert_gt(pw, 0, "a screenshot")
+            rw = uidriver.widget_int_field_by_id(1, "w")
+            x = uidriver.widget_int_field_by_id(b, "x") * pw / rw
+            y = uidriver.widget_int_field_by_id(b, "y") * pw / rw
+            w = uidriver.widget_int_field_by_id(b, "w") * pw / rw
+            h = uidriver.widget_int_field_by_id(b, "h") * pw / rw
+            l, _le = os.exec("python3 -I ../lib/png_pixel.py target/row.png like ff00ff ${x} ${y} ${w / 3} ${h}")
+            ln, _lp = string.to_int(string.trim(l))
+            spec.assert_gt(ln, 0, "its words are in the first third")
+            e, _ee = os.exec("python3 -I ../lib/png_pixel.py target/row.png like ff00ff ${x} ${y} ${3 * pw / rw} ${h}")
+            spec.assert_str_eq(string.trim(e), "0", "clear of its edge")
+            r, _re = os.exec("python3 -I ../lib/png_pixel.py target/row.png like ff00ff ${x + w / 2} ${y} ${w / 2} ${h}")
+            spec.assert_str_eq(string.trim(r), "0", "none past the middle")
+            plain = uidriver.widget_id_of("button", "Same")
+            tinted = uidriver.widget_id_last_of("button", "Same")
+            spec.assert_true(tinted != plain, "two of them")
+            spec.assert_eq(uidriver.widget_int_field_by_id(tinted, "w"), uidriver.widget_int_field_by_id(plain, "w"), "as wide with a colour")
+            spec.assert_eq(uidriver.widget_int_field_by_id(tinted, "h"), uidriver.widget_int_field_by_id(plain, "h"), "and as high")
+        }
+
+        spec.it("what is in a hidden box is visible itself, and not shown") callback {
+            f = uidriver.widget_id_by_text("Folded away")
+            spec.assert_eq(uidriver.widget_bool_by_id(f, "visible"), 1, "not hidden itself")
+            spec.assert_eq(uidriver.widget_bool_by_id(f, "shown"), 0, "but in a box that is")
+            spec.assert_eq(uidriver.widget_bool_by_id(uidriver.widget_id_of("button", "Row"), "shown"), 1, "a shown one")
+        }
     }
     return spec.run_summary(fw)
 }

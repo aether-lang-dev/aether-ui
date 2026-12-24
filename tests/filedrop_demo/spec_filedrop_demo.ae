@@ -49,6 +49,15 @@ main() {
             spec.assert_contains(b, "drops: 2", "two drops so far")
         }
 
+        spec.it("a drop says where it was, when it is known") callback {
+            spec.assert_contains(uidriver.get_body("/widgets"), "place: -1,-1 elsewhere", "no place given")
+            c = uidriver.widget_id_by_text("drops: 2")
+            x = uidriver.widget_int_field_by_id(c, "x") + 3
+            y = uidriver.widget_int_field_by_id(c, "y") + 3
+            uidriver.post_ok("/window/filedrop?paths=/tmp/one.txt%0A/tmp/two.md&x=${x}&y=${y}", "drop on the label")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "place: ${x},${y} on the count", 20), "over the label")
+        }
+
         spec.it("the handler can rebuild widgets, as a real collector's does") callback {
             // The handler clears a stack and adds one row per file. A real
             // drop runs it on the UI thread; the driver's drop must too, or
@@ -64,7 +73,7 @@ main() {
             b2 = uidriver.get_body("/widgets")
             spec.assert_eq(string.contains(b2, "dropped: /tmp/one.txt"), 0,
                 "and the last drop's rows were cleared")
-            spec.assert_contains(b2, "drops: 3", "three drops")
+            spec.assert_contains(b2, "drops: 4", "four drops")
             // The direct check: a toolkit that tolerates a wrong-thread
             // rebuild (Win32 did, headless) would pass everything above.
             spec.assert_contains(b2, "handler thread: ui",

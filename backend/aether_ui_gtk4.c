@@ -958,10 +958,17 @@ int aether_ui_text_wrapped_create(const char* text, int wrap_width_px) {
     return aether_ui_register_widget(label);
 }
 
+// The label an anchor is about: the widget itself, or a button's caption.
+static GtkWidget* aeui_anchor_label(int handle) {
+    GtkWidget* w = aether_ui_get_widget(handle);
+    if (w && GTK_IS_BUTTON(w) && gtk_button_get_label(GTK_BUTTON(w))) w = gtk_button_get_child(GTK_BUTTON(w));
+    return w && GTK_IS_LABEL(w) ? w : NULL;
+}
+
 // Text anchor: 0=start(left) 1=middle(center) 2=end(right). Sets label xalign.
 void aether_ui_text_set_anchor(int handle, int anchor) {
-    GtkWidget* w = aether_ui_get_widget(handle);
-    if (!w || !GTK_IS_LABEL(w)) return;
+    GtkWidget* w = aeui_anchor_label(handle);
+    if (!w) return;
     float x = anchor == 1 ? 0.5f : anchor == 2 ? 1.0f : 0.0f;
     gtk_label_set_xalign(GTK_LABEL(w), x);
 }
@@ -1109,8 +1116,8 @@ int aether_ui_text_get_truncate(int handle) {
     }
 }
 int aether_ui_text_get_anchor(int handle) {
-    GtkWidget* w = aether_ui_get_widget(handle);
-    if (!w || !GTK_IS_LABEL(w)) return 0;
+    GtkWidget* w = aeui_anchor_label(handle);
+    if (!w) return GTK_IS_BUTTON(aether_ui_get_widget(handle)) ? 1 : 0;
     float x = gtk_label_get_xalign(GTK_LABEL(w));
     return x > 0.75f ? 2 : x > 0.25f ? 1 : 0;
 }
@@ -2365,6 +2372,29 @@ void aether_ui_textfield_on_submit_impl(int handle, void* boxed_closure) {
     if (!GTK_IS_ENTRY(w) && !GTK_IS_PASSWORD_ENTRY(w)) return;
     g_signal_connect_data(w, "activate", G_CALLBACK(on_entry_activate),
                           boxed_closure, aeui_release_boxed, 0);
+}
+
+static gboolean aeui_field_on_key(GtkEventControllerKey* ctl, guint keyval, guint keycode,
+                                  GdkModifierType state, gpointer data) {
+    (void)keycode;
+    AeClosure* c = (AeClosure*)data;
+    GdkEvent* ev = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(ctl));
+    if (!c || !c->fn || (ev && gdk_key_event_is_modifier(ev))) return FALSE;
+    const char* name = gdk_keyval_name(keyval);
+    int mods = ((state & GDK_SHIFT_MASK) ? 1 : 0) | ((state & GDK_CONTROL_MASK) ? 2 : 0)
+             | ((state & GDK_ALT_MASK) ? 4 : 0) | ((state & GDK_SUPER_MASK) ? 8 : 0);
+    return ((int(*)(void*, const char*, int))c->fn)(c->env, name ? name : "", mods) ? TRUE : FALSE;
+}
+
+int aether_ui_textfield_on_key_impl(int handle, void* boxed_closure) {
+    GtkWidget* w = aether_ui_get_widget(handle);
+    if (!w || !boxed_closure || (!GTK_IS_ENTRY(w) && !GTK_IS_PASSWORD_ENTRY(w))) return 0;
+    GtkEventController* key = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(key, GTK_PHASE_CAPTURE);
+    g_signal_connect_data(key, "key-pressed", G_CALLBACK(aeui_field_on_key),
+                          boxed_closure, aeui_release_boxed, 0);
+    gtk_widget_add_controller(w, key);
+    return 1;
 }
 
 // Two-way value binding: the editable widget's text writes back to a string
@@ -6664,10 +6694,12 @@ int aether_ui_window_file_drop_deliver(const char* paths) {
 
 static gboolean on_window_file_drop(GtkDropTarget* target, const GValue* value,
                                     double x, double y, gpointer data) {
-    (void)target; (void)x; (void)y; (void)data;
+    (void)target; (void)data;
     if (!G_VALUE_HOLDS(value, GDK_TYPE_FILE_LIST)) return FALSE;
     GString* joined = aeui_paths_joined(g_value_get_boxed(value));
+    aeui_drop_note((int)floor(x), (int)floor(y));
     int ok = joined->len ? aether_ui_window_file_drop_deliver(joined->str) : 0;
+    aeui_drop_note(-1, -1);
     g_string_free(joined, TRUE);
     return ok ? TRUE : FALSE;
 }
@@ -6999,6 +7031,10 @@ void aether_ui_set_focusable_impl(int handle, int on) {
 void aether_ui_focus_impl(int handle) {
     GtkWidget* w = aether_ui_get_widget(handle);
     if (!w) return;
+    // A textarea's handle is its scrolled window's, which can hold the focus
+    // itself: the text is what is typed in.
+    GtkWidget* tv = aeui_textarea_view(handle);
+    if (tv) w = tv;
     // A viewport scrolls to show the widget given the focus. One bigger than
     // the viewport (a datagrid's whole body, focused on a click into it)
     // cannot be shown, and the page jumped to its far corner, the clicked
@@ -9115,6 +9151,7 @@ typedef struct {
     AeClosure* on_resize;
     int last_w, last_h;
     gint64 last_render_us;
+    GLboolean depth_test;   /* as the app last left it; see gpu_on_render_cb */
 } GpuState;
 
 static GpuState* gpu_states = NULL;
@@ -9126,17 +9163,28 @@ static GpuState* get_gpu_state(int gpu_id) {
     return &gpu_states[gpu_id - 1];
 }
 
-static void gpu_on_realize_cb(GtkGLArea* area, gpointer user) {
-    GpuState* st = (GpuState*)user;
+/* Remember whether the app has depth testing on. Looked up again by id, and the
+ * context made current again: the app's callback may have made another view. */
+static void gpu_keep_depth_test(GtkGLArea* area, int id) {
+    GpuState* st = get_gpu_state(id);
     gtk_gl_area_make_current(area);
-    if (gtk_gl_area_get_error(area) != NULL) return;
-    if (st && st->on_realize && st->on_realize->fn)
+    if (st && gtk_gl_area_get_error(area) == NULL) st->depth_test = glIsEnabled(GL_DEPTH_TEST);
+}
+
+static void gpu_on_realize_cb(GtkGLArea* area, gpointer user) {
+    int id = GPOINTER_TO_INT(user);
+    GpuState* st = get_gpu_state(id);
+    gtk_gl_area_make_current(area);
+    if (!st || gtk_gl_area_get_error(area) != NULL) return;
+    glDisable(GL_DEPTH_TEST);
+    if (st->on_realize && st->on_realize->fn)
         ((void(*)(void*))st->on_realize->fn)(st->on_realize->env);
+    gpu_keep_depth_test(area, id);
 }
 
 static void gpu_on_resize_cb(GtkGLArea* area, gint w, gint h, gpointer user) {
     (void)area;
-    GpuState* st = (GpuState*)user;
+    GpuState* st = get_gpu_state(GPOINTER_TO_INT(user));
     if (!st) return;
     if (w == st->last_w && h == st->last_h) return;
     st->last_w = w; st->last_h = h;
@@ -9147,14 +9195,21 @@ static void gpu_on_resize_cb(GtkGLArea* area, gint w, gint h, gpointer user) {
 
 static gboolean gpu_on_render_cb(GtkGLArea* area, GdkGLContext* ctx, gpointer user) {
     (void)ctx;
-    GpuState* st = (GpuState*)user;
+    int id = GPOINTER_TO_INT(user);
+    GpuState* st = get_gpu_state(id);
     if (!st) return FALSE;
     if (gtk_gl_area_get_error(area) != NULL) return FALSE;
     gint64 now = g_get_monotonic_time();
     double dt = st->last_render_us ? (double)(now - st->last_render_us) / 1e6 : 0.0;
     st->last_render_us = now;
+    /* GtkGLArea turns depth testing on before every frame of an area with a
+     * depth buffer, and clears nothing: a shader over the whole view drew
+     * nothing. A context of the app's own, as on AppKit, begins with it off
+     * and keeps what the app sets, so that is what the app finds here. */
+    if (st->depth_test) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
     if (st->on_render && st->on_render->fn)
         ((void(*)(void*, double))st->on_render->fn)(st->on_render->env, dt);
+    gpu_keep_depth_test(area, id);
     return TRUE;
 }
 
@@ -9228,9 +9283,9 @@ int aether_ui_gpuview_create_impl(int width, int height) {
     gpu_state_count++;
     int gpu_id = gpu_state_count;
 
-    g_signal_connect(area, "realize", G_CALLBACK(gpu_on_realize_cb), st);
-    g_signal_connect(area, "resize",  G_CALLBACK(gpu_on_resize_cb),  st);
-    g_signal_connect(area, "render",  G_CALLBACK(gpu_on_render_cb),  st);
+    g_signal_connect(area, "realize", G_CALLBACK(gpu_on_realize_cb), GINT_TO_POINTER(gpu_id));
+    g_signal_connect(area, "resize",  G_CALLBACK(gpu_on_resize_cb),  GINT_TO_POINTER(gpu_id));
+    g_signal_connect(area, "render",  G_CALLBACK(gpu_on_render_cb),  GINT_TO_POINTER(gpu_id));
 
     st->widget_handle = aether_ui_register_widget(area);
     return gpu_id;
@@ -12832,6 +12887,18 @@ static int hook_widget_rect(int handle, int* x, int* y, int* w, int* hgt) {
     *w   = aeui_round_edge(r.origin.x + r.size.width)  - x0;
     *hgt = aeui_round_edge(r.origin.y + r.size.height) - y0;
     return 0;
+}
+
+double aether_ui_pixel_scale_impl(int handle) {
+    GtkWidget* w = aether_ui_get_widget(handle);
+    if (!w) return 1.0;
+#if GTK_CHECK_VERSION(4, 12, 0)
+    // The surface's own, which a fractional scale (1.5) is true to.
+    GtkNative* nat = gtk_widget_get_native(w);
+    GdkSurface* s = nat ? gtk_native_get_surface(nat) : NULL;
+    if (s) return gdk_surface_get_scale(s);
+#endif
+    return gtk_widget_get_scale_factor(w);
 }
 
 int aether_ui_widget_rect_impl(int handle, int part) {

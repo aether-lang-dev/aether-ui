@@ -313,7 +313,7 @@ typedef struct {
     AeClosure* on_scroll; // vlist native scroll: on_scroll(dy rows)
     int text_wrap;        // WK_TEXT: multi-line wrapping label
     int text_middle;      // WK_TEXT: half way down its box (text_set_middle)
-    int text_anchor;      // WK_TEXT: 0=start 1=middle 2=end
+    int text_anchor;      // WK_TEXT, WK_BUTTON: 0=start 1=middle 2=end
     int text_truncate;    // WK_TEXT: EFFECTIVE ellipsis 0=none 2=middle 3=tail
     int image_fill;       // WK_IMAGE: EFFECTIVE fill 0=original 3=stretch
     int image_fit_w, image_fit_h;   // WK_IMAGE: the box its scaled bitmap was made for, 0 none
@@ -444,6 +444,8 @@ typedef struct {
 static W32Window* w32_windows = NULL;
 static int w32_window_count = 0, w32_window_capacity = 0;
 
+static void w32_files_dropped(HDROP drop);   // beside the clipboard's files
+
 static int w32_window_register(HWND hwnd, const char* title) {
     if (w32_window_count >= w32_window_capacity) {
         w32_window_capacity = w32_window_capacity == 0 ? 4 : w32_window_capacity * 2;
@@ -454,6 +456,7 @@ static int w32_window_register(HWND hwnd, const char* title) {
     e->title = _strdup(title ? title : "");
     e->live = 1;
     e->full = 0;
+    if (w32_window_count == 1 && aether_ui_window_file_drop_deliver(NULL)) DragAcceptFiles(hwnd, TRUE);
     return w32_window_count;  // 1-based
 }
 // The live window's handle, 0 for one that is not (Windows uses HWNDs again).
@@ -3200,6 +3203,9 @@ static LRESULT CALLBACK app_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             w32_refont_tree(hwnd, HIWORD(wp));
             return 0;
         }
+        case WM_DROPFILES:
+            w32_files_dropped((HDROP)wp);
+            return 0;
         case WM_CLOSE:
             // The driver's /shutdown is not a person's closing: no question.
             if (!w32_shutting_down && !aether_ui_window_may_close(w32_window_id(hwnd))) return 0;
@@ -4066,6 +4072,16 @@ void aether_ui_text_set_middle_impl(int handle) {
 
 void aether_ui_text_set_anchor(int handle, int anchor) {
     Widget* w = widget_at(handle);
+    if (w && w->kind == WK_BUTTON && w->hwnd) {
+        // The themed button places its words by its style; the styled painter
+        // reads the anchor.
+        w->text_anchor = anchor;
+        LONG_PTR bs = GetWindowLongPtrW(w->hwnd, GWL_STYLE) & ~(LONG_PTR)BS_CENTER;
+        bs |= anchor == 1 ? BS_CENTER : anchor == 2 ? BS_RIGHT : BS_LEFT;
+        SetWindowLongPtrW(w->hwnd, GWL_STYLE, bs);
+        InvalidateRect(w->hwnd, NULL, TRUE);
+        return;
+    }
     if (!w || w->kind != WK_TEXT || !w->hwnd) return;
     w->text_anchor = anchor;
     LONG_PTR st = GetWindowLongPtrW(w->hwnd, GWL_STYLE);
@@ -4125,7 +4141,7 @@ int aether_ui_text_get_truncate(int handle) {
 }
 int aether_ui_text_get_anchor(int handle) {
     Widget* w = widget_at(handle);
-    return (w && w->kind == WK_TEXT) ? w->text_anchor : 0;
+    return (w && (w->kind == WK_TEXT || w->kind == WK_BUTTON)) ? w->text_anchor : 0;
 }
 
 // A label sized to its first string kept that size: a status line that
@@ -4574,8 +4590,8 @@ const char* aether_ui_widget_drag_payload_impl(int handle) {
 void aether_ui_window_on_file_drop_impl(void* boxed_closure) {
     w32_file_drop_closure = (AeClosure*)boxed_closure;
     // Window 1 is the primary in the multi-window registry. A handler set
-    // before the window exists still takes effect: app_create calls this
-    // again once there is an HWND to accept drops on.
+    // before the window exists still takes effect: w32_window_register
+    // accepts drops for it then.
     if (w32_window_count > 0 && w32_windows[0].hwnd) {
         DragAcceptFiles(w32_windows[0].hwnd, TRUE);
     }
@@ -4864,7 +4880,10 @@ int aether_ui_button_create_plain(const char* label) {
     if (!h) return 0;
     SendMessageW(h, WM_SETFONT, (WPARAM)w32_ui_font(h), TRUE);
     w32_system_dark_control(h);
-    return register_widget_typed(h, WK_BUTTON);
+    int handle = register_widget_typed(h, WK_BUTTON);
+    Widget* w = widget_at(handle);
+    if (w) w->text_anchor = 1;
+    return handle;
 }
 
 int aether_ui_button_create(const char* label, void* boxed_closure) {
@@ -8223,8 +8242,13 @@ static LRESULT CALLBACK styled_btn_proc(HWND hwnd, UINT msg, WPARAM wp,
                 // Legible on whatever the face is: white on a green Submit,
                 // dark on a light chip, light on the dark theme's face.
                 SetTextColor(hdc, w->fg.has_value ? w->fg.color : w32_legible_text(bg));
-                DrawTextW(hdc, text, tlen, &rc,
-                          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                RECT tr = rc;
+                UINT across = DT_CENTER;
+                if (w->kind == WK_BUTTON && w->text_anchor != 1) {
+                    InflateRect(&tr, -w32_px(hwnd, 6), 0);
+                    across = w->text_anchor == 2 ? DT_RIGHT : DT_LEFT;
+                }
+                DrawTextW(hdc, text, tlen, &tr, across | DT_VCENTER | DT_SINGLELINE);
                 if (oldf) SelectObject(hdc, oldf);
             }
             if (w->tab_active) {
@@ -9905,10 +9929,9 @@ int aether_ui_clipboard_write_files_impl(const char* joined) {
     return taken;
 }
 
-char* aether_ui_clipboard_read_files_impl(void) {
+// The files a CF_HDROP names, one a line. A newline cannot be in a name here.
+static char* w32_drop_paths(HDROP drop) {
     char* out = _strdup("");
-    if (!OpenClipboard(NULL)) return out;
-    HDROP drop = (HDROP)GetClipboardData(CF_HDROP);
     UINT n = drop ? DragQueryFileW(drop, 0xFFFFFFFF, NULL, 0) : 0;
     size_t used = 0;
     for (UINT i = 0; out && i < n; i++) {
@@ -9920,8 +9943,28 @@ char* aether_ui_clipboard_read_files_impl(void) {
         out = grown;
         used += (size_t)sprintf(out + used, "%s%s", used ? "\n" : "", u);
     }
+    return out;
+}
+
+char* aether_ui_clipboard_read_files_impl(void) {
+    if (!OpenClipboard(NULL)) return _strdup("");
+    char* out = w32_drop_paths((HDROP)GetClipboardData(CF_HDROP));
     CloseClipboard();
     return out;
+}
+
+// WM_DROPFILES: files let go over the window or anything in it.
+static void w32_files_dropped(HDROP drop) {
+    POINT at = { -1, -1 };
+    DragQueryPoint(drop, &at);   // in the window's client area, or -1, -1 stays
+    char* paths = w32_drop_paths(drop);
+    DragFinish(drop);
+    if (paths && *paths) {
+        aeui_drop_note(at.x, at.y);
+        aether_ui_window_file_drop_deliver(paths);
+        aeui_drop_note(-1, -1);
+    }
+    free(paths);
 }
 
 // An Explorer window on its folder, with it selected.
@@ -16800,6 +16843,15 @@ static int hook_widget_rect(int handle, int* x, int* y, int* wd, int* hgt) {
     *hgt = r.bottom - r.top;
     return 0;
 }
+
+// The window's key handlers come before a field here: on_key serves.
+int aether_ui_textfield_on_key_impl(int handle, void* boxed_closure) {
+    (void)handle; (void)boxed_closure;
+    return 0;
+}
+
+// Widths and canvas coordinates are pixels here already, whatever the DPI.
+double aether_ui_pixel_scale_impl(int handle) { (void)handle; return 1.0; }
 
 int aether_ui_widget_rect_impl(int handle, int part) {
     Widget* w = widget_at(handle);

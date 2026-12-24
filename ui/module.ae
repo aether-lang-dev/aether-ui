@@ -31,7 +31,7 @@ exports (
     datagrid_set_col_widths, cells, headers, on_cell_click, on_cell_select, on_cell_activate,
     on_cell_edit, on_cell_double_click, on_col_resize, on_col_move, on_header_click, column_width, column_limits,
     datagrid_edit_text, datagrid_cell_style, edit_text, cell_style, datagrid_fit_col,
-    datagrid_first_row, datagrid_first_col, datagrid_widget, datagrid_vscroll, datagrid_hscroll,
+    datagrid_first_row, datagrid_first_col, datagrid_widget, datagrid_set_hidden, datagrid_vscroll, datagrid_hscroll,
     datagrid_on_click, datagrid_on_double_click, datagrid_select, datagrid_select_range, datagrid_cursor_row,
     datagrid_cursor_col, datagrid_anchor_row, datagrid_anchor_col, datagrid_is_selected,
     datagrid_on_select, datagrid_on_activate, datagrid_col_width, datagrid_set_col_width,
@@ -65,7 +65,7 @@ exports (
     set_button_label, set_hidden, set_window_title,
     context_menu_item, context_menu_item_accel,
     shortcut, shortcut_when, shortcut_chord, widget_shortcut,
-    window_on_key, on_key, toolbar, toolbar_vertical, toolbar_active, kbd, on_file_drop, draggable, reorderable, reorder_deliver, focus, set_focusable, focused_widget,
+    window_on_key, on_key, toolbar, toolbar_vertical, toolbar_active, kbd, on_file_drop, drop_position, draggable, reorderable, reorder_deliver, focus, set_focusable, focused_widget,
     set_slider, get_slider, set_progress,
     bg_color, text_color, font_size, font_bold, corner_radius, flat,
     opacity, enabled, tooltip, onclick,
@@ -121,7 +121,7 @@ exports (
     window_state, window_keep_on_top, window_is_on_top,
     set_width, set_height, set_min_width, set_min_height, min_width, min_height, detach,
     get_width, get_height, get_min_width, get_min_height,
-    widget_rect, widget_shown_rect,
+    widget_rect, widget_shown_rect, pixel_scale,
     overlay, overlay_modal, dismiss_overlay, overlay_is_live, toast, style_shadow,
     place, overlay_beside, overlay_beside_rect, overlay_side,
     transition_overlay, overlay_is_exiting,
@@ -354,6 +354,9 @@ extern aether_ui_shortcut_impl(combo: string, closure: ptr)
 extern aether_ui_window_on_key_impl(closure: ptr)
 extern aether_ui_key_claim_impl()
 extern aether_ui_modifiers_impl() -> int
+extern aether_ui_drop_x_impl() -> int
+extern aether_ui_drop_y_impl() -> int
+extern aether_ui_pixel_scale_impl(handle: Widget) -> float
 extern aether_ui_scroll_in_points_impl() -> int
 extern aether_ui_scroll_natural_impl() -> int
 extern aether_ui_window_on_file_drop_impl(closure: ptr)
@@ -405,6 +408,7 @@ extern aether_ui_state_hub_get_impl() -> ptr
 // Group 2: Input widgets
 extern aether_ui_textfield_create(placeholder: string, boxed_closure: ptr) -> Widget
 extern aether_ui_textfield_on_submit_impl(handle: Widget, boxed_closure: ptr)
+extern aether_ui_textfield_on_key_impl(handle: Widget, boxed_closure: ptr) -> int
 extern aether_ui_textfield_set_text(handle: Widget, text: string)
 extern aether_ui_textfield_select_impl(handle: Widget, start: int, end: int)
 extern aether_ui_textfield_insert_impl(handle: Widget, text: string)
@@ -1871,6 +1875,11 @@ text_truncate(handle: Widget, mode: string) {
     aether_ui_text_set_truncate(handle, m)
 }
 
+// text_anchor(h, "start" | "middle" | "end"): where a label's words sit across
+// it, or a button's. A label begins at the start and a button in the middle; a
+// row of a sidebar is a button with its words at the start:
+//   row = btn("Documents") callback { open(path) }
+//   text_anchor(row, "start")
 text_anchor(handle: Widget, anchor: string) {
     a = 0
     if string.equals(anchor, "middle") == 1 { a = 1 }
@@ -2498,7 +2507,26 @@ read_only(_ctx: ptr) { _h = textarea_read_only(_ambient(_ctx), true) }
 line_numbers(_ctx: ptr) { _h = textarea_line_numbers(_ambient(_ctx), true) }
 own_undo(_ctx: ptr) { _h = textarea_host_undo(_ambient(_ctx), false) }
 monospace(_ctx: ptr, size: float) { _h = textarea_font(_ambient(_ctx), "monospace", size) }
-onkey(_ctx: ptr, cb: fn) { _h = textarea_on_key(_ambient(_ctx), cb) }
+// A one-line field's too: cb(key, mods) -> int while the field has the focus,
+// 1 when the key was used, and the field then does not act on it.
+//   textfield_bound("Filter", wanted) {
+//       onkey() callback |key: string, _m: int| {
+//           if string.equals(key, "Down") { focus(rows); return 1 }
+//           return 0
+//       }
+//   }
+onkey(_ctx: ptr, cb: fn) {
+    h = _ambient(_ctx)
+    if textarea_caret(h) >= 0 {
+        _h = textarea_on_key(h, cb)
+        return
+    }
+    if aether_ui_textfield_on_key_impl(h, box_closure(cb)) == 1 { return }
+    on_key(h) callback |k: string, m: int| {
+        let used: int = cb(k, m)
+        if used != 0 { key_claim() }
+    }
+}
 onchange(_ctx: ptr, cb: fn) { _h = textarea_on_change(_ambient(_ctx), cb) }
 onselect(_ctx: ptr, cb: fn) { _h = textarea_on_select(_ambient(_ctx), cb) }
 onscroll(_ctx: ptr, cb: fn) { _h = textarea_on_scroll(_ambient(_ctx), cb) }
@@ -3023,6 +3051,19 @@ on_file_drop(cb: fn) {
         cb(paths, n)
         string.string_array_free(paths)
     }))
+}
+
+// drop_position() -> (x, y): inside on_file_drop's callback, where the files
+// were let go, from the top left of the window's content as widget_rect gives a
+// widget's place. (-1, -1) at any other time, and from a driver's drop that
+// gave no place.
+//   on_file_drop(|paths: ptr, n: int| {
+//       x, y = drop_position()
+//       bx, by, bw, bh = widget_shown_rect(bookmarks)
+//       if x >= bx && x < bx + bw && y >= by && y < by + bh { ... }
+//   })
+drop_position() -> (int, int) {
+    return aether_ui_drop_x_impl(), aether_ui_drop_y_impl()
 }
 
 // draggable(handle, path): make a widget a drag SOURCE carrying a file, so
@@ -6456,6 +6497,17 @@ get_height(handle: Widget) -> int {
 //   }
 widget_rect(handle: Widget) -> (int, int, int, int) {
     return aether_ui_widget_rect_impl(handle, 0), aether_ui_widget_rect_impl(handle, 1), aether_ui_widget_rect_impl(handle, 2), aether_ui_widget_rect_impl(handle, 3)
+}
+
+// pixel_scale(h) -> how many of the screen's pixels one unit of width() and of
+// a canvas is across, on the screen h's window is on: 2.0 on a Retina Mac, 1.5
+// on a Linux desktop at 150%. Always 1.0 on Windows, whose units are pixels.
+// Ask when a picture is made (on_layout says when the size changed): a window
+// moved to another screen can change it.
+//   s = pixel_scale(cv)
+//   // make the picture (w * s) by (h * s), and draw it w by h: a pixel each
+pixel_scale(handle: Widget) -> float {
+    return aether_ui_pixel_scale_impl(handle)
 }
 
 widget_shown_rect(handle: Widget) -> (int, int, int, int) {
@@ -12552,6 +12604,14 @@ _datagrid_invoke_click(cb: fn, r: int, c: int) {
 
 datagrid_first_row(gp: ptr) -> int { g = gp as *DataGrid; return g.first_row }
 datagrid_first_col(gp: ptr) -> int { g = gp as *DataGrid; return g.first_col }
+// datagrid_set_hidden(g, 1): the grid out of the layout, and its room with it;
+// 0 brings it back. (set_hidden(datagrid_widget(g), 1) hides what a filling
+// grid shows, and not the box that holds its place.)
+datagrid_set_hidden(gp: ptr, hidden: int) {
+    g = gp as *DataGrid
+    _h = set_hidden(g.outer, hidden)
+}
+
 // The grid's outer widget, and its two scrollbars (for a driver or a test).
 datagrid_widget(gp: ptr) -> Widget { g = gp as *DataGrid; return g.root }
 datagrid_vscroll(gp: ptr) -> Widget { g = gp as *DataGrid; return g.vsl }

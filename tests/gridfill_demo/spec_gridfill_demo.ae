@@ -224,6 +224,19 @@ main() {
             n = shows(0)
             spec.assert_true(n == 0, "no cells (${n})")
         }
+
+        spec.it("hidden, the grid gives up its room, and takes it again") callback {
+            box = uidriver.widget_id_by_text("query box")
+            was = f(box, "y")
+            high = f(region(), "h")
+            uidriver.click_widget(uidriver.widget_id_by_text("away"))
+            sleep(500)
+            spec.assert_true(f(box, "y") <= was - high + 2, "what is under it moves up into its place")
+            uidriver.click_widget(uidriver.widget_id_by_text("back"))
+            sleep(500)
+            spec.assert_eq(f(box, "y"), was, "and down again")
+            spec.assert_eq(f(region(), "h"), high, "the grid as high as it was")
+        }
     }
     return spec.run_summary(fw)
 }

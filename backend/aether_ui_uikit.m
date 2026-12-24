@@ -1312,6 +1312,13 @@ int aether_ui_text_wrapped_create(const char* text, int wrap_width_px) {
 
 void aether_ui_text_set_anchor(int handle, int anchor) {
     UIView* v = (__bridge UIView*)aether_ui_get_widget(handle);
+    if ([v isKindOfClass:[UIButton class]]) {
+        ((UIButton*)v).contentHorizontalAlignment =
+            anchor == 1 ? UIControlContentHorizontalAlignmentCenter
+          : anchor == 2 ? UIControlContentHorizontalAlignmentTrailing
+                        : UIControlContentHorizontalAlignmentLeading;
+        return;
+    }
     if (!v || ![v isKindOfClass:[UILabel class]]) return;
     NSTextAlignment a = anchor == 1 ? NSTextAlignmentCenter
                       : anchor == 2 ? NSTextAlignmentRight
@@ -1844,6 +1851,11 @@ void aether_ui_text_set_lines(int handle, int lines) {
 
 int aether_ui_text_get_anchor(int handle) {
     UIView* v = (__bridge UIView*)aether_ui_get_widget(handle);
+    if ([v isKindOfClass:[UIButton class]]) {
+        UIControlContentHorizontalAlignment b = ((UIButton*)v).contentHorizontalAlignment;
+        return b == UIControlContentHorizontalAlignmentLeading ? 0
+             : b == UIControlContentHorizontalAlignmentTrailing ? 2 : 1;
+    }
     if (!v || ![v isKindOfClass:[UILabel class]]) return 0;
     switch (((UILabel*)v).textAlignment) {
         case NSTextAlignmentCenter: return 1;
@@ -8531,6 +8543,19 @@ static int hook_widget_rect(int handle, int* x, int* y, int* w, int* hgt) {
     *w = (int)lround(r.origin.x + r.size.width) - x0;
     *hgt = (int)lround(r.origin.y + r.size.height) - y0;
     return 0;
+}
+
+// The window's key handlers come before a field here: on_key serves.
+int aether_ui_textfield_on_key_impl(int handle, void* boxed_closure) {
+    (void)handle; (void)boxed_closure;
+    return 0;
+}
+
+double aether_ui_pixel_scale_impl(int handle) {
+    UIView* v = (__bridge UIView*)aether_ui_get_widget(handle);
+    CGFloat s = v.traitCollection.displayScale;
+    if (s <= 0) s = [UIScreen mainScreen].scale;
+    return s > 0 ? s : 1.0;
 }
 
 int aether_ui_widget_rect_impl(int handle, int part) {

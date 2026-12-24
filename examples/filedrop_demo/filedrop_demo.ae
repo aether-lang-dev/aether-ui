@@ -10,7 +10,7 @@
 //   delivers to the same closure via POST /window/filedrop?paths=a%0Ab.
 
 import ui
-import ui (window, vstack, text, btn, divider, on_file_drop, draggable,
+import ui (widget_rect, window, vstack, text, btn, divider, on_file_drop, drop_position, draggable,
     clear_children, on_ui_thread, enable_test_server)
 import std.os (os_getenv)
 import std.string
@@ -32,6 +32,8 @@ main() {
             // label update tolerates the wrong thread, creating and parenting
             // native widgets does not.
             listing = vstack(2) { }
+            // Where in the window they were let go: over this label or not.
+            place = text("place: (none)")
             // Which thread the handler ran on, so a spec can see it rather
             // than hope a wrong-thread rebuild crashes. Win32 tolerates one
             // in a headless run and only AppKit aborted on it.
@@ -49,6 +51,11 @@ main() {
 
             on_file_drop(|paths: ptr, n: int| {
                 drops = drops + 1
+                x, y = drop_position()
+                lx, ly, lw, lh = widget_rect(count)
+                on = "elsewhere"
+                if x >= lx && x < lx + lw && y >= ly && y < ly + lh { on = "on the count" }
+                ui.set_text(place, "place: ${x},${y} ${on}")
                 if on_ui_thread() == 1 {
                     ui.set_text(thread, "handler thread: ui")
                 } else {

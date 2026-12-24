@@ -20,7 +20,7 @@
 //   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server (9222).
 
 import ui
-import ui (window, vstack, hstack, text, text_bound, btn, style_text_color, button, button_set_content, tooltip,
+import ui (text_anchor, style_bg_color, style_width, set_hidden, window, vstack, hstack, text, text_bound, btn, style_text_color, button, button_set_content, tooltip,
     onclick, canvas_create, canvas_widget, canvas_fill_rect, canvas_begin_path, canvas_move_to,
     canvas_line_to, canvas_close_path, canvas_fill, canvas_redraw, ui_state_s, ui_get_s,
     ui_set_s, ui_state_i, ui_get_i, ui_set_i, enable_test_server_root, root_vstack)
@@ -89,6 +89,19 @@ main() {
                 ui_set_s(last, "Colour")
             }
         }
+        // The words of a button at its start, as a sidebar's rows have them, on
+        // a colour of the app's; and a colour alone changes no size.
+        row = btn("Row") callback { ui_set_s(last, "Row") }
+        text_anchor(row, "start")
+        _rw = style_bg_color(row, 0.9, 0.9, 0.9, 1.0)
+        _rc = style_text_color(row, 1.0, 0.0, 1.0)
+        _rs = style_width(row, 240)
+        hstack(6) {
+            btn("Same") callback { }
+            _sm = style_bg_color(btn("Same") callback { }, 0.8, 0.9, 1.0, 1.0)
+        }
+        folded = vstack(0) { text("Folded away") }
+        _fo = set_hidden(folded, 1)
         text_bound(last, "Last: ", "")
         text_bound(presses, "Presses: ", "")
     }

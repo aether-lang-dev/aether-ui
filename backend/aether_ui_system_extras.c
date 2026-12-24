@@ -1824,6 +1824,11 @@ static volatile int g_mod_override = -1;
 void aether_ui_modifiers_override_set(int mods) { g_mod_override = mods; }
 int aether_ui_modifiers_override(void) { return g_mod_override; }
 
+static volatile int g_drop_x = -1, g_drop_y = -1;
+void aeui_drop_note(int x, int y) { g_drop_x = x; g_drop_y = y; }
+int aether_ui_drop_x_impl(void) { return g_drop_x; }
+int aether_ui_drop_y_impl(void) { return g_drop_y; }
+
 /* The scroll being delivered (see the header), read inside its callback. */
 static volatile int g_scroll_points = 0, g_scroll_natural = 0;
 void aeui_scroll_note(int points, int natural) { g_scroll_points = points; g_scroll_natural = natural; }

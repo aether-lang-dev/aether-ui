@@ -18,7 +18,7 @@ exports(
     text_width, font_ascent,
     click, click_widget, click_widget_mods, toggle_widget, key, move_to, right_press, right_release, pointer_delta, canvas_key_down, canvas_key_up, pointer_captured, native_view_pixel, native_view_size, resize_window, drag_window, wait_int_field_change,
     hover_widget, unhover, press_widget, release_widget,
-    window_key, focus_widget, focused_widget, focus_move, focus_move_body, focus_next, focus_prev,
+    window_key, type_key, wait_text_of, focus_widget, focused_widget, focus_move, focus_move_body, focus_next, focus_prev,
     set_state, state_value_int,
     widget_id_by_text, widget_id_of, widget_id_of_parent, widget_id_last_of, widget_text_by_id, widget_bool_by_text,
     widget_bool_by_id, widget_int_field_by_id, widget_str_field_by_id, field_str, field_int,
@@ -240,6 +240,23 @@ resize_status(path: string, msg: string) -> int {
 window_key(combo: string) -> int {
     body = post_body("/window/key?combo=${combo}")
     return string.contains(body, "\"fired\":true")
+}
+
+// A key pressed for real: through the platform's own key path to whatever has
+// the focus, so a letter is typed into a focused field (window_key hands the
+// key to the program's handlers alone). combo as window_key's: "x", "Down",
+// "Shift+Tab". False when the app refused it.
+type_key(combo: string) -> int {
+    return string.contains(post_body("/window/key?real=1&combo=${combo}"), "\"fired\":true")
+}
+
+// Wait until widget `id` says `want`: 1, or 0 after `tries` looks.
+wait_text_of(id: int, want: string, tries: int) -> int {
+    for (i = 0; i < tries; i++) {
+        if string.equals(widget_text_by_id(id), want) == 1 { return 1 }
+        sleep(150)
+    }
+    return 0
 }
 
 focus_widget(id: int) { post_ok("/widget/${id}/focus", "POST widget focus") }

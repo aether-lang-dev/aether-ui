@@ -100,6 +100,7 @@ main() {
                 _o = ui.overlay(0, pointer, "top-start", px, py + ph)
                 _z = ui.overlay(0, origin, "top-start", 0, 0)
             }
+            _write = btn("Write") callback { ui.focus(ta) }
             _probe = btn("Probe") callback {
                 a, b = textarea_selection(ta)
                 _p = set_text(probe, "lines ${textarea_line_count(ta)} line_of ${textarea_line_of(ta, a)} start2 ${textarea_line_start(ta, 2)} color ${textarea_color_at(ta, 1)} mark ${textarea_mark_at(ta, 5)} plain ${textarea_color_at(ta, 10)}")

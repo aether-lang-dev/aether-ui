@@ -629,7 +629,12 @@ static void aeui_window_report(NSWindow* w);
     }
     if (![paths count]) return NO;
     NSString* joined = [paths componentsJoinedByString:@"\n"];
-    return aether_ui_window_file_drop_deliver([joined UTF8String]) ? YES : NO;
+    NSPoint at = [self convertPoint:[sender draggingLocation] fromView:nil];
+    if (![self isFlipped]) at.y = [self bounds].size.height - at.y;
+    aeui_drop_note((int)floor(at.x), (int)floor(at.y));
+    int took = aether_ui_window_file_drop_deliver([joined UTF8String]);
+    aeui_drop_note(-1, -1);
+    return took ? YES : NO;
 }
 @end
 
@@ -1452,12 +1457,19 @@ int aether_ui_text_wrapped_create(const char* text, int wrap_width_px) {
     return handle;
 }
 
+static void aeui_button_retitle(NSButton* btn);   // below, beside configure_button
+
 void aether_ui_text_set_anchor(int handle, int anchor) {
     NSView* v = (__bridge NSView*)aether_ui_get_widget(handle);
-    if (!v || ![v isKindOfClass:[NSTextField class]]) return;
     NSTextAlignment a = anchor == 1 ? NSTextAlignmentCenter
                       : anchor == 2 ? NSTextAlignmentRight
                                     : NSTextAlignmentLeft;
+    if ([v isKindOfClass:[NSButton class]]) {
+        [(NSButton*)v setAlignment:a];
+        aeui_button_retitle((NSButton*)v);
+        return;
+    }
+    if (!v || ![v isKindOfClass:[NSTextField class]]) return;
     [(NSTextField*)v setAlignment:a];
     aeui_label_redecorate((NSTextField*)v);
 }
@@ -1497,6 +1509,10 @@ int aether_ui_text_get_truncate(int handle) {
 }
 int aether_ui_text_get_anchor(int handle) {
     NSView* v = (__bridge NSView*)aether_ui_get_widget(handle);
+    if ([v isKindOfClass:[NSButton class]]) {
+        NSTextAlignment b = [(NSButton*)v alignment];
+        return b == NSTextAlignmentLeft ? 0 : b == NSTextAlignmentRight ? 2 : 1;
+    }
     if (!v || ![v isKindOfClass:[NSTextField class]]) return 0;
     NSTextAlignment a = [(NSTextField*)v alignment];
     return a == NSTextAlignmentCenter ? 1 : a == NSTextAlignmentRight ? 2 : 0;
@@ -1560,8 +1576,6 @@ void aether_ui_text_set_string(int handle, const char* text) {
         aeui_label_redecorate((NSTextField*)v);
     }
 }
-
-static void aeui_button_retitle(NSButton* btn);   // below, beside configure_button
 
 void aether_ui_button_set_label(int handle, const char* label) {
     NSView* v = (__bridge NSView*)aether_ui_get_widget(handle);
@@ -2096,15 +2110,15 @@ static void aeui_own_helper(id owner, const char* key, id helper) {
 // its frame — AppKit's default rounded bezel has a fixed intrinsic height and
 // refuses to stretch, leaving wasted space in tall cells (calculator grid).
 // A button's title in its AeCS colour (aether_ui_set_text_color): an
-// attributed title made again from the plain title, the button's font and a
-// centred paragraph, whenever the title, the font or the colour changes
+// attributed title made again from the plain title, the button's font and its
+// alignment, whenever the title, the font or the colour changes
 // (setTitle: drops the attributes). A button never coloured keeps its plain
 // title, so the system's own colour (and its dark-mode switch) stays.
 static void aeui_button_retitle(NSButton* btn) {
     NSColor* c = objc_getAssociatedObject(btn, "aeui_button_fg");
     if (!c) return;
     NSMutableParagraphStyle* ps = [[NSMutableParagraphStyle alloc] init];
-    ps.alignment = NSTextAlignmentCenter;
+    ps.alignment = btn.alignment;
     NSMutableDictionary* at = [NSMutableDictionary dictionary];
     if (btn.font) at[NSFontAttributeName] = btn.font;
     at[NSForegroundColorAttributeName] = c;
@@ -2117,6 +2131,53 @@ static void aeui_button_retitle(NSButton* btn) {
     if (only_image) [btn setImagePosition:NSImageOnly];
 }
 
+// A button with a colour behind it has no bezel, and without one AppKit
+// measures the words alone: the button shrank to them, and words at its start
+// touched its edge. This one keeps the bezelled button's size and margins. A
+// flat button, or one that shows only a picture, is as AppKit measures it.
+#define AEUI_BUTTON_PAD 10.0
+@interface AeuiButtonCell : NSButtonCell
+@end
+@interface AeuiButton : NSButton
+@property (nonatomic) BOOL aeuiFaced;   // a ground of its own in the bezel's place
+@end
+@implementation AeuiButton
++ (Class)cellClass { return [AeuiButtonCell class]; }
+- (NSSize)intrinsicContentSize {
+    NSSize sz = [super intrinsicContentSize];
+    if (!self.aeuiFaced || [self isBordered] || [self imagePosition] == NSImageOnly) return sz;
+    static NSButton* model = nil;
+    if (!model) {
+        model = [NSButton buttonWithTitle:@"" target:nil action:nil];
+        [model setBezelStyle:NSBezelStyleRegularSquare];
+    }
+    [model setControlSize:[self controlSize]];
+    [model setFont:[self font]];
+    [model setTitle:[self title] ?: @""];
+    NSSize full = [model intrinsicContentSize];
+    return NSMakeSize(MAX(sz.width, full.width), MAX(sz.height, full.height));
+}
+@end
+@implementation AeuiButtonCell
+- (NSRect)drawTitle:(NSAttributedString*)title withFrame:(NSRect)frame inView:(NSView*)view {
+    if ([view isKindOfClass:[AeuiButton class]] && ((AeuiButton*)view).aeuiFaced
+        && ![self isBordered] && [self alignment] != NSTextAlignmentCenter) {
+        NSRect in = NSInsetRect([view bounds], AEUI_BUTTON_PAD, 0);
+        CGFloat x1 = MIN(NSMaxX(frame), NSMaxX(in));
+        frame.origin.x = MAX(NSMinX(frame), NSMinX(in));
+        frame.size.width = MAX(0, x1 - frame.origin.x);
+    }
+    return [super drawTitle:title withFrame:frame inView:view];
+}
+@end
+
+// The button's bezel gives way to a colour of the app's.
+static void aeui_button_face(NSButton* btn) {
+    if ([btn isKindOfClass:[AeuiButton class]] && [btn isBordered]) ((AeuiButton*)btn).aeuiFaced = YES;
+    [btn setBordered:NO];
+    [btn invalidateIntrinsicContentSize];
+}
+
 static void configure_button(NSButton* btn) {
     [btn setContentHuggingPriority:200
                     forOrientation:NSLayoutConstraintOrientationHorizontal];
@@ -2126,7 +2187,7 @@ static void configure_button(NSButton* btn) {
 }
 
 int aether_ui_button_create(const char* label, void* boxed_closure) {
-    NSButton* btn = [NSButton buttonWithTitle:
+    NSButton* btn = [AeuiButton buttonWithTitle:
         [NSString stringWithUTF8String:label ? label : ""]
                                        target:nil action:nil];
     configure_button(btn);
@@ -2141,7 +2202,7 @@ int aether_ui_button_create(const char* label, void* boxed_closure) {
 }
 
 int aether_ui_button_create_plain(const char* label) {
-    NSButton* btn = [NSButton buttonWithTitle:
+    NSButton* btn = [AeuiButton buttonWithTitle:
         [NSString stringWithUTF8String:label ? label : ""]
                                        target:nil action:nil];
     configure_button(btn);
@@ -5189,9 +5250,7 @@ void aether_ui_set_bg_color(int handle, double r, double g, double b, double a) 
     if (!v) return;
     [v setWantsLayer:YES];
     v.layer.backgroundColor = [[NSColor colorWithRed:r green:g blue:b alpha:a] CGColor];
-    if ([v isKindOfClass:[NSButton class]]) {
-        [(NSButton*)v setBordered:NO];
-    }
+    if ([v isKindOfClass:[NSButton class]]) aeui_button_face((NSButton*)v);
     if ([v isKindOfClass:[NSScrollView class]]) {
         // An NSScrollView draws its own background OVER the layer, so setting
         // the layer colour alone is invisible. Say it in the scroll view's own
@@ -5554,7 +5613,7 @@ static void aeui_apply_state_bg(NSView* v) {
                green:((packed >> 8) & 0xFF) / 255.0
                 blue:(packed & 0xFF) / 255.0
                alpha:1.0] CGColor];
-    if ([v isKindOfClass:[NSButton class]]) [(NSButton*)v setBordered:NO];
+    if ([v isKindOfClass:[NSButton class]]) aeui_button_face((NSButton*)v);
 }
 
 /* Real pointer hover, as opposed to the driver's simulated one. Flags the view
@@ -6088,6 +6147,7 @@ void aether_ui_button_set_flat(int handle, int on) {
     NSView* v = (__bridge NSView*)aether_ui_get_widget(handle);
     if (!v || ![v isKindOfClass:[NSButton class]]) return;
     NSButton* b = (NSButton*)v;
+    if ([b isKindOfClass:[AeuiButton class]]) ((AeuiButton*)b).aeuiFaced = NO;
     [b setBordered:on ? NO : YES];
     if (on) [b setShowsBorderOnlyWhileMouseInside:YES];
 }
@@ -11921,6 +11981,18 @@ static int hook_widget_rect(int handle, int* x, int* y, int* w, int* hgt) {
     return rc;
 }
 
+// The window's key handlers come before a field here: on_key serves.
+int aether_ui_textfield_on_key_impl(int handle, void* boxed_closure) {
+    (void)handle; (void)boxed_closure;
+    return 0;
+}
+
+double aether_ui_pixel_scale_impl(int handle) {
+    NSView* v = (__bridge NSView*)aether_ui_get_widget(handle);
+    CGFloat s = v.window ? v.window.backingScaleFactor : [[NSScreen mainScreen] backingScaleFactor];
+    return s > 0 ? s : 1.0;
+}
+
 int aether_ui_widget_rect_impl(int handle, int part) {
     NSView* v = (__bridge NSView*)aether_ui_get_widget(handle);
     int x = 0, y = 0, w = 0, h = 0;
@@ -11963,8 +12035,16 @@ static void hook_widget_a11y(int handle, char* role, int rolesz,
     aether_ui_a11y_get_impl(handle, role, rolesz, name, namesz, desc, descsz);
 }
 
+// The window the keyboard is in: the app's key window, the sheet on the main
+// one while a sheet is up, else (the app not in front) the main one.
+static NSWindow* aeui_focus_window(void) {
+    NSWindow* w = [NSApp keyWindow] ?: primary_window;
+    while ([w attachedSheet]) w = [w attachedSheet];
+    return w;
+}
+
 static int hook_focused_widget(void) {
-    NSWindow* win = primary_window;
+    NSWindow* win = aeui_focus_window();
     if (!win) return 0;
     id fr = [win firstResponder];
     if (![fr isKindOfClass:[NSView class]]) return 0;
@@ -12053,8 +12133,7 @@ static void aeui_focus_chain(NSView* v, NSMutableArray<NSNumber*>* out) {
 }
 
 static int aeui_tab_move(int backward) {
-    if (!primary_window) return 0;
-    NSView* root = [primary_window contentView];
+    NSView* root = [aeui_focus_window() contentView];
     if (!root) return 0;
     NSMutableArray<NSNumber*>* chain = [NSMutableArray array];
     aeui_focus_chain(root, chain);

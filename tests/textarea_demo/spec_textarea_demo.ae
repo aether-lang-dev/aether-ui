@@ -163,6 +163,17 @@ main() {
             spec.assert_eq(field("sel_end"), at + 1, "and let it go on: typed")
         }
 
+        spec.it("is typed in once the program gives it the focus") callback {
+            write = uidriver.widget_id_by_text("Write")
+            uidriver.focus_widget(write)
+            uidriver.click_widget(write)
+            sleep(200)
+            at = field("sel_end")
+            _x = uidriver.post_body("/window/key?combo=z&real=1")
+            sleep(300)
+            spec.assert_eq(field("sel_end"), at + 1, "a letter more")
+        }
+
         spec.it("leaves Ctrl+Tab to the window's shortcut") callback {
             ta = editor()
             uidriver.focus_widget(ta)

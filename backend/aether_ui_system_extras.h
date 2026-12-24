@@ -272,6 +272,10 @@ void aeui_tooltip_note(int handle, const char* text);
 void aether_ui_modifiers_override_set(int mods);
 int aether_ui_modifiers_override(void);
 
+/* The place of the file drop being delivered (drop_position): set before
+ * aether_ui_window_file_drop_deliver, and back to -1, -1 after it. */
+void aeui_drop_note(int x, int y);
+
 /* The scroll being delivered (scroll_in_points, scroll_natural): a backend
  * says what it knows around its canvas scroll callback, and clears it after.
  * points: the delta is in points, a trackpad's, not wheel steps. natural: the

@@ -14,7 +14,7 @@
 //   keypress does, so the spec exercises the real path.
 
 import ui
-import ui (window, vstack, text, divider, shortcut, window_on_key,
+import ui (window, vstack, text, textfield_bound, ui_state_s, onkey, divider, shortcut, window_on_key,
     enable_test_server)
 import std.os (os_getenv)
 import std.string
@@ -22,6 +22,7 @@ import std.string
 
 main() {
     typed = ""
+    letters = ui_state_s("")
     fired = 0
 
     window("key handler", 420, 260) {
@@ -38,6 +39,23 @@ main() {
                 fired = fired + 1
                 ui.set_text(hits,
                     "shortcut fired: ${fired}")
+            }
+
+            // A one-line field's own keys: Down is its program's (and goes no
+            // further), a digit is refused, the rest is typed.
+            field_key = text("field key: none")
+            textfield_bound("letters only", letters) {
+                onkey() callback |k: string, _m: int| {
+                    if string.equals(k, "Down") == 1 {
+                        ui.set_text(field_key, "field key: Down")
+                        return 1
+                    }
+                    if string.length(k) == 1 && string.index_of("0123456789", k) >= 0 {
+                        ui.set_text(field_key, "field key: ${k} refused")
+                        return 1
+                    }
+                    return 0
+                }
             }
 
             window_on_key(|k: string, m: int| {
