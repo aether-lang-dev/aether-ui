@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **vg's own rasteriser is measured and pinned.** `vg/test/scenes.ae` has eight
+  reference scenes built from numbers alone. `benchmarks/vg_bench.sh` times
+  `vg.backend.pixels` on each at three sizes (`benchmarks/vg_bench_results.md`
+  has the Mac, Linux and Windows numbers, and what they say).
+  `vg/test/trace_pixels.sh` checks a checksum of each against
+  `trace_pixels.golden`: the same bytes on arm64 and x86-64, clang and gcc,
+  -O0 and -O2, with and without AVX2 and FMA. `test_pixels_invariants` checks
+  that a scene drawn twice is the same bytes and that one moved by whole
+  pixels moves. `ci.sh` runs the trace at -O2 and -O0, and the invariants.
 - **`clipboard_cut_files(paths)` and `clipboard_files_cut()`**: files cut, not
   copied, in this app, in Explorer, or in a Linux file manager. A paste can then
   move them. In a spec, `/clipboard/files?paths=…&cut=1` and `/clipboard/files/cut`.

@@ -1,0 +1,275 @@
+// vg/test/scenes.ae — the reference scenes of vg's own rasteriser.
+//
+// One set of scenes, each built from numbers alone (no clock, no random
+// source, no file but the vendored font), for everything that has to draw
+// the same thing twice: the benchmark (benchmarks/vg_bench.ae), the
+// checksum trace (vg/test/trace_pixels.ae) and the invariants
+// (vg/test/test_pixels_invariants.ae).
+//
+// Each is designed on a 400 x 300 page and drawn at a scale, so one scene
+// is measured at three sizes. scene_count() of them, scene_name(i),
+// and scene_build(i, scale) inside a frame(off) { } block:
+//
+//   sf = surface(i, scale, 0, 0)       // 400*scale x 300*scale
+//   rgba = surface_draw(sf)            // premultiplied RGBA8; again for a redraw
+//
+// (dx, dy) moves the whole scene by buffer pixels, for the invariant that a
+// whole-pixel move moves the pixels. scene_build(i) is the same scene for a
+// vg() or frame(off) block.
+
+exports ( scene_count, scene_name, scene_build, surface, surface_draw, surface_width, surface_height, SCENE_W, SCENE_H )
+
+import vg
+import vg (rect, rrect, circle, line, path, text_anchored, g, defs, fill, stroke, opacity,
+           transform, linejoin, linecap, clip_path, shadow, backdrop_blur, css, css_class)
+import std.string
+import vg.backend.pixels
+import vg.grammar.factories
+
+extern malloc(size: int) -> ptr
+
+const SCENE_W = 400
+const SCENE_H = 300
+
+scene_count() -> int { return 8 }
+
+scene_name(i: int) -> string {
+    if i == 0 { return "rects" }
+    if i == 1 { return "curves" }
+    if i == 2 { return "evenodd" }
+    if i == 3 { return "strokes" }
+    if i == 4 { return "gradients" }
+    if i == 5 { return "blur" }
+    if i == 6 { return "text" }
+    return "page"
+}
+
+// A sequence of numbers that is the same everywhere: a linear congruential
+// step small enough that nothing overflows an int.
+_next(v: int) -> int { return (v * 421 + 54773) % 259200 }
+
+_hex2(v: int) -> string {
+    d = "0123456789abcdef"
+    return "${string.substring(d, v / 16, v / 16 + 1)}${string.substring(d, v % 16, v % 16 + 1)}"
+}
+
+_color(v: int) -> string {
+    return "#${_hex2(v % 256)}${_hex2((v / 7) % 256)}${_hex2((v / 53) % 256)}"
+}
+
+scene_build(_ctx: ptr, i: int) {
+    if i == 0 { _rects() }
+    if i == 1 { _curves("nonzero") }
+    if i == 2 { _curves("evenodd") }
+    if i == 3 { _strokes() }
+    if i == 4 { _gradients() }
+    if i == 5 { _blur() }
+    if i == 6 { _text() }
+    if i == 7 { _page() }
+}
+
+// A scene on a buffer of its own, scale times the page, moved by (dx, dy)
+// buffer pixels: the page is the scene's viewBox, so the scale and the move
+// are the view's, as a window's are.
+struct Surface {
+    w: int
+    h: int
+    px: ptr       // the pixels backend
+    scene: ptr
+}
+
+surface(i: int, scale: int, dx: int, dy: int) -> ptr {
+    sf = malloc(sizeof(Surface)) as *Surface
+    sf.w = SCENE_W * scale
+    sf.h = SCENE_H * scale
+    sf.px = pixels.pixels_backend_new(sf.w, sf.h)
+    fopts = factories.opts_new()
+    // The move in page units, in sixteenths: exact in binary whatever the scale.
+    factories.opts_set_view_box(fopts, "${_frac(-dx, scale)} ${_frac(-dy, scale)} ${SCENE_W} ${SCENE_H}")
+    factories.opts_set_width(fopts, sf.w * 1.0)
+    factories.opts_set_height(fopts, sf.h * 1.0)
+    sc = vg.scene_new(factories.create_aevg_context(fopts), sf.px)
+    vg.scene_set_deferred(sc, 1)
+    sf.scene = sc
+    _root(sc) { scene_build(i) }
+    return sf
+}
+// The block after it builds into the scene (a builder's context is the
+// block's, not a parameter's).
+_root(sc: @keep ptr) -> ptr { return vg.vg_root(sc) }
+
+// n / d as a decimal that is exact for d of 1, 2, 4, 8 or 16.
+_frac(n: int, d: int) -> string {
+    sign = ""
+    v = n
+    if v < 0 { sign = "-"; v = -v }
+    whole = v / d
+    rest = (v % d) * 10000 / d
+    pad = "${rest}"
+    while string.length(pad) < 4 { pad = "0${pad}" }
+    return "${sign}${whole}.${pad}"
+}
+
+// Draw it (again): the buffer is premultiplied RGBA8, w * h * 4 bytes, rows
+// top down, and the surface's own until the next draw.
+surface_draw(p: ptr) -> ptr {
+    sf = p as *Surface
+    pixels.pixels_clear(sf.px)
+    vg.vg_flush(sf.scene)
+    return pixels.pixels_premultiplied(sf.px)
+}
+surface_width(p: ptr) -> int  { sf = p as *Surface; return sf.w }
+surface_height(p: ptr) -> int { sf = p as *Surface; return sf.h }
+
+// 150 rectangles, a third of them rounded, some translucent, at tenths of a
+// pixel: the box family a UI is mostly made of.
+_rects(_ctx: ptr) {
+    rect(0, 0, 400, 300) { fill("#ffffff") }
+    v = 7
+    for (k = 0; k < 150; k++) {
+        v = _next(v); x = (v % 3600) as float / 10.0
+        v = _next(v); y = (v % 2600) as float / 10.0
+        v = _next(v); w = 10.0 + (v % 600) as float / 10.0
+        v = _next(v); h = 8.0 + (v % 400) as float / 10.0
+        v = _next(v)
+        c = _color(v)
+        if k % 3 == 0 {
+            rrect(x, y, w, h, 4.0) { fill(c); opacity(0.8) }
+        } else {
+            rect(x, y, w, h) { fill(c) }
+        }
+    }
+}
+
+// One closed blob of cubics about (cx, cy), with a hole wound the other way
+// when hole is 1 and the same way when it is 2.
+_blob(cx: int, cy: int, r: int, hole: int) -> string {
+    k = r * 55 / 100
+    d = "M ${cx - r} ${cy} C ${cx - r} ${cy - k} ${cx - k} ${cy - r} ${cx} ${cy - r} C ${cx + k} ${cy - r} ${cx + r} ${cy - k} ${cx + r} ${cy} C ${cx + r} ${cy + k} ${cx + k} ${cy + r} ${cx} ${cy + r} C ${cx - k} ${cy + r} ${cx - r} ${cy + k} ${cx - r} ${cy} Z"
+    if hole == 0 { return d }
+    q = r / 2
+    j = q * 55 / 100
+    if hole == 1 {
+        return "${d} M ${cx - q} ${cy} C ${cx - q} ${cy + j} ${cx - j} ${cy + q} ${cx} ${cy + q} C ${cx + j} ${cy + q} ${cx + q} ${cy + j} ${cx + q} ${cy} C ${cx + q} ${cy - j} ${cx + j} ${cy - q} ${cx} ${cy - q} C ${cx - j} ${cy - q} ${cx - q} ${cy - j} ${cx - q} ${cy} Z"
+    }
+    return "${d} M ${cx - q} ${cy} C ${cx - q} ${cy - j} ${cx - j} ${cy - q} ${cx} ${cy - q} C ${cx + j} ${cy - q} ${cx + q} ${cy - j} ${cx + q} ${cy} C ${cx + q} ${cy + j} ${cx + j} ${cy + q} ${cx} ${cy + q} C ${cx - j} ${cy + q} ${cx - q} ${cy + j} ${cx - q} ${cy} Z"
+}
+
+// 60 filled curve outlines, from icon-sized to half the page, with holes.
+_curves(_ctx: ptr, rule: string) {
+    css(".eo { fill-rule: evenodd }")
+    rect(0, 0, 400, 300) { fill("#101820") }
+    v = 11
+    for (k = 0; k < 60; k++) {
+        v = _next(v); cx = 20 + v % 360
+        v = _next(v); cy = 20 + v % 260
+        v = _next(v); r = 6 + v % 30
+        if k % 10 == 0 { r = 80 + v % 60 }
+        v = _next(v)
+        c = _color(v)
+        d = _blob(cx, cy, r, 1 + k % 2)
+        if string.equals(rule, "evenodd") == 1 {
+            path(d) { fill(c); css_class("eo"); opacity(0.85) }
+        } else {
+            path(d) { fill(c); opacity(0.85) }
+        }
+    }
+}
+
+// Lines, polylines with each join, and stroked curves, hairline to thick.
+_strokes(_ctx: ptr) {
+    rect(0, 0, 400, 300) { fill("#ffffff") }
+    v = 23
+    for (k = 0; k < 40; k++) {
+        v = _next(v); x1 = v % 400
+        v = _next(v); y1 = v % 300
+        v = _next(v); x2 = v % 400
+        v = _next(v); y2 = v % 300
+        v = _next(v)
+        wd = 0.5 + (k % 8) as float
+        c = _color(v)
+        line(x1, y1, x2, y2) { stroke(c, wd); linecap("round") }
+    }
+    for (k = 0; k < 12; k++) {
+        y = 20 + k * 22
+        d = "M 20 ${y} L 80 ${y + 14} L 140 ${y - 6} L 200 ${y + 14} L 260 ${y - 6} L 320 ${y + 14} L 380 ${y}"
+        jn = "miter"
+        if k % 3 == 1 { jn = "round" }
+        if k % 3 == 2 { jn = "bevel" }
+        path(d) { fill("none"); stroke("#203040", 1.0 + (k % 5) as float * 1.5); linejoin(jn) }
+    }
+    for (k = 0; k < 8; k++) {
+        path(_blob(60 + k * 40, 150, 30 + k * 12, 0)) { fill("none"); stroke("#c03020", 1.0 + k as float * 0.5) }
+    }
+}
+
+// Whole-page linear and radial gradients, and smaller ones over them.
+_gradients(_ctx: ptr) {
+    defs("<linearGradient id='sky' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#102040'/><stop offset='0.6' stop-color='#4080c0'/><stop offset='1' stop-color='#f0c080'/></linearGradient><radialGradient id='sun' cx='0.5' cy='0.5' r='0.5'><stop offset='0' stop-color='#ffffff'/><stop offset='0.4' stop-color='#ffe080'/><stop offset='1' stop-color='#ff800000'/></radialGradient><linearGradient id='bar' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='#20c060'/><stop offset='1' stop-color='#2040c0'/></linearGradient>")
+    rect(0, 0, 400, 300) { fill("url(#sky)") }
+    circle(280, 110, 90) { fill("url(#sun)") }
+    for (k = 0; k < 10; k++) {
+        rrect(20 + k * 37, 200 - k * 6, 30, 80 + k * 6, 6) { fill("url(#bar)") }
+    }
+    path(_blob(120, 110, 70, 1)) { fill("url(#bar)"); opacity(0.7) }
+}
+
+// Shadows under cards, and panes of frosted glass over a busy backdrop.
+_blur(_ctx: ptr) {
+    rect(0, 0, 400, 300) { fill("#e8e8f0") }
+    for (k = 0; k < 20; k++) {
+        circle(20 + k * 19, 40 + (k * 37) % 220, 18) { fill(_color(k * 9173 + 5)) }
+    }
+    for (k = 0; k < 6; k++) {
+        rrect(20 + k * 62, 30, 52, 70, 8) { fill("#ffffff"); shadow(0, 3, 6, "#00000060") }
+    }
+    rrect(40, 130, 320, 60, 12) { backdrop_blur(8); fill("rgba(255,255,255,0.4)") }
+    rrect(120, 210, 160, 70, 14) { backdrop_blur(3); fill("rgba(32,48,64,0.3)"); shadow(0, 6, 12, "#00000050") }
+}
+
+// Lines of text in the vendored font's outlines, from 9 to 28 px.
+_text(_ctx: ptr) {
+    rect(0, 0, 400, 300) { fill("#ffffff") }
+    y = 16
+    size = 9
+    for (k = 0; k < 14; k++) {
+        text_anchored(8, y, size, "", "The quick brown fox jumps over the lazy dog 0123456789") { fill("#101010") }
+        y = y + size + 4
+        if k % 2 == 1 { size = size + 3 }
+        if y > 290 { break }
+    }
+    text_anchored(200, 280, 28, "middle", "Aether") { fill("none"); stroke("#c03020", 1) }
+}
+
+// A page as an app draws one: a bar, cards with shadows, text, a chart's
+// line and area, a translucent group, something clipped.
+_page(_ctx: ptr) {
+    defs("<clipPath id='avatar'><circle cx='36' cy='22' r='12'/></clipPath><linearGradient id='area' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#3080e0a0'/><stop offset='1' stop-color='#3080e000'/></linearGradient>")
+    rect(0, 0, 400, 300) { fill("#f4f5f7") }
+    rect(0, 0, 400, 44) { fill("#1d2a38") }
+    rect(20, 6, 32, 32) { fill("#e0a040"); clip_path("url(#avatar)") }
+    text_anchored(60, 28, 15, "", "Overview") { fill("#ffffff") }
+    for (k = 0; k < 3; k++) {
+        x = 16 + k * 128
+        rrect(x, 58, 112, 64, 8) { fill("#ffffff"); shadow(0, 2, 5, "#00000030") }
+        text_anchored(x + 10, 78, 10, "", "Total") { fill("#607080") }
+        text_anchored(x + 10, 106, 20, "", "${(k + 1) * 1234}") { fill("#101820") }
+    }
+    rrect(16, 136, 368, 150, 8) { fill("#ffffff"); shadow(0, 2, 5, "#00000030") }
+    d = "M 30 260"
+    v = 31
+    for (k = 1; k <= 17; k++) {
+        v = _next(v)
+        d = "${d} L ${30 + k * 20} ${250 - (v / 17) % 80}"
+    }
+    path("${d} L 370 270 L 30 270 Z") { fill("url(#area)") }
+    path(d) { fill("none"); stroke("#3080e0", 2); linejoin("round") }
+    for (k = 0; k < 5; k++) {
+        line(30, 160 + k * 26, 370, 160 + k * 26) { stroke("#00000018", 1) }
+    }
+    g() {
+        opacity(0.6)
+        circle(330, 170, 16) { fill("#e04040") }
+        circle(345, 170, 16) { fill("#40a0e0") }
+    }
+}

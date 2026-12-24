@@ -1,0 +1,69 @@
+// vg_bench.ae — how long vg's own rasteriser (vg.backend.pixels) takes to
+// draw each reference scene (vg/test/scenes.ae), at three sizes.
+//
+// No window and no toolkit: a scene is built once on a buffer and
+// rendered again and again. Each line is one scene at one size:
+//
+//   vgbench rects 400x300 runs=40 min_us=812 med_us=840
+//
+// min is the number to compare between two builds on one machine (it is the
+// run nothing interrupted); med says how steady the machine was. Run it alone
+// on the machine, and under a timeout: benchmarks/vg_bench.sh does both, and
+// benchmarks/vg_bench_results.md has what the lab machines gave.
+//
+//   VG_BENCH_MS=300   the time given to each line (default 300)
+//   VG_BENCH_ONLY=text   only the scenes whose name contains it
+
+import std.string
+import std.os (os_getenv)
+import std.longarr
+import vg
+import vg.test.scenes (scene_count, scene_name, surface, surface_draw)
+
+extern os_now_monotonic_ns_raw() -> long
+extern longarr_get_raw(arr: ptr, i: int) -> long
+extern longarr_set_raw(arr: ptr, i: int, v: long)
+
+bench(i: int, scale: int, budget_ms: int) {
+    w = 400 * scale
+    h = 300 * scale
+    sf = surface(i, scale, 0, 0)
+    _warm = surface_draw(sf)
+    times, _e = longarr.new(4096)
+    n = 0
+    long spent = 0
+    long budget = (budget_ms as long) * 1000000
+    while n < 4096 && (n < 5 || spent < budget) {
+        t0 = os_now_monotonic_ns_raw()
+        _p = surface_draw(sf)
+        dt = os_now_monotonic_ns_raw() - t0
+        longarr_set_raw(times, n, dt)
+        spent = spent + dt
+        n = n + 1
+    }
+    // min and median, by a plain sort of what was taken
+    for (a = 1; a < n; a++) {
+        v = longarr_get_raw(times, a)
+        b = a - 1
+        while b >= 0 && longarr_get_raw(times, b) > v {
+            longarr_set_raw(times, b + 1, longarr_get_raw(times, b))
+            b = b - 1
+        }
+        longarr_set_raw(times, b + 1, v)
+    }
+    println("vgbench ${scene_name(i)} ${w}x${h} runs=${n} min_us=${longarr_get_raw(times, 0) / 1000} med_us=${longarr_get_raw(times, n / 2) / 1000}")
+}
+
+main() {
+    _f = vg.use_font("fonts/DejaVuSans-Bold.ttf")
+    ms = 300
+    e = os_getenv("VG_BENCH_MS")
+    if e != null && string.length(e) > 0 { got, _err = string.to_int(e); if got > 0 { ms = got } }
+    only = os_getenv("VG_BENCH_ONLY")
+    for (i = 0; i < scene_count(); i++) {
+        if only != null && string.length(only) > 0 && string.contains(scene_name(i), only) == 0 { continue }
+        bench(i, 1, ms)
+        bench(i, 2, ms)
+        bench(i, 4, ms)
+    }
+}

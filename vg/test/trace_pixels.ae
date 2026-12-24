@@ -1,0 +1,61 @@
+// trace_pixels.ae — a checksum of every reference scene as vg's own
+// rasteriser draws it, one line a scene and size:
+//
+//   rects 400x300 5f0c1e2a9b3d4471
+//
+// The rasteriser is pure Aether, so these are meant to be the same on every
+// machine, compiler and optimisation level: vg/test/trace_pixels.sh compares
+// them with vg/test/trace_pixels.golden. A line that differs names the scene
+// to look at; TRACE_PPM=dir writes each buffer there as a .ppm (over white)
+// to look at it.
+
+import std.string
+import std.os (os_getenv)
+import std.fs
+import std.mem
+import std.strbuilder
+import vg
+import vg.test.scenes (scene_count, scene_name, surface, surface_draw, surface_width, surface_height)
+
+// Two running sums over the bytes, each kept under 2^31 so that every
+// product fits a 64-bit long with room to spare.
+vg_trace_hash(buf: ptr, n: int) -> string {
+    long a = 1
+    long b = 7
+    for (i = 0; i < n; i++) {
+        v = mem.get_byte_unchecked(buf, i) as long
+        a = (a * 31 + v) % 2147483647
+        b = (b * 131 + v + (i % 251) as long) % 2147483629
+    }
+    return "${a}.${b}"
+}
+
+// The buffer over white as a text PPM (P3), which anything opens.
+vg_trace_ppm(buf: ptr, w: int, h: int, path: string) {
+    sb = strbuilder.new(w * h * 12 + 32)
+    _h = strbuilder.append(sb, "P3\n${w} ${h}\n255\n")
+    for (i = 0; i < w * h; i++) {
+        al = mem.get_byte_unchecked(buf, i * 4 + 3)
+        for (c = 0; c < 3; c++) {
+            _v = strbuilder.append_int(sb, mem.get_byte_unchecked(buf, i * 4 + c) + 255 - al)
+            _s = strbuilder.append_byte(sb, 32)
+        }
+        if i % w == w - 1 { _n = strbuilder.append_byte(sb, 10) }
+    }
+    _w = fs.write(path, strbuilder.finish(sb))
+}
+
+main() {
+    _f = vg.use_font("fonts/DejaVuSans-Bold.ttf")
+    dir = os_getenv("TRACE_PPM")
+    for (i = 0; i < scene_count(); i++) {
+        for (scale = 1; scale <= 2; scale++) {
+            sf = surface(i, scale, 0, 0)
+            buf = surface_draw(sf)
+            w = surface_width(sf)
+            h = surface_height(sf)
+            println("${scene_name(i)} ${w}x${h} ${vg_trace_hash(buf, w * h * 4)}")
+            if dir != null && string.length(dir) > 0 { vg_trace_ppm(buf, w, h, "${dir}/${scene_name(i)}_${scale}.ppm") }
+        }
+    }
+}
