@@ -10869,6 +10869,7 @@ static void aeui_drag_call(AeClosure* c, int phase, double x, double y) {
 }
 @end
 
+static __weak AeuiWidgetDrag* aeui_panning = nil;
 @interface AeuiWidgetDragTarget : NSObject
 + (void)pan:(AeuiWidgetDrag*)g;
 @end
@@ -10876,6 +10877,11 @@ static void aeui_drag_call(AeClosure* c, int phase, double x, double y) {
 + (void)pan:(AeuiWidgetDrag*)g {
     NSView* v = [g view];
     if (!v) return;
+    aeui_panning = g;   // aether_ui_drag_files, from the closure
+    [self tell:g in:v];
+    aeui_panning = nil;
+}
++ (void)tell:(AeuiWidgetDrag*)g in:(NSView*)v {
     NSPoint t = [g translationInView:v];
     double ty = [v isFlipped] ? t.y : -t.y;
     switch ([g state]) {
@@ -10899,6 +10905,49 @@ static void aeui_drag_call(AeClosure* c, int phase, double x, double y) {
     }
 }
 @end
+
+int aether_ui_drag_files_impl(const char* joined) {
+    AeuiWidgetDrag* g = aeui_panning;
+    NSView* v = [g view];
+    NSEvent* e = [NSApp currentEvent];
+    if (!v || !e || !([NSEvent pressedMouseButtons] & 1)) return 0;
+    NSMutableArray<NSDraggingItem*>* items = [NSMutableArray array];
+    NSPoint at = [v convertPoint:[e locationInWindow] fromView:nil];
+    for (NSString* p in [([NSString stringWithUTF8String:joined] ?: @"") componentsSeparatedByString:@"\n"]) {
+        if (!p.length) continue;
+        NSDraggingItem* it = [[NSDraggingItem alloc] initWithPasteboardWriter:[NSURL fileURLWithPath:p]];
+        [it setDraggingFrame:NSMakeRect(at.x - 16, at.y - 16, 32, 32) contents:[[NSWorkspace sharedWorkspace] iconForFile:p]];
+        [items addObject:it];
+    }
+    if (!items.count) return 0;
+    if (!aeui_drag_source) aeui_drag_source = [[AetherDragSource alloc] init];
+    NSDraggingSession* s = [v beginDraggingSessionWithItems:items event:e source:aeui_drag_source];
+    if (!s) return 0;
+    s.draggingFormation = NSDraggingFormationPile;
+    // The session has the mouse from here: the pan ends (phase 2), and is
+    // ready for the next press.
+    dispatch_async(dispatch_get_main_queue(), ^{ g.enabled = NO; g.enabled = YES; });
+    return 1;
+}
+
+@interface AeuiPinchTarget : NSObject
++ (void)pinch:(NSMagnificationGestureRecognizer*)g;
+@end
+@implementation AeuiPinchTarget
++ (void)pinch:(NSMagnificationGestureRecognizer*)g {
+    NSView* v = [g view];
+    if (!v || (g.state != NSGestureRecognizerStateBegan && g.state != NSGestureRecognizerStateChanged)) return;
+    double by = 1.0 + g.magnification;
+    g.magnification = 0;   // so the next is since this one
+    NSPoint at = [g locationInView:v];
+    aether_ui_pinch_tell(handle_for_view(v), by, at.x, [v isFlipped] ? at.y : [v bounds].size.height - at.y);
+}
+@end
+void aether_ui_pinch_arm_impl(int handle) {
+    NSView* v = (__bridge NSView*)aether_ui_get_widget(handle);
+    [v addGestureRecognizer:[[NSMagnificationGestureRecognizer alloc]
+        initWithTarget:[AeuiPinchTarget class] action:@selector(pinch:)]];
+}
 
 // pointer_cursor: a tracking area per view whose owner answers
 // cursorUpdate: with the named NSCursor, the AppKit way for a cursor that
@@ -11432,7 +11481,7 @@ static void unregister_view_tree(NSView* v) {
     }
     int h = handle_for_view(v);
     if (h < 1) return;
-    aether_ui_richtext_forget(h);
+    aether_ui_richtext_forget(h); aether_ui_pinch_forget(h);
     widgets[h - 1] = nil;
     free(widget_classes[h - 1]);
     widget_classes[h - 1] = NULL;

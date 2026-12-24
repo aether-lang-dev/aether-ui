@@ -579,6 +579,7 @@ static void w32_forget_system_dark(void);
 static int  w32_own_visible(HWND hwnd);
 static void w32_request_layout(HWND stack_hwnd);
 static HWND w32_child_at(HWND parent, POINT at);
+static int w32_pinch_wheel(HWND under, WPARAM wp, POINT screen); /* fwd; on_pinch */
 static void w32_static_set_bitmap(HWND hwnd, HBITMAP bmp);
 static void w32_image_apply_fill(int handle);
 static void w32_image_release(int handle);
@@ -2482,11 +2483,13 @@ static LRESULT CALLBACK stack_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             g_press_target = 0;
             int target = w32_click_target_at(hwnd, lp);
             Widget* t = widget_at(target);
-            if (t && t->on_double_click && t->on_double_click->fn) {
-                invoke_closure(t->on_double_click);
-                return 0;
-            }
-            return DefWindowProcW(hwnd, msg, wp, lp);
+            int heard = t && t->on_double_click && t->on_double_click->fn;
+            if (heard) invoke_closure(t->on_double_click);
+            // Still held, it may be a drag, soon after a click: the press of
+            // one all the same. After the closure, which may have opened a
+            // dialog and seen the button go up in it.
+            if (IsWindow(hwnd) && (GetKeyState(VK_LBUTTON) & 0x8000)) w32_drag_begin(hwnd, lp);
+            return heard ? 0 : DefWindowProcW(hwnd, msg, wp, lp);
         }
         case WM_MOUSEMOVE: {
             if (g_drag_target && hwnd == g_drag_hwnd) {
@@ -3845,6 +3848,7 @@ void aether_ui_app_run_raw(int app_handle) {
             HWND under = WindowFromPoint(at);
             if (under && GetWindowThreadProcessId(under, NULL) == GetCurrentThreadId())
                 msg.hwnd = under;
+            if (msg.message == WM_MOUSEWHEEL && w32_pinch_wheel(msg.hwnd, msg.wParam, at)) continue;
         }
         if (w32_hover_used && (msg.message == WM_MOUSEMOVE || msg.message == WM_MOUSELEAVE))
             w32_hover_follow(msg.message == WM_MOUSEMOVE ? msg.hwnd : NULL);
@@ -4367,9 +4371,9 @@ static int w32_drag_paths_len = 0;
 // DoDragDrop runs its own message loop, so app code can execute while a drag
 // is in flight: a timer callback calling draggable(handle, other) frees the
 // registry's string, and a pointer into it would dangle inside GetData. One
-// copy avoids the whole question. MAX_PATH*4 covers a UTF-8 path comfortably.
-static char w32_drag_active_path[MAX_PATH * 4];
-static int  w32_drag_active = 0;
+// copy avoids the whole question. Several paths are one a line.
+static char* w32_drag_active = NULL;
+static HGLOBAL w32_hdrop_for(const char* joined);   // with the clipboard's files
 
 // --- IDropSource ---------------------------------------------------------
 static HRESULT STDMETHODCALLTYPE w32_ds_QueryInterface(IDropSource* self,
@@ -4407,29 +4411,6 @@ static IDropSourceVtbl w32_drop_source_vtbl = {
 static IDropSource w32_drop_source = { &w32_drop_source_vtbl };
 
 // --- IDataObject (CF_HDROP only) -----------------------------------------
-//
-// CF_HDROP is a DROPFILES header followed by a DOUBLE-null-terminated list of
-// wide paths. The second terminator is what tells the receiver the list ended;
-// omitting it is the classic way a drop arrives as one path plus garbage.
-static HGLOBAL w32_hdrop_for(const char* utf8_path) {
-    if (!utf8_path || !*utf8_path) return NULL;
-    wchar_t* wide = utf8_to_wide(utf8_path);
-    if (!wide) return NULL;
-    size_t chars = wcslen(wide) + 2;          // path NUL + list NUL
-    size_t bytes = sizeof(DROPFILES) + chars * sizeof(wchar_t);
-    HGLOBAL mem = GlobalAlloc(GHND, bytes);
-    if (!mem) return NULL;
-    DROPFILES* df = (DROPFILES*)GlobalLock(mem);
-    if (!df) { GlobalFree(mem); return NULL; }
-    df->pFiles = sizeof(DROPFILES);
-    df->fWide  = TRUE;
-    wchar_t* dst = (wchar_t*)((char*)df + sizeof(DROPFILES));
-    wcscpy(dst, wide);
-    dst[wcslen(wide) + 1] = L'\0';           // the list terminator
-    GlobalUnlock(mem);
-    return mem;
-}
-
 static HRESULT STDMETHODCALLTYPE w32_do_QueryInterface(IDataObject* self,
                                                        REFIID riid, void** out) {
     if (!out) return E_POINTER;
@@ -4453,7 +4434,7 @@ static HRESULT STDMETHODCALLTYPE w32_do_GetData(IDataObject* self,
     if (fmt->cfFormat != CF_HDROP || !(fmt->tymed & TYMED_HGLOBAL)) {
         return DV_E_FORMATETC;
     }
-    HGLOBAL mem = w32_drag_active ? w32_hdrop_for(w32_drag_active_path) : NULL;
+    HGLOBAL mem = w32_drag_active ? w32_hdrop_for(w32_drag_active) : NULL;
     if (!mem) return E_OUTOFMEMORY;
     memset(med, 0, sizeof(*med));
     med->tymed = TYMED_HGLOBAL;
@@ -4524,6 +4505,20 @@ static IDataObjectVtbl w32_data_object_vtbl = {
 };
 static IDataObject w32_data_object = { &w32_data_object_vtbl };
 
+// Synchronous: returns on drop or cancel, which is what makes the static
+// singletons above safe.
+static int w32_drag_out(const char* joined) {
+    if (w32_drag_active) return 0;
+    w32_drag_active = _strdup(joined);
+    if (!w32_drag_active) return 0;
+    OleInitialize(NULL);
+    DWORD effect = 0;
+    HRESULT hr = DoDragDrop(&w32_data_object, &w32_drop_source, DROPEFFECT_COPY, &effect);
+    free(w32_drag_active);
+    w32_drag_active = NULL;
+    return hr == DRAGDROP_S_DROP || hr == DRAGDROP_S_CANCEL;
+}
+
 // The gesture. A drag starts on a mouse MOVE with the button held, not on the
 // press: starting on the press would swallow ordinary clicks on the widget,
 // so a draggable row could never simply be clicked.
@@ -4548,15 +4543,7 @@ static LRESULT CALLBACK w32_drag_src_proc(HWND hwnd, UINT msg, WPARAM wp,
         const char* path = aether_ui_widget_drag_payload_impl(handle);
         if (path && *path) {
             pressed_handle = 0;   // one drag per press
-            snprintf(w32_drag_active_path, sizeof(w32_drag_active_path),
-                     "%s", path);
-            w32_drag_active = 1;
-            DWORD effect = 0;
-            // Synchronous: returns on drop or cancel, which is what makes the
-            // static singletons above safe.
-            DoDragDrop(&w32_data_object, &w32_drop_source,
-                       DROPEFFECT_COPY, &effect);
-            w32_drag_active = 0;
+            w32_drag_out(path);
             return 0;
         }
     }
@@ -9364,15 +9351,77 @@ static int w32_drag_track(HWND hwnd, POINT screen, int phase) {
     return 1;
 }
 
+// From on_drag's closure: OLE takes the mouse, so ours ends first (phase 2),
+// and this returns once the files are dropped or the drag is given up.
+int aether_ui_drag_files_impl(const char* joined) {
+    if (!g_drag_target || !(GetKeyState(VK_LBUTTON) & 0x8000)) return 0;
+    POINT s;
+    GetCursorPos(&s);
+    w32_drag_track(g_drag_hwnd, s, 2);
+    return w32_drag_out(joined);
+}
+
+// on_pinch. A touchpad's pinch comes as the wheel with Ctrl, as a mouse's own
+// Ctrl and wheel does (w32_pinch_wheel, from the message loop, before what
+// scrolls); a touch screen's comes as WM_GESTURE.
+static int w32_pinch_at(HWND under, POINT screen, double by) {
+    for (HWND h = under; h; h = GetAncestor(h, GA_PARENT)) {
+        int handle = handle_for_hwnd(h);
+        if (handle < 1 || !aether_ui_pinch_wants(handle)) continue;
+        ScreenToClient(h, &screen);
+        return aether_ui_pinch_tell(handle, by, screen.x, screen.y);
+    }
+    return 0;
+}
+
+static int w32_pinch_wheel(HWND under, WPARAM wp, POINT screen) {
+    if (!under || !(GET_KEYSTATE_WPARAM(wp) & MK_CONTROL)) return 0;
+    // A label or a stack is not the window hit: down to the deepest first.
+    POINT local = screen;
+    ScreenToClient(under, &local);
+    for (HWND child; (child = w32_child_at(under, local)) != NULL; under = child)
+        MapWindowPoints(under, child, &local, 1);
+    return w32_pinch_at(under, screen, pow(1.1, (double)GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA));
+}
+
+static LRESULT CALLBACK w32_pinch_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+                                       UINT_PTR id, DWORD_PTR ref) {
+    static ULONGLONG last = 0;
+    if (msg == WM_NCDESTROY) RemoveWindowSubclass(hwnd, w32_pinch_proc, id);
+    if (msg == WM_GESTURE) {
+        GESTUREINFO gi;
+        memset(&gi, 0, sizeof(gi));
+        gi.cbSize = sizeof(gi);
+        if (GetGestureInfo((HGESTUREINFO)lp, &gi) && gi.dwID == GID_ZOOM) {
+            ULONGLONG now = gi.ullArguments;   // how far apart the fingers are
+            if (!(gi.dwFlags & GF_BEGIN) && last > 0 && now > 0) {
+                POINT at = { gi.ptsLocation.x, gi.ptsLocation.y };
+                ScreenToClient(hwnd, &at);
+                aether_ui_pinch_tell((int)ref, (double)now / (double)last, at.x, at.y);
+            }
+            last = now;
+            CloseGestureInfoHandle((HGESTUREINFO)lp);
+            return 0;
+        }
+    }
+    return DefSubclassProc(hwnd, msg, wp, lp);
+}
+
+void aether_ui_pinch_arm_impl(int handle) {
+    Widget* w = widget_at(handle);
+    if (w && w->hwnd) SetWindowSubclass(w->hwnd, w32_pinch_proc, 22, (DWORD_PTR)handle);
+}
+
 // A control that takes its own mouse (a button, a field): the same drag,
 // tracked on the control's window.
 static LRESULT CALLBACK w32_wdrag_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
                                        UINT_PTR id, DWORD_PTR ref) {
     (void)id; (void)ref;
     switch (msg) {
-        case WM_LBUTTONDOWN: {
+        case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: {   // a second, soon after a click
             LRESULT r = DefSubclassProc(hwnd, msg, wp, lp);
-            if (!g_drag_target) w32_drag_begin(hwnd, lp);
+            if (!g_drag_target && (msg == WM_LBUTTONDOWN || (IsWindow(hwnd) && (GetKeyState(VK_LBUTTON) & 0x8000))))
+                w32_drag_begin(hwnd, lp);
             return r;
         }
         case WM_MOUSEMOVE:
@@ -10119,7 +10168,7 @@ char* aether_ui_clipboard_read_impl(void) {
 
 // The files, as Explorer's Copy leaves them (CF_HDROP): a DROPFILES, then the
 // full paths, each with its NUL, and one more NUL to end the list.
-int aether_ui_clipboard_write_files_impl(const char* joined) {
+static HGLOBAL w32_hdrop_for(const char* joined) {
     HGLOBAL mem = NULL;
     size_t used = 0;   // wide characters, the last NUL left out
     for (const char* p = joined; *p; ) {
@@ -10145,6 +10194,11 @@ int aether_ui_clipboard_write_files_impl(const char* joined) {
         list[used] = 0;
         GlobalUnlock(mem);
     }
+    return mem;
+}
+
+int aether_ui_clipboard_write_files_impl(const char* joined) {
+    HGLOBAL mem = w32_hdrop_for(joined);
     if (!mem) return 0;
     int open = 0, taken = 0;
     for (int i = 0; i < 10 && !(open = OpenClipboard(NULL)); i++) Sleep(10);
@@ -16827,7 +16881,7 @@ static void w32_drain_graveyard(void) {
 // rows. A tinted list that repopulates often would eventually stop drawing.
 static void w32_release_handle_state(int h) {
     if (h < 1) return;
-    aether_ui_richtext_forget(h);
+    aether_ui_richtext_forget(h); aether_ui_pinch_forget(h);
     w32_image_release(h);
     if (h <= w32_tint_len) {
         if (w32_tint_base[h - 1]) { DeleteObject(w32_tint_base[h - 1]);

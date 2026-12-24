@@ -709,6 +709,63 @@ int aether_ui_reveal(const char* path) {
     return 1;
 }
 
+// on_pinch's closures.
+typedef struct { int handle; void* closure; } AeuiPinch;
+static AeuiPinch* g_pinch = NULL;
+static int g_pinch_n = 0, g_pinch_cap = 0;
+void aether_ui_pinch_arm_impl(int handle);
+
+static AeuiPinch* pinch_of(int handle) {
+    for (int i = 0; i < g_pinch_n; i++) if (g_pinch[i].handle == handle) return &g_pinch[i];
+    return NULL;
+}
+
+void aether_ui_on_pinch(int handle, void* boxed) {
+    if (handle < 1 || !boxed) return;
+    AeuiPinch* p = pinch_of(handle);
+    if (p) { p->closure = boxed; return; }
+    if (g_pinch_n == g_pinch_cap) {
+        int cap = g_pinch_cap ? g_pinch_cap * 2 : 4;
+        AeuiPinch* grown = (AeuiPinch*)realloc(g_pinch, sizeof(AeuiPinch) * (size_t)cap);
+        if (!grown) return;
+        g_pinch = grown;
+        g_pinch_cap = cap;
+    }
+    g_pinch[g_pinch_n].handle = handle;
+    g_pinch[g_pinch_n++].closure = boxed;
+    aether_ui_pinch_arm_impl(handle);
+}
+
+int aether_ui_pinch_wants(int handle) { return pinch_of(handle) != NULL; }
+
+int aether_ui_pinch_tell(int handle, double scale, double x, double y) {
+    AeuiPinch* p = pinch_of(handle);
+    AeClosureLocal* c = p ? (AeClosureLocal*)p->closure : NULL;
+    if (!c || !c->fn || !(scale > 0.0)) return 0;
+    if (scale != 1.0) ((void(*)(void*, double, double, double))c->fn)(c->env, scale, x, y);
+    return 1;
+}
+
+void aether_ui_pinch_forget(int handle) {
+    AeuiPinch* p = pinch_of(handle);
+    if (p) *p = g_pinch[--g_pinch_n];
+}
+
+int aether_ui_driver_dragging = 0;
+int aether_ui_drag_files_impl(const char* joined);
+int aether_ui_drag_files(const char* joined) {
+    if (!joined || !joined[0]) return 0;
+    const char* h = getenv("AETHER_UI_HEADLESS");
+    if (!aether_ui_driver_dragging && !(h && h[0] && strcmp(h, "0") != 0)) return aether_ui_drag_files_impl(joined);
+    size_t n = strlen(joined) + 8;
+    char* rec = (char*)malloc(n);
+    if (!rec) return 0;
+    snprintf(rec, n, "drag:%s", joined);
+    aether_ui_opened_url_record(rec);
+    free(rec);
+    return 1;
+}
+
 // The spans of each rich label, in the order they are read. A label with none
 // yet has no entry until its first span or on_link.
 typedef struct { char* text; char* link; int style, rgb; } AeuiSpan;

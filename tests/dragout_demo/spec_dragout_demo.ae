@@ -1,0 +1,50 @@
+// spec_dragout_demo.ae — drag_files from a grid's on_drag, and on_pinch.
+//   UI_SPEC=dragout_demo/spec_dragout_demo tests/run_spec.sh
+import std.spec
+import uidriver
+
+// A press in a row's cell, and a drag: the grid's own on_drag. The click that
+// selects the row first (mods 1 to extend) leaves the focus on the grid.
+drag_row(select: int, mods: int, row: int) {
+    uidriver.click_widget_mods(uidriver.widget_id_by_text("drag me ${select}.txt"), mods)
+    grid = uidriver.focused_widget()
+    spec.assert_gt(grid, 0, "the grid")
+    cell = uidriver.widget_id_by_text("drag me ${row}.txt")
+    x = uidriver.widget_int_field_by_id(cell, "x") + 10 - uidriver.widget_int_field_by_id(grid, "x")
+    y = uidriver.widget_int_field_by_id(cell, "y") + 5 - uidriver.widget_int_field_by_id(grid, "y")
+    uidriver.post_ok("/widget/${grid}/drag?x=${x}&y=${y}&dx=30&dy=40", "a drag")
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "drag_files and on_pinch over AetherUIDriver") {
+        spec.it("the row pressed is the file dragged, once") callback {
+            drag_row(0, 0, 3)
+            b = uidriver.opened_urls()
+            spec.assert_contains(b, "drag me 3.txt", "that one's file")
+            spec.assert_eq(uidriver.count_occurrences(b, "drag:"), 1, "one drag")
+            spec.assert_eq(uidriver.count_occurrences(b, "drag me"), 1, "of one")
+        }
+
+        spec.it("a row of the selection takes the others along") callback {
+            uidriver.click_widget(uidriver.widget_id_by_text("drag me 1.txt"))
+            drag_row(3, 1, 2)
+            b = uidriver.opened_urls()
+            spec.assert_eq(uidriver.count_occurrences(b, "drag:"), 2, "one drag more")
+            spec.assert_eq(uidriver.count_occurrences(b, "drag me"), 4, "of three")
+            spec.assert_contains(b, "drag me 1.txt\\u000a", "a line each")
+        }
+
+        spec.it("a pinch zooms about where it is") callback {
+            cv = uidriver.canvas_widget_id()
+            uidriver.post_ok("/widget/${cv}/pinch?scale=2&x=100&y=60", "twice")
+            spec.assert_gt(uidriver.widget_id_by_text("zoom: 200% at 200,60"), 0, "twice as far from there")
+            uidriver.post_ok("/widget/${cv}/pinch?scale=0.5&x=100&y=60", "and half")
+            spec.assert_gt(uidriver.widget_id_by_text("zoom: 100% at 150,60"), 0, "back")
+            spec.assert_eq(uidriver.post_status("/widget/1/pinch?scale=2"), 404, "nobody hears it elsewhere")
+        }
+    }
+    return spec.run_summary(fw)
+}

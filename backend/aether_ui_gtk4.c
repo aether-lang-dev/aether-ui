@@ -467,6 +467,7 @@ static int app_capacity = 0;
 // resolves handle 0 to this — the driver's common "main window" case. It is
 // also window handle 1 in the multi-window registry (extra_windows below).
 static GtkWindow* primary_window = NULL;
+static void aeui_file_drop_attach(void);   // on_file_drop, below
 
 // ---------------------------------------------------------------------------
 // Surface table — "DSL with Scope" surfaces (window / render_to / record).
@@ -609,6 +610,7 @@ static void on_activate(GtkApplication* gtk_app, gpointer user_data) {
     gtk_window_set_title(GTK_WINDOW(window), entry->title);
     gtk_window_set_default_size(GTK_WINDOW(window), entry->width, entry->height);
     primary_window = GTK_WINDOW(window);   // overlay layer resolves handle 0 here
+    aeui_file_drop_attach();
     aeui_window_hears_keys(GTK_WINDOW(window));
     aeui_register_primary_window(GTK_WINDOW(window), entry->title);  // = handle 1
     aeui_attach_pending_shortcuts();       // item 9: queued ui.shortcut regs
@@ -6864,9 +6866,9 @@ static gboolean on_window_file_drop(GtkDropTarget* target, const GValue* value,
     return ok ? TRUE : FALSE;
 }
 
-void aether_ui_window_on_file_drop_impl(void* boxed_closure) {
-    aeui_file_drop_closure = (AeClosure*)boxed_closure;
-    if (!primary_window) return;   // attaches when the window appears
+// Now, or, asked for while the window is being built, when it is there.
+static void aeui_file_drop_attach(void) {
+    if (!aeui_file_drop_closure || !primary_window) return;
     static int drop_attached = 0;
     if (drop_attached) return;
     GtkDropTarget* tgt = gtk_drop_target_new(GDK_TYPE_FILE_LIST, GDK_ACTION_COPY);
@@ -6874,6 +6876,11 @@ void aether_ui_window_on_file_drop_impl(void* boxed_closure) {
     gtk_widget_add_controller(GTK_WIDGET(primary_window),
                               GTK_EVENT_CONTROLLER(tgt));
     drop_attached = 1;
+}
+
+void aether_ui_window_on_file_drop_impl(void* boxed_closure) {
+    aeui_file_drop_closure = (AeClosure*)boxed_closure;
+    aeui_file_drop_attach();
 }
 
 int aether_ui_modifiers_impl(void) {
@@ -10440,14 +10447,122 @@ static void aeui_drag_call(AeClosure* c, int phase, double x, double y) {
     if (c && c->fn)
         ((void(*)(void*, intptr_t, double, double))c->fn)(c->env, (intptr_t)phase, x, y);
 }
-static void on_wdrag_begin(GtkGestureDrag* g, double x, double y, gpointer d) {
-    (void)g; aeui_drag_call((AeClosure*)d, 0, x, y);
+static GtkGestureDrag* aeui_wdragging = NULL;   // the one whose closure runs
+static void aeui_wdrag_tell(GtkGestureDrag* g, gpointer d, int phase, double x, double y) {
+    aeui_wdragging = g;
+    aeui_drag_call((AeClosure*)d, phase, x, y);
+    aeui_wdragging = NULL;
 }
-static void on_wdrag_update(GtkGestureDrag* g, double x, double y, gpointer d) {
-    (void)g; aeui_drag_call((AeClosure*)d, 1, x, y);
+static void on_wdrag_begin(GtkGestureDrag* g, double x, double y, gpointer d) { aeui_wdrag_tell(g, d, 0, x, y); }
+static void on_wdrag_update(GtkGestureDrag* g, double x, double y, gpointer d) { aeui_wdrag_tell(g, d, 1, x, y); }
+static void on_wdrag_end(GtkGestureDrag* g, double x, double y, gpointer d) { aeui_wdrag_tell(g, d, 2, x, y); }
+
+static void on_files_drag_over(GdkDrag* drag, gpointer data) {
+    (void)data;
+    g_signal_handlers_disconnect_by_func(drag, G_CALLBACK(on_files_drag_over), data);
+    g_object_unref(drag);
 }
-static void on_wdrag_end(GtkGestureDrag* g, double x, double y, gpointer d) {
-    (void)g; aeui_drag_call((AeClosure*)d, 2, x, y);
+static void on_files_drag_cancel(GdkDrag* drag, GdkDragCancelReason why, gpointer data) {
+    (void)why;
+    gdk_drag_drop_done(drag, FALSE);
+    g_signal_handlers_disconnect_by_func(drag, G_CALLBACK(on_files_drag_cancel), data);
+    on_files_drag_over(drag, data);
+}
+static gboolean wdrag_let_go(gpointer g) {
+    gtk_event_controller_reset(GTK_EVENT_CONTROLLER(g));
+    g_object_unref(g);
+    return G_SOURCE_REMOVE;
+}
+
+int aether_ui_drag_files_impl(const char* joined) {
+    GtkGestureDrag* g = aeui_wdragging;
+    GtkWidget* w = g ? gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g)) : NULL;
+    GtkNative* native = w ? gtk_widget_get_native(w) : NULL;
+    GdkDevice* device = g ? gtk_gesture_get_device(GTK_GESTURE(g)) : NULL;
+    if (!native || !device) return 0;
+    // GTK's own list of files, which a target in this program takes as it is
+    // and others are given as text/uri-list.
+    GSList* list = NULL;
+    char** paths = g_strsplit(joined, "\n", -1);
+    for (int i = 0; paths[i]; i++)
+        if (paths[i][0]) list = g_slist_append(list, g_file_new_for_path(paths[i]));
+    g_strfreev(paths);
+    if (!list) return 0;
+    GValue v = G_VALUE_INIT;
+    g_value_init(&v, GDK_TYPE_FILE_LIST);
+#if GTK_CHECK_VERSION(4, 8, 0)
+    g_value_take_boxed(&v, gdk_file_list_new_from_list(list));
+#else
+    g_value_set_boxed(&v, list);   // what a GdkFileList is
+#endif
+    g_slist_free_full(list, g_object_unref);
+    GdkContentProvider* files = gdk_content_provider_new_for_value(&v);
+    g_value_unset(&v);
+    GdkDrag* drag = gdk_drag_begin(gtk_native_get_surface(native), device, files, GDK_ACTION_COPY, 0, 0);
+    g_object_unref(files);
+    if (!drag) return 0;
+    char* first = g_strndup(joined, strcspn(joined, "\n"));
+    GFile* f = g_file_new_for_path(first);
+    GFileInfo* info = g_file_query_info(f, G_FILE_ATTRIBUTE_STANDARD_ICON, 0, NULL, NULL);
+    GIcon* icon = info ? g_file_info_get_icon(info) : NULL;
+    GtkWidget* img = icon ? gtk_image_new_from_gicon(icon) : gtk_image_new_from_icon_name("text-x-generic");
+    gtk_image_set_pixel_size(GTK_IMAGE(img), 32);
+    gtk_drag_icon_set_child(GTK_DRAG_ICON(gtk_drag_icon_get_for_drag(drag)), img);
+    if (info) g_object_unref(info);
+    g_object_unref(f);
+    g_free(first);
+    g_signal_connect(drag, "dnd-finished", G_CALLBACK(on_files_drag_over), NULL);
+    g_signal_connect(drag, "cancel", G_CALLBACK(on_files_drag_cancel), NULL);
+    // The pointer is the drag's from here: the gesture ends (phase 2) once the
+    // closure asking has returned.
+    g_idle_add(wdrag_let_go, g_object_ref(g));
+    return 1;
+}
+
+// on_pinch: a touchpad's or a screen's two fingers, and Ctrl with the wheel.
+static double g_pinch_last = 1.0;
+static int aeui_handle_of(GtkWidget* w) {
+    for (int i = 0; i < widget_count; i++) if (widgets[i] == w) return i + 1;
+    return 0;
+}
+static void on_pinch_begin(GtkGesture* g, GdkEventSequence* s, gpointer d) {
+    (void)g; (void)s; (void)d;
+    g_pinch_last = 1.0;
+}
+static void on_pinch_scale(GtkGestureZoom* g, double scale, gpointer d) {
+    (void)d;
+    double x = 0, y = 0, by = scale / g_pinch_last;
+    g_pinch_last = scale;
+    gtk_gesture_get_bounding_box_center(GTK_GESTURE(g), &x, &y);
+    aether_ui_pinch_tell(aeui_handle_of(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g))), by, x, y);
+}
+static gboolean on_pinch_wheel(GtkEventControllerScroll* c, double dx, double dy, gpointer d) {
+    (void)dx; (void)d;
+    GtkEventController* ec = GTK_EVENT_CONTROLLER(c);
+    if (!(gtk_event_controller_get_current_event_state(ec) & GDK_CONTROL_MASK)) return FALSE;
+#if GTK_CHECK_VERSION(4, 8, 0)
+    if (gtk_event_controller_scroll_get_unit(c) == GDK_SCROLL_UNIT_SURFACE) dy /= 50.0;
+#endif
+    GtkWidget* w = gtk_event_controller_get_widget(ec);
+    GtkNative* native = gtk_widget_get_native(w);
+    double x = 0, y = 0, nx = 0, ny = 0;
+    if (native && gdk_event_get_position(gtk_event_controller_get_current_event(ec), &x, &y)) {
+        gtk_native_get_surface_transform(native, &nx, &ny);
+        gtk_widget_translate_coordinates(GTK_WIDGET(native), w, x - nx, y - ny, &x, &y);
+    }
+    return aether_ui_pinch_tell(aeui_handle_of(w), pow(1.1, -dy), x, y);
+}
+void aether_ui_pinch_arm_impl(int handle) {
+    GtkWidget* w = aether_ui_get_widget(handle);
+    if (!w) return;
+    GtkGesture* z = gtk_gesture_zoom_new();
+    g_signal_connect(z, "begin", G_CALLBACK(on_pinch_begin), NULL);
+    g_signal_connect(z, "scale-changed", G_CALLBACK(on_pinch_scale), NULL);
+    gtk_widget_add_controller(w, GTK_EVENT_CONTROLLER(z));
+    GtkEventController* s = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
+    gtk_event_controller_set_propagation_phase(s, GTK_PHASE_CAPTURE);   // before what scrolls
+    g_signal_connect(s, "scroll", G_CALLBACK(on_pinch_wheel), NULL);
+    gtk_widget_add_controller(w, s);
 }
 
 // pointer_cursor: GTK names cursors as CSS does, so the vocabulary passes
@@ -11287,7 +11402,7 @@ static void unregister_widget_tree(GtkWidget* w) {
         c = next;
     }
     for (int i = 0; i < widget_count; i++) {
-        if (widgets[i] == w) { widgets[i] = NULL; aether_ui_richtext_forget(i + 1); break; }
+        if (widgets[i] == w) { widgets[i] = NULL; aether_ui_richtext_forget(i + 1); aether_ui_pinch_forget(i + 1); break; }
     }
 }
 

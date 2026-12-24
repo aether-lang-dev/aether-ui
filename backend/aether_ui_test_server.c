@@ -1429,7 +1429,10 @@ static void handle_request_inner(AeuiReply* out,
                      + (room > 0 ? d / room * (top - min) : 0.0);
         }
         // ?mods=N: the modifier keys the handler reads, as a click's.
+        // The driver's pointer is not a real one: files it drags are recorded.
+        aether_ui_driver_dragging = 1;
         dispatch_and_reply(out, h, &ctx, "dragged");
+        aether_ui_driver_dragging = 0;
     } else if (method == 1 && strncmp(path, "/widget/", 8) == 0
                && strstr(path, "/text_click")) {
         // POST /widget/{id}/text_click?at=N[&count=K][&button=B] -- a press
@@ -1639,6 +1642,19 @@ static void handle_request_inner(AeuiReply* out,
         char body[64];
         snprintf(body, sizeof(body), "{\"ok\":true,\"position\":%d}", ctx.retval);
         send_http(out, 200, "OK", "application/json", body);
+    } else if (method == 1 && strncmp(path, "/widget/", 8) == 0
+               && strstr(path, "/pinch")) {
+        // POST /widget/{id}/pinch?scale=1.5[&x=&y=] — two fingers spread to
+        // 1.5 times (or closed, under 1) at (x, y) in the widget: on_pinch.
+        const char* sc = extract_query_param(path, "scale");
+        double scale = sc ? atof(sc) : 1.0;
+        const char* xs = extract_query_param(path, "x");
+        double x = xs ? atof(xs) : 0.0;
+        const char* ys = extract_query_param(path, "y");
+        double y = ys ? atof(ys) : 0.0;
+        int ok = aether_ui_pinch_tell(extract_id_from_path(path, "/widget/"), scale, x, y);
+        send_http(out, ok ? 200 : 404, ok ? "OK" : "Not Found", "application/json",
+                  ok ? "{\"ok\":true}" : "{\"error\":\"nobody there hears a pinch\"}");
     } else if (method == 1 && strncmp(path, "/widget/", 8) == 0
                && strstr(path, "/follow")) {
         // POST /widget/{id}/follow?i=N — follow the link of a richtext's span
@@ -1883,10 +1899,10 @@ static void handle_request_inner(AeuiReply* out,
         } else if (strstr(path, "/delta")) {
             ctx.action = AETHER_DRV_CANVAS_DELTA;
             what = "no canvas pointer-delta handler";
-        } else if (strstr(path, "/rightclick")) {
+        } else if (strstr(path, "/rightclick") || strstr(path, "/secondary_click")) {   // as a widget's is called
             ctx.action = AETHER_DRV_CANVAS_RIGHT_CLICK;
             what = "no canvas right-click handler";
-        } else if (strstr(path, "/dblclick")) {
+        } else if (strstr(path, "/dblclick") || strstr(path, "/double_click")) {
             ctx.action = AETHER_DRV_CANVAS_DOUBLE_CLICK;
             what = "no canvas double-click handler";
         } else if (strstr(path, "/click")) {

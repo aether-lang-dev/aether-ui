@@ -9,7 +9,9 @@
 //   3 CSS          css() type < class < id < the shape's own fill.
 //   4 clicks       a right click and a double click reach the shape's
 //                  on_right_click / on_double_click (driver: /rightclick and
-//                  /dblclick, the same canvas hooks a real mouse fires).
+//                  /dblclick, the same canvas hooks a real mouse fires; here
+//                  by the names a widget's have, /secondary_click and
+//                  /double_click, which do the same).
 //   5 group alpha  g() { opacity(0.5) } composites its children once: the
 //                  overlap of two red squares is the same pink as either.
 //   6 text moved   a text's transform: the flush rebuilt text without it,
@@ -179,10 +181,10 @@ main() {
         }
         spec.it("a double click runs on_double_click") callback {
             assert_px(4, 150.0, 50.0, 0xff0000, "the double-click target starts red")
-            uidriver.post_ok("/canvas/4/rightclick?x=${px_x(4, 150.0)}&y=${px_y(4, 50.0)}", "POST canvas rightclick")
+            uidriver.post_ok("/canvas/4/secondary_click?x=${px_x(4, 150.0)}&y=${px_y(4, 50.0)}", "POST canvas rightclick")
             sleep(300)
             assert_px(4, 150.0, 50.0, 0xff0000, "a right click is not a double click")
-            uidriver.post_ok("/canvas/4/dblclick?x=${px_x(4, 150.0)}&y=${px_y(4, 50.0)}", "POST canvas dblclick")
+            uidriver.post_ok("/canvas/4/double_click?x=${px_x(4, 150.0)}&y=${px_y(4, 50.0)}", "POST canvas dblclick")
             spec.assert_true(wait_px(4, 150.0, 50.0, 0x0000ff) == 1, "the double click turned it blue")
         }
     }

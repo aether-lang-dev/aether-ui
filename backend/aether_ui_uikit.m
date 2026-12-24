@@ -6355,6 +6355,30 @@ static void aeui_drag_call(AeClosure* c, int phase, double x, double y) {
 }
 @end
 
+// A drag to other apps begins with the system's own long press, on a view that
+// has a UIDragInteraction: a pan already going cannot become one.
+int aether_ui_drag_files_impl(const char* joined) { (void)joined; return 0; }
+
+@interface AeuiPinchTarget : NSObject
++ (void)pinch:(UIPinchGestureRecognizer*)g;
+@end
+@implementation AeuiPinchTarget
++ (void)pinch:(UIPinchGestureRecognizer*)g {
+    UIView* v = g.view;
+    if (!v || (g.state != UIGestureRecognizerStateBegan && g.state != UIGestureRecognizerStateChanged)) return;
+    double by = g.scale;
+    g.scale = 1.0;   // so the next is since this one
+    CGPoint at = [g locationInView:v];
+    aether_ui_pinch_tell(aether_ui_handle_for_widget((__bridge void*)v), by, at.x, at.y);
+}
+@end
+void aether_ui_pinch_arm_impl(int handle) {
+    UIView* v = (__bridge UIView*)aether_ui_get_widget(handle);
+    v.userInteractionEnabled = YES;
+    [v addGestureRecognizer:[[UIPinchGestureRecognizer alloc]
+        initWithTarget:[AeuiPinchTarget class] action:@selector(pinch:)]];
+}
+
 // pointer_cursor: iPadOS has a pointer only under a trackpad or mouse; a
 // UIPointerInteraction gives the view its style there: a beam with left and
 // right arrows for col-resize (up and down for row-resize), a text beam, the
@@ -8582,7 +8606,7 @@ static void aeui_unregister_view_tree(UIView* v) {
     for (UIView* c in [v.subviews copy]) aeui_unregister_view_tree(c);
     int h = aether_ui_handle_for_widget((__bridge void*)v);
     if (h < 1) return;
-    aether_ui_richtext_forget(h);
+    aether_ui_richtext_forget(h); aether_ui_pinch_forget(h);
     widgets[h - 1] = nil;
     widget_types[h - 1] = AUI_UNKNOWN;
     free(widget_classes[h - 1]);

@@ -88,6 +88,22 @@ const char* aether_ui_richtext_link(int handle, int span);
 int  aether_ui_richtext_style(int handle, int span);
 int  aether_ui_richtext_rgb(int handle, int span);
 void aether_ui_richtext_forget(int handle);         /* the widget is gone */
+/* Two fingers spread or closed over a widget: on_pinch keeps the closure and
+ * has the backend listen (arm); the backend says how much bigger since it last
+ * said, and where in the widget (tell: 1 if somebody heard, wants: 1 if
+ * somebody would). */
+void aether_ui_on_pinch(int handle, void* boxed_closure);
+void aether_ui_pinch_arm_impl(int handle);
+int  aether_ui_pinch_wants(int handle);
+int  aether_ui_pinch_tell(int handle, double scale, double x, double y);
+void aether_ui_pinch_forget(int handle);
+/* From inside an on_drag callback: the drag becomes one of these files (one a
+ * line), to any program that takes files. 1 when it did. Headless, and when
+ * the drag is the driver's, it is recorded ("drag:PATH\nPATH" in
+ * /opened_urls). */
+int  aether_ui_drag_files(const char* joined);
+int  aether_ui_drag_files_impl(const char* joined);
+extern int aether_ui_driver_dragging;
 void aether_ui_text_set_anchor(int handle, int anchor);
 int aether_ui_text_get_wrap(int handle);
 // A label's text wrapped at its width onto at most `lines` lines (the last

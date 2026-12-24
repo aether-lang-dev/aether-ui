@@ -842,7 +842,7 @@ static void aeui_retire_tree(JNIEnv* env, int handle) {
         if (widgets[i].parent == handle && widgets[i].view) aeui_retire_tree(env, i + 1);
     AeuiWidget* w = widget_at(handle);
     if (!w || !w->view) return;
-    aether_ui_richtext_forget(handle);
+    aether_ui_richtext_forget(handle); aether_ui_pinch_forget(handle);
     (*env)->DeleteGlobalRef(env, w->view);
     w->view = NULL;
     if (w->orig_bg) { (*env)->DeleteGlobalRef(env, w->orig_bg); w->orig_bg = NULL; }
@@ -4464,6 +4464,12 @@ static void aeui_drag_call(AeClosure* c, int phase, double x, double y) {
     if (c && c->fn)
         ((void(*)(void*, intptr_t, double, double))c->fn)(c->env, (intptr_t)phase, x, y);
 }
+
+// Neither yet: files leave an app here as content URIs, not paths, and two
+// fingers need a ScaleGestureDetector on the Java side. The driver's pinch is
+// heard.
+int aether_ui_drag_files_impl(const char* joined) { (void)joined; return 0; }
+void aether_ui_pinch_arm_impl(int handle) { (void)handle; }
 
 // pointer_cursor: View.setPointerIcon with the system icon (API 24), shown
 // under a mouse or a stylus; the readback is the name set.

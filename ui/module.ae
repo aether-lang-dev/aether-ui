@@ -175,7 +175,7 @@ exports (
     canvas_fill_text_turned, canvas_stroke_text_turned, canvas_width, canvas_height,
     canvas_group_begin, canvas_group_end, canvas_read_pixel,
     canvas_draw_image, canvas_draw_image_scaled, canvas_fill_linear_gradient, canvas_fill_radial_gradient,
-    on_hover, on_double_click, on_click, on_drag, ondrag, pointer_cursor, pointer_shape,
+    on_hover, on_double_click, on_click, on_drag, drag_files, on_pinch, ondrag, pointer_cursor, pointer_shape,
     on_focus_change, onfocuschange, key_text, text_measure, text_measure_height, text_lines,
     remove_child, clear_children,
     enable_test_server, enable_test_server_root, seal_widget, seal_subtree,
@@ -327,6 +327,8 @@ extern aether_ui_canvas_gesture_probe_impl(canvas_id: int, boxed_closure: ptr)
 
 extern aether_ui_text_create(label: string) -> Widget
 extern aether_ui_text_wrapped_create(label: string, wrap_px: int) -> Widget
+extern aether_ui_on_pinch(handle: Widget, boxed_closure: ptr)
+extern aether_ui_drag_files(joined: string) -> int
 extern aether_ui_richtext_create(wrap_px: int) -> Widget
 extern aether_ui_richtext_add(handle: Widget, text: string, style: int, rgb: int, link: string)
 extern aether_ui_richtext_clear(handle: Widget)
@@ -6146,6 +6148,9 @@ clipboard_read() -> string {
 // whether they were cut or copied. Phones have none: 0, and len 0. In a spec,
 // GET and POST /clipboard/files.
 clipboard_write_files(paths: string[]) -> int {
+    return aether_ui_clipboard_write_files(_paths_join(paths))
+}
+_paths_join(paths: string[]) -> string {
     joined = ""
     for (i = 0; i < paths.len; i++) {
         p = paths[i]
@@ -6153,7 +6158,7 @@ clipboard_write_files(paths: string[]) -> int {
             if string.length(joined) > 0 { joined = "${joined}\n${p}" } else { joined = "${p}" }
         }
     }
-    return aether_ui_clipboard_write_files(joined)
+    return joined
 }
 clipboard_read_files() -> string[] {
     return _paths_split(aether_ui_clipboard_read_files())
@@ -13200,6 +13205,38 @@ on_hover(handle: Widget, handler: fn) -> Widget {
 //   }
 on_drag(handle: Widget, handler: fn) -> Widget {
     aether_ui_on_drag_impl(handle, box_closure(handler))
+    return handle
+}
+
+// drag_files(paths): inside an on_drag callback, make this drag one of files,
+// to be let go in Finder, Explorer, Files or any program that takes them (this
+// one's own on_file_drop too). It is for what draggable(), one file a widget,
+// cannot say: several files, or whichever row of a grid was pressed.
+//   from = -1
+//   on_drag(datagrid_widget(g)) callback |phase: int, x: float, y: float| {
+//       if phase == 0 { from, _c = datagrid_cell_at(g, x as int, y as int) }
+//       if phase == 1 && from >= 0 {
+//           drag_files(paths_of(from))
+//           from = -1
+//       }
+//   }
+// 1 when it began; the on_drag then hears its phase 2 and no more. They are
+// copied, not moved. 0 on phones. Headless, or when the drag is the driver's,
+// it is recorded: GET /opened_urls has "drag:PATH", more paths a line each.
+drag_files(paths: string[]) -> int {
+    return aether_ui_drag_files(_paths_join(paths))
+}
+
+// on_pinch(widget) callback |scale: float, x: float, y: float| { ... }: two
+// fingers spread or closed over a widget, on a touchpad or a touch screen, for
+// zooming what is under them. scale is how much bigger since the last call (1.1
+// a tenth), so zoom = zoom * scale; (x, y) is where between the fingers, in the
+// widget. On Linux and Windows Ctrl with the wheel is the same, a tenth a notch,
+// and canvas_on_scroll does not hear those notches. For a canvas,
+// on_pinch(canvas_widget(cv)). Not on Android yet. The driver's
+// POST /widget/{id}/pinch?scale=&x=&y=.
+on_pinch(handle: Widget, handler: fn) -> Widget {
+    aether_ui_on_pinch(handle, box_closure(handler))
     return handle
 }
 

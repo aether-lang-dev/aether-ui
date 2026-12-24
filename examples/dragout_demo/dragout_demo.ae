@@ -1,0 +1,85 @@
+// dragout_demo — files dragged out of a grid, and a pinch. A row of the grid
+// is dragged to Finder, Explorer or Files as the file it names; with several
+// rows selected and one of them pressed, all of them go (drag_files, from
+// on_drag). They can be let go on this window too, which lists them. The
+// canvas below is zoomed by two fingers, or Ctrl and the wheel, about where
+// they are (on_pinch). Driven by tests/dragout_demo.
+import ui (window, vstack, text, bind_text, ui_state_s, ui_set_s,
+    datagrid, cells, headers, datagrid_widget,
+    datagrid_cell_at, datagrid_is_selected, on_drag, drag_files, on_file_drop,
+    on_pinch, canvas_create, canvas_widget, canvas_begin_path, canvas_arc,
+    canvas_fill, canvas_clear, canvas_redraw, enable_test_server)
+import std.os (os_getenv)
+import std.string
+import std.fs
+
+struct Look { zoom: float, x: float, y: float }
+
+draw(cv: int, k: *Look) {
+    canvas_clear(cv)
+    canvas_begin_path(cv)
+    canvas_arc(cv, k.x, k.y, 20.0 * k.zoom, 0.0, 6.2832)
+    canvas_fill(cv, 0.2, 0.4, 0.8, 1.0, 0)
+    canvas_redraw(cv)
+}
+
+// The files to drag for a press on a row: the selection, if it is in that.
+chosen(g: ptr, dir: string, row: int) -> string[] {
+    one = datagrid_is_selected(g, row, 0) == 0
+    n = 0
+    for (i = 0; i < 6; i++) { if i == row || (!one && datagrid_is_selected(g, i, 0) == 1) { n++ } }
+    out = make([]string, n)
+    n = 0
+    for (i = 0; i < 6; i++) {
+        if i == row || (!one && datagrid_is_selected(g, i, 0) == 1) {
+            out[n] = "${dir}/drag me ${i}.txt"
+            n++
+        }
+    }
+    return out
+}
+
+main() {
+    dir = os_getenv("DRAGOUT_DIR")
+    if dir == null { dir = "/tmp" }
+    for (i = 0; i < 6; i++) { _w = fs.write("${dir}/drag me ${i}.txt", "file ${i}\n") }
+    said = ui_state_s("dropped: nothing")
+    pinched = ui_state_s("zoom: 100%")
+    k = heap.new(Look)
+    k.zoom = 1.0
+    k.x = 150.0
+    k.y = 60.0
+    from = -1
+    window("drag out", 340, 380) {
+        vstack(6) {
+            g = datagrid(6, 1, 6, 1, 0) {
+                cells() callback |r: int, _c: int| { return "drag me ${r}.txt" }
+                headers() callback |_c: int| { return "Name" }
+            }
+            on_drag(datagrid_widget(g)) callback |phase: int, x: float, y: float| {
+                if phase == 0 { from, _col = datagrid_cell_at(g, x as int, y as int) }
+                if phase == 1 && from >= 0 {
+                    row = from
+                    from = -1
+                    drag_files(chosen(g, dir, row))
+                }
+            }
+            bind_text(text(""), said)
+            cv = canvas_create(300, 120)
+            draw(cv, k)
+            on_pinch(canvas_widget(cv)) callback |scale: float, x: float, y: float| {
+                // What is under the fingers stays there.
+                k.x = x + (k.x - x) * scale
+                k.y = y + (k.y - y) * scale
+                k.zoom = k.zoom * scale
+                draw(cv, k)
+                ui_set_s(pinched, "zoom: ${(k.zoom * 100.0 + 0.5) as int}% at ${k.x as int},${k.y as int}")
+            }
+            bind_text(text(""), pinched)
+            on_file_drop(|paths: ptr, n: int| {
+                ui_set_s(said, "dropped: ${n}, ${string.string_array_get(paths, 0)}")
+            })
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}

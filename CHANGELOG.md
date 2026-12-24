@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The driver's `/canvas/{id}/double_click` and `/secondary_click`** are
+  `dblclick` and `rightclick`, by the names a widget's have.
+- **`drag_files(paths)`**: inside an `on_drag` callback, the drag becomes one
+  of files, to be let go in Finder, Explorer or Files. For what `draggable`,
+  one file a widget, cannot say: several at once, or whichever row of a grid
+  was pressed. Not on phones. `dragout_demo`.
+- **`on_pinch(widget) callback |scale, x, y|`**: two fingers spread or closed
+  over a widget, and on Linux and Windows Ctrl with the wheel. Not on Android
+  yet. The driver's `POST /widget/{id}/pinch`.
 - **`richtext(wrap) { … }`**: a label with several kinds of words in it, by
   `span("12 files", "bold")`, `span_color` and `span_link`. It wraps, is
   selected and is copied as one text. A link opens, or calls
@@ -753,6 +762,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **GTK4: files dropped on the window arrive.** `on_file_drop` called while the
+  window was being built, as apps do, was never attached to it: only the
+  driver's drops were heard. `dragout_demo` now drops files with a real pointer
+  in CI.
+- **Win32: a drag that begins soon after a click is heard.** Windows calls such a
+  press a double click, and `on_drag` did not begin from one.
 - **iOS: `file_icon("")` is empty**, as elsewhere, a tint is reported as its
   colour, and a tinted icon keeps its tint when it is given another path.
 - **iOS and Android: `on_tab_change` runs only when the page changes**, as on
