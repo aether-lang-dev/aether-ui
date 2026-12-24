@@ -12199,11 +12199,14 @@ static int aeui_focus_move(int backward) {
     return moved;
 }
 
+static void aeui_popup_chosen(int menu_handle, const char* label);
+
 static void hook_dispatch_action(AetherDriverActionCtx* ctx) {
     /* The NATIVE menu path: activate the GAction the item's GMenuItem names,
        exactly as GtkPopoverMenuBar does on a click -- not the label side-store
        AETHER_DRV_MENU_ACTIVATE uses. Only this reaches a wrong action name. */
     if (ctx->action == AETHER_DRV_MENU_NATIVE_ACTIVATE) {
+        aeui_popup_chosen(ctx->handle, ctx->sval);
         ctx->retval = aeui_menu_native_activate(ctx->handle, ctx->sval);
         ctx->result = 0;
         ctx->done = 1;
@@ -12220,6 +12223,7 @@ static void hook_dispatch_action(AetherDriverActionCtx* ctx) {
        server hopped over with run_on_ui_thread), so the invoke happens
        directly rather than through test_action_idle's numeric table. */
     if (ctx->action == AETHER_DRV_MENU_ACTIVATE) {
+        aeui_popup_chosen(ctx->handle, ctx->sval);
         ctx->retval = aether_ui_menu_item_invoke(ctx->handle, ctx->sval);
         ctx->result = 0;
         ctx->done = 1;
@@ -13068,6 +13072,40 @@ void aether_ui_menu_clear(int menu_handle) {
     aeui_accel_forget(menu_handle);
 }
 
+// The popped menu that is up: a child of its anchor, so it goes when the
+// anchor does. It was left on a destroyed one, and the next menu_clear, which
+// tells the popover its model changed, crashed.
+static GtkWidget* aeui_popup = NULL;   // weak
+static int aeui_popup_menu = 0;
+
+static void aeui_popup_off(GtkWidget* pop) {
+    if (gtk_widget_get_parent(pop)) gtk_widget_unparent(pop);
+}
+static gboolean aeui_popup_off_idle(gpointer pop) {
+    aeui_popup_off(GTK_WIDGET(pop));
+    g_object_unref(pop);
+    return G_SOURCE_REMOVE;
+}
+// After the click that closed it: the item is still being activated.
+static void on_popup_closed(GtkWidget* pop, gpointer data) {
+    (void)data;
+    g_idle_add(aeui_popup_off_idle, g_object_ref(pop));
+}
+
+static void aeui_popup_close(void) {
+    if (aeui_popup) gtk_popover_popdown(GTK_POPOVER(aeui_popup));
+}
+
+// An item chosen by the driver closes its menu, as a person's click does. One
+// that is not in the menu leaves it up.
+static void aeui_popup_chosen(int menu_handle, const char* label) {
+    if (!aeui_popup || aeui_popup_menu != menu_handle || !label) return;
+    for (int i = 0; i < aether_ui_menu_item_count_for(menu_handle); i++) {
+        const char* l = aether_ui_menu_item_label_at(menu_handle, i);
+        if (l && strcmp(l, label) == 0) { aeui_popup_close(); return; }
+    }
+}
+
 void aether_ui_menu_popup(int menu_handle, int anchor_widget) {
     if (aeui_popup_note(menu_handle, anchor_widget)) return;   // the driver's: recorded
     // A standalone popup of a menu's GMenu model, anchored under the widget.
@@ -13086,12 +13124,18 @@ void aether_ui_menu_popup(int menu_handle, int anchor_widget) {
     // opens): its items' actions registered now, or they would do nothing.
     aeui_register_menu_actions((app_count > 0) ? apps[0].gtk_app : NULL);
 
+    aeui_popup_close();   // one at a time
     GtkWidget* pop = gtk_popover_menu_new_from_model(G_MENU_MODEL(e->model));
     gtk_widget_set_parent(pop, anchor);
+    g_signal_connect_object(anchor, "destroy", G_CALLBACK(aeui_popup_off), pop,
+                            G_CONNECT_SWAPPED);
+    if (aeui_popup) g_object_remove_weak_pointer(G_OBJECT(aeui_popup), (gpointer*)&aeui_popup);
+    aeui_popup = pop;
+    aeui_popup_menu = menu_handle;
+    g_object_add_weak_pointer(G_OBJECT(pop), (gpointer*)&aeui_popup);
     gtk_popover_set_has_arrow(GTK_POPOVER(pop), FALSE);
     gtk_popover_set_position(GTK_POPOVER(pop), GTK_POS_BOTTOM);
-    // Free the popover when it closes (it unparents itself on dispose).
-    g_signal_connect(pop, "closed", G_CALLBACK(gtk_widget_unparent), NULL);
+    g_signal_connect(pop, "closed", G_CALLBACK(on_popup_closed), NULL);
     gtk_popover_popup(GTK_POPOVER(pop));
 }
 

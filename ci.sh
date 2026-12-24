@@ -2342,6 +2342,14 @@ if [ "$SPEC_OK" -eq 1 ]; then
     UI_SPEC=secondary_demo/spec_secondary_demo \
     run_server_test "$(EX_BIN secondary_demo)" \
                     "$SCRIPT_DIR/tests/run_spec.sh" secondary_demo || FAIL=$((FAIL + 1))
+    if [ "$PLATFORM" = "linux" ] && [ "$LAUNCH_PREFIX" != "SKIP_RUNTIME" ]; then
+        # The menus above are recorded, not popped. These are up, and a real
+        # mouse and keyboard choose from them.
+        # shellcheck disable=SC2086
+        $LAUNCH_PREFIX python3 "$SCRIPT_DIR/tests/secondary_demo/popup_anchor_x11.py" "$(EX_BIN secondary_demo)" 9390
+        rc=$?
+        [ $rc -eq 0 ] || [ $rc -eq 77 ] || FAIL=$((FAIL + 1))
+    fi
 fi
 
 echo

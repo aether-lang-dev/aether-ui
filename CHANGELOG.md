@@ -622,6 +622,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **GTK: an item of a popped menu (`menu_popup`) runs when a person chooses
+  it.** The menu was taken down before its item was activated, so a click or
+  Return on one did nothing; the driver's `/menu` route went round it.
+- **GTK: a popped menu whose anchor is destroyed goes with it.** It was left on
+  the dead widget and the next `menu_clear` crashed. The driver's `/menu`
+  activate closes the menu, as a click does. Found by Grove.
 - **Driver: a request holds the modifier keys it names, or none.** Without
   `?mods=` a handler's `modifiers()` read the real keyboard, so a spec's plain
   click was a Cmd-click if somebody at the machine held Cmd. `mods=N` now works
