@@ -11,10 +11,17 @@ AETHERC="aetherc"
 # installed prefix AND a dev build tree — e.g. the MSYS2/MinGW winbaz box, where
 # aether lives at C:\Users\paul\aether\build with no /usr/local prefix). Fall
 # back to the canonical Linux install layout when `ae cflags` is unavailable.
+# The -f flags are how the generated C must be compiled: signed arithmetic that
+# wraps, and from Aether 0.1025.0 -fno-ipa-bit-cp, without which GCC 15 and 16
+# pass a wrong constant to a function at -O2 (Windows builds here are). They
+# depend on the compiler, so it is named when it is not ae's own choice.
+AETHER_FOR_CC=()
+if [ -n "${CC:-}" ]; then AETHER_FOR_CC=(--cc "$CC")
+elif [ "$(uname -s)" = "FreeBSD" ]; then AETHER_FOR_CC=(--cc clang); fi
 # The include flags: -I and, since Aether 0.801.0, `-idirafter DIR` pairs (ae
 # cflags moved the runtime/std header dirs there, so an -I-only filter drops
 # aether_panic.h and friends).
-AETHER_CFLAGS_INC="$(ae cflags 2>/dev/null | tr ' ' '\n' | awk 'p{print;p=0;next} /^-idirafter$/{print;p=1;next} /^-I/{print}' | tr '\n' ' ' || true)"
+AETHER_CFLAGS_INC="$(ae cflags ${AETHER_FOR_CC[@]+"${AETHER_FOR_CC[@]}"} 2>/dev/null | tr ' ' '\n' | awk 'p{print;p=0;next} /^-idirafter$/{print;p=1;next} /^-I/{print} /^-f/{print}' | tr '\n' ' ' || true)"
 if [ -n "$AETHER_CFLAGS_INC" ]; then
     AETHER_INCLUDES="$AETHER_CFLAGS_INC"
 else
@@ -181,9 +188,13 @@ case "$OS" in
         # video_frame never linked on Windows. Contrib libraries go back to
         # the default search (import library first, else the archive).
         AETHER_LIBS="$(ae_libs)"
+        # The manifest `ae build` links into every program: it reads its UTF-8
+        # strings as UTF-8, so it can open café.txt. In releases from 0.1027.0.
+        MANIFEST="$AETHER_LIB_PATH/aether_manifest.o"
+        [ -f "$MANIFEST" ] || MANIFEST=""
         gcc ${AETHER_UI_OPT:--O2} -g -pipe \
             $AETHER_INCLUDES $EXTRA_INCLUDES \
-            $UI_CFLAGS "$C_FILE" $UI_SOURCES \
+            $UI_CFLAGS "$C_FILE" $UI_SOURCES ${MANIFEST:+"$MANIFEST"} \
             -L"$AETHER_LIB_PATH" -laether \
             -o "$ACTUAL_OUT" \
             $UI_LIBS -lpcre2-8 -lssl -lcrypto -pthread -lm \

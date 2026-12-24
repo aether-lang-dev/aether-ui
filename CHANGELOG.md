@@ -722,6 +722,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`build.sh` compiles as `ae build` does**: with the flags `ae cflags` asks
+  for (GCC 15 and 16 could pass a wrong constant at `-O2`), and on Windows with
+  Aether's UTF-8 manifest where the release has it (0.1027.0), so a program can
+  open `café.txt`.
 - **Linux: an image is the size `image_size` gives it** when its picture is
   larger; it was its picture's size. A grid's icons too.
 - **A datagrid's icons cost less as it scrolls**: a cell takes the picture of
