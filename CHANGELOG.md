@@ -622,6 +622,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **macOS, iOS: a picture decoded in `ui.background` gives its memory back**
+  (`vg.image_bytes`, `vg.image_bytes_str`). Each one stayed for good: Grove,
+  scrolling through 600 thumbnails, reached 8 GB. Found by Grove.
 - **Win32: `widget_shown_rect` works in a window that is not on the screen**
   (`AETHER_UI_HEADLESS`, an ssh session). It said nothing showed, so a drop
   under test found no target, and `datagrid_cell_at` no cell.

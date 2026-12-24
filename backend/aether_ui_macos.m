@@ -7573,6 +7573,9 @@ unsigned char* aether_ui_image_decode_rgba_impl(const unsigned char* data, int l
     if (out_w) *out_w = 0;
     if (out_h) *out_h = 0;
     if (!data || length <= 0) return NULL;
+    // Its own pool: a ui.background worker lives on with no event loop to drain
+    // one, and each picture decoded there stayed for good.
+    @autoreleasepool {
     NSData* d = [NSData dataWithBytes:data length:(NSUInteger)length];
     NSImage* img = [[NSImage alloc] initWithData:d];
     if (!img) return NULL;
@@ -7595,6 +7598,7 @@ unsigned char* aether_ui_image_decode_rgba_impl(const unsigned char* data, int l
     if (out_w) *out_w = (int)w;
     if (out_h) *out_h = (int)h;
     return out;
+    }
 }
 
 // NSWorkspace answers for a path that does not exist too: it falls back to

@@ -19,6 +19,10 @@
 #ifdef __APPLE__
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <pthread.h>
+#include <mach/mach.h>
+double aether_ui_text_measure(double size, const char* text);   // vg's own externs
+double aether_ui_font_height(double size);
 #endif
 
 // Portable "set this env var if it isn't already set" — setenv() exists
@@ -388,6 +392,65 @@ static void test_sheets(void) {
     AE_CASE(1, "a second dismiss is a no-op, not a double free");
 }
 
+#ifdef __APPLE__
+static double footprint_mb(void) {
+    task_vm_info_data_t vi;
+    mach_msg_type_number_t n = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vi, &n) != KERN_SUCCESS) return 0;
+    return (double)vi.phys_footprint / (1024.0 * 1024.0);
+}
+
+typedef struct { unsigned char* bmp; int len; int bad; double decode_mb, text_mb; } OffMain;
+
+// 1000 x 1000, 24 bits a pixel, decoded 60 times: 3.8 MB each as RGBA.
+static void* off_main_calls(void* arg) {
+    OffMain* o = (OffMain*)arg;
+    double from = 0;
+    for (int i = 0; i < 65; i++) {
+        if (i == 5) from = footprint_mb();   // what the first few set up is not counted
+        int w = 0, h = 0;
+        unsigned char* px = aether_ui_image_decode_rgba_impl(o->bmp, o->len, &w, &h);
+        if (!px || w != 1000 || h != 1000) o->bad++;
+        free(px);
+    }
+    o->decode_mb = footprint_mb() - from;
+    char line[64];
+    for (int i = 0; i < 21000; i++) {
+        if (i == 1000) from = footprint_mb();
+        snprintf(line, sizeof line, "line %d of some text", i);
+        if (aether_ui_text_measure(13.0 + i % 7, line) <= 0) o->bad++;
+        aether_ui_font_height(13.0 + i % 7);
+    }
+    o->text_mb = footprint_mb() - from;
+    return NULL;
+}
+#endif
+
+// What an app calls from ui.background gives its memory back there. A worker
+// thread lives on and has no event loop to drain an autorelease pool, so each
+// picture decoded on one stayed for good.
+static void test_off_main_thread_memory(void) {
+    AE_TEST(off_main_thread_memory);
+#ifdef __APPLE__
+    OffMain o = {0};
+    o.len = 54 + 3000 * 1000;
+    o.bmp = (unsigned char*)malloc((size_t)o.len);
+    memset(o.bmp, 0x5a, (size_t)o.len);
+    memset(o.bmp, 0, 54);
+    int head[][2] = { {2, o.len}, {10, 54}, {14, 40}, {18, 1000}, {22, 1000}, {34, 3000 * 1000} };
+    o.bmp[0] = 'B'; o.bmp[1] = 'M'; o.bmp[26] = 1; o.bmp[28] = 24;
+    for (int i = 0; i < 6; i++) memcpy(o.bmp + head[i][0], &head[i][1], 4);
+    pthread_t t;
+    pthread_create(&t, NULL, off_main_calls, &o);
+    pthread_join(t, NULL);
+    free(o.bmp);
+    printf("  off the main thread: 60 pictures kept %.1f MB, 20000 text sizes %.1f MB\n", o.decode_mb, o.text_mb);
+    AE_CASE(o.bad == 0, "the picture decodes and the text measures");
+    AE_CASE(o.decode_mb < 40, "pictures decoded on a worker are given back");
+    AE_CASE(o.text_mb < 4, "text measured on a worker keeps nothing");
+#endif
+}
+
 // image_set_size again and again (a grid does it for each picture at every
 // redraw) moves the size it has. AppKit's image was given two constraints
 // more by each call.
@@ -424,6 +487,7 @@ int main(void) {
     test_input_widgets();
     test_picker_set_selected();
     test_image_set_size_again();
+    test_off_main_thread_memory();
     test_button_face();
     test_canvas();
     test_styling();

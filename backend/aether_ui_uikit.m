@@ -2083,6 +2083,9 @@ unsigned char* aether_ui_image_decode_rgba_impl(const unsigned char* data, int l
     if (out_w) *out_w = 0;
     if (out_h) *out_h = 0;
     if (!data || length <= 0) return NULL;
+    // Its own pool: a ui.background worker lives on with no event loop to drain
+    // one, and each picture decoded there stayed for good.
+    @autoreleasepool {
     NSData* d = [NSData dataWithBytes:data length:(NSUInteger)length];
     UIImage* img = [UIImage imageWithData:d];
     CGImageRef cg = img ? img.CGImage : NULL;
@@ -2104,6 +2107,7 @@ unsigned char* aether_ui_image_decode_rgba_impl(const unsigned char* data, int l
     if (out_w) *out_w = (int)w;
     if (out_h) *out_h = (int)h;
     return out;
+    }
 }
 
 void aether_ui_image_set_fill(int handle, int mode) {
