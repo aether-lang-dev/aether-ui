@@ -1296,6 +1296,28 @@ static void on_secondary_long_press(GtkGestureLongPress* g, double x, double y, 
         gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
 }
 
+// On the release, over the widget it was pressed on, as a click is.
+static void on_middle_released(GtkGestureClick* g, int n, double x, double y, gpointer data) {
+    (void)n;
+    GtkWidget* w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g));
+    if (!gtk_widget_contains(w, x, y)) return;
+    if (aeui_middle_fire(GPOINTER_TO_INT(data), x, y))
+        gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
+}
+static void on_middle_pressed(GtkGestureClick* g, int n, double x, double y, gpointer data) {
+    (void)n; (void)x; (void)y; (void)data;
+    gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);   // no ancestor's
+}
+static void aeui_middle_attach(int handle) {
+    GtkWidget* w = aether_ui_get_widget(handle);
+    if (!w) return;
+    GtkGesture* click = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), GDK_BUTTON_MIDDLE);
+    g_signal_connect(click, "pressed", G_CALLBACK(on_middle_pressed), NULL);
+    g_signal_connect(click, "released", G_CALLBACK(on_middle_released), GINT_TO_POINTER(handle));
+    gtk_widget_add_controller(w, GTK_EVENT_CONTROLLER(click));
+}
+
 static void aeui_secondary_attach(int handle) {
     GtkWidget* w = aether_ui_get_widget(handle);
     if (!w) return;
@@ -5474,6 +5496,26 @@ int aether_ui_clipboard_write_impl(const char* text) {
     return gdk_clipboard_is_local(clipboard);   // no longer another program's
 }
 
+// A list of GFiles as local paths, "\n" between them.
+static GString* aeui_paths_joined(GSList* files) {
+    GString* joined = g_string_new(NULL);
+    for (GSList* l = files; l; l = l->next) {
+        char* path = g_file_get_path(G_FILE(l->data));
+        if (!path) continue;   // non-local (smb://, trash://): no local path
+        // CRITICAL: a NEWLINE is legal in a filename, and this ABI separates
+        // paths with one. Delivering such a path would split it into two
+        // strings, NEITHER of which names a file that exists, and the app
+        // would act on both. For a file manager that could mean operating on
+        // the wrong path entirely, so the file is dropped from the batch
+        // instead: fewer paths, all of them real.
+        if (strchr(path, '\n')) { g_free(path); continue; }
+        if (joined->len) g_string_append_c(joined, '\n');
+        g_string_append(joined, path);
+        g_free(path);
+    }
+    return joined;
+}
+
 /* GTK4 only offers the clipboard as an async read, but the Aether surface is a
  * plain call, so the read is driven to completion on a nested main loop.
  *
@@ -5492,12 +5534,20 @@ typedef struct {
     char*      text;
     gboolean   finished;
     gboolean   abandoned;
+    gboolean   files;        /* the files on it, not its text */
 } AeuiClipRead;
 
 static void aeui_clip_read_done(GObject* src, GAsyncResult* res, gpointer data) {
     AeuiClipRead* c = (AeuiClipRead*)data;
     GError* err = NULL;
-    char* text = gdk_clipboard_read_text_finish(GDK_CLIPBOARD(src), res, &err);
+    char* text = NULL;
+    if (c->files) {
+        const GValue* v = gdk_clipboard_read_value_finish(GDK_CLIPBOARD(src), res, &err);
+        if (v && G_VALUE_HOLDS(v, GDK_TYPE_FILE_LIST))
+            text = g_string_free(aeui_paths_joined(g_value_get_boxed(v)), FALSE);
+    } else {
+        text = gdk_clipboard_read_text_finish(GDK_CLIPBOARD(src), res, &err);
+    }
     if (err) g_error_free(err);
     if (c->abandoned) {      /* caller already gave up: we own the context */
         g_free(text);
@@ -5515,8 +5565,7 @@ static gboolean aeui_clip_read_timeout(gpointer data) {
     return G_SOURCE_REMOVE;
 }
 
-char* aether_ui_clipboard_read_impl(void) {
-    if (aether_ui_clipboard_is_headless()) return aether_ui_clipboard_headless_read();
+static char* aeui_clip_read(gboolean files) {
     ensure_gtk_init();
     GdkDisplay* display = gdk_display_get_default();
     if (!display) return strdup("");
@@ -5525,7 +5574,9 @@ char* aether_ui_clipboard_read_impl(void) {
     AeuiClipRead* c = g_new0(AeuiClipRead, 1);
     c->loop = g_main_loop_new(NULL, FALSE);
     guint timeout_id = g_timeout_add(500, aeui_clip_read_timeout, c);
-    gdk_clipboard_read_text_async(clipboard, NULL, aeui_clip_read_done, c);
+    c->files = files;
+    if (files) gdk_clipboard_read_value_async(clipboard, GDK_TYPE_FILE_LIST, G_PRIORITY_DEFAULT, NULL, aeui_clip_read_done, c);
+    else gdk_clipboard_read_text_async(clipboard, NULL, aeui_clip_read_done, c);
     g_main_loop_run(c->loop);
 
     if (!c->finished) {          /* timed out: the callback inherits the context */
@@ -5540,6 +5591,87 @@ char* aether_ui_clipboard_read_impl(void) {
     g_free(c->text);
     g_free(c);
     return out;
+}
+
+char* aether_ui_clipboard_read_impl(void) {
+    if (aether_ui_clipboard_is_headless()) return aether_ui_clipboard_headless_read();
+    return aeui_clip_read(FALSE);
+}
+char* aether_ui_clipboard_read_files_impl(void) { return aeui_clip_read(TRUE); }
+
+// Files, in the two forms Linux file managers paste: the standard list of
+// URIs, and the one the GNOME family reads, which says copy or cut.
+int aether_ui_clipboard_write_files_impl(const char* joined) {
+    ensure_gtk_init();
+    GdkDisplay* display = gdk_display_get_default();
+    if (!display) return 0;
+    GString* list = g_string_new(NULL);
+    GString* gnome = g_string_new("copy");
+    char** paths = g_strsplit(joined, "\n", -1);
+    for (int i = 0; paths[i]; i++) {
+        if (!paths[i][0]) continue;
+        GFile* f = g_file_new_for_path(paths[i]);
+        char* uri = g_file_get_uri(f);
+        g_string_append_printf(list, "%s\r\n", uri);
+        g_string_append_printf(gnome, "\n%s", uri);
+        g_free(uri);
+        g_object_unref(f);
+    }
+    g_strfreev(paths);
+    int any = list->len > 0;
+    GBytes* bl = g_string_free_to_bytes(list);
+    GBytes* bg = g_string_free_to_bytes(gnome);
+    int ok = 0;
+    if (any) {
+        GdkContentProvider* two[2] = {
+            gdk_content_provider_new_for_bytes("x-special/gnome-copied-files", bg),
+            gdk_content_provider_new_for_bytes("text/uri-list", bl) };
+        GdkContentProvider* both = gdk_content_provider_new_union(two, 2);   // takes the two
+        ok = gdk_clipboard_set_content(gdk_display_get_clipboard(display), both);
+        g_object_unref(both);
+    }
+    g_bytes_unref(bl);
+    g_bytes_unref(bg);
+    return ok;
+}
+
+// The desktop's file manager, asked over D-Bus to show the file; without one
+// that answers, the folder it is in is opened.
+static void aeui_reveal_done(GObject* src, GAsyncResult* res, gpointer data) {
+    GFile* dir = G_FILE(data);
+    GVariant* r = g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res, NULL);
+    if (r) g_variant_unref(r);
+    else {
+        char* uri = g_file_get_uri(dir);
+        gtk_show_uri(NULL, uri, GDK_CURRENT_TIME);
+        g_free(uri);
+    }
+    g_object_unref(dir);
+}
+int aether_ui_reveal_impl(const char* path) {
+    ensure_gtk_init();
+    GFile* f = g_file_new_for_path(path);
+    if (!g_file_query_exists(f, NULL)) { g_object_unref(f); return 0; }
+    GFile* dir = g_file_get_parent(f);
+    if (!dir) dir = g_object_ref(f);
+    char* uri = g_file_get_uri(f);
+    GDBusConnection* bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+    if (bus) {
+        const char* uris[] = { uri, NULL };
+        g_dbus_connection_call(bus, "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
+                               "org.freedesktop.FileManager1", "ShowItems",
+                               g_variant_new("(^ass)", uris, ""), NULL, G_DBUS_CALL_FLAGS_NONE, 5000,
+                               NULL, aeui_reveal_done, g_object_ref(dir));
+        g_object_unref(bus);
+    } else {
+        char* at = g_file_get_uri(dir);
+        gtk_show_uri(NULL, at, GDK_CURRENT_TIME);
+        g_free(at);
+    }
+    g_free(uri);
+    g_object_unref(dir);
+    g_object_unref(f);
+    return 1;
 }
 
 // Timer — schedule a repeating callback at interval_ms.
@@ -6534,22 +6666,7 @@ static gboolean on_window_file_drop(GtkDropTarget* target, const GValue* value,
                                     double x, double y, gpointer data) {
     (void)target; (void)x; (void)y; (void)data;
     if (!G_VALUE_HOLDS(value, GDK_TYPE_FILE_LIST)) return FALSE;
-    GSList* files = g_value_get_boxed(value);
-    GString* joined = g_string_new(NULL);
-    for (GSList* l = files; l; l = l->next) {
-        char* path = g_file_get_path(G_FILE(l->data));
-        if (!path) continue;   // non-local (smb://, trash://): no local path
-        // CRITICAL: a NEWLINE is legal in a filename, and this ABI separates
-        // paths with one. Delivering such a path would split it into two
-        // strings, NEITHER of which names a file that exists, and the app
-        // would act on both. For a file manager that could mean operating on
-        // the wrong path entirely, so the file is dropped from the batch
-        // instead: fewer paths, all of them real.
-        if (strchr(path, '\n')) { g_free(path); continue; }
-        if (joined->len) g_string_append_c(joined, '\n');
-        g_string_append(joined, path);
-        g_free(path);
-    }
+    GString* joined = aeui_paths_joined(g_value_get_boxed(value));
     int ok = joined->len ? aether_ui_window_file_drop_deliver(joined->str) : 0;
     g_string_free(joined, TRUE);
     return ok ? TRUE : FALSE;
@@ -6607,7 +6724,26 @@ static GtkWindow* aeui_key_window(void) {
 // last it is asked first. A GLOBAL one is run by the window's own manager,
 // after them all, so a datagrid's claim on Ctrl+A or Space beat the app's
 // shortcut.
+// A mouse's back and forward buttons, 8 and 9 to GDK, before any widget.
+static int aeui_window_id(GtkWindow* w);
+static void on_nav_released(GtkGestureClick* g, int n, double x, double y, gpointer data) {
+    (void)n; (void)x; (void)y;
+    GtkWidget* w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g));
+    if (aether_ui_window_nav(aeui_window_id(GTK_WINDOW(w)), GPOINTER_TO_INT(data)))
+        gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
+}
+static void aeui_window_hears_nav(GtkWindow* w) {
+    for (int i = 0; i < 2; i++) {
+        GtkGesture* g = gtk_gesture_click_new();
+        gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(g), 8 + i);
+        gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(g), GTK_PHASE_CAPTURE);
+        g_signal_connect(g, "released", G_CALLBACK(on_nav_released), GINT_TO_POINTER(i ? 1 : -1));
+        gtk_widget_add_controller(GTK_WIDGET(w), GTK_EVENT_CONTROLLER(g));
+    }
+}
+
 static void aeui_window_hears_keys(GtkWindow* w) {
+    aeui_window_hears_nav(w);
     GtkEventController* key = gtk_event_controller_key_new();
     g_signal_connect(key, "key-pressed", G_CALLBACK(on_window_any_key), NULL);
     gtk_widget_add_controller(GTK_WIDGET(w), key);
@@ -7045,6 +7181,13 @@ static void on_extra_window_destroyed(GtkWindow* w, gpointer data) {
 
 // ---- A window's events and state (aether_ui_backend.h) ---------------------
 
+// Its close button, and the window manager's: the app is asked first.
+static int aeui_closing_itself = 0;   // the app's own window_close
+static gboolean on_window_close_request(GtkWindow* w, gpointer data) {
+    (void)data;
+    return !aeui_closing_itself && !aether_ui_window_may_close(aeui_window_id(w));
+}
+
 static GtkWindow* aeui_window_by_id(int id) {   // NULL once it is closed
     if (id == 1) return primary_live ? primary_window : NULL;
     if (id < 2 || id - 2 >= extra_window_count || !extra_windows[id - 2].live) return NULL;
@@ -7158,6 +7301,7 @@ static void aeui_register_primary_window(GtkWindow* w, const char* title) {
     primary_title = strdup(title ? title : "");
     primary_live = 1;
     g_signal_connect(w, "destroy", G_CALLBACK(on_extra_window_destroyed), NULL);
+    g_signal_connect(w, "close-request", G_CALLBACK(on_window_close_request), NULL);
     g_signal_connect_after(w, "realize", G_CALLBACK(on_window_realized), NULL);
     GApplication* app = aeui_held_app();
     if (app) g_application_hold(app);
@@ -7195,6 +7339,7 @@ int aether_ui_window_create_impl(const char* title, int width, int height) {
     e->live = 1;
     g_signal_connect(win, "destroy",
                      G_CALLBACK(on_extra_window_destroyed), NULL);
+    g_signal_connect(win, "close-request", G_CALLBACK(on_window_close_request), NULL);
     g_signal_connect_after(win, "realize", G_CALLBACK(on_window_realized), NULL);
     GApplication* gapp = aeui_held_app();
     if (gapp) g_application_hold(gapp);  // released when this window closes
@@ -7291,13 +7436,18 @@ int aether_ui_widget_window_impl(int widget_handle) {
 void aether_ui_close_window_by_handle_impl(int win_handle) {
     GtkWindow* gw = NULL;
     if (win_handle >= 1) gw = aeui_window_by_id(win_handle);
-    if (gw) gtk_window_destroy(gw);
+    if (!gw) return;
+    // As its close button does, which asks; one never realized is not closed so.
+    if (gtk_widget_get_realized(GTK_WIDGET(gw))) gtk_window_close(gw);
+    else if (aether_ui_window_may_close(win_handle)) gtk_window_destroy(gw);
 }
 
 void aether_ui_window_close_impl(int win_handle) {
     // The person may have closed it already, and GTK freed it.
     if (win_handle < 1 || win_handle > extra_window_count || !extra_windows[win_handle - 1].live) return;
+    aeui_closing_itself++;
     gtk_window_close(extra_windows[win_handle - 1].window);
+    aeui_closing_itself--;
 }
 
 // Sheet (modal dialog window)
@@ -7354,20 +7504,20 @@ void aether_ui_sheet_dismiss_impl(int handle) {
 
 // image_fill mode (0 original, 1 contain, 2 cover, 3 stretch) <-> GtkPicture.
 //
-// GTK >= 4.8 maps the four modes onto GtkContentFit directly (original is
-// SCALE_DOWN: the picture's own size, shrunk to fit, never enlarged). GTK 4.6
-// has only keep-aspect-ratio (contain or fill), which left ORIGINAL and COVER
-// unexpressible and the getter reporting contain for both. There the picture
-// shows an AeuiFitPaintable instead: a GdkPaintable that wraps the real one
-// and places it in whatever box the picture hands it, per mode, with the
-// picture's own aspect-keeping turned off so the whole box arrives here.
-#if !AEUI_HAVE_CONTENT_FIT
+// GtkPicture cannot be told its size: a size request is a least size, and a
+// picture larger than it is given its own (a 34 px icon asked to be 17 came
+// out 34); nor has GTK 4.6 GtkContentFit, for original and cover. So the
+// picture shows an AeuiFitPaintable: a GdkPaintable that wraps the real one,
+// says the size image_size asked for, and places the real one in whatever box
+// the picture hands it, per mode, with the picture's own aspect-keeping
+// turned off so the whole box arrives here.
 #define AEUI_TYPE_FIT_PAINTABLE (aeui_fit_paintable_get_type())
 G_DECLARE_FINAL_TYPE(AeuiFitPaintable, aeui_fit_paintable, AEUI, FIT_PAINTABLE, GObject)
 struct _AeuiFitPaintable {
     GObject parent_instance;
     GdkPaintable* child;
     int mode;
+    int bw, bh;      // the size asked for (aether_ui_image_set_size), or 0
     gulong id_contents, id_size;
 };
 static void aeui_fit_snapshot(GdkPaintable* self_p, GdkSnapshot* snap, double w, double h) {
@@ -7394,9 +7544,9 @@ static void aeui_fit_snapshot(GdkPaintable* self_p, GdkSnapshot* snap, double w,
     gdk_paintable_snapshot(self->child, snap, dw, dh);
     gtk_snapshot_pop(GTK_SNAPSHOT(snap));
 }
-static int aeui_fit_iw(GdkPaintable* p) { AeuiFitPaintable* s = (AeuiFitPaintable*)p; return s->child ? gdk_paintable_get_intrinsic_width(s->child) : 0; }
-static int aeui_fit_ih(GdkPaintable* p) { AeuiFitPaintable* s = (AeuiFitPaintable*)p; return s->child ? gdk_paintable_get_intrinsic_height(s->child) : 0; }
-static double aeui_fit_ar(GdkPaintable* p) { AeuiFitPaintable* s = (AeuiFitPaintable*)p; return s->child ? gdk_paintable_get_intrinsic_aspect_ratio(s->child) : 0.0; }
+static int aeui_fit_iw(GdkPaintable* p) { AeuiFitPaintable* s = (AeuiFitPaintable*)p; return s->bw ? s->bw : s->child ? gdk_paintable_get_intrinsic_width(s->child) : 0; }
+static int aeui_fit_ih(GdkPaintable* p) { AeuiFitPaintable* s = (AeuiFitPaintable*)p; return s->bh ? s->bh : s->child ? gdk_paintable_get_intrinsic_height(s->child) : 0; }
+static double aeui_fit_ar(GdkPaintable* p) { AeuiFitPaintable* s = (AeuiFitPaintable*)p; return s->bw ? (double)s->bw / s->bh : s->child ? gdk_paintable_get_intrinsic_aspect_ratio(s->child) : 0.0; }
 static GdkPaintableFlags aeui_fit_flags(GdkPaintable* p) {
     AeuiFitPaintable* s = (AeuiFitPaintable*)p;
     return s->child ? (gdk_paintable_get_flags(s->child) & GDK_PAINTABLE_STATIC_CONTENTS) : 0;
@@ -7432,55 +7582,62 @@ static AeuiFitPaintable* aeui_fit_wrap(GdkPaintable* child, int mode) {
     w->id_size = g_signal_connect(child, "invalidate-size", G_CALLBACK(aeui_fit_forward_size), w);
     return w;
 }
-#endif
 
-// Give a picture a paintable. On 4.6 it goes in wrapped, so any later fill
-// change only has to retarget the wrapper.
+// Give a picture a paintable, wrapped, so any later change of fill or size
+// only has to retarget the wrapper.
 static void aeui_picture_set_paintable(GtkPicture* p, GdkPaintable* pt) {
-#if AEUI_HAVE_CONTENT_FIT
-    gtk_picture_set_paintable(p, pt);
-#else
     if (!pt) { gtk_picture_set_paintable(p, NULL); return; }
-    int mode = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(p), "aeui-fill"));
-    AeuiFitPaintable* w = aeui_fit_wrap(pt, mode);
+    AeuiFitPaintable* w = aeui_fit_wrap(pt, GPOINTER_TO_INT(g_object_get_data(G_OBJECT(p), "aeui-fill")));
+    w->bw = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(p), "aeui-box-w"));
+    w->bh = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(p), "aeui-box-h"));
     gtk_picture_set_paintable(p, GDK_PAINTABLE(w));
     g_object_unref(w);
-#endif
 }
 
 static void aeui_picture_set_fill(GtkPicture* p, int mode) {
-#if AEUI_HAVE_CONTENT_FIT
-    GtkContentFit fit = GTK_CONTENT_FIT_SCALE_DOWN;
-    if (mode == 1)      fit = GTK_CONTENT_FIT_CONTAIN;
-    else if (mode == 2) fit = GTK_CONTENT_FIT_COVER;
-    else if (mode == 3) fit = GTK_CONTENT_FIT_FILL;
-    gtk_picture_set_content_fit(p, fit);
-#else
     g_object_set_data(G_OBJECT(p), "aeui-fill", GINT_TO_POINTER(mode));
     // The wrapper places the picture in the whole box, so the widget itself
     // must not also letterbox it.
+#if AEUI_HAVE_CONTENT_FIT
+    gtk_picture_set_content_fit(p, GTK_CONTENT_FIT_FILL);
+#else
     gtk_picture_set_keep_aspect_ratio(p, FALSE);
+#endif
     GdkPaintable* cur = gtk_picture_get_paintable(p);
     if (cur && AEUI_IS_FIT_PAINTABLE(cur)) {
         ((AeuiFitPaintable*)cur)->mode = mode;
         gdk_paintable_invalidate_contents(cur);
     } else if (cur) {
-        aeui_picture_set_paintable(p, cur);   // wraps; reads the mode stored above
+        aeui_picture_set_paintable(p, cur);   // as GTK loaded it: wrap it
     }
-#endif
+}
+
+// The size asked for: both sides, or 0 and 0 for the picture's own.
+static void aeui_picture_set_box(GtkPicture* p, int w, int h) {
+    if (w <= 0 || h <= 0) w = h = 0;
+    g_object_set_data(G_OBJECT(p), "aeui-box-w", GINT_TO_POINTER(w));
+    g_object_set_data(G_OBJECT(p), "aeui-box-h", GINT_TO_POINTER(h));
+    GdkPaintable* cur = gtk_picture_get_paintable(p);
+    if (!cur || !AEUI_IS_FIT_PAINTABLE(cur)) return;
+    AeuiFitPaintable* f = (AeuiFitPaintable*)cur;
+    if (f->bw == w && f->bh == h) return;
+    f->bw = w; f->bh = h;
+    gdk_paintable_invalidate_size(cur);
 }
 
 static int aeui_picture_get_fill(GtkPicture* p) {
-#if AEUI_HAVE_CONTENT_FIT
-    switch (gtk_picture_get_content_fit(p)) {
-        case GTK_CONTENT_FIT_CONTAIN: return 1;
-        case GTK_CONTENT_FIT_COVER:   return 2;
-        case GTK_CONTENT_FIT_FILL:    return 3;
-        default:                      return 0;
-    }
-#else
     return GPOINTER_TO_INT(g_object_get_data(G_OBJECT(p), "aeui-fill"));
-#endif
+}
+
+int aether_ui_image_copy_impl(int dst, int src) {
+    GtkWidget* d = aether_ui_get_widget(dst);
+    GtkWidget* s = aether_ui_get_widget(src);
+    if (!d || !s || !GTK_IS_PICTURE(d) || !GTK_IS_PICTURE(s)) return 0;
+    GdkPaintable* cur = gtk_picture_get_paintable(GTK_PICTURE(s));
+    if (cur && AEUI_IS_FIT_PAINTABLE(cur)) cur = ((AeuiFitPaintable*)cur)->child;
+    if (!cur) return 0;
+    aeui_picture_set_paintable(GTK_PICTURE(d), cur);
+    return 1;
 }
 
 // Image widget
@@ -7684,6 +7841,7 @@ void aether_ui_image_set_size(int handle, int width, int height) {
         // An icon sizes by pixel-size; the request alone leaves it tiny.
         gtk_image_set_pixel_size(GTK_IMAGE(w), width > height ? width : height);
     }
+    if (GTK_IS_PICTURE(w)) aeui_picture_set_box(GTK_PICTURE(w), width, height);
     gtk_widget_set_size_request(w, width, height);
 }
 
@@ -12907,7 +13065,7 @@ static void hook_dispatch_action(AetherDriverActionCtx* ctx) {
             return;
         }
         case AETHER_DRV_SECONDARY:
-            ctx->retval = aether_ui_secondary_drive(ctx->handle, ctx->dval, ctx->dval2);
+            ctx->retval = aether_ui_secondary_drive(ctx->ival, ctx->handle, ctx->dval, ctx->dval2);
             ctx->result = 0; ctx->done = 1;
             return;
         case AETHER_DRV_DRAG: {
@@ -13346,8 +13504,10 @@ static int           gtk_menu_capacity = 0;
 // Pending item actions, registered on the app in on_activate.
 typedef struct {
     char*      action_name;   // "aeui.m2.i0" (no "app." prefix — that's the scope)
-    AeClosure* closure;
+    AeClosure* closure;       // NULL: a disabled item with a check mark
     char*      accel;         // its accelerator, GTK's way ("<Control><Shift>s"), or NULL
+    int        checkable;     // a boolean state: GTK draws a check box for it
+    int        checked;
 } GtkMenuAction;
 
 static GtkMenuAction* gtk_menu_actions = NULL;
@@ -13396,6 +13556,24 @@ static void gtk_menu_action_cb(GSimpleAction* action, GVariant* param,
     if (c && c->fn) ((void(*)(void*))c->fn)(c->env);
 }
 
+// An action for item `idx` of a menu, waiting to be registered on the app.
+static GtkMenuAction* gtk_menu_action_new(int menu_handle, int idx, AeClosure* closure) {
+    if (gtk_menu_action_count >= gtk_menu_action_capacity) {
+        int cap = gtk_menu_action_capacity == 0 ? 16 : gtk_menu_action_capacity * 2;
+        GtkMenuAction* n = (GtkMenuAction*)realloc(gtk_menu_actions, sizeof(GtkMenuAction) * (size_t)cap);
+        if (!n) return NULL;
+        gtk_menu_actions = n;
+        gtk_menu_action_capacity = cap;
+    }
+    GtkMenuAction* a = &gtk_menu_actions[gtk_menu_action_count++];
+    memset(a, 0, sizeof(*a));
+    char action[64];
+    snprintf(action, sizeof(action), "aeui.m%d.i%d", menu_handle, idx);
+    a->action_name = strdup(action);
+    a->closure = closure;
+    return a;
+}
+
 void aether_ui_menu_add_item(int menu_handle, const char* label,
                              void* boxed_closure) {
     // Driver path (unchanged): the side-store lets /menu/{h}/activate?label=…
@@ -13414,23 +13592,92 @@ void aether_ui_menu_add_item(int menu_handle, const char* label,
     // Native path: append a GMenuItem bound to a unique per-item action, and
     // queue that action for registration on the app in on_activate.
     // NOT the index within e->section: that restarts after every separator.
-    int idx = e->next_item++;
-    char action[64];
-    snprintf(action, sizeof(action), "aeui.m%d.i%d", menu_handle, idx);
+    GtkMenuAction* a = gtk_menu_action_new(menu_handle, e->next_item++, (AeClosure*)boxed_closure);
+    if (!a) return;
     char detailed[80];
-    snprintf(detailed, sizeof(detailed), "app.%s", action);
+    snprintf(detailed, sizeof(detailed), "app.%s", a->action_name);
     g_menu_append(e->section, label ? label : "", detailed);
+}
 
-    if (gtk_menu_action_count >= gtk_menu_action_capacity) {
-        gtk_menu_action_capacity = gtk_menu_action_capacity == 0 ? 16
-                                 : gtk_menu_action_capacity * 2;
-        gtk_menu_actions = (GtkMenuAction*)realloc(gtk_menu_actions,
-                          sizeof(GtkMenuAction) * gtk_menu_action_capacity);
+// The first item titled `label`: its section (a reference) and its place.
+static GMenuModel* gtk_menu_find(GtkMenuEntry* e, const char* label, int* at) {
+    int ns = g_menu_model_get_n_items(G_MENU_MODEL(e->model));
+    for (int s = 0; label && s < ns; s++) {
+        GMenuModel* sec = g_menu_model_get_item_link(G_MENU_MODEL(e->model), s, G_MENU_LINK_SECTION);
+        if (!sec) continue;
+        int ni = g_menu_model_get_n_items(sec);
+        for (int i = 0; i < ni; i++) {
+            char* have = NULL;
+            if (!g_menu_model_get_item_attribute(sec, i, G_MENU_ATTRIBUTE_LABEL, "s", &have)) continue;
+            int hit = strcmp(have, label) == 0;
+            g_free(have);
+            if (hit) { *at = i; return sec; }
+        }
+        g_object_unref(sec);
     }
-    gtk_menu_actions[gtk_menu_action_count].action_name = strdup(action);
-    gtk_menu_actions[gtk_menu_action_count].closure = (AeClosure*)boxed_closure;
-    gtk_menu_actions[gtk_menu_action_count].accel = NULL;
-    gtk_menu_action_count++;
+    return NULL;
+}
+
+void aether_ui_menu_add_submenu(int parent_menu, int child_menu) {
+    GtkMenuEntry* p = gtk_menu_at(parent_menu);
+    GtkMenuEntry* c = gtk_menu_at(child_menu);
+    if (!p || !c || aether_ui_menu_within(child_menu, parent_menu)) return;
+    const char* label = c->label ? c->label : "";
+    g_menu_append_submenu(p->section, label, G_MENU_MODEL(c->model));
+    aether_ui_menu_submenu_record(parent_menu, label, child_menu);
+}
+
+static void aeui_register_menu_actions(GtkApplication* app);
+
+// A check mark is the state of the item's action, so an item's first one
+// makes its action again, with a state.
+void aether_ui_menu_item_set_checked(int menu_handle, const char* label, int checked) {
+    GtkMenuEntry* e = gtk_menu_at(menu_handle);
+    if (!e) return;
+    int at = 0;
+    GMenuModel* sec = gtk_menu_find(e, label, &at);
+    if (!sec) return;
+    char* action = NULL;
+    g_menu_model_get_item_attribute(sec, at, G_MENU_ATTRIBUTE_ACTION, "s", &action);
+    GtkMenuAction* a = NULL;
+    if (action && strcmp(action, "app.aeui.disabled") == 0) {
+        // Disabled items share one action that is not there: this one needs its own.
+        a = gtk_menu_action_new(menu_handle, e->next_item++, NULL);
+        if (a) {
+            char detailed[80];
+            snprintf(detailed, sizeof(detailed), "app.%s", a->action_name);
+            GMenuItem* it = g_menu_item_new(label, detailed);
+            g_menu_remove(G_MENU(sec), at);
+            g_menu_insert_item(G_MENU(sec), at, it);
+            g_object_unref(it);
+        }
+    } else if (action && strncmp(action, "app.", 4) == 0) {
+        for (int i = 0; i < gtk_menu_action_count && !a; i++)
+            if (strcmp(gtk_menu_actions[i].action_name, action + 4) == 0) a = &gtk_menu_actions[i];
+    }
+    g_free(action);
+    g_object_unref(sec);
+    if (!a) return;   // an item that opens a menu has no mark
+    a->checked = checked ? 1 : 0;
+    GtkApplication* app = (app_count > 0) ? apps[0].gtk_app : NULL;
+    GAction* live = app ? g_action_map_lookup_action(G_ACTION_MAP(app), a->action_name) : NULL;
+    if (live && a->checkable) {
+        g_simple_action_set_state(G_SIMPLE_ACTION(live), g_variant_new_boolean(a->checked));
+    } else {
+        a->checkable = 1;
+        if (live) {
+            g_action_map_remove_action(G_ACTION_MAP(app), a->action_name);
+            aeui_register_menu_actions(app);
+        }
+    }
+    // Recorded as the action has it, for GET /menus (before the app starts,
+    // as it will be registered).
+    int on = a->checked;
+    live = app ? g_action_map_lookup_action(G_ACTION_MAP(app), a->action_name) : NULL;
+    GVariant* st = live ? g_action_get_state(live) : NULL;
+    if (st) { on = g_variant_get_boolean(st); g_variant_unref(st); }
+    else if (live) on = 0;
+    aether_ui_menu_item_mark(menu_handle, label, on);
 }
 
 // GMenu items are immutable once appended, so a relabel is a remove and an
@@ -13451,20 +13698,17 @@ void aether_ui_menu_item_set_label(int menu_handle, const char* old_label,
         int ni = g_menu_model_get_n_items(sec);
         for (int i = 0; i < ni; i++) {
             char* label = NULL;
-            char* action = NULL;
             if (!g_menu_model_get_item_attribute(sec, i, G_MENU_ATTRIBUTE_LABEL,
                                                  "s", &label)) continue;
             int hit = strcmp(label, old_label) == 0;
             g_free(label);
             if (!hit) continue;
-            g_menu_model_get_item_attribute(sec, i, G_MENU_ATTRIBUTE_ACTION,
-                                            "s", &action);
+            // The whole item: its action, or the menu it opens.
+            GMenuItem* it = g_menu_item_new_from_model(sec, i);
+            g_menu_item_set_label(it, new_label);
             g_menu_remove(G_MENU(sec), i);
-            GMenuItem* it = g_menu_item_new(new_label, NULL);
-            if (action) g_menu_item_set_detailed_action(it, action);
             g_menu_insert_item(G_MENU(sec), i, it);
             g_object_unref(it);
-            g_free(action);
             g_object_unref(sec);
             return;
         }
@@ -13582,8 +13826,11 @@ static void aeui_register_menu_actions(GtkApplication* app) {
         if (g_action_map_lookup_action(G_ACTION_MAP(app),
                                         gtk_menu_actions[i].action_name))
             continue;  // already registered
-        GSimpleAction* act = g_simple_action_new(
-            gtk_menu_actions[i].action_name, NULL);
+        GSimpleAction* act = gtk_menu_actions[i].checkable
+            ? g_simple_action_new_stateful(gtk_menu_actions[i].action_name, NULL,
+                                           g_variant_new_boolean(gtk_menu_actions[i].checked))
+            : g_simple_action_new(gtk_menu_actions[i].action_name, NULL);
+        g_simple_action_set_enabled(act, gtk_menu_actions[i].closure != NULL);
         g_signal_connect(act, "activate", G_CALLBACK(gtk_menu_action_cb),
                          gtk_menu_actions[i].closure);
         g_action_map_add_action(G_ACTION_MAP(app), G_ACTION(act));
@@ -13627,16 +13874,7 @@ void aether_ui_menu_bar_attach_window(int win_handle, int bar_handle) {
 // Register the queued item actions on the app and set the menubar. Called from
 // on_activate once gtk_app exists.
 static void aeui_attach_pending_menus(GtkApplication* app, GtkWindow* window) {
-    for (int i = 0; i < gtk_menu_action_count; i++) {
-        GSimpleAction* act = g_simple_action_new(
-            gtk_menu_actions[i].action_name, NULL);
-        g_signal_connect(act, "activate",
-                         G_CALLBACK(gtk_menu_action_cb),
-                         gtk_menu_actions[i].closure);
-        g_action_map_add_action(G_ACTION_MAP(app), G_ACTION(act));
-        g_object_unref(act);
-        aeui_menu_action_accel(app, &gtk_menu_actions[i]);
-    }
+    aeui_register_menu_actions(app);
     if (gtk_pending_menubar) {
         gtk_application_set_menubar(app, G_MENU_MODEL(gtk_pending_menubar));
         gtk_application_window_set_show_menubar(
@@ -13698,15 +13936,29 @@ static void aeui_popup_close(void) {
 // An item chosen by the driver closes its menu, as a person's click does. One
 // that is not in the menu leaves it up.
 static void aeui_popup_chosen(int menu_handle, const char* label) {
-    if (!aeui_popup || aeui_popup_menu != menu_handle || !label) return;
+    if (!aeui_popup || !label || !aether_ui_menu_within(aeui_popup_menu, menu_handle)) return;
     for (int i = 0; i < aether_ui_menu_item_count_for(menu_handle); i++) {
         const char* l = aether_ui_menu_item_label_at(menu_handle, i);
-        if (l && strcmp(l, label) == 0) { aeui_popup_close(); return; }
+        if (l && strcmp(l, label) == 0 && !aether_ui_menu_item_submenu_at(menu_handle, i)) { aeui_popup_close(); return; }
     }
 }
 
+static void aeui_menu_show(int menu_handle, int anchor_widget, const graphene_point_t* place);
+
 void aether_ui_menu_popup(int menu_handle, int anchor_widget) {
     if (aeui_popup_note(menu_handle, anchor_widget)) return;   // the driver's: recorded
+    aeui_menu_show(menu_handle, anchor_widget, NULL);
+}
+
+void aether_ui_menu_popup_at(int menu_handle, int anchor_widget, double x, double y) {
+    if (aeui_popup_note_at(menu_handle, anchor_widget, x, y)) return;   // the driver's: recorded
+    graphene_point_t place = { (float)x, (float)y };
+    aeui_menu_show(menu_handle, anchor_widget, &place);
+}
+
+// The menu shown with its corner at `place` in the anchor, or at the click
+// that asked for it, or under the anchor.
+static void aeui_menu_show(int menu_handle, int anchor_widget, const graphene_point_t* place) {
     // A standalone popup of a menu's GMenu model, anchored under the widget.
     // Like the win32 TrackPopupMenu / macOS popUpMenuPositioningItem paths,
     // this shows real UI, so it's a no-op under headless (CI, smoke tests) —
@@ -13724,7 +13976,9 @@ void aether_ui_menu_popup(int menu_handle, int anchor_widget) {
     aeui_register_menu_actions((app_count > 0) ? apps[0].gtk_app : NULL);
 
     aeui_popup_close();   // one at a time
-    GtkWidget* pop = gtk_popover_menu_new_from_model(G_MENU_MODEL(e->model));
+    // Nested: a menu inside it opens beside it, as the menu bar's do, not
+    // in its place.
+    GtkWidget* pop = gtk_popover_menu_new_from_model_full(G_MENU_MODEL(e->model), GTK_POPOVER_MENU_NESTED);
     gtk_widget_set_parent(pop, anchor);
     g_signal_connect_object(anchor, "destroy", G_CALLBACK(aeui_popup_off), pop,
                             G_CONNECT_SWAPPED);
@@ -13737,8 +13991,11 @@ void aether_ui_menu_popup(int menu_handle, int anchor_widget) {
     // For a secondary click, its corner at the click, as a context menu's is;
     // else under the anchor.
     graphene_point_t at;
-    if (aeui_menu_at_root && aeui_menu_at_root == GTK_WIDGET(gtk_widget_get_root(anchor))
-        && gtk_widget_compute_point(aeui_menu_at_root, anchor, &aeui_menu_at, &at)) {
+    int placed = place != NULL;
+    if (placed) at = *place;
+    else placed = aeui_menu_at_root && aeui_menu_at_root == GTK_WIDGET(gtk_widget_get_root(anchor))
+        && gtk_widget_compute_point(aeui_menu_at_root, anchor, &aeui_menu_at, &at);
+    if (placed) {
         GdkRectangle r = { (int)at.x, (int)at.y, 1, 1 };
         gtk_popover_set_pointing_to(GTK_POPOVER(pop), &r);
         gtk_widget_set_halign(pop, GTK_ALIGN_START);

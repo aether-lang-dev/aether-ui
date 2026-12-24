@@ -75,7 +75,7 @@ fi
 # -------------------------------------------------------------------------
 
 # All examples that must compile in Phase 1.
-EXAMPLES=(aecs_dark_demo disclosure_demo icons_demo pills_demo textpath_demo counter form picker styled system canvas testable calculator context_menu overlay_demo vg_tooltip each_demo rebuild_demo fileicon_demo scrollbg_demo dropon_demo markdown_demo scrollwide_demo keyhandler_demo focus_order_demo focusable_demo selfrebuild_demo scrollcanvas_demo imagefill_demo filedrop_demo barfill_demo listbox_demo table_demo transitions_demo split_demo fixed_scene_resize splitreenter_demo bindings_demo tabs_demo tabsfill_demo scrollbar_demo secondary_demo typography_demo menu rbind_demo typo_demo multiselect_demo selmode_demo dblclick_demo tree_demo tabledeleg_demo weightclamp_demo splithold_demo fillacross_demo fillnest_demo splitfill_demo splitcol_demo gridfill_demo flexround_demo shortcut_demo polish_demo vlist_demo wshortcut_demo multiwindow_demo timer_demo settle_demo frametick_demo background_demo canvasscroll_demo canvasinput_demo canvasclip_demo canvasresetclip_demo styledbg_demo gpuview_demo gameinput_demo gpuanim_demo native_view_demo panelcanvas_demo resizecb_demo splitcanvas_demo quit_demo panelsize_demo pinsize_demo cssbatch_demo insets_demo blitborrow_demo groupalpha_demo offscreen_hud hoverpaint_demo gradspread_demo placeholder_demo button_content_demo textarea_demo multikey_demo sheet_demo winmenu_demo reorder_demo reorderable_demo overlaytr_demo a11y_demo material_demo themes_demo csssem_demo zen_demo states_demo undo_demo roles_demo command_demo palette_demo popover_demo numberfield_demo toolbar_demo clipboard window_title openurl_demo prompt_demo raise_demo glass_demo windowstate_demo vgicon_demo device_demo appearance_demo drawnbar_demo)
+EXAMPLES=(aecs_dark_demo disclosure_demo icons_demo pills_demo textpath_demo counter form picker styled system canvas testable calculator context_menu overlay_demo vg_tooltip each_demo rebuild_demo fileicon_demo scrollbg_demo dropon_demo markdown_demo scrollwide_demo keyhandler_demo focus_order_demo focusable_demo selfrebuild_demo scrollcanvas_demo imagefill_demo filedrop_demo barfill_demo listbox_demo table_demo transitions_demo split_demo fixed_scene_resize splitreenter_demo bindings_demo tabs_demo tabsfill_demo scrollbar_demo secondary_demo typography_demo menu rbind_demo typo_demo multiselect_demo selmode_demo dblclick_demo tree_demo tabledeleg_demo weightclamp_demo splithold_demo fillacross_demo fillnest_demo splitfill_demo splitcol_demo gridfill_demo flexround_demo shortcut_demo polish_demo vlist_demo wshortcut_demo multiwindow_demo timer_demo settle_demo frametick_demo background_demo canvasscroll_demo canvasinput_demo canvasclip_demo canvasresetclip_demo styledbg_demo gpuview_demo gameinput_demo gpuanim_demo native_view_demo panelcanvas_demo resizecb_demo splitcanvas_demo quit_demo panelsize_demo pinsize_demo cssbatch_demo insets_demo blitborrow_demo groupalpha_demo offscreen_hud hoverpaint_demo gradspread_demo placeholder_demo button_content_demo textarea_demo multikey_demo sheet_demo winmenu_demo reorder_demo reorderable_demo overlaytr_demo a11y_demo material_demo themes_demo csssem_demo zen_demo states_demo undo_demo roles_demo command_demo palette_demo popover_demo numberfield_demo toolbar_demo clipboard window_title openurl_demo prompt_demo raise_demo glass_demo windowstate_demo vgicon_demo device_demo appearance_demo drawnbar_demo submenu_demo)
 # Examples without a test server — Phase 2 smoke-launches each.
 # calculator and testable are exercised through their HTTP drivers in
 # Phases 3-4, so they are not smoke-tested here.
@@ -1933,6 +1933,14 @@ if [ "$SPEC_OK" -eq 1 ]; then
 fi
 
 echo
+echo "=== Phase 5e10c: menus inside menus, and check marks ==="
+if [ "$SPEC_OK" -eq 1 ]; then
+    UI_SPEC=submenu_demo/spec_submenu_demo \
+    run_server_test "$(EX_BIN submenu_demo)" \
+                    "$SCRIPT_DIR/tests/run_spec.sh" submenu_demo || FAIL=$((FAIL + 1))
+fi
+
+echo
 echo "=== Phase 5e10: AetherUIDriver sheet spec ==="
 # The sheet verbs had NO coverage, in C or over the driver, and two things
 # were wrong in that gap: macOS registered the sheet's own contentView and
@@ -2610,6 +2618,13 @@ if [ "$SPEC_OK" -eq 1 ]; then
     AETHER_UI_HEADLESS=1 UI_SPEC=clipboard/spec_clipboard \
     run_server_test "$(EX_BIN clipboard)" \
                     "$SCRIPT_DIR/tests/run_spec.sh" clipboard || FAIL=$((FAIL + 1))
+    if [ "$PLATFORM" = "linux" ] && [ "$LAUNCH_PREFIX" != "SKIP_RUNTIME" ]; then
+        # And files on the real one, from one program to another.
+        # shellcheck disable=SC2086
+        $LAUNCH_PREFIX python3 "$SCRIPT_DIR/tests/clipboard/files_x11.py" "$(EX_BIN clipboard)" 9394
+        rc=$?
+        [ $rc -eq 0 ] || [ $rc -eq 77 ] || FAIL=$((FAIL + 1))
+    fi
     # open_url, HEADLESS: every backend records the URL instead of handing it
     # to the OS, and GET /opened_urls lists it (toolkit-envy G6). Headless is
     # the point of the spec, so this one app is launched with it set.

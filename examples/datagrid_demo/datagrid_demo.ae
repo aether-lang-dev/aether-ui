@@ -145,6 +145,8 @@ main() {
                 // "Icons": a red one at the left of every other cell of column
                 // A (1), and of column B's alarms, with the text beside it.
                 cell_icon(0) callback |r: int, c: int| {
+                    // A larger picture than the 16 px it is shown at, blue.
+                    if ui_get_i(icons) == 1 && c == 1 && r % 4 == 0 { return "iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAL0lEQVR42u3NMQ0AAAgDsMmZfxXIwgQJT5P+TTsvIhaLxWKxWCwWi8VisVgsFt9Z7CrWWydIaBYAAAAASUVORK5CYII=" }
                     if ui_get_i(icons) == 1 && ((c == 1 && r % 2 == 0) || (c == 2 && r % 7 == 0)) { return "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGM4oaGBFTEMLQkAgl1GAWqNFmsAAAAASUVORK5CYII=" }
                     return ""
                 }

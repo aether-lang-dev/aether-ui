@@ -874,6 +874,9 @@ static NSLayoutConstraint* aeui_win_cap_h = nil;
 // window closes, its state saved say, never ran on macOS alone.
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)sender {
     (void)sender;
+    // Quit closes every window, so each may say no.
+    for (int id = 1; id <= aether_ui_window_count_impl(); id++)
+        if (aether_ui_window_is_open_impl(id) && !aether_ui_window_may_close(id)) return NSTerminateCancel;
     aether_ui_app_quit_impl();
     return NSTerminateCancel;
 }
@@ -6247,6 +6250,32 @@ char* aether_ui_clipboard_read_impl(void) {
     return strdup(u ? u : "");
 }
 
+int aether_ui_clipboard_write_files_impl(const char* joined) {
+    NSMutableArray<NSURL*>* urls = [NSMutableArray array];
+    for (NSString* p in [[NSString stringWithUTF8String:joined] componentsSeparatedByString:@"\n"])
+        if (p.length) [urls addObject:[NSURL fileURLWithPath:p]];
+    if (!urls.count) return 0;
+    NSPasteboard* pb = [NSPasteboard generalPasteboard];
+    [pb clearContents];
+    return [pb writeObjects:urls];
+}
+
+char* aether_ui_clipboard_read_files_impl(void) {
+    NSMutableArray<NSString*>* paths = [NSMutableArray array];
+    NSArray* urls = [[NSPasteboard generalPasteboard] readObjectsForClasses:@[[NSURL class]]
+        options:@{ NSPasteboardURLReadingFileURLsOnlyKey: @YES }];
+    for (NSURL* u in urls)   // a name with a newline in it can't be told apart
+        if (u.path.length && [u.path rangeOfString:@"\n"].location == NSNotFound) [paths addObject:u.path];
+    return strdup([paths componentsJoinedByString:@"\n"].UTF8String ?: "");
+}
+
+int aether_ui_reveal_impl(const char* path) {
+    NSString* p = [NSString stringWithUTF8String:path];
+    if (!p || ![[NSFileManager defaultManager] fileExistsAtPath:p]) return 0;
+    [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:p]]];
+    return 1;
+}
+
 // Timer — NSTimer scheduled on the main runloop. Fires closure on every tick.
 @interface AetherTimerTarget : NSObject
 @property (assign) AeClosure* closure;
@@ -6623,6 +6652,7 @@ static NSMutableArray<NSWindow*>* sheet_windows = nil;
 static void unregister_view_tree(NSView* v);
 static int  aeui_window_id(NSWindow* w);
 static void aeui_window_note_state(int id);
+static int aeui_window_id(NSWindow* w);
 
 @interface AetherWindowDelegate : NSObject <NSWindowDelegate>
 @end
@@ -6636,6 +6666,9 @@ static void aeui_window_note_state(int id);
 - (void)windowDidEnterFullScreen:(NSNotification*)n {
     // Entered with its own button: not something to be undone by the above.
     aeui_window_note_state(aeui_window_id([n object]));
+}
+- (BOOL)windowShouldClose:(NSWindow*)w {
+    return aether_ui_window_may_close(aeui_window_id(w)) ? YES : NO;
 }
 - (void)windowWillClose:(NSNotification*)n {
     NSWindow* w = [n object];
@@ -6815,7 +6848,9 @@ static int aeui_window_id(NSWindow* w) {
     return i == NSNotFound ? 0 : (int)i + 2;
 }
 
+static void aeui_other_watch(void);
 static void aeui_window_watch(NSWindow* w) {
+    aeui_other_watch();   // the back and forward buttons are any window's
     if (!aeui_window_delegate) aeui_window_delegate = [[AetherWindowDelegate alloc] init];
     [w setDelegate:aeui_window_delegate];
     [w setCollectionBehavior:[w collectionBehavior] | NSWindowCollectionBehaviorFullScreenPrimary];
@@ -6976,7 +7011,14 @@ int aether_ui_widget_window_impl(int widget_handle) {
     return 0;
 }
 void aether_ui_close_window_by_handle_impl(int win_handle) {
-    aeui_close_window_main(mac_window_for_handle(win_handle));
+    // As its close button does: the window's delegate is asked first.
+    void (^press)(void) = ^{
+        NSWindow* w = mac_window_for_handle(win_handle);
+        id<NSWindowDelegate> d = [w delegate];
+        if ([d respondsToSelector:@selector(windowShouldClose:)] && ![d windowShouldClose:w]) return;
+        aeui_close_window_main(w);
+    };
+    if ([NSThread isMainThread]) press(); else dispatch_sync(dispatch_get_main_queue(), press);
 }
 
 // ---------------------------------------------------------------------------
@@ -7923,6 +7965,16 @@ int aether_ui_image_create(const char* filepath) {
 // Decode encoded image bytes into an image view (no temp file). NSImage
 // initWithData: uses the same ImageIO decoders as the file path — PNG /
 // JPEG / GIF / etc. NB written from Linux; verify on the Mac.
+int aether_ui_image_copy_impl(int dst, int src) {
+    NSView* d = (__bridge NSView*)aether_ui_get_widget(dst);
+    NSView* s = (__bridge NSView*)aether_ui_get_widget(src);
+    if (![d isKindOfClass:[NSImageView class]] || ![s isKindOfClass:[NSImageView class]]) return 0;
+    NSImage* img = [(NSImageView*)s image];
+    if (!img) return 0;
+    [(NSImageView*)d setImage:img];
+    return 1;
+}
+
 int aether_ui_image_from_bytes(const char* data, int length) {
     AetherImageView* iv = [[AetherImageView alloc] init];
     [iv setImageScaling:NSImageScaleProportionallyUpOrDown];
@@ -12301,7 +12353,8 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
             // Exit by the same path a user-close takes so the port is
             // released cleanly; a signal-kill leaves a zombie holding 9222
             // and the next spec in the matrix interrogates the previous app.
-            [NSApp terminate:nil];
+            // Not -terminate:, which a window may refuse (window_may_close).
+            aether_ui_app_quit_impl();
             ctx->result = 0;
             return;
         }
@@ -12729,7 +12782,7 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
             return;
         }
         case AETHER_DRV_SECONDARY:
-            ctx->retval = aether_ui_secondary_drive(ctx->handle, ctx->dval, ctx->dval2);
+            ctx->retval = aether_ui_secondary_drive(ctx->ival, ctx->handle, ctx->dval, ctx->dval2);
             break;
 
         case AETHER_DRV_SET_VALUE:
@@ -13113,9 +13166,12 @@ void aether_ui_menu_add_item(int menu_handle, const char* label,
     NSMenu* m = mac_menus[menu_handle - 1].menu;
     NSMenuItem* item = [[NSMenuItem alloc]
         initWithTitle:[NSString stringWithUTF8String:(label ? label : "")]
-        action:@selector(fire:) keyEquivalent:@""];
-    [item setTarget:g_menu_target];
-    [item setRepresentedObject:[NSNumber numberWithLongLong:(intptr_t)boxed_closure]];
+        // No closure: a disabled item. With no action, AppKit draws it grey.
+        action:(boxed_closure ? @selector(fire:) : NULL) keyEquivalent:@""];
+    if (boxed_closure) {
+        [item setTarget:g_menu_target];
+        [item setRepresentedObject:[NSNumber numberWithLongLong:(intptr_t)boxed_closure]];
+    }
     [m addItem:item];
     // Side-store for the AetherUIDriver /tray/{id}/menu/activate route.
     aether_ui_menu_item_record(menu_handle, label, boxed_closure);
@@ -13131,6 +13187,35 @@ void aether_ui_menu_item_set_label(int menu_handle, const char* old_label,
     if (item) [item setTitle:[NSString stringWithUTF8String:new_label]];
 }
 
+// An NSMenu can be in one place at a time: taken out of where it is now.
+static void aeui_menu_unhook(NSMenu* sub) {
+    NSMenu* up = [sub supermenu];
+    if (!up) return;
+    NSInteger i = [up indexOfItemWithSubmenu:sub];
+    if (i >= 0) [[up itemAtIndex:i] setSubmenu:nil];
+}
+
+void aether_ui_menu_add_submenu(int parent_menu, int child_menu) {
+    if (parent_menu < 1 || parent_menu > mac_menu_count) return;
+    if (child_menu < 1 || child_menu > mac_menu_count || aether_ui_menu_within(child_menu, parent_menu)) return;
+    NSMenu* sub = mac_menus[child_menu - 1].menu;
+    NSString* label = mac_menus[child_menu - 1].label;
+    aeui_menu_unhook(sub);
+    NSMenuItem* host = [[NSMenuItem alloc] initWithTitle:label action:nil keyEquivalent:@""];
+    [host setSubmenu:sub];
+    [mac_menus[parent_menu - 1].menu addItem:host];
+    aether_ui_menu_submenu_record(parent_menu, [label UTF8String], child_menu);
+}
+
+void aether_ui_menu_item_set_checked(int menu_handle, const char* label, int checked) {
+    if (menu_handle < 1 || menu_handle > mac_menu_count) return;
+    if (!label) return;
+    NSMenuItem* item = [mac_menus[menu_handle - 1].menu itemWithTitle:[NSString stringWithUTF8String:label]];
+    [item setState:checked ? NSControlStateValueOn : NSControlStateValueOff];
+    // Recorded as the item has it, for GET /menus.
+    aether_ui_menu_item_mark(menu_handle, label, item && [item state] == NSControlStateValueOn);
+}
+
 // What a click on the item does: NSMenu sends the item's action to its
 // target (AetherMenuTarget -fire:, which reads the closure off the item's
 // representedObject). Returns 0 fired, 2 no such item, 4 item has no action.
@@ -13140,7 +13225,7 @@ static int aeui_mac_menu_native_activate(int menu_handle, const char* label) {
     NSInteger idx = [m indexOfItemWithTitle:[NSString stringWithUTF8String:label]];
     if (idx < 0) return 2;
     NSMenuItem* item = [m itemAtIndex:idx];
-    if (![item action] || ![item target]) return 4;
+    if ([item hasSubmenu] || ![item action] || ![item target]) return 4;
     [m performActionForItemAtIndex:idx];
     return 0;
 }
@@ -13155,6 +13240,8 @@ void aether_ui_menu_add_separator(int menu_handle) {
 // afresh each time it opens).
 void aether_ui_menu_clear(int menu_handle) {
     if (menu_handle < 1 || menu_handle > mac_menu_count) return;
+    for (NSMenuItem* it in [mac_menus[menu_handle - 1].menu itemArray])
+        if ([it hasSubmenu]) [it setSubmenu:nil];   // the menu it opened can be added again
     [mac_menus[menu_handle - 1].menu removeAllItems];
     aether_ui_menu_items_forget(menu_handle);
     aeui_accel_forget(menu_handle);
@@ -13263,11 +13350,47 @@ static NSEvent* aeui_secondary_event(NSEvent* e) {
     return e;
 }
 
+// The other buttons: 2 is the middle one, 3 and 4 a mouse's back and forward.
+// On the release, where a click is; what nothing takes goes on as it was.
+static id aeui_other_monitor = nil;
+static NSEvent* aeui_other_event(NSEvent* e) {
+    NSWindow* win = e.window;
+    if (e.buttonNumber == 3 || e.buttonNumber == 4)
+        return aether_ui_window_nav(aeui_window_id(win), e.buttonNumber == 3 ? -1 : 1) ? nil : e;
+    NSView* root = win.contentView;
+    if (e.buttonNumber != 2 || !root) return e;
+    NSPoint at = [root.superview ?: root convertPoint:e.locationInWindow fromView:nil];
+    for (NSView* v = [root hitTest:at]; v; v = v.superview) {
+        int h = handle_for_view(v);
+        if (!h || !aeui_middle_of(h)) continue;
+        NSPoint p = [v convertPoint:e.locationInWindow fromView:nil];
+        if (!v.isFlipped) p.y = v.bounds.size.height - p.y;
+        aeui_middle_fire(h, p.x, p.y);
+        return nil;
+    }
+    return e;
+}
+static void aeui_other_watch(void) {
+    if (aeui_other_monitor) return;
+    aeui_other_monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskOtherMouseUp
+        handler:^NSEvent*(NSEvent* e) { return aeui_other_event(e); }];
+}
+static void aeui_middle_attach(int handle) { (void)handle; aeui_other_watch(); }
+
 static void aeui_secondary_attach(int handle) {
     (void)handle;
     if (aeui_secondary_monitor) return;
     aeui_secondary_monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskRightMouseDown
         handler:^NSEvent*(NSEvent* e) { return aeui_secondary_event(e); }];
+}
+
+void aether_ui_menu_popup_at(int menu_handle, int anchor_widget, double x, double y) {
+    if (aeui_popup_note_at(menu_handle, anchor_widget, x, y)) return;   // the driver's: recorded
+    if (menu_handle < 1 || menu_handle > mac_menu_count || aeui_is_headless()) return;
+    NSView* v = (__bridge NSView*)aether_ui_get_widget(anchor_widget);
+    if (!v || !v.window) return;
+    NSPoint at = NSMakePoint(x, v.isFlipped ? y : v.bounds.size.height - y);
+    [mac_menus[menu_handle - 1].menu popUpMenuPositioningItem:nil atLocation:at inView:v];
 }
 
 void aether_ui_menu_popup(int menu_handle, int anchor_widget) {
@@ -13288,7 +13411,8 @@ void aether_ui_menu_popup(int menu_handle, int anchor_widget) {
     // as supported.
     NSView* viewArg = (anchor && anchor.window) ? anchor : nil;
     if (viewArg) {
-        loc = [viewArg.window convertPointFromScreen:loc];
+        // In the view's own coordinates, as inView: takes it.
+        loc = [viewArg convertPoint:[viewArg.window convertPointFromScreen:loc] fromView:nil];
     }
     [m popUpMenuPositioningItem:nil atLocation:loc inView:viewArg];
 }

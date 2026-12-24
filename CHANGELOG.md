@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`window_may_close(win) callback`: asked before a window closes** by its
+  close button, its keys, Quit on macOS or Back on Android; 0 keeps it, for an
+  app with work not yet saved.
+- **Files on the clipboard**: `clipboard_write_files(paths)` and
+  `clipboard_read_files()`, as a file manager's Copy and Paste have them, on
+  Linux, macOS and Windows; and **`reveal(path)`** shows a file in Finder,
+  Explorer or the Linux file manager. The driver has `/clipboard/files`.
+- **`on_middle_click(widget) callback |x, y|`**, and **`window_on_nav(win)
+  callback |dir|`** for a mouse's back (-1) and forward (1) buttons. The driver
+  has `/widget/{id}/middle_click` and `/window/nav?dir=back`.
+- **Menus inside menus**: `submenu("Export as") { … }` in a menu's block, or
+  `menu_add_menu(parent, child)`, as deep as needed. A Linux tray menu still
+  shows its first level only. `submenu_demo`.
+- **Check marks on menu items**: `menu_item_set_checked(menu, label, on)`, and
+  `command_bind_checked(cmd, state)` or `command_set_checked(cmd, on)` for
+  every menu item of a command. `GET /menus`
+  has `submenus` and `checked`.
+- **`menu_popup_at(menu, widget, x, y)`**: a menu at a place in a widget
+  (Android opens it at the widget). `GET /popup` has `x` and `y`.
 - **A scrollview's place**: `scrollview_pos(h)`, `scrollview_range(h)`,
   `scrollview_scroll_to(h, y)` (lines just added count, so a large y shows the
   end), `scrollview_on_scroll(h) callback |pos: int, range: int|`, and
@@ -703,6 +722,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Linux: an image is the size `image_size` gives it** when its picture is
+  larger; it was its picture's size. A grid's icons too.
+- **A datagrid's icons cost less as it scrolls**: a cell takes the picture of
+  one that shows the same icon already, in place of decoding it again.
+- **macOS: a disabled menu item is grey** and cannot be chosen; it looked like
+  any other and did nothing.
+- **macOS: `menu_popup` opens at the pointer** wherever its widget is; it was
+  off by the widget's place in the window.
 - **A filling datagrid fills its region however few rows it has.** One that had
   never held a screenful was only as tall as its rows.
 - **macOS: a scrollview in a row takes the room there is**, as on the other

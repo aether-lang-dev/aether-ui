@@ -62,6 +62,10 @@ The in-block words and their handle forms are tabled in
 | Open and save dialogs, for some kinds of file or for several at once, answerable from a test | `examples/prompt_demo`: `open_file`, `open_files`, `save_file_types`, and the driver's queued answers |
 | Keyboard shortcuts, chords, shortcuts in a scope | `examples/shortcut_demo` |
 | A context menu | `examples/context_menu` |
+| Copy and paste files, show one in Finder or Explorer | `examples/clipboard`: `clipboard_write_files`, `clipboard_read_files`, `reveal` |
+| A middle click, a mouse's back and forward buttons | `examples/secondary_demo`: `on_middle_click`, `window_on_nav` |
+| A question before a window closes | `examples/windowstate_demo`: `window_may_close` |
+| A menu inside a menu, a check mark on an item, a menu at a place in a widget | `examples/submenu_demo`: `submenu(label) { … }`, `menu_add_menu`, `menu_item_set_checked`, `command_bind_checked`, `menu_popup_at` |
 | A command palette over every command | `examples/palette_demo`: `command_palette("Primary+Shift+P")` |
 | A popover beside its button: below it, above it near the bottom, kept in the window | `examples/popover_demo`: `overlay_beside(0, card, anchor, "bottom", "center")`; `overlay_beside_rect` beside a caret or a point |
 | A scroll bar of your own, or a log that stays at its end | `examples/drawnbar_demo`: `scrollview_on_scroll(h) callback \|pos, range\|`, `scrollview_scroll_to(h, y)`, `scrollview_bar(h, 0)` |

@@ -66,9 +66,9 @@ main() {
         }
 
         spec.it("can not be made smaller than its least size") callback {
-            spec.assert_true(windows_say("\"min_w\":420,\"min_h\":340"), "the least size is known")
+            spec.assert_true(windows_say("\"min_w\":420,\"min_h\":380"), "the least size is known")
             uidriver.resize_window(200, 100)
-            spec.assert_str_eq(reads(size, "size: 420 x 340"), "size: 420 x 340", "held at it")
+            spec.assert_str_eq(reads(size, "size: 420 x 380"), "size: 420 x 380", "held at it")
             uidriver.resize_window(520, 400)
         }
 
@@ -87,6 +87,21 @@ main() {
             click("How is it?")
             spec.assert_str_eq(reads(said, "state: normal, on top 0, preview open 0"),
                 "state: normal, on top 0, preview open 0", "and the app knows")
+        }
+
+        spec.it("asks before it closes a window, and keeps it") callback {
+            click("Preview")
+            spec.assert_str_eq(reads(label, "Close preview"), "Close preview", "open")
+            click("Keep them open")
+            open_now = uidriver.get_body("/windows")
+            uidriver.post_ok("/window/4/close", "close the preview")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "kept: preview", 40), "the app said no")
+            uidriver.post_ok("/window/1/close", "close the main one")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "kept: main", 40), "and to that")
+            spec.assert_str_eq(uidriver.get_body("/windows"), open_now, "both are open yet")
+            click("Preview")
+            spec.assert_str_eq(reads(label, "Show preview"), "Show preview", "the app closes its own unasked")
+            click("Keep them open")
         }
 
         spec.it("closing it twice is harmless, and it opens a third time") callback {

@@ -302,6 +302,8 @@ typedef struct {
     int   in_use;
     int   menu_handle;
     int   sep;          // a separator: no label, not an item
+    int   submenu;      // the menu it opens, or 0
+    int   checked;
     char  label[128];
     void* boxed;        // NULL: a disabled item
 } MenuItemRec;
@@ -323,9 +325,23 @@ void aether_ui_menu_item_record(int menu_handle, const char* label,
     if (!m) return;
     m->in_use = 1;
     m->sep = 0;
+    m->submenu = 0;
+    m->checked = 0;
     m->menu_handle = menu_handle;
     copy_str(m->label, sizeof(m->label), label);
     m->boxed = boxed_closure;
+}
+
+void aether_ui_menu_submenu_record(int menu_handle, const char* label, int child_menu) {
+    MenuItemRec* m = menu_item_slot();
+    if (!m) return;
+    m->in_use = 1;
+    m->sep = 0;
+    m->submenu = child_menu;
+    m->checked = 0;
+    m->menu_handle = menu_handle;
+    copy_str(m->label, sizeof(m->label), label);
+    m->boxed = NULL;
 }
 
 void aether_ui_menu_separator_record(int menu_handle) {
@@ -333,6 +349,8 @@ void aether_ui_menu_separator_record(int menu_handle) {
     if (!m) return;
     m->in_use = 1;
     m->sep = 1;
+    m->submenu = 0;
+    m->checked = 0;
     m->menu_handle = menu_handle;
     m->label[0] = 0;
     m->boxed = NULL;
@@ -425,7 +443,44 @@ const char* aether_ui_menu_item_label_at(int menu_handle, int index) {
 
 int aether_ui_menu_item_enabled_at(int menu_handle, int index) {
     MenuItemRec* m = menu_item_at(menu_handle, index);
-    return m && m->boxed ? 1 : 0;
+    return m && (m->boxed || m->submenu) ? 1 : 0;
+}
+
+int aether_ui_menu_item_submenu_at(int menu_handle, int index) {
+    MenuItemRec* m = menu_item_at(menu_handle, index);
+    return m ? m->submenu : 0;
+}
+
+int aether_ui_menu_item_checked_at(int menu_handle, int index) {
+    MenuItemRec* m = menu_item_at(menu_handle, index);
+    return m ? m->checked : 0;
+}
+
+int aether_ui_menu_item_mark(int menu_handle, const char* label, int checked) {
+    if (!label) return 0;
+    for (int i = 0; i < g_menu_item_count; i++) {
+        MenuItemRec* m = &g_menu_items[i];
+        if (!m->in_use || m->sep || m->menu_handle != menu_handle) continue;
+        if (strcmp(m->label, label) != 0) continue;
+        m->checked = checked ? 1 : 0;
+        return 1;
+    }
+    return 0;
+}
+
+static int menu_within(int root, int menu_handle, int depth) {
+    if (root == menu_handle) return 1;
+    if (depth > 16) return 0;
+    for (int i = 0; i < g_menu_item_count; i++) {
+        MenuItemRec* m = &g_menu_items[i];
+        if (m->in_use && m->menu_handle == root && m->submenu
+            && menu_within(m->submenu, menu_handle, depth + 1)) return 1;
+    }
+    return 0;
+}
+
+int aether_ui_menu_within(int root, int menu_handle) {
+    return menu_within(root, menu_handle, 0);
 }
 
 // The separators of a menu, each as the number of items before it.
@@ -594,6 +649,7 @@ int aether_ui_prompt_queue_answer(const char* kind_name, const char* value) {
 // --- headless clipboard (see the header) ---
 
 static char* g_headless_clip = NULL;
+static char* g_headless_clip_files = NULL;   // one or the other, as on a real clipboard
 
 int aether_ui_clipboard_is_headless(void) {
     const char* v = getenv("AETHER_UI_HEADLESS");
@@ -605,9 +661,51 @@ void aether_ui_clipboard_headless_write(const char* text) {
     char* copy = prompt_dup(text ? text : "");
     PROMPT_LOCK();
     char* old = g_headless_clip;
+    char* files = g_headless_clip_files;
     g_headless_clip = copy;
+    g_headless_clip_files = NULL;
     PROMPT_UNLOCK();
     free(old);
+    free(files);
+}
+
+// The backend's (aether_ui_backend.h).
+int   aether_ui_clipboard_write_files_impl(const char* joined);
+char* aether_ui_clipboard_read_files_impl(void);
+int   aether_ui_reveal_impl(const char* path);
+
+int aether_ui_clipboard_write_files(const char* joined) {
+    if (!joined || !joined[0]) return 0;
+    if (!aether_ui_clipboard_is_headless()) return aether_ui_clipboard_write_files_impl(joined);
+    aether_ui_clipboard_headless_write("");
+    char* copy = prompt_dup(joined);
+    PROMPT_LOCK();
+    char* old = g_headless_clip_files;
+    g_headless_clip_files = copy;
+    PROMPT_UNLOCK();
+    free(old);
+    return 1;
+}
+
+char* aether_ui_clipboard_read_files(void) {
+    if (!aether_ui_clipboard_is_headless()) return aether_ui_clipboard_read_files_impl();
+    PROMPT_LOCK();
+    char* out = prompt_dup(g_headless_clip_files);
+    PROMPT_UNLOCK();
+    return out;
+}
+
+int aether_ui_reveal(const char* path) {
+    if (!path || !path[0]) return 0;
+    const char* v = getenv("AETHER_UI_HEADLESS");
+    if (!v || !v[0] || v[0] == '0') return aether_ui_reveal_impl(path);
+    size_t n = strlen(path) + 8;
+    char* rec = (char*)malloc(n);
+    if (!rec) return 0;
+    snprintf(rec, n, "reveal:%s", path);
+    aether_ui_opened_url_record(rec);
+    free(rec);
+    return 1;
 }
 
 char* aether_ui_clipboard_headless_read(void) {
@@ -1752,6 +1850,9 @@ typedef struct {
     int w, h;
     void* on_close;
     void* on_resize;
+    void* ask_close;
+    void* on_nav;
+    int asking;
 } WindowWants;
 static WindowWants* g_wins = NULL;
 static int g_wins_n = 0;
@@ -1787,6 +1888,33 @@ void aether_ui_window_on_close_impl(int id, void* boxed) {
     WindowWants* w = window_wants(id);
     if (!w) { aeui_box_release(boxed); return; }
     w->on_close = boxed;
+}
+void aether_ui_window_ask_close_impl(int id, void* boxed) {
+    WindowWants* w = window_wants(id);
+    if (!w) { aeui_box_release(boxed); return; }
+    w->ask_close = boxed;
+}
+int aether_ui_window_may_close(int id) {
+    if (id < 1 || id > g_wins_n) return 1;
+    AeClosureLocal* c = (AeClosureLocal*)g_wins[id - 1].ask_close;
+    if (!c || !c->fn) return 1;
+    if (g_wins[id - 1].asking) return 0;
+    g_wins[id - 1].asking = 1;
+    int may = (int)((intptr_t (*)(void*))c->fn)(c->env);
+    g_wins[id - 1].asking = 0;   // by id: g_wins may have grown meanwhile
+    return may != 0;
+}
+void aether_ui_window_on_nav_impl(int id, void* boxed) {
+    WindowWants* w = window_wants(id);
+    if (!w) { aeui_box_release(boxed); return; }
+    w->on_nav = boxed;
+}
+int aether_ui_window_nav(int id, int dir) {
+    if (id < 1 || id > g_wins_n) return 0;
+    AeClosureLocal* c = (AeClosureLocal*)g_wins[id - 1].on_nav;
+    if (!c || !c->fn) return 0;
+    ((void (*)(void*, intptr_t))c->fn)(c->env, dir < 0 ? -1 : 1);
+    return 1;
 }
 void aether_ui_window_on_resize_impl(int id, void* boxed) {
     WindowWants* w = window_wants(id);
@@ -1834,6 +1962,8 @@ void aether_ui_window_closed(int id) {
     if (id < 1 || id > g_wins_n) return;
     void* box = g_wins[id - 1].on_close;
     void* sized = g_wins[id - 1].on_resize;
+    // Not the question's own closure: it may be what closed the window.
+    g_wins[id - 1].ask_close = NULL;
     g_wins[id - 1].on_close = g_wins[id - 1].on_resize = NULL;   // it closes once
     aeui_box_release(sized);
     AeClosureLocal* c = (AeClosureLocal*)box;

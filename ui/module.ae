@@ -109,14 +109,14 @@ exports (
     edge_insets, content_inset, width, height, style_width, style_height, distribution, alignment,
     fill_width, fill_height, margin, margin_of,
     keep_screen_on, screen_kept_on, battery_level, plugged_in, haptic,
-    alert, clipboard_write, clipboard_read, open_url, print_pdf, open_file, save_file,
+    alert, clipboard_write, clipboard_read, clipboard_write_files, clipboard_read_files, reveal, open_url, print_pdf, open_file, save_file,
     open_file_types, open_files, save_file_types,
     pick_folder,
     is_dark_mode, set_appearance, chosen_appearance, reduced_motion, os_reduced_motion,
     timer, timer_cancel, backend_name,
     timer_once, on_frame, frame_cancel, frame_source, frame_count,
     window_create, window_set_body, window_show, window_close, app_quit,
-    window_on_close, window_on_resize, window_is_open, window_min_size,
+    window_on_close, window_may_close, window_on_nav, window_on_resize, window_is_open, window_min_size,
     window_minimize, window_maximize, window_restore, window_fullscreen,
     window_state, window_keep_on_top, window_is_on_top,
     set_width, set_height, set_min_width, set_min_height, min_width, min_height, detach,
@@ -180,7 +180,8 @@ exports (
     menu_bar, menu, menu_item, menu_item_accel, menu_separator,
     menu_entry, menu_entry_accel, separator, menu_entry_command,
     menu_bar_add, attach_menu_bar, attach_menu_bar_to_window, menu_popup,
-    menu_clear, menu_item_disabled, on_secondary_click, onsecondaryclick, key_claim,
+    menu_clear, menu_item_disabled, menu_add_menu, submenu,
+    menu_item_set_checked, command_bind_checked, command_set_checked, command_checked, menu_popup_at, on_secondary_click, onsecondaryclick, on_middle_click, onmiddleclick, key_claim,
     root_grid, grid, grid_place, equal_cells,
     tray_icon, tray_set_tooltip, tray_set_menu,
     tray_set_icon_for_state, tray_set_icon_template, tray_seal,
@@ -581,6 +582,9 @@ extern aether_ui_battery_level() -> int
 extern aether_ui_plugged_in() -> int
 extern aether_ui_haptic(kind: string) -> int
 extern aether_ui_clipboard_read_impl() -> string @heap
+extern aether_ui_clipboard_write_files(joined: string) -> int
+extern aether_ui_clipboard_read_files() -> string @heap
+extern aether_ui_reveal(path: string) -> int
 extern aether_ui_file_open(title: string, start_dir: string) -> string @heap
 extern aether_ui_file_save(title: string, default_name: string) -> string @heap
 extern aether_ui_file_open_types(title: string, start_dir: string, types: string, several: int) -> string @heap
@@ -618,6 +622,8 @@ extern aether_ui_window_show_impl(win_handle: int)
 extern aether_ui_window_close_impl(win_handle: int)
 extern aether_ui_window_ref_impl(win: int) -> int
 extern aether_ui_window_on_close_impl(win_handle: int, closure: ptr)
+extern aether_ui_window_on_nav_impl(win_handle: int, closure: ptr)
+extern aether_ui_window_ask_close_impl(win_handle: int, closure: ptr)
 extern aether_ui_window_on_resize_impl(win_handle: int, closure: ptr)
 extern aether_ui_window_set_min_size_impl(win_handle: int, w: int, h: int)
 extern aether_ui_window_set_state_impl(win_handle: int, want: int)
@@ -680,6 +686,7 @@ extern aether_ui_sheet_dismiss_impl(handle: int)
 
 extern aether_ui_image_create(filepath: string) -> Widget
 extern aether_ui_image_from_bytes(data: string, length: int) -> Widget
+extern aether_ui_image_copy_impl(dst: Widget, src: Widget) -> int
 extern aether_ui_image_from_bytes_ptr(data: ptr, length: int) -> Widget
 extern aether_ui_image_set_size(handle: Widget, width: int, height: int)
 extern aether_ui_image_set_fill(handle: Widget, mode: int)
@@ -699,8 +706,12 @@ extern aether_ui_menu_bar_attach_window(win_handle: int, bar_handle: int)
 extern aether_ui_window_set_title_impl(win_handle: int, title: string)
 extern aether_ui_menu_popup(menu_handle: int, anchor_widget: Widget)
 extern aether_ui_menu_clear(menu_handle: int)
+extern aether_ui_menu_add_submenu(parent_menu: int, child_menu: int)
+extern aether_ui_menu_item_set_checked(menu_handle: int, label: string, checked: int)
+extern aether_ui_menu_popup_at(menu_handle: int, anchor_widget: Widget, x: float, y: float)
 extern aether_ui_menu_add_item_accel(menu_handle: int, label: string, accel: string, boxed_closure: ptr)
 extern aether_ui_on_secondary_click_impl(handle: Widget, boxed_closure: ptr)
+extern aether_ui_on_middle_click_impl(handle: Widget, boxed_closure: ptr)
 
 // Grid layout — 2D container with (row, col) placement.
 extern aether_ui_grid_create(cols: int, row_spacing: int, col_spacing: int) -> Widget
@@ -4734,6 +4745,7 @@ struct Command {
     accel: string,
     cb: ptr,          // the app's callback, boxed
     enabled: int,
+    checked: int,     // command_set_checked: its menu items have a check mark
     n_surfaces: int,
     surfaces: ptr,    // intarr of widget handles to grey/ungrey
     scope: ptr,       // widget parent captured where the action was declared
@@ -5156,6 +5168,7 @@ command(label: string, accel: string, cb: @keep fn) -> ptr {
     c.accel = accel
     c.cb = box_closure(cb)
     c.enabled = 1
+    c.checked = 0
     c.n_surfaces = 0
     c.surfaces = intarr_new_raw(CMD_MAX_SURFACES)
     c.scope = 0
@@ -5196,6 +5209,39 @@ command_set_enabled(cp: ptr, val: int) {
         _ = style_enabled(h, val)
         i = i + 1
     }
+}
+
+// command_bind_checked(cmd, state): a check mark on every menu item of a
+// command that is on or off, while a ui_state_b is 1. The command changes the
+// state; the mark follows, whatever else changes it.
+//   shown = ui_state_b(0)
+//   hidden = command("Show hidden files", "Primary+H") callback {
+//       ui_set_b(shown, 1 - ui_get_b(shown))
+//   }
+//   command_bind_checked(hidden, shown)
+command_bind_checked(cp: @keep ptr, state_handle: int) {
+    command_set_checked(cp, ui_get_b(state_handle))
+    _state_observe(state_handle, 0, NO_WIDGET, || {
+        command_set_checked(cp, ui_get_b(state_handle))
+    })
+}
+
+// command_set_checked(cmd, 0|1): that mark, set by hand. Running the command
+// does not change it.
+command_set_checked(cp: ptr, val: int) {
+    c = cp as *Command
+    c.checked = val
+    n = list.size(c.menus)
+    for (i = 0; i < n; i++) {
+        mp, _e = list.get(c.menus, i)
+        m = mp as *MenuSurf
+        aether_ui_menu_item_set_checked(m.menu, m.shown, val)
+    }
+}
+
+command_checked(cp: ptr) -> int {
+    c = cp as *Command
+    return c.checked
 }
 
 // Register a widget as a surface of this command, so it greys with it.
@@ -5670,6 +5716,7 @@ menu_item_command(menu_handle: int, cp: ptr) {
     ms.menu = menu_handle
     ms.shown = shown
     _ = list.add(c.menus, ms as ptr)
+    if c.checked != 0 { aether_ui_menu_item_set_checked(menu_handle, shown, 1) }
 }
 
 // ── Undo/Redo (the Swing UndoManager shape) ─────────────────────────
@@ -5952,6 +5999,37 @@ clipboard_read() -> string {
     return aether_ui_clipboard_read_impl()
 }
 
+// Files on the clipboard, as a file manager's Copy puts them there, so they
+// can be pasted in Finder, Explorer or Files, and files copied there pasted
+// here:
+//
+//   clipboard_write_files(["/home/me/a.txt", "/home/me/b.png"])
+//   files = clipboard_read_files()          // len 0 when it holds none
+//   for (i = 0; i < files.len; i++) { copy_in(files[i]) }
+//
+// It holds text or files, not both. The write is 1 when they are there. A name
+// with a newline in it is left out, as on_file_drop's are, and nothing says
+// whether they were cut or copied. Phones have none: 0, and len 0. In a spec,
+// GET and POST /clipboard/files.
+clipboard_write_files(paths: string[]) -> int {
+    joined = ""
+    for (i = 0; i < paths.len; i++) {
+        p = paths[i]
+        if string.length(p) > 0 && string.contains(p, "\n") == 0 {
+            if string.length(joined) > 0 { joined = "${joined}\n${p}" } else { joined = "${p}" }
+        }
+    }
+    return aether_ui_clipboard_write_files(joined)
+}
+clipboard_read_files() -> string[] {
+    return _paths_split(aether_ui_clipboard_read_files())
+}
+
+// Show a file or folder, selected, in the system's file manager ("Show in
+// Finder"): 1 when that was asked for, 0 for no such file, or on a phone.
+// Headless it is recorded: GET /opened_urls has "reveal:PATH".
+reveal(path: string) -> int { return aether_ui_reveal(path) }
+
 // print_pdf(path, title): the system's print dialog for a PDF file, its job
 // named title (AppKit's print panel, GTK's print dialog, the file's Print
 // verb on Win32, UIKit's print interaction): 1 when it was asked for.
@@ -6010,7 +6088,10 @@ open_file_types(title: string, start_dir: string, types: string) -> string {
     return aether_ui_file_open_types(title, start_dir, types, 0)
 }
 open_files(title: string, start_dir: string, types: string) -> string[] {
-    joined = aether_ui_file_open_types(title, start_dir, types, 1)
+    return _paths_split(aether_ui_file_open_types(title, start_dir, types, 1))
+}
+// "a\nb" as an array; "" is none.
+_paths_split(joined: string) -> string[] {
     if string.length(joined) == 0 { return make([]string, 0) }
     paths = string.string_split(joined, "\n")
     n = string.string_array_size(paths)
@@ -6159,6 +6240,30 @@ window_close(win_handle: int) {
 window_on_close(win: int, cb: fn) {
     id = aether_ui_window_ref_impl(win)
     if id > 0 { aether_ui_window_on_close_impl(id, box_closure(cb)) }
+}
+
+// Asked when a person closes the window: its close button, the keys for that
+// (Alt+F4, Cmd+W), Quit on macOS, Back on Android, or the driver's
+// /window/{n}/close. Return 1 to let it close, 0 to keep it. To ask the person
+// first, return 0, show the question, and close it yourself on their yes:
+// window_close and app_quit do not ask again. iOS closes no windows, and a
+// second window on Android (a dialog) closes without asking.
+//   window_may_close(0, || {
+//       if ui_get_b(unsaved) == 0 { return 1 }
+//       ask_to_save()              // its "Discard" button calls app_quit()
+//       return 0
+//   })
+window_may_close(win: int, cb: fn) {
+    id = aether_ui_window_ref_impl(win)
+    if id > 0 { aether_ui_window_ask_close_impl(id, box_closure(cb)) }
+}
+
+// cb(dir) when a mouse's back button (-1) or forward button (1) is clicked
+// anywhere in the window: a browser's history, a file manager's folders.
+//   window_on_nav(0, |dir: int| { go(dir) })
+window_on_nav(win: int, cb: fn) {
+    id = aether_ui_window_ref_impl(win)
+    if id > 0 { aether_ui_window_on_nav_impl(id, box_closure(cb)) }
 }
 
 // cb(w, h), the size of the window's content in points, when it opens and
@@ -10326,13 +10431,25 @@ _datagrid_icons(g: *DataGrid) {
             hh = _datagrid_hash(t)
             view = intarr_get_raw(g.icon_view, i) as Widget
             if longarr_get_raw(g.icon_hash, i) != hh {
-                longarr_set_raw(g.icon_hash, i, hh)
                 box = intarr_get_raw(g.boxes, i) as Widget
-                if view != 0 {
+                // A list has few different icons: a cell that shows this one
+                // now gives it, and nothing is decoded or made.
+                same = 0
+                if view != 0 && string.length(t) > 0 {
+                    n = g.vis_rows * w
+                    for (k = 0; k < n && same == 0; k++) {
+                        from = intarr_get_raw(g.icon_view, k) as Widget
+                        if from != 0 && longarr_get_raw(g.icon_hash, k) == hh {
+                            same = aether_ui_image_copy_impl(view, from)
+                        }
+                    }
+                }
+                longarr_set_raw(g.icon_hash, i, hh)
+                if view != 0 && same == 0 {
                     remove_child(box, view)
                     view = NO_WIDGET
                 }
-                if string.length(t) > 0 {
+                if string.length(t) > 0 && same == 0 {
                     raw, derr = base64_decode(t)
                     if derr == "" && string.length(raw) > 0 {
                         a11y_next_role("none")
@@ -10344,8 +10461,10 @@ _datagrid_icons(g: *DataGrid) {
                         }
                     }
                 }
-                intarr_set_raw(g.icon_view, i, view as int)
-                intarr_set_raw(g.icon_at, i, -1)
+                if same == 0 {
+                    intarr_set_raw(g.icon_view, i, view as int)
+                    intarr_set_raw(g.icon_at, i, -1)
+                }
             }
             ind = 0
             if view != 0 {
@@ -13238,6 +13357,38 @@ menu_entry_command(_ctx: ptr, cp: ptr) {
     menu_item_command(aether_ui_ctx_to_handle_impl(_ctx) as int, cp)
 }
 
+// menu_add_menu(parent, child): a menu inside a menu. The child is an item of
+// the parent under its own label, and opens beside it (UIKit, which shows a
+// menu as an action sheet, shows the child's sheet next). Its items can be
+// changed before or after; clearing the parent leaves the child as it was. A
+// menu is inside one menu at a time.
+//   recent = menu("Open recent")
+//   menu_add_menu(file, recent)
+menu_add_menu(parent_menu: int, child_menu: int) {
+    aether_ui_menu_add_submenu(parent_menu, child_menu)
+}
+
+// submenu(label) { … }: the same inside a menu's block. Returns its handle.
+//   f = menu("File") {
+//       submenu("Export as") {
+//           menu_entry("PDF") callback { … }
+//           menu_entry("PNG") callback { … }
+//       }
+//   }
+submenu(_ctx: ptr, label: string) -> int {
+    m = aether_ui_menu_create(label)
+    if _ctx != 0 { aether_ui_menu_add_submenu(aether_ui_ctx_to_handle_impl(_ctx) as int, m) }
+    return m
+}
+
+// menu_item_set_checked(menu, label, 0|1): a check mark on the item titled
+// `label`. Choosing the item does not change it: say what is true, from the
+// item's callback or anywhere else. A `command`'s items have
+// command_set_checked. GET /menus lists them under "checked".
+menu_item_set_checked(menu_handle: int, label: string, on: int) {
+    aether_ui_menu_item_set_checked(menu_handle, label, on)
+}
+
 // Add a horizontal separator between menu items.
 menu_separator(menu_handle: int) {
     aether_ui_menu_add_separator(menu_handle)
@@ -13277,6 +13428,14 @@ menu_popup(menu_handle: int, anchor_widget: Widget) {
     aether_ui_menu_popup(menu_handle, anchor_widget)
 }
 
+// menu_popup_at(menu, widget, x, y): the menu with its corner at (x, y) in the
+// widget, px from its top left, as on_secondary_click gives a place; for a
+// menu from a key or a button, at the row or the word it is about. Android
+// opens it at the widget. GET /popup has "x" and "y".
+menu_popup_at(menu_handle: int, anchor_widget: Widget, x: float, y: float) {
+    aether_ui_menu_popup_at(menu_handle, anchor_widget, x, y)
+}
+
 // menu_clear(menu): empty a menu to build it again -- a context menu made
 // afresh each time it opens, from what is true then. Do not clear a menu
 // from inside one of its own items' callbacks.
@@ -13310,6 +13469,21 @@ on_secondary_click(handle: Widget, cb: fn) {
 onsecondaryclick(_ctx: ptr, cb: fn) {
     if _ctx == null { return }
     aether_ui_on_secondary_click_impl(aether_ui_ctx_to_handle_impl(_ctx), box_closure(cb))
+}
+
+// on_middle_click(widget) callback |x: float, y: float| { ... }: a click of
+// the mouse's middle button (often the wheel) on the widget, at widget-local
+// (x, y): open in a new tab, close this tab. The deepest widget under the
+// pointer with one takes it. The driver's POST /widget/{id}/middle_click.
+on_middle_click(handle: Widget, cb: fn) {
+    aether_ui_on_middle_click_impl(handle, box_closure(cb))
+}
+
+// onmiddleclick() callback |x: float, y: float| { ... }: the same as an
+// in-block word.
+onmiddleclick(_ctx: ptr, cb: fn) {
+    if _ctx == null { return }
+    aether_ui_on_middle_click_impl(aether_ui_ctx_to_handle_impl(_ctx), box_closure(cb))
 }
 
 // --- Grid layout ---

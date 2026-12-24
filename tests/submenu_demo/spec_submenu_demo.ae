@@ -1,0 +1,99 @@
+// spec_submenu_demo.ae — menus inside menus (submenu, menu_add_menu), check
+// marks (menu_item_set_checked, command_set_checked) and a menu popped at a
+// place in a widget (menu_popup_at). GET /menus has "submenus" and "checked",
+// the marks as the platform's own items have them; an inner item is chosen
+// through the platform's own binding where the backend has one.
+//
+//   AETHER_UI_TEST_PORT=9222 ./build/submenu_demo &
+//   UI_SPEC=submenu_demo/spec_submenu_demo tests/run_spec.sh
+import std.spec
+import uidriver
+import std.string
+
+// GET /menus' entry for menu h, as its JSON text.
+menu_json(h: int) -> string {
+    body = uidriver.get_body("/menus")
+    at = string.index_of(body, "{\"handle\":${h},")
+    if at < 0 { return "" }
+    rest = string.substring(body, at, string.length(body))
+    end = string.index_of(rest, "]}")
+    if end < 0 { return rest }
+    return string.substring(rest, 0, end + 2)
+}
+
+says(what: string) {
+    spec.assert_true(uidriver.wait_body_contains("/widgets", "\"text\":\"${what}\"", 40), "it says \"${what}\"")
+}
+
+// Chosen as a click chooses it; by label where no native item can be asked.
+choose(h: int, label: string) {
+    if uidriver.post_status("/menu/${h}/native_activate?label=${label}") != 200 {
+        uidriver.post_ok("/menu/${h}/activate?label=${label}", "choose ${label}")
+    }
+}
+
+inside(parent: int, label: string, child: int) {
+    spec.assert_contains(menu_json(parent), "{\"label\":\"${label}\",\"menu\":${child}}", "${label} opens menu ${child}")
+}
+
+target() -> int { return uidriver.widget_id_by_text("Right-click me, or press the button") }
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "menus inside menus, and check marks") {
+        spec.it("a menu in a menu in a menu, and its item runs") callback {
+            file = uidriver.menu_handle_with("Close")
+            kinds = uidriver.menu_handle_with("PDF")
+            picture = uidriver.menu_handle_with("PNG")
+            inside(file, "Export as", kinds)
+            inside(kinds, "Picture", picture)
+            spec.assert_contains(menu_json(file), "\"disabled\":[]", "an item that opens a menu is not a disabled one")
+            choose(picture, "PNG")
+            says("exported PNG")
+            choose(kinds, "PDF")
+            says("exported PDF")
+        }
+        spec.it("one of three has the mark, and it moves") callback {
+            sort = uidriver.menu_handle_with("Date")
+            spec.assert_contains(menu_json(sort), "\"checked\":[\"Name\"]", "marked before the app started")
+            choose(sort, "Size")
+            says("sorted by Size")
+            spec.assert_contains(menu_json(sort), "\"checked\":[\"Size\"]", "only Size has it")
+            choose(sort, "Date")
+            says("sorted by Date")
+            spec.assert_contains(menu_json(sort), "\"checked\":[\"Date\"]", "only Date has it")
+        }
+        spec.it("a command's item shows whether it is on") callback {
+            view = uidriver.menu_handle_with("Always on")
+            spec.assert_contains(menu_json(view), "\"checked\":[\"Always on\"]", "off; the disabled item has its mark")
+            choose(view, "Show+hidden+files")
+            says("hidden files: 1")
+            spec.assert_contains(menu_json(view), "\"checked\":[\"Show hidden files\",\"Always on\"]", "on")
+            choose(view, "Show+hidden+files")
+            says("hidden files: 0")
+            spec.assert_contains(menu_json(view), "\"checked\":[\"Always on\"]", "off again")
+        }
+        spec.it("a menu built again keeps the one inside it") callback {
+            with = uidriver.menu_handle_with("Viewer")
+            for (i = 0; i < 3; i++) {
+                uidriver.post_ok("/widget/${target()}/secondary_click", "right-click")
+            }
+            row = uidriver.menu_handle_with("Copy")
+            inside(row, "Open with", with)
+            spec.assert_contains(menu_json(row), "\"items\":[\"Copy\",\"Open with\"]", "each once")
+            choose(with, "Viewer")
+            says("opened in Viewer")
+        }
+        spec.it("a menu at a place in a widget") callback {
+            with = uidriver.menu_handle_with("Viewer")
+            w = uidriver.widget_id_by_text("Its menu opens a little below the click")
+            uidriver.post_ok("/widget/${w}/secondary_click?x=30&y=5", "right-click")
+            spec.assert_contains(uidriver.get_body("/popup"), "\"menu\":${with},\"anchor\":${w},\"x\":30,\"y\":15", "where it was asked for")
+            uidriver.post_ok("/widget/${target()}/secondary_click", "right-click")
+            spec.assert_true(!string.contains(uidriver.get_body("/popup"), "\"x\""), "menu_popup gives no place")
+        }
+    }
+    return spec.run_summary(fw)
+}

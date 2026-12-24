@@ -1,0 +1,104 @@
+// Aether UI submenu example: menus inside menus, and check marks.
+//
+//   menu("File") { submenu("Export as") { menu_entry("PDF") callback {…} } }
+//   menu_add_menu(parent, child)            the same with handles
+//   menu_item_set_checked(menu, label, 1)   a check mark on an item
+//   command_bind_checked(cmd, state)        on a command's items, while it is 1
+//   menu_popup_at(menu, widget, x, y)       a menu at a place in a widget
+//
+// Choosing a checked item does not change its mark: the app says what is true.
+
+import ui
+import ui (NO_WIDGET, vstack, hstack, text, btn, Widget, bind_text, ui_state_s, ui_set_s,
+    menu, menu_bar, menu_bar_add, attach_menu_bar, menu_entry, separator, submenu, menu_add_menu,
+    menu_item, menu_item_disabled, menu_item_set_checked, menu_clear, menu_popup, menu_popup_at,
+    on_secondary_click, command, command_bind_checked, menu_item_command, ui_state_b, ui_get_b, ui_set_b,
+    enable_test_server_root, root_vstack)
+import std.os (os_getenv)
+
+const SORTS: int = 3
+
+sort_name(i: int) -> string {
+    if i == 0 { return "Name" }
+    if i == 1 { return "Size" }
+    return "Date"
+}
+
+// One of the three has the mark.
+sort_by(m: int, which: int, status: int) {
+    for (i = 0; i < SORTS; i++) {
+        on = 0
+        if i == which { on = 1 }
+        menu_item_set_checked(m, sort_name(i), on)
+    }
+    ui_set_s(status, "sorted by ${sort_name(which)}")
+}
+
+main() {
+    status = ui_state_s("nothing yet")
+    row_menu = menu("row")
+    open_with = menu("Open with")
+    target = NO_WIDGET
+
+    root = root_vstack(10) {
+        text("Menus inside menus, and check marks")
+        bind_text(text(""), status)
+        target = text("Right-click me, or press the button")
+        on_secondary_click(target) callback |x: float, y: float| {
+            // Built again as it opens; "Open with" is taken off and put back.
+            menu_clear(row_menu)
+            menu_item(row_menu, "Copy") callback { ui_set_s(status, "copied") }
+            menu_add_menu(row_menu, open_with)
+            menu_popup(row_menu, target)
+        }
+        below = text("Its menu opens a little below the click")
+        on_secondary_click(below) callback |x: float, y: float| {
+            menu_popup_at(open_with, below, x, y + 10.0)
+        }
+        btn("Menu at a place") callback { menu_popup_at(open_with, target, 40.0, 12.0) }
+    }
+
+    menu_item(open_with, "Editor") callback { ui_set_s(status, "opened in Editor") }
+    menu_item(open_with, "Viewer") callback { ui_set_s(status, "opened in Viewer") }
+
+    sort = 0
+    file = menu("File") {
+        menu_entry("New") callback { ui_set_s(status, "new") }
+        submenu("Export as") {
+            menu_entry("PDF") callback { ui_set_s(status, "exported PDF") }
+            submenu("Picture") {
+                menu_entry("PNG") callback { ui_set_s(status, "exported PNG") }
+            }
+        }
+        separator()
+        menu_entry("Close") callback { ui_set_s(status, "closed") }
+    }
+    view = menu("View") {
+        sort = submenu("Sort by") {
+            menu_entry("Name") callback { sort_by(sort, 0, status) }
+            menu_entry("Size") callback { sort_by(sort, 1, status) }
+            menu_entry("Date") callback { sort_by(sort, 2, status) }
+        }
+    }
+    sort_by(sort, 0, status)
+
+    // An on or off command: its item shows which.
+    shown = ui_state_b(0)
+    hidden = command("Show hidden files", "") callback {
+        ui_set_b(shown, 1 - ui_get_b(shown))
+        ui_set_s(status, "hidden files: ${ui_get_b(shown)}")
+    }
+    command_bind_checked(hidden, shown)
+    menu_item_command(view, hidden)
+    // A mark on an item that cannot be chosen.
+    menu_item_disabled(view, "Always on")
+    menu_item_set_checked(view, "Always on", 1)
+
+    app = ui.app_create("submenu demo", 420, 260)
+    bar = menu_bar()
+    menu_bar_add(bar, file)
+    menu_bar_add(bar, view)
+    attach_menu_bar(app, bar)
+    if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server_root(9222, root) }
+    ui.app_start(app, root)
+}

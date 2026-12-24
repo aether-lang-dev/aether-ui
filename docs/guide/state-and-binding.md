@@ -84,6 +84,7 @@ UI thread, as every ui call is made: from a callback, or from a
 | `bind_text_fmt(w, st, 1)` | a label's text, a float to that many decimals |
 | `bind_enabled(w, st, invert)` | enabled while `st` is truthy; `invert = 1` greys it while truthy |
 | `bind_hidden(w, st, invert)` | hidden while `st` is truthy; `invert = 1` shows it only while truthy |
+| `command_bind_checked(cmd, st)` | a check mark on the command's menu items while `st` is 1 |
 | `bind_value(field, st)` | a textfield's text, both ways: typing sets the state |
 | `textfield_bound("…", st)`, `textarea_bound("…", st)` | the same two-way link, made with the field |
 | `text_bound(st, "prefix ", " suffix")` | a new label showing a float state between two strings |

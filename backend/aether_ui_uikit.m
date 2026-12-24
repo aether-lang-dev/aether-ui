@@ -408,6 +408,7 @@ static UIViewController* aeui_build_root_vc(void) {
 // (the packaging step emits it); without that manifest UIKit uses the legacy
 // app-delegate path below instead.
 API_AVAILABLE(ios(13.0))
+static void aeui_window_hears_nav(UIWindow* w);
 @interface AetherSceneDelegate : UIResponder <UIWindowSceneDelegate>
 @property (strong, nonatomic) UIWindow* window;
 @end
@@ -420,6 +421,7 @@ static void aeui_window_take_appearance(UIWindow* w);
     self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene*)scene];
     aeui_window_take_appearance(self.window);
     self.window.rootViewController = aeui_build_root_vc();
+    aeui_window_hears_nav(self.window);
     [self.window makeKeyAndVisible];
 }
 @end
@@ -446,6 +448,7 @@ static void aeui_window_take_appearance(UIWindow* w);
                                g_want_h > 0 ? g_want_h : 844);
     self.window = [[UIWindow alloc] initWithFrame:bounds];
     self.window.rootViewController = aeui_build_root_vc();
+    aeui_window_hears_nav(self.window);
     [self.window makeKeyAndVisible];
     return YES;
 }
@@ -2091,6 +2094,16 @@ int aether_ui_image_create(const char* filepath) {
         ? [UIImage imageWithContentsOfFile:[NSString stringWithUTF8String:filepath]]
         : nil;
     return image_register(img);
+}
+
+int aether_ui_image_copy_impl(int dst, int src) {
+    UIView* d = (__bridge UIView*)aether_ui_get_widget(dst);
+    UIView* s = (__bridge UIView*)aether_ui_get_widget(src);
+    if (![d isKindOfClass:[UIImageView class]] || ![s isKindOfClass:[UIImageView class]]) return 0;
+    UIImage* img = ((UIImageView*)s).image;
+    if (!img) return 0;
+    ((UIImageView*)d).image = img;
+    return 1;
 }
 
 int aether_ui_image_from_bytes(const char* data, int length) {
@@ -4500,6 +4513,8 @@ void aether_ui_canvas_on_right_click_impl(int canvas_id, void* boxed_closure) {
 @interface AeuiSecondaryTarget : NSObject
 @property (assign) int handle;
 - (void)fired:(UIGestureRecognizer*)g;
+- (void)middle:(UIGestureRecognizer*)g;
+- (void)nav:(UIGestureRecognizer*)g;
 @end
 
 @implementation AeuiSecondaryTarget
@@ -4517,7 +4532,44 @@ void aether_ui_canvas_on_right_click_impl(int canvas_id, void* boxed_closure) {
     }
     aeui_secondary_fire(self.handle, p.x, p.y);
 }
+- (void)middle:(UIGestureRecognizer*)g {
+    UIView* v = g.view;
+    CGPoint p = [g locationInView:v];
+    for (UIView* k = [v hitTest:p withEvent:nil]; k && k != v; k = k.superview) {
+        int kh = aether_ui_handle_for_widget((__bridge void*)k);
+        if (kh && aeui_middle_of(kh)) return;
+    }
+    aeui_middle_fire(self.handle, p.x, p.y);
+}
+- (void)nav:(UIGestureRecognizer*)g { (void)g; (void)aether_ui_window_nav(1, self.handle); }
 @end
+
+static void aeui_other_button(UIView* v, int number, AeuiSecondaryTarget* t, SEL what) {
+    aeui_own_helper(v, t);
+    if (@available(iOS 13.4, *)) {
+        UITapGestureRecognizer* tap = [[UITapGestureRecognizer alloc] initWithTarget:t action:what];
+        tap.buttonMaskRequired = UIEventButtonMaskForButtonNumber(number);
+        tap.cancelsTouchesInView = NO;
+        [v addGestureRecognizer:tap];
+    }
+}
+// An iPad mouse's middle button.
+static void aeui_middle_attach(int handle) {
+    UIView* v = (__bridge UIView*)aether_ui_get_widget(handle);
+    if (!v) return;
+    AeuiSecondaryTarget* t = [[AeuiSecondaryTarget alloc] init];
+    t.handle = handle;
+    v.userInteractionEnabled = YES;
+    aeui_other_button(v, 3, t, @selector(middle:));
+}
+// Its back and forward buttons, anywhere in the window.
+static void aeui_window_hears_nav(UIWindow* w) {
+    for (int i = 0; i < 2; i++) {
+        AeuiSecondaryTarget* t = [[AeuiSecondaryTarget alloc] init];
+        t.handle = i ? 1 : -1;
+        aeui_other_button(w, 4 + i, t, @selector(nav:));
+    }
+}
 
 static void aeui_secondary_attach(int handle) {
     UIView* v = (__bridge UIView*)aether_ui_get_widget(handle);
@@ -5833,6 +5885,12 @@ int aether_ui_clipboard_write_impl(const char* text) {
         [NSString stringWithUTF8String:text ? text : ""];
     return UIPasteboard.generalPasteboard.changeCount != before;
 }
+
+// A phone's files are each app's own, passed on by its share sheet: there is
+// no path to hand over, and no file manager to show one in.
+int aether_ui_clipboard_write_files_impl(const char* joined) { (void)joined; return 0; }
+char* aether_ui_clipboard_read_files_impl(void) { return strdup(""); }
+int aether_ui_reveal_impl(const char* path) { (void)path; return 0; }
 
 void aether_ui_keep_screen_on_impl(int on) { UIApplication.sharedApplication.idleTimerDisabled = on != 0; }
 int aether_ui_screen_kept_on_impl(void) { return UIApplication.sharedApplication.idleTimerDisabled; }
@@ -7273,7 +7331,9 @@ int aether_ui_vg_tooltip_drawn_impl(void) {
 // popover on iPad). The menu-BAR family has no iOS analogue (an iPad menu bar
 // is built at launch via UIMenuBuilder, not mutated live), so those record the
 // structure but do not display — documented, not silently dropped.
-typedef struct { char* label; AeClosure* closure; int is_sep; } AeuiMenuItem;
+// An item's `keys` is its accelerator as text, or NULL; `submenu` the menu it
+// opens, or 0.
+typedef struct { char* label; char* keys; AeClosure* closure; int is_sep, submenu, checked; } AeuiMenuItem;
 typedef struct { char* label; AeuiMenuItem* items; int count, cap; int is_bar; } AeuiMenuRec;
 static AeuiMenuRec* menus = NULL;
 static int menu_count = 0, menu_cap = 0;
@@ -7298,6 +7358,9 @@ static void menu_push_item(int h, const char* label, void* closure, int is_sep) 
     m->items[m->count].label = strdup(label ? label : "");
     m->items[m->count].closure = (AeClosure*)closure;
     m->items[m->count].is_sep = is_sep;
+    m->items[m->count].keys = NULL;
+    m->items[m->count].submenu = 0;
+    m->items[m->count].checked = 0;
     m->count++;
 }
 
@@ -7317,11 +7380,12 @@ void aether_ui_menu_add_separator(int menu_handle) {
 // through the window's key handling (shortcut).
 void aether_ui_menu_add_item_accel(int menu_handle, const char* label,
                                    const char* accel, void* boxed_closure) {
-    char text[64], shown[256];
+    if (menu_handle < 1 || menu_handle > menu_count) return;
+    char text[64];
     aeui_accel_text(accel, text, sizeof(text));
-    if (accel && *accel) snprintf(shown, sizeof(shown), "%s  %s", label ? label : "", text);
-    else snprintf(shown, sizeof(shown), "%s", label ? label : "");
-    menu_push_item(menu_handle, shown, boxed_closure, 0);
+    menu_push_item(menu_handle, label, boxed_closure, 0);
+    AeuiMenuRec* rec = &menus[menu_handle - 1];
+    if (accel && *accel) rec->items[rec->count - 1].keys = strdup(text);
     aether_ui_menu_item_record(menu_handle, label ? label : "", boxed_closure);
     if (boxed_closure && accel && *accel) {
         char key[32], combo[64];
@@ -7339,7 +7403,7 @@ void aether_ui_menu_clear(int menu_handle) {
     if (menu_handle < 1 || menu_handle > menu_count) return;
     aeui_accel_forget(menu_handle);
     AeuiMenuRec* m = &menus[menu_handle - 1];
-    for (int i = 0; i < m->count; i++) free(m->items[i].label);
+    for (int i = 0; i < m->count; i++) { free(m->items[i].label); free(m->items[i].keys); }
     m->count = 0;
     aether_ui_menu_items_forget(menu_handle);
 }
@@ -7358,13 +7422,44 @@ void aether_ui_menu_item_set_label(int menu_handle, const char* old_label,
         return;
     }
 }
+void aether_ui_menu_add_submenu(int parent_menu, int child_menu) {
+    if (parent_menu < 1 || parent_menu > menu_count) return;
+    if (child_menu < 1 || child_menu > menu_count || aether_ui_menu_within(child_menu, parent_menu)) return;
+    menu_push_item(parent_menu, menus[child_menu - 1].label, NULL, 0);
+    AeuiMenuRec* p = &menus[parent_menu - 1];
+    p->items[p->count - 1].submenu = child_menu;
+    aether_ui_menu_submenu_record(parent_menu, menus[child_menu - 1].label, child_menu);
+}
+void aether_ui_menu_item_set_checked(int menu_handle, const char* label, int checked) {
+    if (menu_handle < 1 || menu_handle > menu_count) return;
+    if (!aether_ui_menu_item_mark(menu_handle, label, checked)) return;
+    AeuiMenuRec* m = &menus[menu_handle - 1];
+    for (int i = 0; i < m->count; i++) {
+        if (m->items[i].is_sep || strcmp(m->items[i].label, label) != 0) continue;
+        m->items[i].checked = checked ? 1 : 0;
+        return;
+    }
+}
 // Menu-bar wiring: recorded, not displayed (no live iOS menu bar).
 void aether_ui_menu_bar_add_menu(int bar_handle, int menu_handle) { (void)bar_handle; (void)menu_handle; }
 void aether_ui_menu_bar_attach(int app_handle, int bar_handle) { (void)app_handle; (void)bar_handle; }
 void aether_ui_menu_bar_attach_window(int win_handle, int bar_handle) { (void)win_handle; (void)bar_handle; }
 
+static void aeui_menu_sheet(int menu_handle, UIView* anchor, CGRect at);
+
 void aether_ui_menu_popup(int menu_handle, int anchor_widget) {
     if (aeui_popup_note(menu_handle, anchor_widget)) return;   // the driver's: recorded
+    UIView* anchor = (__bridge UIView*)aether_ui_get_widget(anchor_widget);
+    aeui_menu_sheet(menu_handle, anchor, anchor ? anchor.bounds : CGRectZero);
+}
+void aether_ui_menu_popup_at(int menu_handle, int anchor_widget, double x, double y) {
+    if (aeui_popup_note_at(menu_handle, anchor_widget, x, y)) return;   // the driver's: recorded
+    aeui_menu_sheet(menu_handle, (__bridge UIView*)aether_ui_get_widget(anchor_widget), CGRectMake(x, y, 1, 1));
+}
+
+// The menu as an action sheet; on an iPad a popover from `at` in the anchor.
+// An item that opens a menu shows that one's sheet in its turn.
+static void aeui_menu_sheet(int menu_handle, UIView* anchor, CGRect at) {
     if (menu_handle < 1 || menu_handle > menu_count || aeui_is_headless()) return;
     UIViewController* top = aeui_top_vc();
     if (!top) return;
@@ -7375,20 +7470,25 @@ void aether_ui_menu_popup(int menu_handle, int anchor_widget) {
     for (int i = 0; i < m->count; i++) {
         if (m->items[i].is_sep) continue;   // action sheets have no separators
         AeClosure* c = m->items[i].closure;
+        int sub = m->items[i].submenu;
+        const char* keys = m->items[i].keys;
+        NSString* title = [NSString stringWithFormat:@"%@%@%@%@%@", m->items[i].checked ? @"\u2713 " : @"",
+            [NSString stringWithUTF8String:m->items[i].label], keys ? @"  " : @"",
+            keys ? [NSString stringWithUTF8String:keys] : @"", sub ? @" \u203a" : @""];
         UIAlertAction* act = [UIAlertAction
-            actionWithTitle:[NSString stringWithUTF8String:m->items[i].label]
+            actionWithTitle:title
                       style:UIAlertActionStyleDefault
                     handler:^(UIAlertAction* a){ (void)a;
-                        if (c && c->fn) ((void(*)(void*))c->fn)(c->env); }];
-        act.enabled = c != NULL;   // no closure: a disabled item
+                        if (sub) aeui_menu_sheet(sub, anchor, at);
+                        else if (c && c->fn) ((void(*)(void*))c->fn)(c->env); }];
+        act.enabled = c != NULL || sub;   // no closure: a disabled item
         [sheet addAction:act];
     }
     [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel"
                                               style:UIAlertActionStyleCancel handler:nil]];
-    UIView* anchor = (__bridge UIView*)aether_ui_get_widget(anchor_widget);
     if (sheet.popoverPresentationController && anchor) {   // required on iPad
         sheet.popoverPresentationController.sourceView = anchor;
-        sheet.popoverPresentationController.sourceRect = anchor.bounds;
+        sheet.popoverPresentationController.sourceRect = at;
     }
     [top presentViewController:sheet animated:YES completion:nil];
 }
@@ -8920,7 +9020,7 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
             }
             break;
         case AETHER_DRV_SECONDARY:
-            ctx->retval = aether_ui_secondary_drive(ctx->handle, ctx->dval, ctx->dval2);
+            ctx->retval = aether_ui_secondary_drive(ctx->ival, ctx->handle, ctx->dval, ctx->dval2);
             break;
         case AETHER_DRV_SET_VALUE:
             if (aeui_slider_in(v)) {

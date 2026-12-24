@@ -131,8 +131,22 @@ def at_the_click():
     if not g: return "the button's: no menu window"
     return "" if g[1] >= w["y"] + w["h"] - 30 and g[1] > w["y"] + 6 else f"the button's: at {g}, not under it"
 
+def other_buttons():
+    """The middle button on a widget and beside it, and the back (8) and
+    forward (9) ones anywhere."""
+    x, y, _ = middle("Right-click me")
+    mouse(x, y, 2)
+    if not any(w["text"].startswith("middle at ") for w in widgets()): return "a middle click on the text did nothing"
+    x, y, _ = middle("the panel's own")
+    mouse(x, y, 2)
+    if not shows("middle of the panel"): return "a middle click on the panel did nothing"
+    mouse(x, y, 8)
+    if not shows("went -1"): return "the back button did nothing"
+    mouse(x, y, 9)
+    return "" if shows("went 1") else "the forward button did nothing"
+
 fails = 0
-for case in (at_the_click, a_right_click, by_mouse, by_keyboard, by_driver, by_something_else):
+for case in (other_buttons, at_the_click, a_right_click, by_mouse, by_keyboard, by_driver, by_something_else):
     env = {k: v for k, v in os.environ.items() if k != "AETHER_UI_HEADLESS"}
     env.update(AETHER_UI_TEST_PORT=PORT, GTK_A11Y="none")
     app = subprocess.Popen([BIN], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)

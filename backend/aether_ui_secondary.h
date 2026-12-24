@@ -16,52 +16,68 @@
 #include <stdlib.h>
 
 typedef struct { int handle; AeClosure* cb; } AeuiSecondary;
-static AeuiSecondary* aeui_secs = NULL;
-static int aeui_sec_count = 0, aeui_sec_cap = 0;
+typedef struct { AeuiSecondary* v; int n, cap; } AeuiSecondaryList;
+static AeuiSecondaryList aeui_secs;      /* on_secondary_click */
+static AeuiSecondaryList aeui_middles;   /* on_middle_click */
 
 /* Set while a driver-made secondary click runs: menu_popup records. */
 int aether_ui_secondary_from_driver = 0;
 /* The last menu popped, and the widget it was popped for (GET /popup). */
 int aether_ui_last_popup_menu = 0, aether_ui_last_popup_anchor = 0;
+int aether_ui_last_popup_placed = 0;
+double aether_ui_last_popup_x = 0, aether_ui_last_popup_y = 0;
 
 static void aeui_secondary_attach(int handle);   /* the backend's */
+static void aeui_middle_attach(int handle);
 
-static AeClosure* aeui_secondary_of(int handle) {
-    for (int i = 0; i < aeui_sec_count; i++)
-        if (aeui_secs[i].handle == handle) return aeui_secs[i].cb;
+static AeClosure* aeui_click_of(const AeuiSecondaryList* l, int handle) {
+    for (int i = 0; i < l->n; i++)
+        if (l->v[i].handle == handle) return l->v[i].cb;
     return NULL;
+}
+static AeClosure* aeui_secondary_of(int handle) { return aeui_click_of(&aeui_secs, handle); }
+static AeClosure* aeui_middle_of(int handle) { return aeui_click_of(&aeui_middles, handle); }
+
+/* 1 if the widget is new to the list. */
+static int aeui_click_set(AeuiSecondaryList* l, int handle, AeClosure* cb) {
+    if (handle <= 0 || !cb) return 0;
+    for (int i = 0; i < l->n; i++)
+        if (l->v[i].handle == handle) { l->v[i].cb = cb; return 0; }
+    if (l->n >= l->cap) {
+        int nc = l->cap ? l->cap * 2 : 16;
+        AeuiSecondary* n = (AeuiSecondary*)realloc(l->v, sizeof(AeuiSecondary) * (size_t)nc);
+        if (!n) return 0;
+        l->v = n; l->cap = nc;
+    }
+    l->v[l->n].handle = handle;
+    l->v[l->n].cb = cb;
+    l->n++;
+    return 1;
 }
 
 void aether_ui_on_secondary_click_impl(int handle, void* boxed_closure) {
-    if (handle <= 0 || !boxed_closure) return;
-    for (int i = 0; i < aeui_sec_count; i++)
-        if (aeui_secs[i].handle == handle) { aeui_secs[i].cb = (AeClosure*)boxed_closure; return; }
-    if (aeui_sec_count >= aeui_sec_cap) {
-        int nc = aeui_sec_cap ? aeui_sec_cap * 2 : 16;
-        AeuiSecondary* n = (AeuiSecondary*)realloc(aeui_secs, sizeof(AeuiSecondary) * (size_t)nc);
-        if (!n) return;
-        aeui_secs = n; aeui_sec_cap = nc;
-    }
-    aeui_secs[aeui_sec_count].handle = handle;
-    aeui_secs[aeui_sec_count].cb = (AeClosure*)boxed_closure;
-    aeui_sec_count++;
-    aeui_secondary_attach(handle);
+    if (aeui_click_set(&aeui_secs, handle, (AeClosure*)boxed_closure)) aeui_secondary_attach(handle);
+}
+void aether_ui_on_middle_click_impl(int handle, void* boxed_closure) {
+    if (aeui_click_set(&aeui_middles, handle, (AeClosure*)boxed_closure)) aeui_middle_attach(handle);
 }
 
-/* Fire a widget's secondary click at (x, y), widget-local px. 1 if it has one. */
-static int aeui_secondary_fire(int handle, double x, double y) {
-    AeClosure* c = aeui_secondary_of(handle);
+/* Fire a widget's click at (x, y), widget-local px. 1 if it has one. */
+static int aeui_click_fire(AeClosure* c, double x, double y) {
     if (!c || !c->fn) return 0;
     ((void(*)(void*, double, double))c->fn)(c->env, x, y);
     return 1;
 }
+static int aeui_secondary_fire(int handle, double x, double y) { return aeui_click_fire(aeui_secondary_of(handle), x, y); }
+static int aeui_middle_fire(int handle, double x, double y) { return aeui_click_fire(aeui_middle_of(handle), x, y); }
 
 /* The driver's secondary click: the closure with menu_popup recording. */
-int aether_ui_secondary_drive(int handle, double x, double y) {
+int aether_ui_secondary_drive(int what, int handle, double x, double y) {
     aether_ui_last_popup_menu = 0;
     aether_ui_last_popup_anchor = 0;
     aether_ui_secondary_from_driver = 1;
-    int r = aeui_secondary_fire(handle, x, y);
+    int r = what == 2 ? aether_ui_window_nav(handle, x < 0 ? -1 : 1)
+          : what == 1 ? aeui_middle_fire(handle, x, y) : aeui_secondary_fire(handle, x, y);
     aether_ui_secondary_from_driver = 0;
     return r;
 }
@@ -70,7 +86,17 @@ int aether_ui_secondary_drive(int handle, double x, double y) {
 static int aeui_popup_note(int menu, int anchor) {
     aether_ui_last_popup_menu = menu;
     aether_ui_last_popup_anchor = anchor;
+    aether_ui_last_popup_placed = 0;
     return aether_ui_secondary_from_driver;
+}
+
+/* The same for menu_popup_at. */
+static int aeui_popup_note_at(int menu, int anchor, double x, double y) {
+    int r = aeui_popup_note(menu, anchor);
+    aether_ui_last_popup_placed = 1;
+    aether_ui_last_popup_x = x;
+    aether_ui_last_popup_y = y;
+    return r;
 }
 
 #endif

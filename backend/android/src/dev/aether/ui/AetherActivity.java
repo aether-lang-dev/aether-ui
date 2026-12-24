@@ -59,6 +59,11 @@ public class AetherActivity extends Activity {
     // The action bar's options menu is the window's menu bar: native code
     // fills `menu` from the menu bar the app attached; true = there is one.
     static native boolean nativeOptionsMenu(Menu menu);
+    // Back would close the app's window: false = the app keeps it.
+    static native boolean nativeMayClose();
+    // A mouse's back (-1) or forward (1) button: true = the app took it.
+    static native boolean nativeNav(int dir);
+    private int navTaken = 0;   // the key whose release is ours too
     // The app was brought back by a tap on one of its notifications.
     static native void nativeNotificationTap(int id);
 
@@ -83,6 +88,14 @@ public class AetherActivity extends Activity {
     // into the focused field), any other key continues as usual.
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
+        // The system makes keys of a mouse's back and forward buttons.
+        int code = e.getKeyCode();
+        if (e.isFromSource(android.view.InputDevice.SOURCE_MOUSE)
+                && (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_FORWARD)) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0)
+                navTaken = nativeNav(code == KeyEvent.KEYCODE_BACK ? -1 : 1) ? code : 0;
+            if (navTaken == code) return true;
+        }
         if (e.getAction() == KeyEvent.ACTION_DOWN
                 && nativeKey(e.getKeyCode(), e.getMetaState(),
                              e.getUnicodeChar(e.getMetaState() & ~(KeyEvent.META_CTRL_MASK
@@ -90,6 +103,12 @@ public class AetherActivity extends Activity {
                              e.getRepeatCount()))
             return true;
         return super.dispatchKeyEvent(e);
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (nativeMayClose()) super.onBackPressed();
     }
 
     // ---- The menu bar: the action bar's options menu ----------------------------

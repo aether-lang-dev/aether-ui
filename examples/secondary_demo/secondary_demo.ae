@@ -9,10 +9,13 @@
 //
 // "Row menu" is a button with a menu of its own, whose "Rebuild row" destroys
 // the button the menu hangs from (tests/secondary_demo/popup_anchor_x11.py).
+//
+// A middle click on the text or the panel says so (on_middle_click), and so do
+// a mouse's back and forward buttons anywhere (window_on_nav).
 
 import ui
 import ui (NO_WIDGET, content_inset, window, vstack, hstack, text, divider, menu, menu_item,
-    menu_item_disabled, menu_separator, menu_clear, menu_popup, on_secondary_click,
+    menu_item_disabled, menu_separator, menu_clear, menu_popup, on_secondary_click, on_middle_click, window_on_nav,
     enable_test_server, grid, grid_place, btn, clear_children, window_on_key, Widget)
 import vg.live (vg)
 import vg
@@ -53,6 +56,9 @@ main() {
             keyed = text("no key")
             panel = vstack(6) {
                 target = text("Right-click me")
+                on_middle_click(target) callback |x: float, y: float| {
+                    ui.set_text(status, "middle at ${x as int}, ${y as int}")
+                }
                 on_secondary_click(target) callback |x: float, y: float| {
                     opens = opens + 1
                     n = opens
@@ -86,8 +92,10 @@ main() {
                 menu_item(m, "Panel item") callback { ui.set_text(status, "chose: Panel item") }
                 menu_popup(m, panel)
             }
+            on_middle_click(panel) callback |x: float, y: float| { ui.set_text(status, "middle of the panel") }
         }
         fill_row(row, rm, 0, status)
+        window_on_nav(0, |dir: int| { ui.set_text(status, "went ${dir}") })
         window_on_key(|k: string, _m: int| { ui.set_text(keyed, "key ${k}") })
         _ci = content_inset(root)
         if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }

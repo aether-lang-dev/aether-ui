@@ -49,6 +49,7 @@ final class AetherListener implements View.OnClickListener, TextWatcher,
                      HOVER = 6, LAYOUT = 7, DOUBLE = 8,
                      TAB = 9,        // a tab strip button: arg = page index
                      MENU = 10,      // a popup menu item: a = item id
+                     MIDDLE = 31,    // a mouse's middle button, let go: a, b = where, in dp
                      CONTEXT = 11,   // long press / secondary click: open the context menu
                      SCRIM = 12,     // a tap on a modal overlay's scrim
                      DISMISS = 13,   // a dialog (window, sheet) went away: arg = what it was
@@ -238,6 +239,14 @@ final class AetherListener implements View.OnClickListener, TextWatcher,
     // AXIS_VSCROLL is positive away from the user, the DSL's dy is positive
     // toward the end, so the sign flips.
     @Override public boolean onGenericMotion(View v, MotionEvent e) {
+        if (kind == MIDDLE) {
+            if (e.getActionButton() != MotionEvent.BUTTON_TERTIARY) return false;
+            if (e.getActionMasked() == MotionEvent.ACTION_BUTTON_RELEASE) {
+                float d = v.getResources().getDisplayMetrics().density;
+                AetherActivity.nativeEvent(handle, MIDDLE, (int)(e.getX() / d), (int)(e.getY() / d), null);
+            }
+            return true;
+        }
         if (kind != WHEEL || e.getActionMasked() != MotionEvent.ACTION_SCROLL
                 || !e.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) return false;
         float dy = e.getAxisValue(MotionEvent.AXIS_VSCROLL);

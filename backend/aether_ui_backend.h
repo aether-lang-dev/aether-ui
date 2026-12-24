@@ -603,6 +603,19 @@ int aether_ui_clipboard_write_impl(const char* text);
 /* Read the clipboard's text. Returns a malloc'd string the caller owns,
  * empty when the clipboard holds no text. Never returns NULL. */
 char* aether_ui_clipboard_read_impl(void);
+/* Files on the clipboard, as a file manager's Copy puts them there: paths
+   joined with "\n", as on_file_drop's are. Shared: under a test they go to the
+   driver's buffer, else to the backend's _impl. The read is malloc'd, "" for
+   none; the write is 1 when the clipboard has them. */
+int   aether_ui_clipboard_write_files(const char* joined);
+char* aether_ui_clipboard_read_files(void);
+int   aether_ui_clipboard_write_files_impl(const char* joined);
+char* aether_ui_clipboard_read_files_impl(void);
+/* Show a file, selected, in the system's file manager: 1 when that was asked
+   for, 0 for no such file or no file manager (phones). Headless it is
+   recorded ("reveal:PATH" in GET /opened_urls). */
+int   aether_ui_reveal(const char* path);
+int   aether_ui_reveal_impl(const char* path);
 int aether_ui_timer_create_impl(int interval_ms, void* boxed_closure);
 void aether_ui_timer_cancel_impl(int timer_id);
 
@@ -827,6 +840,13 @@ int  aether_ui_window_state_now_impl(int win_handle);
 int  aether_ui_window_on_top_now_impl(int win_handle);
 /* shared (aether_ui_system_extras.c) */
 void aether_ui_window_on_close_impl(int win_handle, void* boxed_closure);
+/* Asked when a person closes the window (its close button, the keys for it,
+   macOS's Quit, the driver's /window/{n}/close): the closure returns an int,
+   0 to keep the window. The app's own window_close and app_quit do not ask. */
+void aether_ui_window_ask_close_impl(int win_handle, void* boxed_closure);
+/* Each backend, before it closes a window for a person: 1 if it may. 0 too
+   while an earlier one is still being answered. */
+int  aether_ui_window_may_close(int win_handle);
 void aether_ui_window_on_resize_impl(int win_handle, void* boxed_closure);
 void aether_ui_window_set_min_size_impl(int win_handle, int w, int h);
 void aether_ui_window_set_state_impl(int win_handle, int state);
@@ -1023,6 +1043,10 @@ int aether_ui_image_create(const char* filepath);
 // widget still exists so the tree is stable). For downloaded/generated/
 // embedded-art bytes that never touch disk.
 int aether_ui_image_from_bytes(const char* data, int length);
+/* `dst` shows the picture `src` shows now, decoding nothing: a grid's icons,
+   of which many cells have the same one. dst keeps its own size and fill mode.
+   0 if either is not a picture's widget or src has none. */
+int aether_ui_image_copy_impl(int dst, int src);
 // The same decoders, to PIXELS rather than a widget: `length` bytes of an
 // encoded image to a malloc'd width*height*4 buffer of straight
 // (non-premultiplied) RGBA8, row-major, which the caller frees. NULL (and
@@ -1101,17 +1125,38 @@ void aether_ui_menu_bar_add_menu(int bar_handle, int menu_handle);
 void aether_ui_menu_bar_attach(int app_handle, int bar_handle);
 /* Per-window menu bar (win_handle: 1=primary, 2..=extras). */
 void aether_ui_menu_bar_attach_window(int win_handle, int bar_handle);
+/* A menu inside a menu: `child` becomes an item of `parent`, under its own
+   label, that opens it. Its items may change before or after. Clearing the
+   parent takes the item off and leaves the child as it was. */
+void aether_ui_menu_add_submenu(int parent_menu, int child_menu);
+/* A check mark on (1) or off (0) the first item titled `label`. Choosing the
+   item does not change it: the app says what is true. */
+void aether_ui_menu_item_set_checked(int menu_handle, const char* label, int checked);
 // Context menu: popup a menu at cursor / widget bounds.
 void aether_ui_menu_popup(int menu_handle, int anchor_widget);
+/* The same with its corner at (x, y) in the widget, px from its top left (as
+   a secondary click's place is given). Android opens it at the widget. */
+void aether_ui_menu_popup_at(int menu_handle, int anchor_widget, double x, double y);
 /* A widget's secondary click (a right click; a long press on touch): the
    closure gets (x, y), widget-local px. The nearest widget under the
    pointer with one, or with context_menu_item items, takes the click.
    Shared state in aether_ui_secondary.h. */
 void aether_ui_on_secondary_click_impl(int handle, void* boxed_closure);
-/* The driver's secondary click: the closure runs, and a menu it pops is
-   recorded (aether_ui_last_popup_menu) instead of shown. 1 if it had one. */
-int aether_ui_secondary_drive(int handle, double x, double y);
+/* The same for the middle button, on its release. */
+void aether_ui_on_middle_click_impl(int handle, void* boxed_closure);
+/* The driver's: the closure runs, and a menu it pops is recorded
+   (aether_ui_last_popup_menu) instead of shown. 1 if it had one. `what` is 0
+   for a secondary click, 1 for a middle one, and 2 for a window's back (x -1)
+   or forward (x 1) button, `handle` then being the window's. */
+int aether_ui_secondary_drive(int what, int handle, double x, double y);
+/* A mouse's back (dir -1) and forward (1) buttons, wherever in the window. */
+void aether_ui_window_on_nav_impl(int win_handle, void* boxed_closure);
+/* Each backend, when one is pressed: 1 if the window has a handler. */
+int  aether_ui_window_nav(int win_handle, int dir);
 extern int aether_ui_last_popup_menu, aether_ui_last_popup_anchor;
+/* Where menu_popup_at was asked to put it; placed is 0 for a menu_popup. */
+extern int aether_ui_last_popup_placed;
+extern double aether_ui_last_popup_x, aether_ui_last_popup_y;
 extern int aether_ui_secondary_from_driver;
 
 // Grid layout (Group 3b) — 2D layout container.

@@ -1388,6 +1388,10 @@ main() {
             spec.assert_eq(uidriver.widget_int_field_by_id(img, "h"), 16, "and tall")
             spec.assert_eq(uidriver.widget_int_field_by_id(img, "x"), bx + 4, "4 in from the left")
             spec.assert_eq(uidriver.widget_int_field_by_id(img, "y"), by + (bh - 16) / 2, "and half way down")
+            // A 40 x 40 picture is 16 too: GTK gave it its own size.
+            big = child_of("image", box_of("R4C1"))
+            spec.assert_eq(uidriver.widget_int_field_by_id(big, "w"), 16, "a larger picture is 16 wide")
+            spec.assert_eq(uidriver.widget_int_field_by_id(big, "h"), 16, "and 16 tall")
             t2 = fstr("R2C1", "typography")
             t4 = fstr("R4C1", "typography")
             spec.assert_true(string.equals(t2, "u0 s0 v0 i24 r0") == 1, "the text 24 over: ${t2}")
@@ -1419,6 +1423,23 @@ main() {
                 has = 0
                 if child_of("image", box_of("R${r}C1")) > 0 { has = 1 }
                 spec.assert_eq(has, 1 - r % 2, "R${r}C1")
+            }
+            // Two down, the cells that had one picture have the other.
+            uidriver.post_ok("/widget/${nth_of("scrollbar", 0)}/set_value?v=2", "two rows down")
+            sleep(400)
+            for (r = 4; r < 7; r += 2) {
+                b = box_of("R${r}C1")
+                img = child_of("image", b)
+                spec.assert_eq(uidriver.widget_int_field_by_id(img, "w"), 16, "R${r}C1's is 16 wide")
+                want = "c82828"
+                if r % 4 == 0 { want = "2828c8" }
+                px = uidriver.widget_int_field_by_id(b, "x") + 8
+                py = uidriver.widget_int_field_by_id(b, "y") + uidriver.widget_int_field_by_id(b, "h") / 2 - 3
+                got = colour_in("icons-moved", "${px}:${py}:6:6", want)
+                if string.length(got) > 0 {
+                    n, _ne = string.to_int(string.trim(got))
+                    spec.assert_gt(n, 20, "R${r}C1's own picture (${want})")
+                }
             }
             uidriver.post_ok("/widget/${nth_of("scrollbar", 0)}/set_value?v=0", "and back")
             press("Icons")

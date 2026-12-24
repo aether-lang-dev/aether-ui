@@ -61,6 +61,17 @@ main() {
             spec.assert_true(uidriver.wait_body_contains("/widgets", "chose: Opened 3", 20) == 1, "its closure ran")
             spec.assert_true(uidriver.post_status("/menu/${m}/activate?label=Opened%201") >= 400, "the first open's item is gone")
         }
+        spec.it("a middle click, and a mouse's back and forward buttons") callback {
+            t = uidriver.widget_id_by_text("Right-click me")
+            uidriver.post_ok("/widget/${t}/middle_click?x=12&y=5", "middle click")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "middle at 12, 5", 40), "where it was")
+            note = uidriver.widget_id_by_text("the panel's own menu is behind both")
+            spec.assert_true(uidriver.post_status("/widget/${note}/middle_click") >= 400, "a widget with none")
+            uidriver.post_ok("/window/nav?dir=back", "back")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "went -1", 40), "back is -1")
+            uidriver.post_ok("/window/nav?dir=forward", "forward")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "went 1", 40), "forward is 1")
+        }
         spec.it("a vg shape's right click pops its own menu") callback {
             cid = uidriver.canvas_widget_id()
             spec.assert_gt(cid, 0, "the canvas")

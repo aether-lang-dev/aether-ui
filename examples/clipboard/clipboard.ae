@@ -1,13 +1,13 @@
 // clipboard_read() completes the clipboard pair: write puts text on the
 // system clipboard, read takes it back off. The round-trip button writes a
 // known string and reads it straight back, so the label proves both halves.
-import ui (window, vstack, text, btn, clipboard_write, clipboard_read,
+import ui (window, vstack, text, btn, clipboard_write, clipboard_read, clipboard_write_files, clipboard_read_files, reveal,
            ui_state_s, ui_set_s, bind_text, enable_test_server)
 import std.os (os_getenv)
 
 main() {
     shown = ui_state_s("clipboard: (not read yet)")
-    window("Clipboard", 460, 220) {
+    window("Clipboard", 460, 330) {
         vstack(10) {
             t = text("clipboard: (not read yet)")
             bind_text(t, shown)
@@ -27,6 +27,21 @@ main() {
                 } else {
                     _f = ui_set_s(shown, "round-trip: MISMATCH [${back}]")
                 }
+            }
+            // Files, as a file manager's Copy and Paste have them.
+            btn("Copy files") callback {
+                ok = clipboard_write_files(["/etc/hosts", "/tmp/two words é.txt"])
+                _c = ui_set_s(shown, "copied files: ${ok}")
+            }
+            btn("Paste files") callback {
+                files = clipboard_read_files()
+                line = "files: ${files.len}"
+                for (i = 0; i < files.len; i++) { line = "${line} [${files[i]}]" }
+                _p = ui_set_s(shown, line)
+            }
+            btn("Show in the file manager") callback {
+                ok = reveal("/etc/hosts")
+                _v = ui_set_s(shown, "shown: ${ok}")
             }
         }
         if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
