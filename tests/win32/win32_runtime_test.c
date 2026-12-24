@@ -715,6 +715,31 @@ static void window_mapped_follows_the_os(void) {
     expect_eq((unsigned)aether_ui_window_mapped_impl(0), 0u, "mapped: no such window is not mapped");
 }
 
+// widget_shown_rect is about a widget in its window, so a window that is not
+// on the screen (AETHER_UI_HEADLESS, an ssh session) has the same answers as
+// one that is. All 0 there, a drop found no target under it.
+static void shown_rect_in_a_window_not_shown(void) {
+    int win = aether_ui_window_create_impl("shown rect", 300, 200);
+    int body = aether_ui_vstack_create(0);
+    int box = aether_ui_vstack_create(0);
+    int label = aether_ui_text_create("a target");
+    aether_ui_widget_add_child_ctx((void*)(intptr_t)body, box);
+    aether_ui_widget_add_child_ctx((void*)(intptr_t)box, label);
+    aether_ui_set_height_impl(label, 26);
+    aether_ui_window_set_body_impl(win, body);
+    for (int shown = 0; shown < 2; shown++) {
+        if (shown) aether_ui_window_show_impl(win);
+        expect_eq((unsigned)aether_ui_widget_rect_impl(label, 7), 26u,
+                  shown ? "shown rect: in a shown window" : "shown rect: in a window not shown");
+        expect_eq((unsigned)aether_ui_widget_rect_impl(label, 6),
+                  (unsigned)aether_ui_widget_rect_impl(label, 2), "shown rect: all of its width");
+        aether_ui_widget_set_hidden(box, 1);
+        expect_eq((unsigned)aether_ui_widget_rect_impl(label, 7), 0u, "shown rect: none in a hidden box");
+        aether_ui_widget_set_hidden(box, 0);
+    }
+    ShowWindow((HWND)aether_ui_get_widget(win), SW_HIDE);
+}
+
 // A scrollbar given its length is that long: it asks for no more, and neither
 // do the stacks round it. A grid ten rows high (240) in a window with room to
 // spare came out 256, its scrollbar with it.
@@ -994,6 +1019,7 @@ int main(void) {
     picker_set_selected_runs_the_callback_once();
     button_face_is_the_buttons_size_and_centred();
     window_mapped_follows_the_os();
+    shown_rect_in_a_window_not_shown();
     scrollbar_with_a_length_asks_for_no_more();
     a_press_passes_through_a_picture();
     a_removed_picture_frees_its_bitmaps();

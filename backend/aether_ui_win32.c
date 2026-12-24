@@ -16114,9 +16114,12 @@ int aether_ui_widget_rect_impl(int handle, int part) {
     HWND top = GetAncestor(w->hwnd, GA_ROOT);
     if (!top) return 0;
     if (part > 3) {
-        if (!IsWindowVisible(w->hwnd)) return 0;
+        // Hidden in its window, itself or by what it is in. Not IsWindowVisible,
+        // which asks about the window too and found nothing showing in a
+        // headless one (see w32_own_visible).
         // A child window is clipped to its parent's client area, all the way up.
         for (HWND a = w->hwnd; a != top; ) {
+            if (!w32_own_visible(a)) return 0;
             a = GetAncestor(a, GA_PARENT);
             if (!a) return 0;
             RECT c;

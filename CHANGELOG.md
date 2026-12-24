@@ -622,6 +622,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Win32: `widget_shown_rect` works in a window that is not on the screen**
+  (`AETHER_UI_HEADLESS`, an ssh session). It said nothing showed, so a drop
+  under test found no target, and `datagrid_cell_at` no cell.
 - **GTK driver: `/window/resize` answers once the window has the size**, asking
   again where GTK dropped it. Of two resizes a few milliseconds apart the
   second was lost most of the time.
