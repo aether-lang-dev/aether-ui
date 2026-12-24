@@ -74,6 +74,12 @@ main() {
                     }
                 }
                 _note = text("the panel's own menu is behind both")
+                later = text("Menu in a moment")
+                on_secondary_click(later) callback |x: float, y: float| {
+                    menu_clear(m)
+                    menu_item(m, "Later item") callback { ui.set_text(status, "chose: Later item") }
+                    _t = ui.timer_once(300) callback { menu_popup(m, status) }
+                }
             }
             on_secondary_click(panel) callback |x: float, y: float| {
                 menu_clear(m)

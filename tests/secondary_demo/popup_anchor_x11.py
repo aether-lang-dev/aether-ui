@@ -41,6 +41,18 @@ def focus_app():
         best = max(best, (g[2].value * g[3].value, kids[i]))
     X.XSetInputFocus(d, UL(best[1]), 1, UL(0)); X.XSync(d, 0); time.sleep(0.3)
 
+def windows():
+    """The X windows there are: {id: (x, y, w, h)}, on the root."""
+    r, p, n, kids = UL(), UL(), ctypes.c_uint(), ctypes.POINTER(UL)()
+    X.XQueryTree(d, UL(X.XDefaultRootWindow(d)), ctypes.byref(r), ctypes.byref(p),
+                 ctypes.byref(kids), ctypes.byref(n))
+    out = {}
+    for i in range(n.value):
+        g = [ctypes.c_int(), ctypes.c_int()] + [ctypes.c_uint() for _ in range(4)]
+        X.XGetGeometry(d, UL(kids[i]), ctypes.byref(r), *[ctypes.byref(v) for v in g])
+        out[kids[i]] = tuple(v.value for v in g[:4])
+    return out
+
 def ask(path, method="GET"):
     return url.urlopen(url.Request(f"http://127.0.0.1:{PORT}{path}", method=method), timeout=5).read().decode()
 
@@ -95,8 +107,32 @@ def by_something_else():
     click("Rebuild now"); click("Row menu")
     return "" if shows("Row menu 9") else "the row was not rebuilt"
 
+def at_the_click():
+    """A menu for a right click opens at it, not under the middle of its
+    anchor; one a button pops, after that, is under the button."""
+    def opened(x, y, button, wait=0.0):
+        before = windows(); mouse(x, y, button); time.sleep(wait)
+        new = [g for i, g in windows().items() if i not in before and g[2] > 20 and g[3] > 20]
+        return new[-1] if new else None
+    def near(what, x, y, g):
+        if not g: return what + ": no menu window"
+        # Its shadow is part of the window, so a few pixels up and left.
+        off = (g[0] - x, g[1] - y)
+        return "" if -30 <= off[0] <= 12 and -30 <= off[1] <= 12 else f"{what}: opened {off} from the click"
+    for what, text, dx, dy, wait in (("the panel's", "the panel's own", 60, 0, 0),
+                                     ("one popped later", "Menu in a moment", 20, 0, 0.5),
+                                     ("a shape's", "Right-click me", 10, 50, 0)):
+        x, y, _ = middle(text)
+        why = near(what, x + dx, y + dy, opened(x + dx, y + dy, 3, wait))
+        if why: return why
+        key(0xFF1B)
+    w = [w for w in widgets() if w["text"].startswith("Row menu")][-1]
+    g = opened(w["x"] + 3, w["y"] + 3, 1)
+    if not g: return "the button's: no menu window"
+    return "" if g[1] >= w["y"] + w["h"] - 30 and g[1] > w["y"] + 6 else f"the button's: at {g}, not under it"
+
 fails = 0
-for case in (a_right_click, by_mouse, by_keyboard, by_driver, by_something_else):
+for case in (at_the_click, a_right_click, by_mouse, by_keyboard, by_driver, by_something_else):
     env = {k: v for k, v in os.environ.items() if k != "AETHER_UI_HEADLESS"}
     env.update(AETHER_UI_TEST_PORT=PORT, GTK_A11Y="none")
     app = subprocess.Popen([BIN], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)

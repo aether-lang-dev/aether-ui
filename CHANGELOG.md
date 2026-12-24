@@ -644,6 +644,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was heard only under `AETHER_UI_HEADLESS`, so a spec with a window on screen
   got the real file dialog, waiting for a person. On all five backends;
   `spec_shown_prompt` covers it. From the Slint ports, for GTK4.
+- **A menu popped for a right click opens at the click, on GTK4**, as it does
+  on macOS and Windows. It hung under the middle of its anchor, which for a
+  list that fills its window was off the window's bottom edge. One popped a
+  while after the click opens there too; a button's is under the button still.
+  Reported by Grove.
 - **Windows: a text area's colours are in the driver's `/screenshot`** of a
   window that is not on the screen. It took them only when it was painted, so
   the picture showed it white.

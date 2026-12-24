@@ -1232,13 +1232,56 @@ static int aeui_ctx_use_window(void) {
 // one takes it: the gesture claims the sequence, so no ancestor's fires too.
 #include "aether_ui_secondary.h"
 
+// Where the last secondary click was, in its window: the place a menu popped
+// for it opens at, even one popped a while after (an app reads a folder
+// first). It holds until the next press of a button or a key, so a menu a
+// button pops is still that button's.
+static GtkWidget* aeui_menu_at_root = NULL;   // weak
+static graphene_point_t aeui_menu_at;
+
+static void aeui_menu_at_forget(void) {
+    if (aeui_menu_at_root)
+        g_object_remove_weak_pointer(G_OBJECT(aeui_menu_at_root), (gpointer*)&aeui_menu_at_root);
+    aeui_menu_at_root = NULL;
+}
+
+static gboolean on_menu_at_event(GtkEventControllerLegacy* c, GdkEvent* ev, gpointer data) {
+    (void)c; (void)data;
+    GdkEventType t = gdk_event_get_event_type(ev);
+    if (t == GDK_BUTTON_PRESS || t == GDK_KEY_PRESS || t == GDK_TOUCH_BEGIN)
+        aeui_menu_at_forget();
+    return FALSE;
+}
+
+static void aeui_menu_at_set(GtkWidget* w, double x, double y) {
+    aeui_menu_at_forget();
+    GtkWidget* root = w ? GTK_WIDGET(gtk_widget_get_root(w)) : NULL;
+    graphene_point_t p = GRAPHENE_POINT_INIT((float)x, (float)y);
+    if (!root || !gtk_widget_compute_point(w, root, &p, &aeui_menu_at)) return;
+    aeui_menu_at_root = root;
+    g_object_add_weak_pointer(G_OBJECT(root), (gpointer*)&aeui_menu_at_root);
+    // Captured at the window, so a press is seen here before any widget's
+    // own controller sets the place anew.
+    if (!g_object_get_data(G_OBJECT(root), "aeui-menu-at")) {
+        GtkEventController* c = gtk_event_controller_legacy_new();
+        gtk_event_controller_set_propagation_phase(c, GTK_PHASE_CAPTURE);
+        g_signal_connect(c, "event", G_CALLBACK(on_menu_at_event), NULL);
+        gtk_widget_add_controller(root, c);
+        g_object_set_data(G_OBJECT(root), "aeui-menu-at", GINT_TO_POINTER(1));
+    }
+}
+
 static void on_secondary_pressed(GtkGestureClick* g, int n, double x, double y, gpointer data) {
     (void)n;
+    if (aeui_secondary_of(GPOINTER_TO_INT(data)))
+        aeui_menu_at_set(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g)), x, y);
     if (aeui_secondary_fire(GPOINTER_TO_INT(data), x, y))
         gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
 }
 
 static void on_secondary_long_press(GtkGestureLongPress* g, double x, double y, gpointer data) {
+    if (aeui_secondary_of(GPOINTER_TO_INT(data)))
+        aeui_menu_at_set(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g)), x, y);
     if (aeui_secondary_fire(GPOINTER_TO_INT(data), x, y))
         gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
 }
@@ -8757,6 +8800,7 @@ static gboolean on_canvas_button_legacy(GtkEventControllerLegacy* c,
     // Keep keyboard input flowing back to the canvas after a toolbar button
     // stole focus (the gesture-based focus-click never fires on sommelier).
     if (t == GDK_BUTTON_PRESS) gtk_widget_grab_focus(hook->widget);
+    if (hook->button == 3) aeui_menu_at_set(hook->widget, x, y);
     AeClosure* cl = hook->closure;
     if (cl && cl->fn) {
         ((void(*)(void*, double, double))cl->fn)(cl->env, x, y);
@@ -13187,6 +13231,15 @@ void aether_ui_menu_popup(int menu_handle, int anchor_widget) {
     g_object_add_weak_pointer(G_OBJECT(pop), (gpointer*)&aeui_popup);
     gtk_popover_set_has_arrow(GTK_POPOVER(pop), FALSE);
     gtk_popover_set_position(GTK_POPOVER(pop), GTK_POS_BOTTOM);
+    // For a secondary click, its corner at the click, as a context menu's is;
+    // else under the anchor.
+    graphene_point_t at;
+    if (aeui_menu_at_root && aeui_menu_at_root == GTK_WIDGET(gtk_widget_get_root(anchor))
+        && gtk_widget_compute_point(aeui_menu_at_root, anchor, &aeui_menu_at, &at)) {
+        GdkRectangle r = { (int)at.x, (int)at.y, 1, 1 };
+        gtk_popover_set_pointing_to(GTK_POPOVER(pop), &r);
+        gtk_widget_set_halign(pop, GTK_ALIGN_START);
+    }
     g_signal_connect(pop, "closed", G_CALLBACK(on_popup_closed), NULL);
     gtk_popover_popup(GTK_POPOVER(pop));
 }
