@@ -360,7 +360,10 @@ static void aeui_traits_changed(void);
 @implementation AeuiRootVC
 - (BOOL)prefersPointerLocked { return self.aeuiLockPointer; }
 - (void)traitCollectionDidChange:(UITraitCollection*)was {   // on_appearance_change
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"   // iOS 17's successor is not in 13 to 16
     [super traitCollectionDidChange:was];
+#pragma clang diagnostic pop
     aeui_traits_changed();
 }
 - (void)viewDidLayoutSubviews {   // window_on_resize: opened, turned, or split
