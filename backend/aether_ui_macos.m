@@ -1224,20 +1224,24 @@ static NSColor* aeui_rgb_color(int rgb) {
 @interface AetherLabelCell : NSTextFieldCell
 @property (assign) int aeuiValign;    // 0 the cell's, 1 top, 2 middle, 3 bottom
 @property (assign) int aeuiIndent;    // px
+@property (assign) BOOL aeuiMiddle;   // where valign 0 puts it (text_set_middle)
 @end
 
 @implementation AetherLabelCell
 - (NSRect)drawingRectForBounds:(NSRect)b {
     NSRect r = [super drawingRectForBounds:b];
     if (self.aeuiIndent > 0) { r.origin.x += self.aeuiIndent; r.size.width -= self.aeuiIndent; if (r.size.width < 0) r.size.width = 0; }
-    if (self.aeuiValign > 0) {
+    int place = self.aeuiValign ? self.aeuiValign : self.aeuiMiddle ? 2 : 0;
+    if (place > 0) {
         CGFloat th = [self cellSizeForBounds:r].height;
         if (th < r.size.height) {
             BOOL flipped = [[self controlView] isFlipped];
             CGFloat room = r.size.height - th;
-            CGFloat down = self.aeuiValign == 1 ? 0 : self.aeuiValign == 2 ? room / 2 : room;   // from the top
-            r.origin.y += flipped ? down : room - down;
-            r.size.height = th;
+            CGFloat down = place == 1 ? 0 : place == 2 ? floor(room / 2) : room;   // from the top, whole: at half a point its lines blur
+            // From there to the foot of the box: an underline is drawn below
+            // the height the cell gives for its text, and was cut off.
+            if (flipped) r.origin.y += down;
+            r.size.height -= down;
         }
     }
     return r;
@@ -1412,6 +1416,14 @@ static void aeui_typo_apply(int handle, const AeuiTypo* t) {
     [l setNeedsDisplay:YES];
 }
 
+void aether_ui_text_set_middle_impl(int handle) {
+    NSView* v = (__bridge NSView*)aether_ui_get_widget(handle);
+    if (![v isKindOfClass:[AetherLabel class]]) return;
+    NSCell* c = [(AetherLabel*)v cell];
+    if ([c isKindOfClass:[AetherLabelCell class]]) ((AetherLabelCell*)c).aeuiMiddle = YES;
+    [v setNeedsDisplay:YES];
+}
+
 int aether_ui_text_create(const char* text) {
     NSTextField* label = [AetherLabel labelWithString:
         [NSString stringWithUTF8String:text ? text : ""]];
@@ -1556,9 +1568,11 @@ void aether_ui_button_set_label(int handle, const char* label) {
         /* A faced button carries its title as a pinned accessible name
            (widget_set_child_impl). If that name is still the title, it
            follows the new one; a name the app set itself stays. */
-        BOOL follows = [b imagePosition] == NSImageOnly
+        BOOL only_image = [b imagePosition] == NSImageOnly;
+        BOOL follows = only_image
             && [[b accessibilityLabel] isEqualToString:[b title] ?: @""];
         [b setTitle:nw];
+        if (only_image) [b setImagePosition:NSImageOnly];
         if (follows) [b setAccessibilityLabel:nw];
         aeui_button_retitle(b);
     }
@@ -2092,8 +2106,12 @@ static void aeui_button_retitle(NSButton* btn) {
     if (btn.font) at[NSFontAttributeName] = btn.font;
     at[NSForegroundColorAttributeName] = c;
     at[NSParagraphStyleAttributeName] = ps;
+    // A title set anew is shown, beside or over the picture of a button that
+    // shows only that (a face, a disclosure).
+    BOOL only_image = [btn imagePosition] == NSImageOnly;
     [btn setAttributedTitle:[[NSAttributedString alloc]
         initWithString:[btn title] ?: @"" attributes:at]];
+    if (only_image) [btn setImagePosition:NSImageOnly];
 }
 
 static void configure_button(NSButton* btn) {
@@ -6468,8 +6486,18 @@ void aether_ui_watch_appearance_impl(void) {
                      queue:[NSOperationQueue mainQueue]
                 usingBlock:^(NSNotification* note) {
                     (void)note;
-                    aether_ui_appearance_invoke(aether_ui_dark_mode_check());
+                    aether_ui_appearance_os_changed();
                 }];
+}
+
+// ui.set_appearance: the application's appearance, which every window and
+// sheet without one of its own takes, now and when it opens. nil follows the
+// system.
+void aether_ui_appearance_apply_impl(int mode) {
+    if (@available(macOS 10.14, *)) {
+        [[NSApplication sharedApplication] setAppearance:mode < 0 ? nil
+            : [NSAppearance appearanceNamed:mode == 1 ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua]];
+    }
 }
 
 // Undo/redo driver fire — marshalled to the main thread (edit closures
@@ -12787,6 +12815,14 @@ static int hook_screenshot_png(unsigned char** out_data, size_t* out_len) {
                 kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
             CGColorSpaceRelease(cs);
             if (cg) {
+                // The window's own ground, which is in no layer of its content:
+                // without it a dark window came out as light words on nothing.
+                if ([win isOpaque]) {
+                    [[win effectiveAppearance] performAsCurrentDrawingAppearance:^{
+                        CGContextSetFillColorWithColor(cg, [[win backgroundColor] CGColor]);
+                    }];
+                    CGContextFillRect(cg, CGRectMake(0, 0, w, h));
+                }
                 [pres renderInContext:cg];
                 aeui_composite_gpu_views(cg, v, h);
                 aeui_composite_native_views(cg, v, h);

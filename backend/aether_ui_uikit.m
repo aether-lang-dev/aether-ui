@@ -353,11 +353,16 @@ static int aeui_program_started;
 // The root view controller: a plain one that can ask for the pointer to be
 // locked (iPadOS 14: prefersPointerLocked; the scene grants it when it is
 // full-screen and in front, and says so through its pointerLockState).
+static void aeui_traits_changed(void);
 @interface AeuiRootVC : UIViewController
 @property (assign) BOOL aeuiLockPointer;
 @end
 @implementation AeuiRootVC
 - (BOOL)prefersPointerLocked { return self.aeuiLockPointer; }
+- (void)traitCollectionDidChange:(UITraitCollection*)was {   // on_appearance_change
+    [super traitCollectionDidChange:was];
+    aeui_traits_changed();
+}
 - (void)viewDidLayoutSubviews {   // window_on_resize: opened, turned, or split
     [super viewDidLayoutSubviews];
     CGSize s = self.view.bounds.size;
@@ -403,12 +408,14 @@ API_AVAILABLE(ios(13.0))
 @interface AetherSceneDelegate : UIResponder <UIWindowSceneDelegate>
 @property (strong, nonatomic) UIWindow* window;
 @end
+static void aeui_window_take_appearance(UIWindow* w);
 @implementation AetherSceneDelegate
 - (void)scene:(UIScene*)scene willConnectToSession:(UISceneSession*)session
       options:(UISceneConnectionOptions*)connectionOptions {
     (void)session; (void)connectionOptions;
     if (![scene isKindOfClass:[UIWindowScene class]]) return;
     self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene*)scene];
+    aeui_window_take_appearance(self.window);
     self.window.rootViewController = aeui_build_root_vc();
     [self.window makeKeyAndVisible];
 }
@@ -1273,6 +1280,9 @@ static void aeui_typo_apply(int handle, const AeuiTypo* t) {
     aeui_uilabel_redecorate(l);
     [l setNeedsDisplay];
 }
+
+// Where a UILabel draws its text anyway.
+void aether_ui_text_set_middle_impl(int handle) { (void)handle; }
 
 int aether_ui_text_create(const char* text) {
     UILabel* label = [[AetherUILabel alloc] init];
@@ -5717,8 +5727,12 @@ int aether_ui_print_pdf_impl(const char* path, const char* title) {
 }
 
 int aether_ui_dark_mode_check(void) {
+    // The app's choice, then the driver's steer, then the device: the screen's
+    // traits, which a window's own style (below) does not change.
+    int ov = aether_ui_appearance_override_get();
+    if (ov >= 0) return ov;
     if (@available(iOS 13.0, *)) {
-        return UITraitCollection.currentTraitCollection.userInterfaceStyle
+        return UIScreen.mainScreen.traitCollection.userInterfaceStyle
                == UIUserInterfaceStyleDark ? 1 : 0;
     }
     return 0;
@@ -8105,19 +8119,48 @@ void aether_ui_tray_seal_impl(int tray_id) { (void)tray_id; }
 // shared aether_ui_appearance_invoke (system-extras); fire_appearance also
 // forces the window's style for a real visible switch.
 // ===========================================================================
+static int g_seen_dark = -1;
 void aether_ui_watch_appearance_impl(void) {
     static int watched = 0;
     if (watched) return;
     watched = 1;
-    // iOS has no global dark-mode notification (appearance is per-view, via the
-    // trait environment), so seed app code with the current value once. Ongoing
-    // OS changes are surfaced through fire_appearance (the driver path); a scene
-    // trait-change hook is a later refinement.
-    aether_ui_appearance_invoke(aether_ui_dark_mode_check());
+    // The OS's changes arrive as the root view controller's traits
+    // (aeui_traits_changed); what they are counted from is now.
+    g_seen_dark = aether_ui_dark_mode_check();
+}
+
+// The root's traits changed, which our own choice does to them too, and a size
+// class: only a flip of the device's is the app's to hear.
+static void aeui_traits_changed(void) {
+    int dark = aether_ui_dark_mode_check();
+    if (g_seen_dark < 0 || dark == g_seen_dark) return;
+    g_seen_dark = dark;
+    aether_ui_appearance_os_changed();
+}
+
+// ui.set_appearance: a style on the window reaches everything in it and all it
+// presents. A window that comes later asks for it (scene:willConnect…).
+static void aeui_window_take_appearance(UIWindow* w) {
+    if (@available(iOS 13.0, *)) {
+        int mode = aether_ui_appearance_override_get();   // the app's, or the driver's
+        w.overrideUserInterfaceStyle = mode < 0 ? UIUserInterfaceStyleUnspecified
+            : mode ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+    }
+}
+void aether_ui_appearance_apply_impl(int mode) {
+    (void)mode;   // the choice, which is already set
+    if (@available(iOS 13.0, *)) {
+        for (UIScene* sc in UIApplication.sharedApplication.connectedScenes) {
+            if (![sc isKindOfClass:[UIWindowScene class]]) continue;
+            for (UIWindow* w in ((UIWindowScene*)sc).windows) aeui_window_take_appearance(w);
+        }
+    }
+    if (g_seen_dark >= 0) g_seen_dark = aether_ui_dark_mode_check();
 }
 
 int aether_ui_fire_appearance(int dark) {
     aether_ui_appearance_override_set(dark ? 1 : 0);
+    if (g_seen_dark >= 0) g_seen_dark = dark ? 1 : 0;   // told below, not by the traits as well
     UIWindow* w = aeui_key_window();
     if (w) {
         if (@available(iOS 13.0, *))

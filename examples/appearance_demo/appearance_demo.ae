@@ -1,0 +1,55 @@
+// appearance_demo — an app that chooses its own appearance, light or dark,
+// whatever the system's: ui.set_appearance("light" | "dark" | "system").
+//
+// Nothing here is coloured by hand. The buttons, the field and its
+// placeholder, the grid, its headers and scroll bars and a second window all
+// take the choice; is_dark_mode() answers it and on_appearance_change hears it.
+// "Sheet" puts on a style sheet with rules for the grid's headers, which the
+// columns the grid grows after that take too. Driven by tests/appearance_demo.
+
+import ui
+import ui (window, vstack, hstack, text, btn, textfield, weight, set_text,
+    set_appearance, chosen_appearance, is_dark_mode, on_appearance_change,
+    datagrid, cells, headers, a11y_label, create_styles, st_bg, st_color, use_styles,
+    window_create, window_set_body, window_show, root_vstack, enable_test_server)
+import std.os (os_getenv)
+
+main() {
+    // The state the app would have saved: chosen before anything is built.
+    start = os_getenv("APPEARANCE")
+    if start != null { _s = set_appearance(start) }
+    flips = 0
+    window("appearance", 360, 480) {
+        status = text("dark ${is_dark_mode()}, chosen ${chosen_appearance()}, changes 0")
+        hstack(4) {
+            btn("Light") callback { _l = set_appearance("light"); set_text(status, "dark ${is_dark_mode()}, chosen ${chosen_appearance()}, changes ${flips}") }
+            btn("Dark") callback { _d = set_appearance("dark"); set_text(status, "dark ${is_dark_mode()}, chosen ${chosen_appearance()}, changes ${flips}") }
+            btn("System") callback { _y = set_appearance("system"); set_text(status, "dark ${is_dark_mode()}, chosen ${chosen_appearance()}, changes ${flips}") }
+            btn("Mauve") callback { set_text(status, "mauve ${set_appearance("mauve")}, chosen ${chosen_appearance()}") }
+        }
+        hstack(4) {
+            btn("Sheet") callback {
+                s = create_styles()
+                st_bg(s, "container", 0x1b1d20)
+                st_color(s, "text", 0xe4e4e4)
+                st_bg(s, "aui-grid-header", 0x203a30)
+                st_bg(s, "aui-grid-grip", 0x30584a)
+                use_styles(s)
+            }
+            btn("Window") callback {
+                w = window_create("another", 240, 120)
+                window_set_body(w, root_vstack(8) { text("another window"); btn("In another") callback { } })
+                window_show(w)
+            }
+        }
+        field = textfield("type here") callback |_t: string| { }
+        a11y_label(field, "field")
+        datagrid(1000, 26, 0, 0, 0) {
+            weight(1)
+            cells() callback |r: int, c: int| { return "r${r}c${c}" }
+            headers() callback |c: int| { return "H${c}" }
+        }
+        on_appearance_change(|_dark: int| { flips = flips + 1 })
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}

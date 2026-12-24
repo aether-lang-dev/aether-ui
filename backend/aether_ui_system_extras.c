@@ -881,11 +881,16 @@ void aether_ui_state_notify(int state_handle) {
 int aether_ui_ctx_to_handle_impl(void* ctx) { return (int)(intptr_t)ctx; }
 
 // Single-slot appearance callback (|dark: int| closure) + the driver's
-// override (-1 = follow the OS; 0/1 forced via POST /appearance).
+// override (-1 = follow the OS; 0/1 forced via POST /appearance), and the
+// app's own choice (ui.set_appearance), which wins over both.
 static void* appearance_boxed = NULL;
 static int appearance_override = -1;
+static int appearance_choice = -1;
 void aether_ui_appearance_register_impl(void* boxed) { appearance_boxed = boxed; }
-int aether_ui_appearance_override_get(void) { return appearance_override; }
+int aether_ui_appearance_override_get(void) {
+    return appearance_choice >= 0 ? appearance_choice : appearance_override;
+}
+int aether_ui_appearance_choice_impl(void) { return appearance_choice; }
 void aether_ui_appearance_override_set(int dark) { appearance_override = dark; }
 
 // Reduced motion (toolkit-envy T2): see aether_ui_backend.h for the order.
@@ -1033,11 +1038,16 @@ int aether_ui_overlay_beside_impl(int win_handle, int content_handle,
 // Invoke the registered callback with the new mode. Backends call this from
 // their OS event ON THE UI THREAD; the driver's fire goes through the
 // per-backend aether_ui_fire_appearance, which owns thread marshalling.
+void aether_ui_bg_by_mode_refresh_impl(int force);
 int aether_ui_appearance_invoke(int dark) {
     AeClosureLocal* c = (AeClosureLocal*)appearance_boxed;
-    if (!c || !c->fn) return 0;
-    ((void (*)(void*, long long))c->fn)(c->env, (long long)dark);
-    return 1;
+    int ran = 0;
+    if (c && c->fn) {
+        ((void (*)(void*, long long))c->fn)(c->env, (long long)dark);
+        ran = 1;
+    }
+    aether_ui_bg_by_mode_refresh_impl(1);   // after it: it may have changed the sheet
+    return ran;
 }
 
 // ---------------------------------------------------------------------------
@@ -1523,6 +1533,103 @@ int aether_ui_frame_running_impl(void) { return (g_frame_native || g_frame_timer
 // Emitted only when set, so a widget that never had them reads as before.
 // ---------------------------------------------------------------------------
 #include "aether_ui_backend.h"
+
+// The app's own appearance (the registry it works on is further up).
+int aether_ui_appearance_os_changed(void) {
+    if (appearance_choice >= 0) return 0;
+    return aether_ui_appearance_invoke(aether_ui_dark_mode_check());
+}
+
+void aether_ui_appearance_choose_impl(int mode) {
+    if (mode < 0) mode = -1;
+    if (mode > 1) mode = 1;
+    int was = aether_ui_dark_mode_check();
+    appearance_choice = mode;
+    // Back to the system's is back to what the driver says that is, if it does.
+    aether_ui_appearance_apply_impl(aether_ui_appearance_override_get());
+    int now = aether_ui_dark_mode_check();
+    if (now != was) aether_ui_appearance_invoke(now);
+}
+
+// Default grounds that follow light and dark (aether_ui_backend.h).
+typedef struct { int handle, like, light, dark, now; } AeuiModeBg;
+static AeuiModeBg* mode_bgs = NULL;
+static int mode_bg_count = 0, mode_bg_cap = 0;
+static int mode_bg_seen = -1;
+
+static int aeui_mode_bg_pick(const AeuiModeBg* e, int dark) {
+    int fg = aether_ui_styled_fg_impl(e->like > 0 ? e->like : e->handle);
+    if (fg >= 0) {
+        int lum = (((fg >> 16) & 255) * 299 + ((fg >> 8) & 255) * 587 + (fg & 255) * 114) / 1000;
+        dark = lum >= 128;
+    }
+    return dark ? e->dark : e->light;
+}
+
+static void aeui_mode_bg_set(AeuiModeBg* e, int rgb) {
+    e->now = rgb;
+    aether_ui_set_bg_color(e->handle, ((rgb >> 16) & 255) / 255.0,
+                           ((rgb >> 8) & 255) / 255.0, (rgb & 255) / 255.0, 1.0);
+}
+
+void aether_ui_bg_by_mode_impl(int handle, int like, int light, int dark) {
+    if (handle < 1) return;
+    if (mode_bg_count == mode_bg_cap) {
+        int cap = mode_bg_cap ? mode_bg_cap * 2 : 32;
+        AeuiModeBg* grown = (AeuiModeBg*)realloc(mode_bgs, sizeof(AeuiModeBg) * (size_t)cap);
+        if (!grown) return;
+        mode_bgs = grown;
+        mode_bg_cap = cap;
+    }
+    AeuiModeBg* e = &mode_bgs[mode_bg_count++];
+    e->handle = handle; e->like = like; e->light = light; e->dark = dark;
+    aeui_mode_bg_set(e, aeui_mode_bg_pick(e, aether_ui_dark_mode_check()));
+}
+
+static void** look_boxed = NULL;
+static int look_count = 0, look_cap = 0;
+
+void aether_ui_on_look_change_impl(void* boxed_closure) {
+    if (!boxed_closure) return;
+    if (look_count == look_cap) {
+        int cap = look_cap ? look_cap * 2 : 8;
+        void** grown = (void**)realloc(look_boxed, sizeof(void*) * (size_t)cap);
+        if (!grown) return;
+        look_boxed = grown;
+        look_cap = cap;
+    }
+    look_boxed[look_count++] = boxed_closure;
+}
+
+static void aeui_mode_bg_refresh(int force);
+void aether_ui_bg_by_mode_refresh_impl(int force) {
+    aeui_mode_bg_refresh(force);
+    if (!force) return;
+    for (int i = 0; i < look_count; i++) {
+        AeClosureLocal* c = (AeClosureLocal*)look_boxed[i];
+        if (c && c->fn) ((void (*)(void*))c->fn)(c->env);
+    }
+}
+
+static void aeui_mode_bg_refresh(int force) {
+    if (mode_bg_count == 0) return;
+    int dark = aether_ui_dark_mode_check();
+    if (!force && dark == mode_bg_seen) return;
+    mode_bg_seen = dark;
+    int kept = 0;
+    for (int i = 0; i < mode_bg_count; i++) {
+        AeuiModeBg e = mode_bgs[i];
+        int bg = aether_ui_styled_bg_impl(e.handle);
+        if (bg < 0) continue;                    // the widget is gone
+        // Another colour than ours is a sheet's or the app's: left alone.
+        if (bg == e.now) {
+            int want = aeui_mode_bg_pick(&e, dark);
+            if (want != e.now) aeui_mode_bg_set(&e, want);
+        }
+        mode_bgs[kept++] = e;
+    }
+    mode_bg_count = kept;
+}
 
 // Each widget's tooltip, as its backend's set_tooltip last gave it to the
 // platform (aeui_tooltip_note), for the driver. Indexed by handle; a copy

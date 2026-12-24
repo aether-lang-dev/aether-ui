@@ -58,6 +58,11 @@ int aether_ui_text_create(const char* text);
 // Multi-line wrapping label (wraps at wrap_width_px, word boundaries) + text
 // anchor (0=start 1=middle 2=end). Driver reads back wrap/anchor for specs.
 int aether_ui_text_wrapped_create(const char* text, int wrap_width_px);
+// The label's text half way down its box when typography says nothing of it:
+// the same look on every platform for a label taller than its text (a grid's
+// cell). GTK4 and UIKit draw it there; an NSTextField, a STATIC and a TextView
+// put it at the top.
+void aether_ui_text_set_middle_impl(int handle);
 void aether_ui_text_set_anchor(int handle, int anchor);
 int aether_ui_text_get_wrap(int handle);
 // A label's text wrapped at its width onto at most `lines` lines (the last
@@ -393,6 +398,28 @@ void aether_ui_appearance_override_set(int dark);
 int aether_ui_appearance_invoke(int dark);
 void aether_ui_watch_appearance_impl(void);   // idempotent OS-event hookup
 int aether_ui_fire_appearance(int dark);      // driver: override + invoke
+// The appearance the app chose (ui.set_appearance): -1 the system's, 0 light,
+// 1 dark. A choice wins over the OS and over the driver's steer, which stands
+// for the OS: aether_ui_appearance_override_get answers it first, so
+// dark_mode_check does. choose applies it (appearance_apply_impl, per backend:
+// the native controls of every window, open or still to come; the driver's
+// steer goes through it as well) and runs the
+// registered callback when light or dark changed by it.
+int aether_ui_appearance_choice_impl(void);
+void aether_ui_appearance_choose_impl(int mode);
+void aether_ui_appearance_apply_impl(int mode);
+// The OS flipped: the callback runs, unless the app has chosen.
+int aether_ui_appearance_os_changed(void);
+// A ground the toolkit gives a widget by default, in a light and a dark
+// colour (packed RGB): the dark one when the text of `like` (0: this widget)
+// is light, or, where nothing coloured that text, in dark mode. It follows
+// both until something else colours the widget. refresh(0) looks again only if
+// dark mode changed since.
+void aether_ui_bg_by_mode_impl(int handle, int like, int light, int dark);
+void aether_ui_bg_by_mode_refresh_impl(int force);
+// Something of the toolkit's own that draws in light and dark colours, told
+// (closure || {}) after either change; kept for the life of the app.
+void aether_ui_on_look_change_impl(void* boxed_closure);
 
 // Reduced motion (toolkit-envy T2, from TokitoUI's motion::reduced). The OS
 // setting, per backend: AppKit accessibilityDisplayShouldReduceMotion, GTK

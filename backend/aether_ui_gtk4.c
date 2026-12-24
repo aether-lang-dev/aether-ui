@@ -920,6 +920,9 @@ static void aeui_label_hook_snapshot(void) {
     k->snapshot = aeui_label_snapshot;
 }
 
+// Where a GtkLabel draws its text anyway.
+void aether_ui_text_set_middle_impl(int handle) { (void)handle; }
+
 int aether_ui_text_create(const char* text) {
     ensure_gtk_init();
     GtkAccessibleRole nr;
@@ -5722,6 +5725,11 @@ int aether_ui_print_pdf_impl(const char* path, const char* title) {
 }
 
 // Dark mode detection
+#define AEUI_COLOR_SCHEME "gtk-interface-color-scheme"
+static int aeui_has_color_scheme(GtkSettings* s) {
+    return g_object_class_find_property(G_OBJECT_GET_CLASS(s), AEUI_COLOR_SCHEME) != NULL;
+}
+
 int aether_ui_dark_mode_check(void) {
     // Driver override first (POST /appearance?dark=N) so headless specs can
     // steer styles_for_mode without a settings daemon.
@@ -5733,6 +5741,12 @@ int aether_ui_dark_mode_check(void) {
     gboolean dark = FALSE;
     g_object_get(settings, "gtk-application-prefer-dark-theme", &dark, NULL);
     if (dark) return 1;
+    // GTK 4.20's own setting, where the desktop's "dark" arrives.
+    if (aeui_has_color_scheme(settings)) {
+        int scheme = 0;
+        g_object_get(settings, AEUI_COLOR_SCHEME, &scheme, NULL);
+        if (scheme == 2) return 1;   // GTK_INTERFACE_COLOR_SCHEME_DARK
+    }
     // Also check theme name
     char* theme = NULL;
     g_object_get(settings, "gtk-theme-name", &theme, NULL);
@@ -10575,9 +10589,38 @@ int aether_ui_styled_opacity_impl(int handle) {
 // Real-OS path: GtkSettings' prefer-dark notify → invoke the registered
 // |dark| callback on the GTK thread. Driver path: fire_appearance sets the
 // override and marshals the invoke onto the GTK thread via idle.
+static int aeui_applying_appearance = 0;   // our own change, not the desktop's
 static void on_prefer_dark_notify(GObject* obj, GParamSpec* pspec, gpointer d) {
     (void)obj; (void)pspec; (void)d;
-    aether_ui_appearance_invoke(aether_ui_dark_mode_check());
+    if (!aeui_applying_appearance) aether_ui_appearance_os_changed();
+}
+
+// ui.set_appearance: GtkSettings is the whole display's, so every window and
+// sheet takes it. A theme that is itself a dark one (Adwaita-dark) has to give
+// way for light. reset_property puts the desktop's own values back.
+void aether_ui_appearance_apply_impl(int mode) {
+    ensure_gtk_init();
+    GtkSettings* s = gtk_settings_get_default();
+    if (!s) return;
+    aeui_applying_appearance = 1;
+    gtk_settings_reset_property(s, "gtk-theme-name");
+    if (mode < 0) {
+        gtk_settings_reset_property(s, "gtk-application-prefer-dark-theme");
+        if (aeui_has_color_scheme(s)) gtk_settings_reset_property(s, AEUI_COLOR_SCHEME);
+    } else {
+        if (mode == 0) {
+            char* theme = NULL;
+            g_object_get(s, "gtk-theme-name", &theme, NULL);
+            if (theme && (g_str_has_suffix(theme, "-dark") || g_str_has_suffix(theme, "-Dark"))) {
+                theme[strlen(theme) - 5] = 0;
+                g_object_set(s, "gtk-theme-name", theme, NULL);
+            }
+            g_free(theme);
+        }
+        g_object_set(s, "gtk-application-prefer-dark-theme", mode == 1, NULL);
+        if (aeui_has_color_scheme(s)) g_object_set(s, AEUI_COLOR_SCHEME, mode == 1 ? 2 : 3, NULL);
+    }
+    aeui_applying_appearance = 0;
 }
 
 void aether_ui_watch_appearance_impl(void) {
@@ -10586,8 +10629,11 @@ void aether_ui_watch_appearance_impl(void) {
     watched = 1;
     ensure_gtk_init();
     GtkSettings* settings = gtk_settings_get_default();
-    if (settings)
-        g_signal_connect(settings, "notify::gtk-application-prefer-dark-theme",
+    if (!settings) return;
+    g_signal_connect(settings, "notify::gtk-application-prefer-dark-theme",
+                     G_CALLBACK(on_prefer_dark_notify), NULL);
+    if (aeui_has_color_scheme(settings))
+        g_signal_connect(settings, "notify::" AEUI_COLOR_SCHEME,
                          G_CALLBACK(on_prefer_dark_notify), NULL);
 }
 
@@ -13019,9 +13065,18 @@ void aether_ui_widget_set_child_impl(int parent_handle, int child_handle) {
     /* A face made in some other container (a canvas declared in a stack,
        then given to a button) is moved: the old parent's reference is the
        one the widget lives on, so hold it across the unparent. */
-    g_object_ref(c);
     GtkWidget* cur = gtk_widget_get_parent(c);
-    if (cur) gtk_widget_unparent(c);
+    if (cur == p) return;   // the face it has already
+    g_object_ref(c);
+    /* A button keeps its own pointer to its child, so it is told: unparented
+       behind its back, it measured a widget that was gone, and crashed. */
+    if (cur && GTK_IS_BUTTON(cur) && gtk_button_get_child(GTK_BUTTON(cur)) == c)
+        gtk_button_set_child(GTK_BUTTON(cur), NULL);
+#if AEUI_HAVE_CHECK_BUTTON_CHILD
+    else if (cur && GTK_IS_CHECK_BUTTON(cur) && gtk_check_button_get_child(GTK_CHECK_BUTTON(cur)) == c)
+        gtk_check_button_set_child(GTK_CHECK_BUTTON(cur), NULL);
+#endif
+    else if (cur) gtk_widget_unparent(c);
     if (GTK_IS_CHECK_BUTTON(p)) {
         /* GTK4 CheckButton is NOT a GtkButton subclass — own branch, same
            stash-then-replace: the drawn toggle face covers the whole

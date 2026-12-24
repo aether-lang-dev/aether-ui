@@ -1,0 +1,191 @@
+// spec_appearance_demo.ae — an app that chooses its own appearance
+// (ui.set_appearance), over the AetherUIDriver: what is_dark_mode and the
+// driver say of it, what is DRAWN (the tones are read off /screenshot: a
+// reported colour is no proof), that the OS's flips are left alone while a
+// choice stands, and that a grid follows it, with a sheet's rules on every
+// column, those made after the sheet was put on too.
+//
+//   AETHER_UI_TEST_PORT=9222 ./build/appearance_demo &
+//   UI_SPEC=appearance_demo/spec_appearance_demo tests/run_spec.sh
+import std.spec
+import uidriver
+import std.string
+import std.os
+import std.fs
+import std.json
+
+press(label: string) {
+    uidriver.click_widget(uidriver.widget_id_of("button", label))
+    sleep(500)
+}
+
+says(t: string) { spec.assert_true(uidriver.wait_body_contains("/widgets", "\"text\":\"${t}\"", 30), t) }
+
+shot(name: string) -> string {
+    _mk = fs.mkdir_p("target")
+    for (i = 0; i < 5; i++) {
+        out, _ce = os.exec("curl -s -o target/${name}.png -w '%{http_code}' ${uidriver.url_of("/screenshot")}")
+        if string.contains(out, "200") == 1 { return "target/${name}.png" }
+        sleep(300)
+    }
+    return ""
+}
+
+// The ground's luminance (0 to 255) of widget `id` in a screenshot, and how
+// far its ink is from it; -1, -1 where the picture is not at a whole scale of
+// the window (a phone's).
+tones(png: string, id: int) -> (int, int) {
+    rw = uidriver.widget_int_field_by_id(1, "w")
+    sw, _se = os.exec("python3 -I ../lib/png_pixel.py ${png} width")
+    pw, _pe = string.to_int(string.trim(sw))
+    // The window is the root and what is left of and right of it (a phone's
+    // margins).
+    rw = rw + 2 * uidriver.widget_int_field_by_id(1, "x")
+    if rw <= 0 || pw <= 0 || pw % rw != 0 { return -1, -1 }
+    k = pw / rw
+    x = (uidriver.widget_int_field_by_id(id, "x") + 3) * k
+    y = (uidriver.widget_int_field_by_id(id, "y") + 3) * k
+    w = (uidriver.widget_int_field_by_id(id, "w") - 6) * k
+    h = (uidriver.widget_int_field_by_id(id, "h") - 6) * k
+    out, _e = os.exec("python3 -I ../lib/png_pixel.py ${png} tones ${x} ${y} ${w} ${h}")
+    t = string.trim(out)
+    sp = string.index_of(t, " ")
+    g, _ge = string.to_int(string.substring(t, 0, sp))
+    i, _ie = string.to_int(string.substring(t, sp + 1, string.length(t)))
+    d = i - g
+    if d < 0 { d = 0 - d }
+    return g, d
+}
+
+// Everything on show is drawn dark (or light), and can be read on its ground.
+drawn(name: string, dark: int) {
+    png = shot(name)
+    spec.assert_gt(string.length(png), 0, "a screenshot")
+    ids = [uidriver.widget_id_of("button", "Light"), field_at(),
+           uidriver.widget_id_by_text("H1"), uidriver.widget_id_by_text("r1c1")]
+    names = ["the button", "the field", "the grid's header", "a cell"]
+    windows = 0
+    if os.os_getenv("WINDIR") != null { windows = 1 }
+    for (i = 0; i < 4; i++) {
+        // A session with no visual themes (one over SSH) has the classic push
+        // buttons, which are light whatever is asked.
+        if windows == 1 && i == 0 { continue }
+        g, d = tones(png, ids[i])
+        if g < 0 {
+            println("      (screenshot not at a whole scale of the window: drawn checks skipped)")
+            return
+        }
+        if dark == 1 { spec.assert_true(g < 100, "${names[i]} is dark (${g})") } else { spec.assert_true(g > 170, "${names[i]} is light (${g})") }
+        least = 60
+        if i == 1 { least = 35 }   // a hint is meant to be faint (UIKit's own is 58)
+        spec.assert_gt(d, least, "${names[i]} can be read on it")
+    }
+}
+
+field_at() -> int {
+    v, _jerr = json.parse(uidriver.get_body("/widgets"))
+    if v == null { return 0 }
+    id = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "type"), "textfield") == 1 { id = uidriver.field_int(w, "id") }
+    }
+    json.json_free(v)
+    return id
+}
+
+// The grounds of the grid's header cells: how many there are, and how many
+// are `want`.
+headers_of(want: string) -> (int, int) {
+    v, _jerr = json.parse(uidriver.get_body("/widgets"))
+    if v == null { return 0, 0 }
+    n = 0
+    ok = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.contains(uidriver.field_str(w, "classes"), "aui-grid-header") == 1 {
+            n = n + 1
+            if string.equals(uidriver.field_str(w, "bg"), want) == 1 { ok = ok + 1 }
+        }
+    }
+    json.json_free(v)
+    return n, ok
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "an app's own appearance") {
+        spec.it("light and dark by its choice, drawn so, and heard once a change") callback {
+            press("Light")
+            uidriver.post_ok("/window/front", "in front")
+            says("dark 0, chosen light, changes 0")
+            drawn("appearance-light", 0)
+            press("Dark")
+            says("dark 1, chosen dark, changes 1")
+            spec.assert_contains(uidriver.get_body("/appearance"), "\"dark\":1,\"chosen\":\"dark\"", "the driver says so too")
+            drawn("appearance-dark", 1)
+            press("Dark")
+            says("dark 1, chosen dark, changes 1")
+        }
+        spec.it("a flip of the OS's is not the app's while it has chosen, and is again after") callback {
+            uidriver.post_ok("/appearance?dark=0", "the OS goes light")
+            sleep(200)
+            spec.assert_contains(uidriver.get_body("/appearance"), "\"dark\":1", "still dark")
+            press("System")
+            says("dark 0, chosen system, changes 2")
+            uidriver.post_ok("/appearance?dark=1", "the OS goes dark")
+            sleep(300)
+            press("System")
+            says("dark 1, chosen system, changes 3")
+        }
+        spec.it("a cell's text and a header's are half way down their boxes") callback {
+            png = shot("appearance-middle")
+            for (i = 0; i < 2; i++) {
+                id = uidriver.widget_id_by_text("r1c1")
+                if i == 1 { id = uidriver.widget_id_by_text("H1") }
+                rw = uidriver.widget_int_field_by_id(1, "w") + 2 * uidriver.widget_int_field_by_id(1, "x")
+                sw, _se = os.exec("python3 -I ../lib/png_pixel.py ${png} width")
+                pw, _pe = string.to_int(string.trim(sw))
+                if pw <= 0 || pw % rw != 0 { return }
+                k = pw / rw
+                h = uidriver.widget_int_field_by_id(id, "h") * k
+                out, _e = os.exec("python3 -I ../lib/png_pixel.py ${png} inkrows ${uidriver.widget_int_field_by_id(id, "x") * k} ${uidriver.widget_int_field_by_id(id, "y") * k} ${40 * k} ${h}")
+                t = string.trim(out)
+                sp = string.index_of(t, " ")
+                a, _ae = string.to_int(string.substring(t, 0, sp))
+                b, _be = string.to_int(string.substring(t, sp + 1, string.length(t)))
+                spec.assert_true(a >= 0, "ink")
+                off = a - (h - 1 - b)   // the room over it less the room under it
+                if off < 0 { off = 0 - off }
+                spec.assert_true(off <= 5 * k, "as much room over as under: ${a} and ${h - 1 - b}")
+            }
+        }
+        spec.it("a word it does not know changes nothing") callback {
+            press("Light")
+            press("Mauve")
+            says("mauve 0, chosen light")
+            spec.assert_contains(uidriver.get_body("/appearance"), "\"chosen\":\"light\"", "still light")
+        }
+        spec.it("a sheet's rules for the grid hold on the columns it grows after") callback {
+            press("Dark")
+            press("Sheet")
+            n, ok = headers_of("#203a30")
+            spec.assert_gt(n, 1, "headers")
+            spec.assert_eq(ok, n, "all as the sheet says")
+            if uidriver.resize_window(900, 480) == 1 {
+                for (i = 0; i < 30; i++) {
+                    n2, _o = headers_of("#203a30")
+                    if n2 > n { break }
+                    sleep(100)
+                }
+                n3, ok3 = headers_of("#203a30")
+                spec.assert_gt(n3, n, "more columns now")
+                spec.assert_eq(ok3, n3, "and those too")
+            }
+            drawn("appearance-sheet", 1)
+        }
+    }
+    return spec.run_summary(fw)
+}

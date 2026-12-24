@@ -20,7 +20,7 @@
 //   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server (9222).
 
 import ui
-import ui (window, vstack, hstack, text, text_bound, button, button_set_content, tooltip,
+import ui (window, vstack, hstack, text, text_bound, btn, style_text_color, button, button_set_content, tooltip,
     onclick, canvas_create, canvas_widget, canvas_fill_rect, canvas_begin_path, canvas_move_to,
     canvas_line_to, canvas_close_path, canvas_fill, canvas_redraw, ui_state_s, ui_get_s,
     ui_set_s, ui_state_i, ui_get_i, ui_set_i, enable_test_server_root, root_vstack)
@@ -80,6 +80,14 @@ main() {
             canvas_fill_rect(sc, 4.0, 4.0, 16.0, 16.0, 0.8, 0.2, 0.2, 1.0)
             canvas_redraw(sc)
             button_set_content(stamp, canvas_widget(sc))
+            // The words' colour of a button with a face, and the face it has
+            // given again: the picture stays, alone.
+            btn("Colour") callback {
+                _c = style_text_color(stamp, 1.0, 0.0, 1.0)
+                button_set_content(stamp, canvas_widget(sc))
+                _d = style_text_color(stamp, 1.0, 0.0, 1.0)
+                ui_set_s(last, "Colour")
+            }
         }
         text_bound(last, "Last: ", "")
         text_bound(presses, "Presses: ", "")

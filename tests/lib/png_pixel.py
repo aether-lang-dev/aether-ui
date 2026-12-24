@@ -1,9 +1,15 @@
 # png_pixel.py FILE.png X Y [X Y ...]: print "r,g,b" for each pixel, in the
-# PNG's own pixels. Plain zlib, so a spec needs no imaging library. 8-bit
-# RGB/RGBA, not interlaced (what every driver's /screenshot writes).
+# PNG's own pixels. Plain zlib, so a spec needs no imaging library. 8- or
+# 16-bit RGB/RGBA, not interlaced (what every driver's /screenshot writes).
 # Also: png_pixel.py FILE.png width  -> the width in pixels
 #       png_pixel.py FILE.png ink X Y W H  -> how many pixels of that rectangle
 #       differ from its top-left one: the ink in a field, whatever it is made of
+#       png_pixel.py FILE.png tones X Y W H  -> "ground ink": the luminance (0 to
+#       255) of that rectangle's most common colour, and of what is furthest from it
+#       png_pixel.py FILE.png like rrggbb X Y W H  -> how many pixels of that
+#       rectangle are that colour, within 60 a channel
+#       png_pixel.py FILE.png inkrows X Y W H  -> "first last": the rows of that
+#       rectangle with ink on them (90 or more from the ground), from its top
 import os, struct, sys, zlib
 
 def load(path):
@@ -17,8 +23,9 @@ def load(path):
         elif t == b'IDAT':
             idat += body
         pos += 12 + n
-    assert depth == 8 and inter == 0 and ctype in (2, 6), 'unsupported PNG'
-    bpp = 3 if ctype == 2 else 4
+    assert depth in (8, 16) and inter == 0 and ctype in (2, 6), 'unsupported PNG'
+    chans = 3 if ctype == 2 else 4
+    bpp = chans * depth // 8
     raw = zlib.decompress(idat)
     stride, rows, prev = w * bpp, [], bytearray(w * bpp)
     for y in range(h):
@@ -36,9 +43,9 @@ def load(path):
                 pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
                 pr = a if pa <= pb and pa <= pc else (b if pb <= pc else c)
                 cur[i] = (cur[i] + pr) & 255
-        rows.append(cur)
+        rows.append(cur if depth == 8 else cur[::2])   # 16-bit: the high bytes
         prev = cur
-    return w, h, bpp, rows
+    return w, h, chans, rows
 
 if len(sys.argv) < 3 or not sys.argv[1] or not os.path.isfile(sys.argv[1]):
     sys.exit('png_pixel.py: no PNG at %r (usage: png_pixel.py FILE.png width | ink X Y W H | X Y ...); '
@@ -55,6 +62,28 @@ elif sys.argv[2] == 'ink':
         for x in range(x0, min(x0 + rw, w)):
             if row[x * bpp:x * bpp + 3] != bg: n += 1
     print(n)
+elif sys.argv[2] == 'like':
+    want = bytes.fromhex(sys.argv[3])
+    x0, y0, rw, rh = [int(v) for v in sys.argv[4:8]]
+    print(sum(1 for y in range(max(0, y0), min(y0 + rh, h)) for x in range(max(0, x0), min(x0 + rw, w))
+              if all(abs(rows[y][x * bpp + k] - want[k]) <= 60 for k in range(3))))
+elif sys.argv[2] == 'inkrows':
+    x0, y0, rw, rh = [int(v) for v in sys.argv[3:7]]
+    lum = lambda p: (p[0] * 299 + p[1] * 587 + p[2] * 114) // 1000
+    box = [[lum(rows[y][x * bpp:x * bpp + 3]) for x in range(x0, x0 + rw)] for y in range(y0, y0 + rh)]
+    ground = box[0][0]
+    ink = [i for i, r in enumerate(box) if any(abs(l - ground) >= 90 for l in r)]
+    print(ink[0] if ink else -1, ink[-1] if ink else -1)
+elif sys.argv[2] == 'tones':
+    x0, y0, rw, rh = [int(v) for v in sys.argv[3:7]]
+    n = {}
+    for y in range(max(0, y0), min(y0 + rh, h)):
+        for x in range(max(0, x0), min(x0 + rw, w)):
+            p = rows[y][x * bpp:x * bpp + 3]
+            l = (p[0] * 299 + p[1] * 587 + p[2] * 114) // 1000
+            n[l] = n.get(l, 0) + 1
+    ground = max(n, key=n.get)
+    print(ground, max(n, key=lambda l: abs(l - ground)))
 else:
     a = sys.argv[2:]
     for i in range(0, len(a), 2):

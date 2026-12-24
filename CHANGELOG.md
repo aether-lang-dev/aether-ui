@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`set_appearance("light" | "dark" | "system")`: an app chooses its own
+  appearance**, whatever the system's, for every window and sheet it has and
+  will open. Buttons, fields and their hints, scroll bars, menus and title bars
+  take it, `is_dark_mode()` answers it, and `use_styles_pair` and
+  `on_appearance_change` go over with it; the system's own changes are left
+  alone until it is "system" again. `chosen_appearance()` reads it back, and the
+  driver's `GET /appearance` has it as `chosen`. On Android it needs version 12;
+  before that only `is_dark_mode()` and the app's sheets follow. `appearance_demo`.
+- **A datagrid is dark in a dark app**, and takes a sheet's colours: rules for
+  the classes `aui-grid-cell`, `aui-grid-frozen` and `aui-grid-selected`, beside
+  `aui-grid-header` and `aui-grid-grip`. Its cells were white and its selection
+  pale whatever the rest of the window.
 - **`datagrid_cell_icon(g, size)`, `cell_icon(size)` in the grid's block**: a
   small picture at the left of a cell with the cell's text beside it, as a file
   list has. Its text moves over only where there is one, on top of the indent
@@ -683,6 +695,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A datagrid's text is half way down its row on macOS and Windows**, as it was
+  on Linux and iOS; it sat at the top. `vertical-align: top` in a cell's style
+  puts it back.
+- **The columns a datagrid grows after a sheet is on take the sheet's header
+  colours.** They had the grid's own light grey over them.
+- **GTK: giving a button the face it already has no longer crashes**, nor does
+  moving a face from one button to another.
+- **macOS: colouring a button's words no longer draws them over its picture.**
+- **macOS: the driver's screenshot has the window's own ground**, which was left
+  transparent: a dark window came out as light words on white.
+- **iOS: `on_appearance_change` hears the device go light or dark**, and is no
+  longer called once just for being registered.
+- **Windows: a field's hint can be read on a dark ground**, and a label with an
+  indent, or a grid cell with an icon, wraps and is cut with "…" as others are.
 - **iOS: a label once underlined or struck through can be plain again.** The
   lines stayed on whatever text it was given next, so a grid's cells kept them
   for every row that scrolled through. The driver's `textDecoration` on iOS now

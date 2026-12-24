@@ -1722,7 +1722,7 @@ static jmethodID g_vseek_init = NULL;
 static jclass g_sbar_class = NULL;     // AetherScrollbar (ui.scrollbar)
 static jclass g_atext_class = NULL;    // AetherText (labels, with typography)
 static jmethodID g_canvas_pass = NULL; // AetherCanvas.setPassThrough(boolean)
-static jmethodID g_atext_init = NULL, g_atext_typo = NULL;
+static jmethodID g_atext_init = NULL, g_atext_typo = NULL, g_atext_middle = NULL;
 static jmethodID g_sbar_init = NULL, g_sbar_set = NULL;
 static jmethodID g_scroll_init = NULL, g_host_init = NULL;
 
@@ -1910,6 +1910,18 @@ static void aeui_typo_apply(int handle, const AeuiTypo* t) {
         (*env)->CallVoidMethod(env, w->view, g_atext_typo, (jint)t->underline, (jint)t->script,
                                (jint)t->valign, (jint)(t->indent * d + 0.5f), (jfloat)t->rotation);
         aeui_check(env, "AetherText.typography");
+    }
+    aeui_unframe(env);
+}
+
+void aether_ui_text_set_middle_impl(int handle) {
+    AeuiWidget* w = live_widget(handle);
+    if (!w || !aeui_is_textview(w->type) || !g_atext_middle) return;
+    JNIEnv* env = aeui_frame(4);
+    if (!env) return;
+    if ((*env)->IsInstanceOf(env, w->view, g_atext_class)) {
+        (*env)->CallVoidMethod(env, w->view, g_atext_middle);
+        aeui_check(env, "AetherText.middle");
     }
     aeui_unframe(env);
 }
@@ -6488,6 +6500,23 @@ static void aeui_appearance_config_changed(void) {
     if (dark == g_appearance_last) return;
     g_appearance_last = dark;
     if (aether_ui_appearance_override_get() < 0) aether_ui_appearance_invoke(dark);
+}
+
+// ui.set_appearance: the app's own night mode, UiModeManager.
+// setApplicationNightMode (API 31), which comes back as a configuration change.
+// The system keeps it between launches, and an app that chooses does so at
+// each start. On an older Android the method does not resolve (jmem logs it
+// once): is_dark_mode and the app's sheets follow the choice, the platform's
+// own controls do not.
+JCLASS(C_UiModeManager, "android/app/UiModeManager");
+JMETHOD(M_UMM_setApplicationNightMode, C_UiModeManager, "setApplicationNightMode", "(I)V");
+void aether_ui_appearance_apply_impl(int mode) {
+    JNIEnv* env = aeui_frame(8);
+    if (!env) return;
+    jobject umm = aeui_service(env, "uimode");
+    // MODE_NIGHT_AUTO 0 (the system's), MODE_NIGHT_NO 1, MODE_NIGHT_YES 2
+    if (umm) JV(umm, M_UMM_setApplicationNightMode, (jint)(mode < 0 ? 0 : mode ? 2 : 1));
+    aeui_unframe(env);
 }
 
 // The driver's path (already on the UI thread: the server runs every
@@ -11241,6 +11270,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
     if (g_atext_class) {
         g_atext_init = M(g_atext_class, "<init>", "(Landroid/content/Context;)V");
         g_atext_typo = M(g_atext_class, "typography", "(IIIIF)V");
+        g_atext_middle = M(g_atext_class, "middle", "()V");
     }
     g_sbar_class = aeui_find_class(env, "dev/aether/ui/AetherScrollbar");
     if (g_sbar_class) {

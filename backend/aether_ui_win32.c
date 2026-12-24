@@ -307,6 +307,7 @@ typedef struct {
     AeClosure* reorder;   // reorderable(): a stack's cb(from, gap, n)
     AeClosure* on_scroll; // vlist native scroll: on_scroll(dy rows)
     int text_wrap;        // WK_TEXT: multi-line wrapping label
+    int text_middle;      // WK_TEXT: half way down its box (text_set_middle)
     int text_anchor;      // WK_TEXT: 0=start 1=middle 2=end
     int text_truncate;    // WK_TEXT: EFFECTIVE ellipsis 0=none 2=middle 3=tail
     int image_fill;       // WK_IMAGE: EFFECTIVE fill 0=original 3=stretch
@@ -540,6 +541,9 @@ static COLORREF w32_system_ground(void);
 static void w32_field_frame(HWND hwnd);
 static void w32_draw_chevron(HDC hdc, const RECT* rc, COLORREF ink, int expanded);
 static void w32_retheme_tree(HWND top);
+static void apply_window_theme(HWND hwnd);
+static LRESULT CALLBACK w32_typo_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+                                      UINT_PTR id, DWORD_PTR ref);
 static void w32_apply_theme_family(HWND hwnd, int family, int dark);
 // The window property naming a native control's theme family (see
 // w32_apply_theme_family).
@@ -2629,6 +2633,10 @@ static LRESULT CALLBACK stack_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
                     w32_ta_sync(cw, 1);
                 } else if ((cw->kind == WK_TEXTFIELD || cw->kind == WK_SECUREFIELD
                             || cw->kind == WK_TEXTAREA) && code == EN_CHANGE) {
+                    // The hint comes with the last letter gone and goes with
+                    // the first; the control repaints only that letter.
+                    if (cw->placeholder_u8 && GetWindowTextLengthW(cw->hwnd) <= 1)
+                        InvalidateRect(cw->hwnd, NULL, TRUE);
                     // Nothing the app wrote itself, only what was typed.
                     if (w32_text_set_depth > 0) return 0;
                     w32_cache_text_from_window(cw);
@@ -3067,7 +3075,8 @@ static LRESULT CALLBACK app_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             // appearance callback, already on the UI thread.
             if (lp && wcscmp((const wchar_t*)lp, L"ImmersiveColorSet") == 0) {
                 w32_forget_system_dark();
-                aether_ui_appearance_invoke(aether_ui_dark_mode_check());
+                aether_ui_appearance_os_changed();
+                apply_window_theme(hwnd);
                 // Every default ground in the tree just changed colour,
                 // every field's edge with it, and every native control's
                 // theme (w32_retheme_tree).
@@ -3619,25 +3628,14 @@ static COLORREF w32_accent_color(void) {
     return RGB(0x00, 0x78, 0xD4);
 }
 
-// Apply immersive dark mode to a window if the system is in dark mode.
+// The title bar, dark or light with the rest (the system's, or the app's own
+// choice).
 static void apply_window_theme(HWND hwnd) {
-    BOOL dark = FALSE;
-    HKEY key;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER,
-        L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-        0, KEY_READ, &key) == ERROR_SUCCESS) {
-        DWORD val = 0, sz = sizeof(val);
-        if (RegQueryValueExW(key, L"AppsUseLightTheme", NULL, NULL,
-            (LPBYTE)&val, &sz) == ERROR_SUCCESS) {
-            dark = (val == 0);
-        }
-        RegCloseKey(key);
-    }
-    if (dark) {
-        BOOL v = TRUE;
-        DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */,
-                              &v, sizeof(v));
-    }
+    BOOL v = aether_ui_dark_mode_check() ? TRUE : FALSE;
+    // A light window that never was dark needs nothing said.
+    if (!v && !GetPropW(hwnd, L"AeuiDarkTitle")) return;
+    SetPropW(hwnd, L"AeuiDarkTitle", (HANDLE)(intptr_t)1);
+    DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &v, sizeof(v));
 }
 
 // Defined further down with the shortcut registry they belong to; the message
@@ -3988,6 +3986,25 @@ int aether_ui_text_wrapped_create(const char* text, int wrap_width_px) {
     return handle;
 }
 
+// Half way down: the STATIC's own style for one line; several lines it cannot
+// place, so then the label draws itself (w32_typo_proc).
+static void w32_text_middle_style(Widget* w) {
+    if (!w->text_middle) return;
+    LONG_PTR st = GetWindowLongPtrW(w->hwnd, GWL_STYLE);
+    LONG_PTR want = w->text_wrap ? (st & ~SS_CENTERIMAGE) : (st | SS_CENTERIMAGE);
+    if (want != st) SetWindowLongPtrW(w->hwnd, GWL_STYLE, want);
+    if (w->text_wrap && !w->typo_subclassed && SetWindowSubclass(w->hwnd, w32_typo_proc, 9, 0))
+        w->typo_subclassed = 1;
+}
+
+void aether_ui_text_set_middle_impl(int handle) {
+    Widget* w = widget_at(handle);
+    if (!w || w->kind != WK_TEXT || !w->hwnd) return;
+    w->text_middle = 1;
+    w32_text_middle_style(w);
+    InvalidateRect(w->hwnd, NULL, TRUE);
+}
+
 void aether_ui_text_set_anchor(int handle, int anchor) {
     Widget* w = widget_at(handle);
     if (!w || w->kind != WK_TEXT || !w->hwnd) return;
@@ -4039,6 +4056,7 @@ void aether_ui_text_set_lines(int handle, int lines) {
         else if (w->text_truncate == 3) st |= SS_ENDELLIPSIS;
     }
     SetWindowLongPtrW(w->hwnd, GWL_STYLE, st);
+    w32_text_middle_style(w);
     InvalidateRect(w->hwnd, NULL, TRUE);
 }
 
@@ -5008,11 +5026,9 @@ int aether_ui_textfield_create(const char* placeholder, void* boxed_closure) {
     SendMessageW(h, WM_SETFONT, (WPARAM)w32_ui_font(h), TRUE);
     w32_system_dark_edit(h);
     w32_field_frame(h);
-    // Windows has no native placeholder on EDIT — use EM_SETCUEBANNER (comctl32 6+)
-    if (placeholder && *placeholder) {
-        SendMessageW(h, 0x1501 /* EM_SETCUEBANNER */, TRUE,
-                     (LPARAM)utf8_to_wide(placeholder));
-    }
+    // The hint is drawn over the empty field from placeholder_u8
+    // (w32_field_paint_hint). EM_SETCUEBANNER's is the system's one grey,
+    // which on a dark field was dark on dark.
     int handle = register_widget_typed(h, WK_TEXTFIELD);
     if (placeholder && *placeholder) {
         Widget* pw = widget_at(handle);
@@ -5035,9 +5051,6 @@ int aether_ui_securefield_create(const char* placeholder, void* boxed_closure) {
     // the client edge, which neither theme touches: w32_field_frame does.
     w32_system_dark_control(h);
     w32_field_frame(h);
-    if (placeholder && *placeholder) {
-        SendMessageW(h, 0x1501, TRUE, (LPARAM)utf8_to_wide(placeholder));
-    }
     int handle = register_widget_typed(h, WK_SECUREFIELD);
     if (placeholder && *placeholder) {
         Widget* pw = widget_at(handle);
@@ -6241,7 +6254,7 @@ int aether_ui_textarea_create(const char* placeholder, void* boxed_closure) {
     w32_field_frame(h);
     // No cue banner: EM_SETCUEBANNER is single-line only. The hint is
     // drawn by the field painter while the text is empty
-    // (w32_textarea_paint_hint), from placeholder_u8.
+    // (w32_field_paint_hint), from placeholder_u8.
     int handle = register_widget_typed(h, WK_TEXTAREA);
     if (placeholder && *placeholder) {
         Widget* pw = widget_at(handle);
@@ -7548,12 +7561,33 @@ static void w32_typo_paint(HWND hwnd, Widget* w, const AeuiTypo* t, HDC hdc) {
         // The line's box: the label's font's height; a STATIC puts it at the top.
         int lh = line_h > 0 ? (int)line_h : ts.cy;
         if (lh < ts.cy) lh = ts.cy;
-        int ly = t->valign == 2 ? (bh - lh) / 2 : t->valign == 3 ? bh - lh : 0;
+        // Wrapped, or cut with "…", as the STATIC would have (text_wrap,
+        // text_truncate): DrawText's work.
+        UINT fmt = DT_NOPREFIX | (w->text_anchor == 1 ? DT_CENTER : w->text_anchor == 2 ? DT_RIGHT : DT_LEFT);
+        int by_rect = w->text_wrap || (w->text_truncate && ts.cx > room);
+        RECT tr = { ind, 0, bw, bh };
+        if (w->text_wrap) {
+            fmt |= DT_WORDBREAK;
+            RECT cr = tr;
+            DrawTextW(hdc, text, n, &cr, fmt | DT_CALCRECT);
+            lh = cr.bottom - cr.top;
+        } else {
+            fmt |= DT_SINGLELINE | (w->text_truncate == 2 ? DT_PATH_ELLIPSIS : DT_END_ELLIPSIS);
+        }
+        int place = t->valign ? t->valign : w->text_middle ? 2 : 1;
+        int ly = place == 2 ? (bh - lh) / 2 : place == 3 ? bh - lh : 0;
+        if (ly < 0 && w->text_wrap) ly = 0;   // more lines than fit: the first ones
         // A superscript at the top of the line; a subscript at its foot, a
         // fifth of the line below it, as the other backends drop it.
         int y = t->script == 2 ? ly + lh - ts.cy + lh / 5 : t->script == 1 ? ly : ly + (lh - ts.cy) / 2;
-        TextOutW(hdc, x, y, text, n);
-        if (t->underline == 2 && n > 0) {
+        if (by_rect) {
+            tr.top = w->text_wrap ? ly : y;
+            if (tr.right > tr.left) DrawTextW(hdc, text, n, &tr, fmt);
+            if (!w->text_wrap) { x = ind; ts.cx = room; }   // what the lines below go under
+        } else {
+            TextOutW(hdc, x, y, text, n);
+        }
+        if (t->underline == 2 && n > 0 && !w->text_wrap) {
             TEXTMETRICW tm;
             GetTextMetricsW(hdc, &tm);
             int u = w32_px(hwnd, 1);
@@ -7582,8 +7616,11 @@ static LRESULT CALLBACK w32_typo_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
     if (msg != WM_PAINT && msg != WM_PRINTCLIENT) return DefSubclassProc(hwnd, msg, wp, lp);
     int h = handle_for_hwnd(hwnd);
     Widget* w = widget_at(h);
-    AeuiTypo* t = aeui_typo_of(h);
-    if (!w || !t || (t->underline == 0 && t->script == 0 && t->valign == 0 && t->indent == 0 && t->rotation == 0.0))
+    static const AeuiTypo plain;
+    const AeuiTypo* t = aeui_typo_of(h);
+    if (!t) t = &plain;
+    if (!w || (!(w->text_middle && w->text_wrap) && t->underline == 0 && t->script == 0
+               && t->valign == 0 && t->indent == 0 && t->rotation == 0.0))
         return DefSubclassProc(hwnd, msg, wp, lp);
     if (msg == WM_PRINTCLIENT) { w32_typo_paint(hwnd, w, t, (HDC)wp); return 0; }
     PAINTSTRUCT ps;
@@ -7826,14 +7863,12 @@ static void w32_field_paint_edge(HWND hwnd, Widget* w, HDC hdc) {
     }
 }
 
-// A text area's hint, drawn while it holds no text: where the first line
+// A field's hint, drawn while it holds no text: where the first line
 // of typing will go (the control's formatting rectangle), in its font,
-// halfway between the ground and the ink -- the grey the cue banner on a
-// single-line field wears. EM_SETCUEBANNER is single-line only; on a
-// multi-line edit it is accepted and shows nothing, so the hint the other
-// backends draw themselves (GTK4 an overlay label, AppKit in drawRect:)
-// is drawn here too, after the control's own paint.
-static void w32_textarea_paint_hint(HWND hwnd, const Widget* w, HDC hdc) {
+// halfway between the ground and the ink, so it can be read on any ground a
+// sheet or a dark appearance gives. Not EM_SETCUEBANNER: that shows nothing on
+// a multi-line edit, and one grey whatever the ground on the others.
+static void w32_field_paint_hint(HWND hwnd, const Widget* w, HDC hdc) {
     if (!w->placeholder_u8 || !*w->placeholder_u8) return;
     if (GetWindowTextLengthW(hwnd) != 0) return;
     RECT fr;
@@ -7850,7 +7885,8 @@ static void w32_textarea_paint_hint(HWND hwnd, const Widget* w, HDC hdc) {
     HGDIOBJ old = SelectObject(hdc, font ? font : w32_ui_font(hwnd));
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, hint);
-    DrawTextW(hdc, text, -1, &fr, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX);
+    DrawTextW(hdc, text, -1, &fr, DT_LEFT | DT_TOP | DT_NOPREFIX
+        | (w->kind == WK_TEXTAREA ? DT_WORDBREAK : DT_SINGLELINE | DT_END_ELLIPSIS));
     SelectObject(hdc, old);
 }
 
@@ -7860,14 +7896,13 @@ static LRESULT CALLBACK styled_field_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
     if (msg == WM_PAINT || msg == WM_PRINTCLIENT) {
         LRESULT r = DefSubclassProc(hwnd, msg, wp, lp);
         Widget* w = widget_at(handle_for_hwnd(hwnd));
-        if (w && w->kind == WK_TEXTAREA && w->placeholder_u8
-            && GetWindowTextLengthW(hwnd) == 0) {
+        if (w && w->placeholder_u8 && GetWindowTextLengthW(hwnd) == 0) {
             int printing = (msg == WM_PRINTCLIENT);
             HDC hdc = printing ? (HDC)wp : GetDC(hwnd);
             // The caret sits where the hint starts; drawn over, it would
             // leave its inverse behind on its next blink.
             if (!printing) HideCaret(hwnd);
-            w32_textarea_paint_hint(hwnd, w, hdc);
+            w32_field_paint_hint(hwnd, w, hdc);
             if (!printing) { ShowCaret(hwnd); ReleaseDC(hwnd, hdc); }
         }
         return r;
@@ -10944,6 +10979,19 @@ int aether_ui_styled_opacity_impl(int handle) {
 // AeCS appearance change (win32). The OS path is WM_SETTINGCHANGE in
 // app_wnd_proc; nothing extra to hook up.
 void aether_ui_watch_appearance_impl(void) { }
+
+// ui.set_appearance: every window's title bar and controls. The holder has the
+// widgets built before there was a window for them.
+void aether_ui_appearance_apply_impl(int mode) {
+    (void)mode;   // dark_mode_check answers it already
+    ensure_win_init();
+    w32_retheme_tree(widget_holder);
+    for (int i = 0; i < w32_window_count; i++) {
+        if (!w32_windows[i].live || !IsWindow(w32_windows[i].hwnd)) continue;
+        apply_window_theme(w32_windows[i].hwnd);
+        w32_retheme_tree(w32_windows[i].hwnd);
+    }
+}
 
 // Undo/redo driver fire — direct from the HTTP thread (the /drop
 // precedent: cross-thread SendMessages tolerate it on win32).

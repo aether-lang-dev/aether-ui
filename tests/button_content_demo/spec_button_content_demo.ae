@@ -15,6 +15,8 @@
 //   UI_SPEC=button_content_demo/spec_button_content_demo tests/run_spec.sh
 import std.spec
 import uidriver
+import std.os
+import std.fs
 import std.string
 
 // The face of button `b`: the canvas the driver reports as its child.
@@ -98,6 +100,31 @@ main() {
                 i = i + 1
             }
             spec.assert_contains(uidriver.get_body("/widgets"), "Presses: 3", "one press each")
+        }
+
+        spec.it("coloured, and given its face again, it still shows the face alone") callback {
+            uidriver.click_widget(uidriver.widget_id_of("button", "Colour"))
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "Last: Colour", 20), "coloured")
+            sleep(400)
+            b = uidriver.widget_id_of("button", "Stamp")
+            f = face_of(b)
+            spec.assert_gt(f, 0, "the face is in it")
+            spec.assert_eq(inside(b, f), 1, "within its box")
+            _mk = fs.mkdir_p("target")
+            _o, _oe = os.exec("curl -s -o target/face.png ${uidriver.url_of("/screenshot")}")
+            sw, _se = os.exec("python3 -I ../lib/png_pixel.py target/face.png width")
+            pw, _pe = string.to_int(string.trim(sw))
+            rw = uidriver.widget_int_field_by_id(1, "w")
+            spec.assert_gt(pw, 0, "a screenshot")
+            x = uidriver.widget_int_field_by_id(b, "x") * pw / rw
+            y = uidriver.widget_int_field_by_id(b, "y") * pw / rw
+            w = uidriver.widget_int_field_by_id(b, "w") * pw / rw
+            h = uidriver.widget_int_field_by_id(b, "h") * pw / rw
+            n, _ne = os.exec("python3 -I ../lib/png_pixel.py target/face.png like ff00ff ${x} ${y} ${w} ${h}")
+            spec.assert_str_eq(string.trim(n), "0", "none of its words are drawn")
+            r, _re = os.exec("python3 -I ../lib/png_pixel.py target/face.png like cc3333 ${x} ${y} ${w} ${h}")
+            rn, _rne = string.to_int(string.trim(r))
+            spec.assert_gt(rn, 100, "the picture is")
         }
 
         spec.it("the button can be reached from the keyboard") callback {

@@ -1267,11 +1267,14 @@ static void handle_request_inner(AeuiReply* out,
         // GET /appearance — what the app is acting on, and what the OS says
         // underneath: dark mode, and reduced motion (toolkit-envy T2) both
         // as the toolkit applies it and as the person's OS setting reads.
-        char body[128];
+        // "chosen" is the app's own choice (ui.set_appearance).
+        char body[160];
+        int chosen = aether_ui_appearance_choice_impl();
         snprintf(body, sizeof(body),
-                 "{\"dark\":%d,\"reduced_motion\":%d,\"os_reduced_motion\":%d}",
-                 aether_ui_dark_mode_check(), aether_ui_reduced_motion_impl(),
-                 aether_ui_os_reduced_motion_check());
+                 "{\"dark\":%d,\"chosen\":\"%s\",\"reduced_motion\":%d,\"os_reduced_motion\":%d}",
+                 aether_ui_dark_mode_check(),
+                 chosen < 0 ? "system" : chosen ? "dark" : "light",
+                 aether_ui_reduced_motion_impl(), aether_ui_os_reduced_motion_check());
         send_http(out, 200, "OK", "application/json", body);
     } else if (method == 1 && strncmp(path, "/appearance", 11) == 0) {
         // POST /appearance?dark=N — steer the OS-appearance override
@@ -1281,7 +1284,21 @@ static void handle_request_inner(AeuiReply* out,
         const char* rm = extract_query_param(path, "reduced_motion");
         if (rm) aether_ui_reduced_motion_override_set(atoi(rm));
         const char* v = extract_query_param(path, "dark");
-        int fired = (v || !rm) ? aether_ui_fire_appearance(v ? atoi(v) : 0) : 1;
+        int fired = 1;
+        if (v || !rm) {
+            int dark = v ? atoi(v) : 0;
+            // An app that chose its appearance does not follow the OS, which
+            // is what this stands for: remembered for when it does again.
+            if (aether_ui_appearance_choice_impl() >= 0) {
+                aether_ui_appearance_override_set(dark ? 1 : 0);
+                fired = 0;
+            } else {
+                // The native controls too, as they would for the OS's flip.
+                aether_ui_appearance_override_set(dark ? 1 : 0);
+                aether_ui_appearance_apply_impl(dark ? 1 : 0);
+                fired = aether_ui_fire_appearance(dark);
+            }
+        }
         char body[64];
         snprintf(body, sizeof(body), "{\"fired\":%s}", fired ? "true" : "false");
         send_http(out, 200, "OK", "application/json", body);

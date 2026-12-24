@@ -111,7 +111,7 @@ exports (
     alert, clipboard_write, clipboard_read, open_url, print_pdf, open_file, save_file,
     open_file_types, open_files, save_file_types,
     pick_folder,
-    is_dark_mode, reduced_motion, os_reduced_motion,
+    is_dark_mode, set_appearance, chosen_appearance, reduced_motion, os_reduced_motion,
     timer, timer_cancel, backend_name,
     timer_once, on_frame, frame_cancel, frame_source, frame_count,
     window_create, window_set_body, window_show, window_close, app_quit,
@@ -581,6 +581,12 @@ extern aether_ui_file_pick_folder(title: string, start_dir: string) -> string @h
 extern aether_ui_open_url_impl(url: string)
 extern aether_ui_print_pdf_impl(path: string, title: string) -> int
 extern aether_ui_dark_mode_check() -> int
+extern aether_ui_appearance_choose_impl(mode: int)
+extern aether_ui_appearance_choice_impl() -> int
+extern aether_ui_bg_by_mode_impl(handle: Widget, like: Widget, light: int, dark: int)
+extern aether_ui_bg_by_mode_refresh_impl(force: int)
+extern aether_ui_on_look_change_impl(boxed_closure: ptr)
+extern aether_ui_text_set_middle_impl(handle: Widget)
 extern aether_ui_reduced_motion_impl() -> int
 extern aether_ui_os_reduced_motion_check() -> int
 extern aether_ui_backend_name_impl() -> string
@@ -4364,6 +4370,7 @@ apply_styles(target: Widget, sp: ptr) {
         }
         i = i + 1
     }
+    aether_ui_bg_by_mode_refresh_impl(1)   // the grounds that go by their text
 }
 
 // use_styles(s) — apply the sheet now AND make it the CURRENT sheet, so
@@ -5979,6 +5986,28 @@ save_file_types(title: string, default_name: string, types: string) -> string {
 
 is_dark_mode() {
     return aether_ui_dark_mode_check()
+}
+
+// set_appearance(mode): the app's own appearance, whatever the system's:
+// "light", "dark", or "system" to follow it (the default). It is for every
+// window and sheet the app has and will open: buttons, fields, scroll bars,
+// menus and title bars take it, is_dark_mode() answers it, and an app with
+// use_styles_pair or on_appearance_change changes over with it. Call it at the
+// start, before building, or at any time. 1, or 0 for a word it does not know,
+// which changes nothing.
+set_appearance(mode: string) -> int {
+    if string.equals(mode, "light") == 1 { aether_ui_appearance_choose_impl(0); return 1 }
+    if string.equals(mode, "dark") == 1 { aether_ui_appearance_choose_impl(1); return 1 }
+    if string.equals(mode, "system") == 1 { aether_ui_appearance_choose_impl(-1); return 1 }
+    return 0
+}
+
+// What set_appearance was last given: "light", "dark" or "system".
+chosen_appearance() -> string {
+    m = aether_ui_appearance_choice_impl()
+    if m == 0 { return "light" }
+    if m == 1 { return "dark" }
+    return "system"
 }
 
 // Reduced motion (toolkit-envy T2, from TokitoUI's motion::reduced): 1 when
@@ -8353,6 +8382,11 @@ struct DataGrid {
     hdr_off: int      // 1 while it is hidden
     hdr_h: int        // the header row's height, as it was built
     hdr_boxes: ptr    // intarr of the header cells (label + grip)
+    dark: int         // the ground of its cells is a dark one (_datagrid_look); -1 not looked yet
+    c_cell: int       // the ground of a cell, packed RGB
+    c_frozen: int     // of a frozen one
+    c_sel: int        // of a selected one
+    c_text: int       // the text colour of a cell whose style gives none
     hdr_grips: ptr    // intarr of the grips at the header cells' right edges
     cells: ptr        // intarr of text handles, row-major
     vsl: Widget
@@ -8473,6 +8507,10 @@ const DATAGRID_GAP = 3
 // The room a horizontal scrollbar may take before the grid's first layout
 // says what this platform's does (AppKit's and Win32's are 17 px).
 const DATAGRID_SCROLLBAR_ROOM = 24
+const DATAGRID_HEAD_LIGHT = 15132909  // #e6e8ed
+const DATAGRID_HEAD_DARK = 3027253    // #2e3135
+const DATAGRID_GRIP_LIGHT = 13423067  // #ccd1db
+const DATAGRID_GRIP_DARK = 4869974    // #4a4f56
 const DATAGRID_GAP_COLOUR = 9079451   // #8a8a9b
 
 // The cursor's border.
@@ -8627,6 +8665,11 @@ datagrid(_ctx: ptr, rows: int, cols: int, vis_rows: int, vis_cols: int, frozen: 
     g.shown_w = null
     g.hdr_cells = null
     g.hdr_boxes = null
+    g.dark = -1
+    g.c_cell = 0xffffff
+    g.c_frozen = 0xf2f2f5
+    g.c_sel = 0xcce0ff
+    g.c_text = 0
     g.hdr_grips = null
     g.cells = null
     g.painted = null
@@ -8692,6 +8735,8 @@ datagrid(_ctx: ptr, rows: int, cols: int, vis_rows: int, vis_cols: int, frozen: 
     }
     g.root = root
     g.outer = outer
+    lookg = g as ptr
+    aether_ui_on_look_change_impl(box_closure(|| { _datagrid_relook(lookg) }))
     _ag = a11y_grid(root, rows + 1, cols)
     set_focusable(root, 1)
     // The header row: not in what scrolls, so it stays at the top.
@@ -8873,16 +8918,20 @@ _datagrid_grow(g: *DataGrid, nvr0: int, npos0: int) {
         _hw = style_width(hh, g.col_w - DATAGRID_GRIP)
         _hhh = style_height(hh, g.row_h)
         text_truncate(hh, "tail")
+        // The default ground first, then the class: a sheet's rule for it
+        // lands as the class does. The other way round, the columns a grid
+        // grew after the sheet was on had the default over the rule.
+        aether_ui_bg_by_mode_impl(hh, NO_WIDGET, DATAGRID_HEAD_LIGHT, DATAGRID_HEAD_DARK)
+        aether_ui_text_set_middle_impl(hh)
         add_css_class(hh, "aui-grid-header")
-        aether_ui_set_bg_color(hh, 0.90, 0.91, 0.93, 1.0)
         intarr_set_raw(g.hdr_cells, hi, hh as int)
         intarr_set_raw(g.shown_w, hi, g.col_w)
         a11y_next_role("none")
         grip = vstack(hb as int, 0)
         _gw = style_width(grip, DATAGRID_GRIP)
         _gh = style_height(grip, g.row_h)
+        aether_ui_bg_by_mode_impl(grip, hh, DATAGRID_GRIP_LIGHT, DATAGRID_GRIP_DARK)
         add_css_class(grip, "aui-grid-grip")
-        aether_ui_set_bg_color(grip, 0.80, 0.82, 0.86, 1.0)
         _ga = a11y_role(grip, "none")
         _gc = pointer_cursor(grip, "col-resize")
         intarr_set_raw(g.hdr_grips, hi, grip as int)
@@ -8917,9 +8966,9 @@ _datagrid_grow(g: *DataGrid, nvr0: int, npos0: int) {
         _gbh = style_height(gbx, DATAGRID_GAP)
         _gbw = style_width(gbx, g.col_w * fz)
         _gba = a11y_role(gbx, "none")
-        add_css_class(gbx, "aui-grid-gap")
         gc = DATAGRID_GAP_COLOUR
         aether_ui_set_bg_color(gbx, ((gc / 65536) % 256) / 255.0, ((gc / 256) % 256) / 255.0, (gc % 256) / 255.0, 1.0)
+        add_css_class(gbx, "aui-grid-gap")
         _gph2 = set_hidden(gap, 1)
         intarr_set_raw(g.gaps, ri, gap as int)
         intarr_set_raw(g.gap_boxes, ri, gbx as int)
@@ -8952,6 +9001,7 @@ _datagrid_build_cell(g: *DataGrid, ri: int, ci: int) {
     _cw = style_width(ch, cw)
     _chh = style_height(ch, rh)
     text_truncate(ch, "tail")
+    aether_ui_text_set_middle_impl(ch)
     if ci < g.frozen0 {
         add_css_class(ch, "aui-grid-frozen")
     } else {
@@ -9788,6 +9838,8 @@ _datagrid_layout(g: *DataGrid) {
 // first row and column. The widgets stay; only their text changes.
 _datagrid_bind(g: *DataGrid) {
     _datagrid_layout(g)
+    aether_ui_bg_by_mode_refresh_impl(0)
+    _k = _datagrid_look(g)
     w = g.npos
     if g.header != null {
         hf = unbox_closure(g.header)
@@ -10708,6 +10760,66 @@ _datagrid_unpaint(g: *DataGrid, i: int) {
     if was >= 16777216 || was == 0 - 2 { intarr_set_raw(g.painted, i, 0 - 2) } else { intarr_set_raw(g.painted, i, 0 - 1) }
 }
 
+_is_light(rgb: int) -> int {
+    if ((rgb >> 16) & 255) * 299 + ((rgb >> 8) & 255) * 587 + (rgb & 255) * 114 >= 128000 { return 1 }
+    return 0
+}
+
+// A colour the current sheet gives a grid's class outright (".aui-grid-cell"
+// and the like), or -1.
+_datagrid_sheet_colour(prop: int, cls: string) -> int {
+    sp = aether_ui_current_sheet_get_impl()
+    if sp == null { return -1 }
+    r = _style_probe(sp, prop, cls)
+    if r == null { return -1 }
+    if prop == 0 { return (r as *StyleRule).color }
+    return (r as *StyleRule).bg
+}
+
+// The colours of the grid's own drawing: the current sheet's for
+// aui-grid-cell, aui-grid-frozen and aui-grid-selected; else light or dark
+// ones, by its text's colour where a sheet gave it one (the header's label
+// tells) and by the app's appearance where none did. 1 when they changed: the
+// cells are then to be painted and styled again.
+_datagrid_look(g: *DataGrid) -> int {
+    txt = _datagrid_sheet_colour(0, "aui-grid-cell")
+    if txt < 0 && g.npos > 0 { txt = aether_ui_styled_fg_impl(intarr_get_raw(g.hdr_cells, 0) as Widget) }
+    dark = is_dark_mode()
+    if txt >= 0 { dark = _is_light(txt) }
+    cell = _datagrid_sheet_colour(1, "aui-grid-cell")
+    frozen = _datagrid_sheet_colour(1, "aui-grid-frozen")
+    sel = _datagrid_sheet_colour(1, "aui-grid-selected")
+    if cell >= 0 && txt < 0 { dark = 1 - _is_light(cell) }
+    if cell < 0 { if dark == 1 { cell = 0x1e1f22 } else { cell = 0xffffff } }
+    if frozen < 0 { if dark == 1 { frozen = 0x28292d } else { frozen = 0xf2f2f5 } }
+    if sel < 0 { if dark == 1 { sel = 0x264a73 } else { sel = 0xcce0ff } }
+    own = 0
+    if dark == 1 { if txt >= 0 { own = txt } else { own = 0xececec } }
+    if g.dark == dark && g.c_cell == cell && g.c_frozen == frozen && g.c_sel == sel && g.c_text == own { return 0 }
+    first = g.dark
+    g.dark = dark
+    g.c_cell = cell
+    g.c_frozen = frozen
+    g.c_sel = sel
+    g.c_text = own
+    if first < 0 { return 0 }
+    for (i = 0; i < g.vis_rows * g.npos; i++) {
+        _datagrid_unpaint(g, i)
+        longarr_set_raw(g.style_hash, i, 0)
+    }
+    return 1
+}
+
+// The sheet or the appearance changed: a grid still in the window takes its
+// colours from it at once.
+_datagrid_relook(gp: ptr) {
+    g = gp as *DataGrid
+    if string.length(aether_ui_widget_kind_impl(g.root)) == 0 { return }
+    if _datagrid_look(g) == 0 { return }
+    _datagrid_style(g)
+    _datagrid_paint(g)
+}
+
 _datagrid_paint(g: *DataGrid) {
     w = g.npos
     r = 0
@@ -10720,8 +10832,8 @@ _datagrid_paint(g: *DataGrid) {
             base = intarr_get_raw(g.style_bg, i)
             col = base
             if base < 0 {
-                col = 0xffffff
-                if c < g.frozen0 || r < g.frozen_rows { col = 0xf2f2f5 }
+                col = g.c_cell
+                if c < g.frozen0 || r < g.frozen_rows { col = g.c_frozen }
             }
             cur = 0
             if g.glide_on == 1 {
@@ -10733,7 +10845,7 @@ _datagrid_paint(g: *DataGrid) {
             if g.view_only == 0 && _datagrid_in_range(g, mr, mc) == 1 {
                 // The range over a cell's own colour is the two half and
                 // half, so a red cell still reads as red when selected.
-                if base < 0 { col = 0xcce0ff } else { col = _datagrid_mix(base, 0xcce0ff) }
+                if base < 0 { col = g.c_sel } else { col = _datagrid_mix(base, g.c_sel) }
             }
             key = col + cur * 16777216
             was = intarr_get_raw(g.painted, i)
@@ -11053,7 +11165,11 @@ _datagrid_apply_style(g: *DataGrid, i: int, st: string) {
     h = intarr_get_raw(g.cells, i) as Widget
     intarr_set_raw(g.style_bg, i, bg)
     _datagrid_unpaint(g, i)   // repaint it with the new base
-    if fg < 0 { fg = 0 }
+    if fg < 0 {
+        fg = g.c_text
+        // On a ground of its own it has to be read there.
+        if bg >= 0 && g.dark == 1 && _is_light(bg) == 1 { fg = 0 }
+    }
     aether_ui_set_text_color(h, ((fg / 65536) % 256) / 255.0, ((fg / 256) % 256) / 255.0, (fg % 256) / 255.0)
     aether_ui_set_font_bold(h, bold)
     aether_ui_text_set_anchor(h, align)

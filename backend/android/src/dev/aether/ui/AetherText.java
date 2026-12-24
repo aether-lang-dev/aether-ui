@@ -21,7 +21,7 @@ import android.widget.TextView;
 
 final class AetherText extends TextView {
     private int script, valign, indentPx;
-    private boolean doubleUnder;
+    private boolean doubleUnder, middle;
     private float rotation;
     private int basePadLeft = -1;
     private int baseGravity = -1;   // the label's own, before any typography
@@ -59,11 +59,19 @@ final class AetherText extends TextView {
         invalidate();
     }
 
+    /** Native code's call (aether_ui_text_set_middle_impl): half way down
+     *  its box where typography says nothing of the placement. */
+    void middle() {
+        middle = true;
+        setGravity(getGravity());
+    }
+
     @Override public void setGravity(int g) {
         if (baseGravity >= 0 && rotation == 0 && g != baseGravity) baseGravity = g;   // the anchor's, as it changes
-        if (valign != 0) {
+        int place = valign != 0 ? valign : middle ? 2 : 0;
+        if (place != 0) {
             g &= ~Gravity.VERTICAL_GRAVITY_MASK;
-            g |= valign == 1 ? Gravity.TOP : valign == 3 ? Gravity.BOTTOM : Gravity.CENTER_VERTICAL;
+            g |= place == 1 ? Gravity.TOP : place == 3 ? Gravity.BOTTOM : Gravity.CENTER_VERTICAL;
         }
         super.setGravity(g);
     }
