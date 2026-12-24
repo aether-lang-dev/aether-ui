@@ -683,6 +683,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `/focus/move` and `/window/key` act on the window the keyboard is in, and
   `/window/key?real=1` no longer says a key was typed into a window that is
   not shown. `sheet_demo` and its spec show it.
+- **GTK4: a timer whose work takes longer than its interval no longer stops
+  everything else** (finished background jobs, `on_layout`, quitting). `on_frame`
+  in a headless app is such a timer when its frames are slow; `background_demo`'s
+  spec, run headless, shows it.
 - **Windows: `set_text` on a field bound to a state updates the state**, as on
   GTK4 and macOS; **a field hidden while it has the keyboard gives it up**,
   where typing went on into it unseen. `bindings_demo` and its spec show both.

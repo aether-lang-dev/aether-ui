@@ -9,7 +9,9 @@ export XDG_RUNTIME_DIR="$run"
 weston --backend=headless --width=1280 --height=900 --socket=aeui --idle-time=0 > "$run/weston.log" 2>&1 &
 weston=$!
 for _ in $(seq 1 50); do [ -S "$run/aeui" ] && break; sleep 0.1; done
-GDK_BACKEND=wayland WAYLAND_DISPLAY=aeui AETHER_UI_TEST_PORT="$2" "$1" > "$run/app.log" 2>&1 &
+# GTK's Vulkan renderer, its default where there is a Vulkan driver, crashes on
+# this backend with a bare GTK window (GTK 4 on Arch, 2026-12-24): use OpenGL's.
+GSK_RENDERER="${GSK_RENDERER:-ngl}" GDK_BACKEND=wayland WAYLAND_DISPLAY=aeui AETHER_UI_TEST_PORT="$2" "$1" > "$run/app.log" 2>&1 &
 app=$!
 for _ in $(seq 1 50); do curl -sf -o /dev/null "http://127.0.0.1:$2/widgets" && break; sleep 0.1; done
 WINDOW_STATES=1 UI_SPEC=windowstate_demo/spec_windowstate_demo "$here/tests/run_spec.sh" "$2"

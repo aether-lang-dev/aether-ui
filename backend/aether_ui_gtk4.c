@@ -5488,7 +5488,10 @@ int aether_ui_timer_create_impl(int interval_ms, void* boxed_closure) {
     // whether cancelled or not. A timer that cancels itself from inside its
     // own tick is safe: GLib holds the callback data across the dispatch and
     // runs the notify after the tick returns.
-    guint source = g_timeout_add_full(G_PRIORITY_DEFAULT, (guint)interval_ms,
+    // At aeui_soon's priority: a timer whose tick takes longer than its
+    // interval (on_frame's own timer, where there is no window on screen) is
+    // always due again, and at the default one nothing else got a turn.
+    guint source = g_timeout_add_full(GDK_PRIORITY_REDRAW, (guint)interval_ms,
                                       on_timer_tick, boxed_closure,
                                       aeui_release_boxed_notify);
     if (aeui_timer_count >= aeui_timer_cap) {
