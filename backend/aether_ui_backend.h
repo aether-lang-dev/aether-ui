@@ -559,7 +559,8 @@ char* aether_ui_file_open_types(const char* title, const char* start_dir,
                                 const char* types, int several);
 char* aether_ui_file_save_types(const char* title, const char* default_name,
                                 const char* types);
-void aether_ui_clipboard_write_impl(const char* text);
+// 1 when the clipboard has the text now, 0 when it could not be written.
+int aether_ui_clipboard_write_impl(const char* text);
 /* Read the clipboard's text. Returns a malloc'd string the caller owns,
  * empty when the clipboard holds no text. Never returns NULL. */
 char* aether_ui_clipboard_read_impl(void);
@@ -663,6 +664,39 @@ void aether_ui_worker_poster_install_impl(void);
  * spec prove the contract from the outside: `work` reports 0, `done` 1. */
 int  aether_ui_on_ui_thread_impl(void);
 void aether_ui_open_url_impl(const char* url);
+
+// ---------------------------------------------------------------------------
+// The device: the display kept on, the battery, a tap felt by the hand.
+//
+// Each backend has the four _impl; the app and the driver call the shared
+// four (aether_ui_system_extras.c), which under AETHER_UI_HEADLESS touch
+// nothing and only remember, and which let the driver say what the battery
+// is (POST /system).
+// ---------------------------------------------------------------------------
+
+// Ask for the display to stay on, or no longer; the second says whether it
+// is held on now (0 where the platform refused, or has no way).
+void aether_ui_keep_screen_on_impl(int on);
+int  aether_ui_screen_kept_on_impl(void);
+// The battery's charge, 0..100, or -1 for a machine without one; *plugged_in
+// is 1 on mains power, charging or full.
+int  aether_ui_battery_impl(int* plugged_in);
+#define AEUI_HAPTIC_TAP       0
+#define AEUI_HAPTIC_SELECTION 1
+#define AEUI_HAPTIC_SUCCESS   2
+#define AEUI_HAPTIC_WARNING   3
+#define AEUI_HAPTIC_ERROR     4
+// 1 when it was handed to the platform's haptics, 0 where there are none.
+int  aether_ui_haptic_impl(int kind);
+
+int  aether_ui_keep_screen_on(int on);
+int  aether_ui_screen_kept_on(void);
+int  aether_ui_battery_level(void);
+int  aether_ui_plugged_in(void);
+void aether_ui_battery_pretend(int level, int plugged_in);   // level -2: the real one again
+int  aether_ui_haptic(const char* kind);                      // 0 too for a kind not known
+// The last haptics asked for, oldest first, "tap,success"; a malloc'd string.
+char* aether_ui_haptics_log(void);
 /* The system's print dialog for a PDF file (its job named `title`): 1 when
  * it was asked for, 0 when it could not be. Under a test (headless, or with
  * the driver armed) it is recorded instead (GET /printed), never shown. */

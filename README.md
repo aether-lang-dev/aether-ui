@@ -442,6 +442,9 @@ dir  = ui.pick_folder("New file in", "")   // native folder chooser
 | `window_on_close(win, cb)`, `window_on_resize(win, cb)` | `destroy`, the surface's `layout` | `windowWillClose:`, `windowDidResize:` | `WM_DESTROY`, `WM_SIZE` |
 | `window_minimize` / `_maximize` / `_fullscreen` / `_restore`, `window_state(win)` | `GtkWindow`, `GdkToplevelState` | `NSWindow` | `ShowWindow`; full screen is the window without its frame |
 | `window_min_size(win, w, h)`, `window_keep_on_top(win, on)` | a size request; not kept on top (GTK 4 has no way) | constraints; the floating level | `WM_GETMINMAXINFO`; `HWND_TOPMOST` |
+| `keep_screen_on(on)`, `screen_kept_on()` | `gtk_application_inhibit` | an `NSProcessInfo` activity | `SetThreadExecutionState` |
+| `battery_level()`, `plugged_in()` | `/sys/class/power_supply` | IOKit's power sources | `GetSystemPowerStatus` |
+| `haptic(kind)` | none, and it says so | `NSHapticFeedbackManager` | none, and it says so |
 | `window_on_key(cb)` / `on_key(widget, cb)` | BUBBLE-phase key controller | `NSEvent` local monitor | `WM_KEYDOWN` translated ahead of `IsDialogMessageW` |
 | `on_file_drop(cb)` | `GtkDropTarget` over `GDK_TYPE_FILE_LIST` | `NSPasteboardTypeFileURL` | `DragAcceptFiles` + `WM_DROPFILES` |
 | `draggable(h, path)` | `GtkDragSource` over a `GFile` | `NSDraggingSession` over an `NSURL` | OLE `DoDragDrop` offering `CF_HDROP` |

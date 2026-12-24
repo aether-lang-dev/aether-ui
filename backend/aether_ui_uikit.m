@@ -5711,10 +5711,37 @@ char* aether_ui_clipboard_read_impl(void) {
     NSString* s = UIPasteboard.generalPasteboard.string;
     return strdup(s ? s.UTF8String : "");
 }
-void aether_ui_clipboard_write_impl(const char* text) {
-    if (aether_ui_clipboard_is_headless()) { aether_ui_clipboard_headless_write(text); return; }
+int aether_ui_clipboard_write_impl(const char* text) {
+    if (aether_ui_clipboard_is_headless()) { aether_ui_clipboard_headless_write(text); return 1; }
+    NSInteger before = UIPasteboard.generalPasteboard.changeCount;
     UIPasteboard.generalPasteboard.string =
         [NSString stringWithUTF8String:text ? text : ""];
+    return UIPasteboard.generalPasteboard.changeCount != before;
+}
+
+void aether_ui_keep_screen_on_impl(int on) { UIApplication.sharedApplication.idleTimerDisabled = on != 0; }
+int aether_ui_screen_kept_on_impl(void) { return UIApplication.sharedApplication.idleTimerDisabled; }
+
+int aether_ui_battery_impl(int* plugged_in) {
+    UIDevice* d = UIDevice.currentDevice;
+    d.batteryMonitoringEnabled = YES;
+    *plugged_in = d.batteryState != UIDeviceBatteryStateUnplugged;
+    return d.batteryLevel < 0 ? -1 : (int)lround(d.batteryLevel * 100);   // -1 in the simulator
+}
+
+// An iPad has no Taptic Engine, and UIKit doesn't say.
+int aether_ui_haptic_impl(int kind) {
+    if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone) return 0;
+    if (kind == AEUI_HAPTIC_TAP) {
+        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
+    } else if (kind == AEUI_HAPTIC_SELECTION) {
+        [[UISelectionFeedbackGenerator new] selectionChanged];
+    } else {
+        [[UINotificationFeedbackGenerator new] notificationOccurred:
+            kind == AEUI_HAPTIC_SUCCESS ? UINotificationFeedbackTypeSuccess
+            : kind == AEUI_HAPTIC_WARNING ? UINotificationFeedbackTypeWarning : UINotificationFeedbackTypeError];
+    }
+    return 1;
 }
 
 

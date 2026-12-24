@@ -107,6 +107,7 @@ exports (
     a11y_role, a11y_next_role, a11y_grid, a11y_grid_row, a11y_grid_cell, a11y_grid_header, a11y_label, a11y_description, a11y_announce,
     edge_insets, content_inset, width, height, style_width, style_height, distribution, alignment,
     fill_width, fill_height, margin, margin_of,
+    keep_screen_on, screen_kept_on, battery_level, plugged_in, haptic,
     alert, clipboard_write, clipboard_read, open_url, print_pdf, open_file, save_file,
     open_file_types, open_files, save_file_types,
     pick_folder,
@@ -565,7 +566,12 @@ const DIST_FILL_EQUALLY = 1
 
 // Group 5: System integration
 extern aether_ui_alert_impl(title: string, msg: string)
-extern aether_ui_clipboard_write_impl(text: string)
+extern aether_ui_clipboard_write_impl(text: string) -> int
+extern aether_ui_keep_screen_on(on: int) -> int
+extern aether_ui_screen_kept_on() -> int
+extern aether_ui_battery_level() -> int
+extern aether_ui_plugged_in() -> int
+extern aether_ui_haptic(kind: string) -> int
 extern aether_ui_clipboard_read_impl() -> string @heap
 extern aether_ui_file_open(title: string, start_dir: string) -> string @heap
 extern aether_ui_file_save(title: string, default_name: string) -> string @heap
@@ -5863,9 +5869,31 @@ alert(title: string, msg: string) {
     aether_ui_alert_impl(title, msg)
 }
 
-clipboard_write(text: string) {
-    aether_ui_clipboard_write_impl(text)
+// Put text on the clipboard: 1 when it is there, 0 when the system would not
+// take it (another program holding the clipboard on Windows), so a "Copied"
+// can be told from a copy that was not.
+clipboard_write(text: string) -> int {
+    return aether_ui_clipboard_write_impl(text)
 }
+
+// Keep the display from going dark by itself while something is shown or
+// played, and let it again: for a video, a recipe, a presentation. Answers
+// whether it is held now, as screen_kept_on does later: on Linux the desktop
+// is asked, once the window is on the screen, and may refuse.
+keep_screen_on(on: int) -> int { return aether_ui_keep_screen_on(on) }
+screen_kept_on() -> int { return aether_ui_screen_kept_on() }
+
+// The battery's charge, 0 to 100, or -1 on a machine without one; and
+// whether the machine is on mains power (1 on a desktop). Ask when it
+// matters, as before a long job: nothing calls back when they change.
+battery_level() -> int { return aether_ui_battery_level() }
+plugged_in() -> int { return aether_ui_plugged_in() }
+
+// A tap the hand feels, by a phone or a Mac's trackpad: "tap" for a press,
+// "selection" for passing a step, "success", "warning" and "error" for how
+// something ended. 1 when the platform was asked, 0 where nothing can be
+// felt (Linux, Windows, an iPad), so say it on the screen as well.
+haptic(kind: string) -> int { return aether_ui_haptic(kind) }
 
 // Read the clipboard's text, "" when it holds none. Pairs with
 // clipboard_write.

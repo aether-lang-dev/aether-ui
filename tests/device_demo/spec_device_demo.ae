@@ -1,0 +1,66 @@
+// spec_device_demo.ae -- the display kept on, the battery, haptics and the
+// clipboard's answer. A Linux desktop may refuse to keep the display on, and
+// then the app must say so; KEEPS_SCREEN=1 is for a system that never does.
+import std.spec
+import uidriver
+import std.string
+import std.os (os_getenv)
+
+click(label: string) { uidriver.click_widget(uidriver.widget_id_by_text(label)) }
+label_is(want: string) {
+    for (i = 0; i < 40; i++) {
+        if uidriver.widget_id_by_text(want) > 0 { break }
+        sleep(50)
+    }
+    spec.assert_true(uidriver.widget_id_by_text(want) > 0, "the label says: ${want}")
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    must = 0
+    v = os_getenv("KEEPS_SCREEN")
+    if v != null { must = string.equals(v, "1") }
+
+    spec.describe(fw, "the device over AetherUIDriver") {
+        spec.it("keeps the display on, and lets it go") callback {
+            spec.assert_true(uidriver.wait_body_contains("/system", "\"screen_on\":false", 20), "not held at first")
+            click("Keep the display on")
+            sleep(200)
+            held = string.contains(uidriver.get_body("/system"), "\"screen_on\":true")
+            if must == 1 { spec.assert_eq(held, 1, "held") }
+            if held == 1 {
+                label_is("the display stays on")
+                click("Let it go dark")
+                label_is("the display may go dark, held 0")
+            } else {
+                label_is("the system would not keep it on")
+            }
+            spec.assert_true(uidriver.wait_body_contains("/system", "\"screen_on\":false", 20), "and not held")
+        }
+        spec.it("tells the app of the battery it is given") callback {
+            uidriver.post_ok("/system?battery=15&plugged_in=0", "a low battery")
+            click("Look at the battery")
+            label_is("battery 15%: low")
+            uidriver.post_ok("/system?battery=80&plugged_in=1", "a full one")
+            click("Look at the battery")
+            label_is("battery 80%, plugged in")
+            uidriver.post_ok("/system?battery=-1", "none")
+            click("Look at the battery")
+            label_is("no battery")
+            uidriver.post_ok("/system?battery=real", "the machine's own")
+        }
+        spec.it("hears which taps were asked for") callback {
+            click("Tap")
+            click("Success")
+            click("Unknown")
+            label_is("unknown: 0")
+            spec.assert_true(uidriver.wait_body_contains("/system", "\"haptics\":[\"tap\",\"success\"]", 20), "both, and not the unknown one: ${uidriver.get_body("/system")}")
+        }
+        spec.it("says that a copy was made") callback {
+            click("Copy")
+            label_is("copied")
+        }
+    }
+    return spec.run_summary(fw)
+}

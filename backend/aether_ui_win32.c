@@ -9646,10 +9646,14 @@ char* aether_ui_file_save_types(const char* title, const char* default_name,
     return strdup("");
 }
 
-void aether_ui_clipboard_write_impl(const char* text) {
-    if (aether_ui_clipboard_is_headless()) { aether_ui_clipboard_headless_write(text); return; }
-    if (!text) return;
-    if (!OpenClipboard(NULL)) return;
+int aether_ui_clipboard_write_impl(const char* text) {
+    if (aether_ui_clipboard_is_headless()) { aether_ui_clipboard_headless_write(text); return 1; }
+    if (!text) text = "";
+    // One program at a time has it open: a clipboard manager reading the last
+    // copy is done in a moment.
+    int open = 0, taken = 0;
+    for (int i = 0; i < 10 && !(open = OpenClipboard(NULL)); i++) Sleep(10);
+    if (!open) return 0;
     EmptyClipboard();
     wchar_t* wide = utf8_to_wide(text);
     size_t len = wcslen(wide) + 1;
@@ -9658,9 +9662,11 @@ void aether_ui_clipboard_write_impl(const char* text) {
         wchar_t* ptr = (wchar_t*)GlobalLock(mem);
         memcpy(ptr, wide, len * sizeof(wchar_t));
         GlobalUnlock(mem);
-        SetClipboardData(CF_UNICODETEXT, mem);
+        taken = SetClipboardData(CF_UNICODETEXT, mem) != NULL;
+        if (!taken) GlobalFree(mem);
     }
     CloseClipboard();
+    return taken;
 }
 
 char* aether_ui_clipboard_read_impl(void) {
@@ -9962,6 +9968,24 @@ int aether_ui_frame_clock_hz_impl(void) {
         return (int)dm.dmDisplayFrequency;
     return 60;
 }
+
+// The display kept on, for as long as the thread that asked (the UI's) runs.
+static int g_keep_on = 0;
+void aether_ui_keep_screen_on_impl(int on) {
+    EXECUTION_STATE was = SetThreadExecutionState(on ? ES_CONTINUOUS | ES_DISPLAY_REQUIRED : ES_CONTINUOUS);
+    g_keep_on = on && was != 0;
+}
+int aether_ui_screen_kept_on_impl(void) { return g_keep_on; }
+
+int aether_ui_battery_impl(int* plugged_in) {
+    SYSTEM_POWER_STATUS st;
+    *plugged_in = 1;
+    if (!GetSystemPowerStatus(&st)) return -1;
+    if (st.ACLineStatus == 0) *plugged_in = 0;
+    if ((st.BatteryFlag & 128) || st.BatteryLifePercent > 100) return -1;   // none, or not known
+    return st.BatteryLifePercent;
+}
+int aether_ui_haptic_impl(int kind) { (void)kind; return 0; }   // no desktop has them
 
 void aether_ui_open_url_impl(const char* url) {
     if (!url) return;

@@ -6268,14 +6268,14 @@ static jobject aeui_service(JNIEnv* env, const char* name) {
     return JO(g_activity, M_Ctx_getSystemService, aeui_jstring(env, name));
 }
 
-typedef struct { const char* text; char* out; } AeuiClip;
+typedef struct { const char* text; char* out; int done; } AeuiClip;
 static void aeui_clip_write_run(void* arg) {
     AeuiClip* c = (AeuiClip*)arg;
     JNIEnv* env = aeui_frame(16);
     if (!env) return;
     jobject cm = aeui_service(env, "clipboard");
     jobject cd = JSO(M_CD_newPlainText, aeui_jstring(env, "aether-ui"), aeui_jstring(env, c->text ? c->text : ""));
-    if (cm && cd) JV(cm, M_CM_setPrimaryClip, cd);
+    if (cm && cd) { JV(cm, M_CM_setPrimaryClip, cd); c->done = 1; }
     aeui_unframe(env);
 }
 static void aeui_clip_read_run(void* arg) {
@@ -6293,14 +6293,71 @@ static void aeui_clip_read_run(void* arg) {
 }
 
 // ClipboardManager, on the UI thread (the service is the app's own).
-void aether_ui_clipboard_write_impl(const char* text) {
-    if (aether_ui_clipboard_is_headless()) { aether_ui_clipboard_headless_write(text); return; }
-    AeuiClip c = { text, NULL };
+int aether_ui_clipboard_write_impl(const char* text) {
+    if (aether_ui_clipboard_is_headless()) { aether_ui_clipboard_headless_write(text); return 1; }
+    AeuiClip c = { text, NULL, 0 };
     aeui_android_run_sync(aeui_clip_write_run, &c);
+    return c.done;
+}
+
+// The device, by the FrameLayout the body is in (the display, haptics) and
+// the BatteryManager.
+JMETHOD(M_View_setKeepScreenOn, C_View, "setKeepScreenOn", "(Z)V");
+JMETHOD(M_View_performHapticFeedback, C_View, "performHapticFeedback", "(I)Z");
+JCLASS(C_BatteryManager, "android/os/BatteryManager");
+JMETHOD(M_BM_getIntProperty, C_BatteryManager, "getIntProperty", "(I)I");
+JMETHOD(M_BM_isCharging, C_BatteryManager, "isCharging", "()Z");
+
+static int g_keep_on = 0;
+static void aeui_keep_on_run(void* arg) {
+    int on = *(int*)arg;
+    JNIEnv* env = aeui_frame(8);
+    if (!env) return;
+    if (g_host) { JV(g_host, M_View_setKeepScreenOn, on ? JNI_TRUE : JNI_FALSE); g_keep_on = on; }
+    aeui_unframe(env);
+}
+void aether_ui_keep_screen_on_impl(int on) { aeui_android_run_sync(aeui_keep_on_run, &on); }
+int aether_ui_screen_kept_on_impl(void) { return g_keep_on; }
+
+typedef struct { int level; int plugged_in; } AeuiBattery;
+static void aeui_battery_run(void* arg) {
+    AeuiBattery* b = (AeuiBattery*)arg;
+    JNIEnv* env = aeui_frame(8);
+    if (!env) return;
+    jobject bm = aeui_service(env, "batterymanager");
+    if (bm) {
+        int level = JI(bm, M_BM_getIntProperty, (jint)4 /* BATTERY_PROPERTY_CAPACITY */);
+        if (level >= 0 && level <= 100) b->level = level;
+        b->plugged_in = JZ(bm, M_BM_isCharging);
+    }
+    aeui_unframe(env);
+}
+int aether_ui_battery_impl(int* plugged_in) {
+    AeuiBattery b = { -1, 1 };
+    aeui_android_run_sync(aeui_battery_run, &b);
+    *plugged_in = b.plugged_in;
+    return b.level;
+}
+
+typedef struct { int kind; int done; } AeuiHaptic;
+static void aeui_haptic_run(void* arg) {
+    AeuiHaptic* h = (AeuiHaptic*)arg;
+    // HapticFeedbackConstants: VIRTUAL_KEY, CLOCK_TICK, CONFIRM and REJECT
+    // (API 30), LONG_PRESS for a warning.
+    static const int codes[] = { 1, 4, 16, 0, 17 };
+    JNIEnv* env = aeui_frame(8);
+    if (!env) return;
+    if (g_host) h->done = JZ(g_host, M_View_performHapticFeedback, (jint)codes[h->kind]);
+    aeui_unframe(env);
+}
+int aether_ui_haptic_impl(int kind) {
+    AeuiHaptic h = { kind, 0 };
+    aeui_android_run_sync(aeui_haptic_run, &h);
+    return h.done;
 }
 char* aether_ui_clipboard_read_impl(void) {
     if (aether_ui_clipboard_is_headless()) return aether_ui_clipboard_headless_read();
-    AeuiClip c = { NULL, NULL };
+    AeuiClip c = { NULL, NULL, 0 };
     aeui_android_run_sync(aeui_clip_read_run, &c);
     return c.out ? c.out : strdup("");
 }

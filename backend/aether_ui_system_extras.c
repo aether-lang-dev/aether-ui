@@ -1733,3 +1733,63 @@ void aether_ui_window_closed(int id) {
     if (c && c->fn) ((void (*)(void*))c->fn)(c->env);
     aeui_box_release(box);
 }
+
+// ---------------------------------------------------------------------------
+// The device (see aether_ui_backend.h)
+// ---------------------------------------------------------------------------
+
+static int device_headless(void) {
+    const char* v = getenv("AETHER_UI_HEADLESS");
+    return v && v[0] && v[0] != '0';
+}
+
+static int g_screen_asked = 0;              // headless: what was asked for
+static int g_battery = -2, g_plugged = 1;   // the driver's, or -2
+
+int aether_ui_keep_screen_on(int on) {
+    g_screen_asked = on != 0;
+    if (device_headless()) return g_screen_asked;
+    aether_ui_keep_screen_on_impl(on != 0);
+    return aether_ui_screen_kept_on_impl();
+}
+int aether_ui_screen_kept_on(void) {
+    return device_headless() ? g_screen_asked : aether_ui_screen_kept_on_impl();
+}
+
+void aether_ui_battery_pretend(int level, int plugged_in) {
+    g_battery = level < -2 ? -2 : level > 100 ? 100 : level;
+    g_plugged = plugged_in != 0;
+}
+int aether_ui_battery_level(void) {
+    int plugged = 1;
+    if (g_battery != -2) return g_battery;
+    return device_headless() ? -1 : aether_ui_battery_impl(&plugged);
+}
+int aether_ui_plugged_in(void) {
+    int plugged = 1;
+    if (g_battery != -2) return g_plugged;
+    if (!device_headless()) aether_ui_battery_impl(&plugged);
+    return plugged;
+}
+
+static const char* const g_haptic_names[] = { "tap", "selection", "success", "warning", "error" };
+#define HAPTIC_LOG 16
+static int g_haptic_log[HAPTIC_LOG], g_haptic_count = 0;
+
+int aether_ui_haptic(const char* kind) {
+    for (int k = 0; kind && k < 5; k++) {
+        if (strcmp(kind, g_haptic_names[k]) != 0) continue;
+        g_haptic_log[g_haptic_count++ % HAPTIC_LOG] = k;
+        return device_headless() ? 0 : aether_ui_haptic_impl(k);
+    }
+    return 0;
+}
+char* aether_ui_haptics_log(void) {
+    char* s = (char*)calloc(1, HAPTIC_LOG * 12);
+    int first = g_haptic_count > HAPTIC_LOG ? g_haptic_count - HAPTIC_LOG : 0;
+    for (int i = first; s && i < g_haptic_count; i++) {
+        if (i > first) strcat(s, ",");
+        strcat(s, g_haptic_names[g_haptic_log[i % HAPTIC_LOG]]);
+    }
+    return s;
+}

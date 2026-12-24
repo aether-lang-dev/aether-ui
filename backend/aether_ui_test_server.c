@@ -2197,6 +2197,38 @@ static void handle_request_inner(AeuiReply* out,
             send_http(out, 200, "OK", "text/plain", "set");
         }
 
+    // --- /system ---
+    // GET /system → what the app has asked of the device, and the battery it
+    // is told of: {"screen_on":bool,"battery":0..100|-1,"plugged_in":bool,
+    // "haptics":["tap",…]} (the last 16). POST /system?battery=N[&plugged_in=0|1]
+    // → from now on the app is told of that battery (-1: of none), whatever
+    // the machine has; battery=real undoes it.
+    } else if (strcmp(path, "/system") == 0 || strncmp(path, "/system?", 8) == 0) {
+        if (method == 0) {
+            char body[512];
+            char* felt = aether_ui_haptics_log();
+            int n = snprintf(body, sizeof(body), "{\"screen_on\":%s,\"battery\":%d,\"plugged_in\":%s,\"haptics\":[",
+                             aether_ui_screen_kept_on() ? "true" : "false", aether_ui_battery_level(),
+                             aether_ui_plugged_in() ? "true" : "false");
+            int first = 1;
+            for (char* k = felt ? strtok(felt, ",") : NULL; k; k = strtok(NULL, ",")) {
+                n += snprintf(body + n, sizeof(body) - (size_t)n, "%s\"%s\"", first ? "" : ",", k);
+                first = 0;
+            }
+            free(felt);
+            snprintf(body + n, sizeof(body) - (size_t)n, "]}");
+            send_http(out, 200, "OK", "application/json", body);
+        } else {
+            char level[16] = "", plugged[8] = "1";
+            query_param_decoded(path, "battery", level, sizeof(level), 1);
+            query_param_decoded(path, "plugged_in", plugged, sizeof(plugged), 1);
+            if (!level[0]) send_http(out, 400, "Bad Request", "text/plain", "battery=0..100, -1 or real");
+            else {
+                aether_ui_battery_pretend(strcmp(level, "real") == 0 ? -2 : atoi(level), plugged[0] != '0');
+                send_http(out, 200, "OK", "text/plain", "set");
+            }
+        }
+
     // --- /opened_urls ---
     // GET /opened_urls → every URL the app passed to open_url while headless,
     // in order. Headless open_url records instead of launching a browser

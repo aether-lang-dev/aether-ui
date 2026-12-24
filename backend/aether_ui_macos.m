@@ -37,6 +37,7 @@
 #include <errno.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
+#include <dlfcn.h>
 #include <arpa/inet.h>
 
 // ---------------------------------------------------------------------------
@@ -6127,11 +6128,11 @@ char* aether_ui_file_save_types(const char* title, const char* default_name,
     return strdup("");
 }
 
-void aether_ui_clipboard_write_impl(const char* text) {
-    if (aether_ui_clipboard_is_headless()) { aether_ui_clipboard_headless_write(text); return; }
+int aether_ui_clipboard_write_impl(const char* text) {
+    if (aether_ui_clipboard_is_headless()) { aether_ui_clipboard_headless_write(text); return 1; }
     NSPasteboard* pb = [NSPasteboard generalPasteboard];
     [pb clearContents];
-    [pb setString:[NSString stringWithUTF8String:text ? text : ""]
+    return [pb setString:[NSString stringWithUTF8String:text ? text : ""]
           forType:NSPasteboardTypeString];
 }
 
@@ -6305,6 +6306,52 @@ int aether_ui_frame_clock_hz_impl(void) {
     NSInteger hz = 0;
     if (@available(macOS 12.0, *)) hz = scr ? scr.maximumFramesPerSecond : 0;
     return hz >= 1 ? (int)hz : 60;
+}
+
+// The display kept on: an activity, which is let go with the process.
+static id<NSObject> g_keep_on = nil;
+void aether_ui_keep_screen_on_impl(int on) {
+    NSProcessInfo* me = [NSProcessInfo processInfo];
+    if (on && !g_keep_on)
+        g_keep_on = [me beginActivityWithOptions:NSActivityIdleDisplaySleepDisabled | NSActivityUserInitiatedAllowingIdleSystemSleep
+                                          reason:@"The app keeps the display on"];
+    if (!on && g_keep_on) { [me endActivity:g_keep_on]; g_keep_on = nil; }
+}
+int aether_ui_screen_kept_on_impl(void) { return g_keep_on != nil; }
+
+// IOKit's power sources. AppKit has IOKit loaded, and looking the three
+// functions up there spares every app that links aether-ui a framework more.
+int aether_ui_battery_impl(int* plugged_in) {
+    CFTypeRef (*info)(void) = (CFTypeRef (*)(void))dlsym(RTLD_DEFAULT, "IOPSCopyPowerSourcesInfo");
+    CFArrayRef (*list)(CFTypeRef) = (CFArrayRef (*)(CFTypeRef))dlsym(RTLD_DEFAULT, "IOPSCopyPowerSourcesList");
+    CFDictionaryRef (*about)(CFTypeRef, CFTypeRef) =
+        (CFDictionaryRef (*)(CFTypeRef, CFTypeRef))dlsym(RTLD_DEFAULT, "IOPSGetPowerSourceDescription");
+    int level = -1;
+    *plugged_in = 1;
+    if (!info || !list || !about) return level;
+    CFTypeRef all = info();
+    CFArrayRef each = all ? list(all) : NULL;
+    for (CFIndex i = 0; each && i < CFArrayGetCount(each); i++) {
+        NSDictionary* d = (__bridge NSDictionary*)about(all, CFArrayGetValueAtIndex(each, i));
+        if (![d[@"Type"] isEqual:@"InternalBattery"]) continue;   // not a UPS's
+        int most = [d[@"Max Capacity"] intValue];
+        if (most > 0) level = [d[@"Current Capacity"] intValue] * 100 / most;
+        *plugged_in = [d[@"Power Source State"] isEqual:@"AC Power"];
+    }
+    if (each) CFRelease(each);
+    if (all) CFRelease(all);
+    return level;
+}
+
+// A Force Touch trackpad's; on a Mac without one it is felt by nobody, and
+// AppKit doesn't say.
+int aether_ui_haptic_impl(int kind) {
+    NSHapticFeedbackPattern p = kind == AEUI_HAPTIC_TAP ? NSHapticFeedbackPatternGeneric
+        : kind == AEUI_HAPTIC_SELECTION ? NSHapticFeedbackPatternAlignment
+        : NSHapticFeedbackPatternLevelChange;
+    [[NSHapticFeedbackManager defaultPerformer] performFeedbackPattern:p
+                                                        performanceTime:NSHapticFeedbackPerformanceTimeNow];
+    return 1;
 }
 
 void aether_ui_open_url_impl(const char* url) {

@@ -23,6 +23,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   real dialogs run on GTK4, macOS and Windows, answered by a queued path on
   iOS, not compiled for Android. `GET /prompts` lists the types asked for.
   `prompt_demo` and its specs show them; `maerkdown` uses them.
+- **The device: `keep_screen_on(on)`, `screen_kept_on()`, `battery_level()`,
+  `plugged_in()` and `haptic(kind)`.** The display held on while something is
+  shown; the battery's charge, -1 for none; a tap felt by the hand on a phone
+  or a Mac's trackpad. Each says what the platform did, not what was asked.
+  The driver's `GET /system` shows them, and `POST /system?battery=15&plugged_in=0`
+  gives the app another battery. `device_demo` shows them.
+- **`clipboard_write` says whether the text is on the clipboard**, 1 or 0; on
+  Windows it waits a moment for a program that has the clipboard open.
 - **`vg.icon`: an SVG in a box, in one colour.** `save = icon_open(svg_text)`
   reads it once; `icon(save, x, y, w, h) { fill("#2563eb") }` draws it as
   shapes, sharp at any size, all in that colour whatever the SVG says of its

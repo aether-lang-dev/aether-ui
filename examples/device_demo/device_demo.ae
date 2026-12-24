@@ -1,0 +1,52 @@
+// The device: the display kept on, the battery, a tap the hand feels, and
+// whether a copy reached the clipboard.
+//
+//   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server
+//   (9222). GET /system says what was asked of the device;
+//   POST /system?battery=15&plugged_in=0 tells the app of another battery.
+
+import ui
+import ui (window, vstack, hstack, text, btn, bind_text, ui_state_s, ui_set_s, enable_test_server,
+    keep_screen_on, screen_kept_on, battery_level, plugged_in, haptic, clipboard_write)
+import std.os (os_getenv)
+
+battery() -> string {
+    level = battery_level()
+    if level < 0 { return "no battery" }
+    if plugged_in() == 1 { return "battery ${level}%, plugged in" }
+    if level < 20 { return "battery ${level}%: low" }
+    return "battery ${level}%"
+}
+
+main() {
+    screen = ui_state_s("the display may go dark")
+    power = ui_state_s(battery())
+    said = ui_state_s("nothing yet")
+    window("Device", 420, 240) {
+        vstack(8) {
+            bind_text(text(""), screen)
+            bind_text(text(""), power)
+            bind_text(text(""), said)
+            hstack(8) {
+                btn("Keep the display on") callback {
+                    if keep_screen_on(1) == 1 { ui_set_s(screen, "the display stays on") }
+                    else { ui_set_s(screen, "the system would not keep it on") }
+                }
+                btn("Let it go dark") callback {
+                    keep_screen_on(0)
+                    ui_set_s(screen, "the display may go dark, held ${screen_kept_on()}")
+                }
+            }
+            btn("Look at the battery") callback { ui_set_s(power, battery()) }
+            hstack(8) {
+                btn("Tap") callback { haptic("tap") }
+                btn("Success") callback { haptic("success") }
+                btn("Unknown") callback { ui_set_s(said, "unknown: ${haptic("buzz")}") }
+                btn("Copy") callback {
+                    if clipboard_write("copied text") == 1 { ui_set_s(said, "copied") } else { ui_set_s(said, "not copied") }
+                }
+            }
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}

@@ -5351,13 +5351,14 @@ char* aether_ui_file_pick_folder(const char* title, const char* start_dir) {
 }
 
 // Clipboard read/write
-void aether_ui_clipboard_write_impl(const char* text) {
-    if (aether_ui_clipboard_is_headless()) { aether_ui_clipboard_headless_write(text); return; }
+int aether_ui_clipboard_write_impl(const char* text) {
+    if (aether_ui_clipboard_is_headless()) { aether_ui_clipboard_headless_write(text); return 1; }
     ensure_gtk_init();
     GdkDisplay* display = gdk_display_get_default();
-    if (!display) return;
+    if (!display) return 0;
     GdkClipboard* clipboard = gdk_display_get_clipboard(display);
     gdk_clipboard_set_text(clipboard, text ? text : "");
+    return gdk_clipboard_is_local(clipboard);   // no longer another program's
 }
 
 /* GTK4 only offers the clipboard as an async read, but the Aether surface is a
@@ -5578,6 +5579,76 @@ int aether_ui_frame_clock_hz_impl(void) {
     int hz = (mhz + 500) / 1000;
     return hz >= 1 ? hz : 60;
 }
+
+// The display kept on: GTK's idle inhibitor, which is the desktop's own (the
+// session manager's, or the compositor's for a window on Wayland). It wants
+// an app that runs and a window on the screen, so one asked for sooner is
+// taken when the window is realized (on_window_realized).
+static int g_keep_on = 0;
+static guint g_keep_on_cookie = 0;
+static void aeui_keep_on_apply(void) {
+    if (app_count < 1 || !apps[0].gtk_app) return;
+    GtkApplication* app = apps[0].gtk_app;
+    if (!g_keep_on) {
+        if (g_keep_on_cookie) gtk_application_uninhibit(app, g_keep_on_cookie);
+        g_keep_on_cookie = 0;
+    } else if (!g_keep_on_cookie && primary_window && gtk_widget_get_realized(GTK_WIDGET(primary_window))) {
+        g_keep_on_cookie = gtk_application_inhibit(app, primary_window,
+            GTK_APPLICATION_INHIBIT_IDLE, "The app keeps the display on");
+    }
+}
+void aether_ui_keep_screen_on_impl(int on) { g_keep_on = on; aeui_keep_on_apply(); }
+int aether_ui_screen_kept_on_impl(void) { return g_keep_on_cookie != 0; }
+
+#ifdef __linux__
+// One line of /sys/class/power_supply/NAME/FILE.
+static int aeui_power_read(const char* name, const char* file, char* out, int size) {
+    char path[512];
+    snprintf(path, sizeof(path), "/sys/class/power_supply/%s/%s", name, file);
+    FILE* f = fopen(path, "r");
+    if (!f) return 0;
+    char* got = fgets(out, size, f);
+    fclose(f);
+    if (got) out[strcspn(out, "\n")] = 0;
+    return got != NULL;
+}
+#endif
+#ifdef __FreeBSD__
+#include <sys/types.h>
+#include <sys/sysctl.h>
+#endif
+int aether_ui_battery_impl(int* plugged_in) {
+    *plugged_in = 1;
+#ifdef __linux__
+    GDir* dir = g_dir_open("/sys/class/power_supply", 0, NULL);
+    const char* name;
+    int sum = 0, n = 0, draining = 0;
+    while (dir && (name = g_dir_read_name(dir))) {
+        char v[64];
+        if (!aeui_power_read(name, "type", v, sizeof(v)) || strcmp(v, "Battery") != 0) continue;
+        // A mouse's or a headset's is a "Device" one.
+        if (aeui_power_read(name, "scope", v, sizeof(v)) && strcmp(v, "Device") == 0) continue;
+        if (!aeui_power_read(name, "capacity", v, sizeof(v))) continue;
+        sum += atoi(v);
+        n++;
+        if (aeui_power_read(name, "status", v, sizeof(v)) && strcmp(v, "Discharging") == 0) draining = 1;
+    }
+    if (dir) g_dir_close(dir);
+    if (n == 0) return -1;
+    *plugged_in = !draining;
+    return CLAMP(sum / n, 0, 100);
+#elif defined(__FreeBSD__)
+    int life = -1, line = 1;
+    size_t size = sizeof(life);
+    if (sysctlbyname("hw.acpi.battery.life", &life, &size, NULL, 0) != 0 || life < 0 || life > 100) return -1;
+    size = sizeof(line);
+    if (sysctlbyname("hw.acpi.acline", &line, &size, NULL, 0) == 0) *plugged_in = line != 0;
+    return life;
+#else
+    return -1;
+#endif
+}
+int aether_ui_haptic_impl(int kind) { (void)kind; return 0; }   // no desktop has them
 
 // Open URL in default browser
 void aether_ui_open_url_impl(const char* url) {
@@ -6899,6 +6970,7 @@ static void on_window_fullscreened(GtkWindow* w, GParamSpec* spec, gpointer data
 static void on_window_realized(GtkWidget* w, gpointer data) {
     (void)data;
     g_signal_connect(w, "notify::fullscreened", G_CALLBACK(on_window_fullscreened), NULL);
+    aeui_keep_on_apply();
     GdkSurface* s = gtk_native_get_surface(GTK_NATIVE(w));
     if (s) g_signal_connect_object(s, "layout", G_CALLBACK(on_window_surface_layout), w, 0);
 }
