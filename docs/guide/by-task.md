@@ -69,6 +69,7 @@ The in-block words and their handle forms are tabled in
 
 | To | Look at |
 |---|---|
+| Frosted glass over a drawing, or a picture cut to the shape of another picture | `examples/glass_demo`: `rrect(…) { backdrop_blur(12); fill("rgba(255,255,255,0.25)") }`, `image(…) { image_pixels(…); image_mask(…) }` |
 | A game's HUD and menus drawn by aether-ui into the game's own frame (a texture, or a list of ops for its renderer), with the game's input passed in | `examples/offscreen_hud`: `offscreen(w, h)`, `frame(off) { …vg DSL… }`, `pixels(off)` or `draw_list(off)`, `input_pointer` / `input_key` / `on_key`; [design/offscreen-host-frame.md](../design/offscreen-host-frame.md) |
 
 ## Testing it

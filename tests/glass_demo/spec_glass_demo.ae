@@ -1,0 +1,81 @@
+// spec_glass_demo.ae — backdrop_blur and image_mask on a real canvas, read
+// back through the driver's /canvas/{id}/pixel route.
+//
+//   AETHER_UI_TEST_PORT=9222 ./build/glass_demo &
+//   UI_SPEC=glass_demo/spec_glass_demo tests/run_spec.sh
+
+import std.spec
+import std.json
+import std.string
+import uidriver
+
+// One channel (0 red, 1 green, 2 blue) of the scene's (x, y). A vg canvas
+// scales its scene to the room it has: the background, 400 units wide, says
+// by how much and from where.
+px(x: float, y: float, ch: int) -> int {
+    n, _e1 = json.parse(uidriver.get_body("/canvas/1/nodes"))
+    bg, _e2 = json.array_get(n, 0)
+    k = num(bg, "w") / 400.0
+    cx = (num(bg, "x") + x * k) as int
+    cy = (num(bg, "y") + y * k) as int
+    json.json_free(n)
+    v, _e = json.parse(uidriver.get_body("/canvas/1/pixel?x=${cx}&y=${cy}&w=1000&h=1000"))
+    if v == null { return -1 }
+    p = uidriver.field_int(v, "pixel")
+    json.json_free(v)
+    return (p >> (16 - 8 * ch)) & 255
+}
+
+num(o: ptr, key: string) -> float {
+    v, _e = json.object_get(o, key)
+    return json.get_number(v)
+}
+
+near(got: int, want: int, by: int, what: string) {
+    spec.assert_true(got >= want - by && got <= want + by, "${what}: ${got}, about ${want}")
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "frosted glass over AetherUIDriver") {
+        spec.it("blurs the stripes behind the panel, under its tint") callback {
+            // Grey 128 under 30% of (80, 140, 255), whichever stripe is behind;
+            // Windows draws a scaled canvas's stripes at whole pixels, so its
+            // black ones are a little thinner.
+            near(px(100, 95, 0), 113, 12, "red")
+            near(px(100, 95, 1), 131, 12, "green")
+            near(px(100, 95, 2), 166, 12, "blue")
+            near(px(108, 95, 0), px(100, 95, 0), 4, "the next stripe, the same")
+        }
+        spec.it("only inside the outline") callback {
+            spec.assert_eq(px(196, 192, 0), 0, "a black stripe beside it is as black")
+            spec.assert_eq(px(204, 192, 0), 255, "and a white one as white")
+            spec.assert_eq(px(244, 44, 0), 0, "above the circle, black")
+            spec.assert_eq(px(252, 44, 0), 255, "and white")
+        }
+        spec.it("blurs in a circle with no paint of its own") callback {
+            near(px(250, 90, 0), 128, 14, "one stripe")
+            near(px(258, 90, 0), 128, 14, "the next")
+        }
+        spec.it("sees a group's own shapes, with the group half drawn") callback {
+            // Green alone behind it; the group is then half over the stripes.
+            near(px(348, 95, 1) - px(348, 95, 0), 96, 8, "green over what is behind the group")
+            near(px(340, 95, 1) - px(340, 95, 0), 96, 40, "on the other stripe")
+        }
+        spec.it("shows a picture only where its mask has ink") callback {
+            near(px(40, 260, 0), 203, 14, "red at its left")
+            near(px(100, 260, 2), 203, 14, "blue at its right")
+            spec.assert_eq(px(23, 213, 1), 255, "none of it at the corner")
+        }
+        spec.it("takes the blur off and puts it back") callback {
+            uidriver.click_widget(uidriver.widget_id_by_text("Clear"))
+// White is 131 here, not 220: the shape's shadow is under it now.
+            spec.assert_true(px(108, 95, 1) - px(100, 95, 1) > 60, "sharp stripes under the tint")
+            uidriver.click_widget(uidriver.widget_id_by_text("Clear"))
+            near(px(108, 95, 1), px(100, 95, 1), 4, "blurred again")
+        }
+    }
+    return spec.run_summary(fw)
+}

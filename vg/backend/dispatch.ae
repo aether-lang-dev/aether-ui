@@ -24,7 +24,8 @@ exports (
     OP_CIRCLE, OP_RECT, OP_LINE, OP_PATH, OP_TEXT, OP_RASTER, OP_TAPPABLE,
     dispatch_circle, dispatch_rectangle, dispatch_line,
     dispatch_path, dispatch_text, dispatch_raster, dispatch_tappable_raster,
-    dispatch_group_begin, dispatch_group_end, dispatch_image, dispatch_clip
+    dispatch_group_begin, dispatch_group_end, dispatch_image, dispatch_clip,
+    dispatch_backdrop_take, dispatch_backdrop
 )
 
 import std.string
@@ -111,6 +112,13 @@ dispatch_group_end(p: ptr, opts: ptr) -> ptr       { return run(p, 8, opts) }
 // clip holds until the enclosing group layer ends: callers bracket it with
 // dispatch_group_begin / dispatch_group_end.
 dispatch_clip(p: ptr, opts: ptr) -> ptr            { return run(p, 9, opts) }
+// The blurred picture of what is drawn so far (vg.backdrop_blur): opts "x",
+// "y", "w", "h" (canvas px) and "sigma" (px), with "canvasW" and "canvasH".
+// dispatch_backdrop_take makes it, and dispatch_backdrop, with the same opts,
+// draws the one last taken, over at least that box: the caller clips it.
+// Two, so that what is drawn between them (the shape's shadow) is not in it.
+dispatch_backdrop_take(p: ptr, opts: ptr) -> ptr   { return run(p, 10, opts) }
+dispatch_backdrop(p: ptr, opts: ptr) -> ptr        { return run(p, 11, opts) }
 
 // dispatch_image(d, opts, rgba, byte_len) — blit an image element's pixels
 // (see backend_set_image). Returns 0 when the backend has no image blit.

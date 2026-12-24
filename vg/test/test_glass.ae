@@ -1,0 +1,165 @@
+// vg/test/test_glass.ae — frosted glass (vg.backdrop_blur) and pictures
+// masked by a picture (vg.image_mask), drawn into pixels by
+// vg.backend.pixels. The canvas backends share the blur and the mask
+// (vg/raster/pixmap.ae); examples/glass_demo is their test.
+
+import std.string
+import std.mem
+import std.math
+import vg
+import vg.offscreen
+import vg.raster.pixmap
+
+extern exit(code: int)
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+extern erf(x: float) -> float
+
+ok(label: string, yes: int) {
+    if yes == 1 { println("  PASS: ${label}") } else { println("  FAIL: ${label}"); exit(1) }
+}
+near(label: string, got: int, want: int, by: int) {
+    d = got - want
+    if d < 0 { d = 0 - d }
+    if d <= by { println("  PASS: ${label} (${got})") } else { println("  FAIL: ${label}: got ${got} want ${want}"); exit(1) }
+}
+px(p: ptr, i: int, r: int, g: int, b: int, a: int) {
+    _1 = mem.set_byte(p, i * 4, r)
+    _2 = mem.set_byte(p, i * 4 + 1, g)
+    _3 = mem.set_byte(p, i * 4 + 2, b)
+    _4 = mem.set_byte(p, i * 4 + 3, a)
+}
+
+// A black | white edge blurred is the Gaussian's own integral, at any sigma:
+// the cells and the three box passes together must be that.
+edge(sigma: float) {
+    w = 400
+    src = malloc(w * 8 * 4)
+    for (y = 0; y < 8; y++) {
+        for (x = 0; x < w; x++) {
+            v = 0
+            if x >= 200 { v = 255 }
+            px(src, y * w + x, v, v, v, 255)
+        }
+    }
+    f = pixmap.blur_scale(sigma)
+    cw = w / f
+    out = pixmap.blurred(src, w, 8, 0, 0, 0, 0, cw, 8 / f, f, sigma)
+    worst = 0.0
+    for (i = 0; i < cw; i++) {
+        mid = i * f + f / 2.0
+        want = 127.5 * (1.0 + erf((mid - 200.0) / (sigma * math.sqrt(2.0))))
+        d = math.abs_float(mem.get_byte(out, i * 4) - want)
+        if d > worst { worst = d }
+    }
+    ok("an edge blurred by ${sigma} (cells of ${f}) is within 4 of the Gaussian: ${worst}", worst <= 4.0)
+    ok("  and all of it opaque", mem.get_byte(out, 3) == 255 && mem.get_byte(out, cw * 4 - 1) == 255)
+    free(out)
+    free(src)
+}
+
+main() {
+    println("blur")
+    edge(1.5)
+    edge(3.0)
+    edge(4.0)
+    edge(6.0)
+    edge(8.0)
+    edge(12.0)
+    edge(40.0)
+
+    println("glass over stripes")
+    off = offscreen.offscreen(200, 200)
+    offscreen.frame(off) {
+        vg.rect(0, 0, 200, 200) { fill("#ffffff") }
+        for (i = 0; i < 25; i++) { vg.rect(i * 8.0, 0, 4, 200) { fill("#000000") } }
+        vg.rrect(40, 40, 120, 120, 30) { backdrop_blur(10); fill("rgba(255,0,0,0.5)"); shadow(0, 0, 4, "#00f") }
+    }
+    _f = offscreen.pixels(off)
+    r, g, b, a = offscreen.pixel_at(off, 100, 100)
+    // Stripes average to grey 128; half red over it.
+    near("the middle's red", r, 191, 3)
+    near("the middle's green", g, 64, 3)
+    near("the middle's blue: the shape's own shadow is not in it", b, 64, 3)
+    near("and it is opaque", a, 255, 0)
+    r2, g2, b2, _a2 = offscreen.pixel_at(off, 104, 100)
+    near("a stripe over, the same", r2 + g2 + b2, r + g + b, 6)
+    // Inside the box, outside its rounded corner.
+    r3, g3, b3, _a3 = offscreen.pixel_at(off, 42, 42)
+    r4, _g4, _b4, _a4 = offscreen.pixel_at(off, 20, 20)
+    r5, _g5, _b5, _a5 = offscreen.pixel_at(off, 16, 20)
+    ok("the corner outside the outline is not blurred red", r3 <= g3 + 2 && b3 >= g3)
+    ok("nor is anything beside the shape", r4 == 255 && r5 == 0)
+
+    println("at the canvas's edge, transformed, faded, in a group")
+    off2 = offscreen.offscreen(200, 200)
+    offscreen.frame(off2) {
+        vg.rect(0, 0, 200, 200) { fill("#ffffff") }
+        vg.rect(0, 100, 200, 100) { fill("#000000") }
+        vg.rect(0, 0, 40, 40) { backdrop_blur(20); fill("none") }
+        vg.circle(0, 0, 10) { transform("translate(100 100) scale(2)"); backdrop_blur(4); fill("none") }
+        vg.g() {
+            opacity(0.5)
+            vg.rect(150, 60, 40, 80) { fill("#00ff00") }
+            vg.rect(150, 60, 40, 80) { backdrop_blur(8) ; fill("none") }
+        }
+    }
+    _f2 = offscreen.pixels(off2)
+    r6, _g6, _b6, a6 = offscreen.pixel_at(off2, 0, 0)
+    near("no fading at the corner of the canvas", r6 + a6, 510, 2)
+    r7, _g7, _b7, _a7 = offscreen.pixel_at(off2, 100, 92)
+    // 8 px above the edge at sigma 8: one standard deviation, 84%.
+    near("the blur is scaled with the shape", r7, 214, 8)
+    r8, g8, _b8, _a8 = offscreen.pixel_at(off2, 170, 100)
+    // Green alone is behind it, and the group is half over black there. Were
+    // the open group left out of the picture, its grey would be here.
+    ok("a group's own shapes are seen through its glass: ${r8} ${g8}", r8 < 5 && g8 > 120 && g8 < 135)
+
+    println("a draw list")
+    dl = offscreen.draw_list(off)
+    seen = ""
+    for (i = offscreen.draw_op_count(dl) - 6; i < offscreen.draw_op_count(dl); i++) { seen = string.concat(seen, "${offscreen.draw_op_kind(dl, i)} ") }
+    ok("has the glass between the shadow and the shape: ${seen}", string.equals(seen, "raster group_begin clip backdrop group_end path "))
+
+    println("masks")
+    pic = malloc(4 * 4 * 4)
+    msk = malloc(2 * 1 * 4)
+    for (i = 0; i < 16; i++) { px(pic, i, 200, 100, 50, 255) }
+    px(msk, 0, 9, 9, 9, 255)
+    px(msk, 1, 9, 9, 9, 0)
+    off3 = offscreen.offscreen(100, 100)
+    offscreen.frame(off3) {
+        vg.image(0, 0, 100, 100) { image_pixels(pic, 4, 4); image_mask(msk, 2, 1) }
+    }
+    _f3 = offscreen.pixels(off3)
+    r9, g9, b9, a9 = offscreen.pixel_at(off3, 5, 50)
+    ok("where the mask has ink, the picture's colour", r9 == 200 && g9 == 100 && b9 == 50 && a9 == 255)
+    _r, _g, _b, a10 = offscreen.pixel_at(off3, 95, 50)
+    near("where it has none, nothing", a10, 0, 0)
+    // Changed in place: the kept result is not used again.
+    px(msk, 1, 9, 9, 9, 255)
+    _f4 = offscreen.pixels(off3)
+    _r, _g, _b, a11 = offscreen.pixel_at(off3, 95, 50)
+    near("a mask changed in place is seen", a11, 255, 0)
+    px(pic, 15, 0, 0, 255, 255)
+    _f5 = offscreen.pixels(off3)
+    _r, _g, b12, _a = offscreen.pixel_at(off3, 98, 98)
+    near("and so is a picture", b12, 255, 2)
+    // cover crops the picture, not the mask, which stays on the box.
+    px(msk, 1, 9, 9, 9, 0)
+    offscreen.frame(off3) {
+        vg.image(0, 0, 100, 50) { image_pixels(pic, 4, 4); image_fit("cover"); image_mask(msk, 2, 1); opacity(0.5) }
+        vg.image(0, 60, 100, 20) { image_pixels(pic, 4, 4); image_fit("contain"); image_mask(msk, 2, 1) }
+    }
+    _f6 = offscreen.pixels(off3)
+    _r, _g, _b, a13 = offscreen.pixel_at(off3, 10, 25)
+    _r, _g, _b, a14 = offscreen.pixel_at(off3, 90, 25)
+    near("cover: the box's left half", a13, 128, 1)
+    near("cover: and not its right", a14, 0, 0)
+    _r, _g, _b, a15 = offscreen.pixel_at(off3, 42, 70)
+    _r, _g, _b, a16 = offscreen.pixel_at(off3, 58, 70)
+    // Two pixels over the whole box: near its middle the mask is between them.
+    near("contain: the mask is on the box, not the picture", a15, 166, 2)
+    near("contain: and falls across it", a16, 89, 2)
+    println("all pass")
+}

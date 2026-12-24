@@ -34,7 +34,7 @@
 // Pixels are drawn by vg.backend.pixels, pure Aether, the same on every OS.
 // A draw list is vg.backend.record's: each op's kind ("rectangle",
 // "circle", "line", "path", "text", "image", "raster", "group_begin",
-// "group_end", "clip") and its opts in canvas pixels (a path's "points" is
+// "group_end", "clip", "backdrop") and its opts in canvas pixels (a path's "points" is
 // its flattened polyline). draw_list_text_as_paths(off, 1) turns each text
 // into a "path" op of its glyph outlines, for a host with no text renderer
 // of its own.
@@ -236,6 +236,8 @@ _forward(rec: ptr, op: int, opts: ptr) -> ptr {
     if op == 7 { return dispatch.dispatch_group_begin(rec, opts) }
     if op == 8 { return dispatch.dispatch_group_end(rec, opts) }
     if op == 9 { return dispatch.dispatch_clip(rec, opts) }
+    if op == 10 { return dispatch.dispatch_backdrop_take(rec, opts) }
+    if op == 11 { return dispatch.dispatch_backdrop(rec, opts) }
     return dispatch.dispatch_tappable_raster(rec, opts)
 }
 

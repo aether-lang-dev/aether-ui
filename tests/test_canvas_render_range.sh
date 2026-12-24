@@ -7,8 +7,8 @@
 # notifications, undo, menus -- none of which the canvas path touches), so
 # proving the primitive needs no Aether toolchain or app build.
 #
-# GTK4 only. win32/macOS return 0 from render_range_rgba by design (Stage 3
-# is gated off there), so there is nothing to assert yet.
+# GTK4 only; examples/glass_demo and apps/frames_demo exercise the call on
+# every backend.
 set -u
 cd "$(dirname "$0")/.."
 
@@ -18,8 +18,8 @@ pkg-config --exists gtk4 || { echo "SKIP: gtk4 not available"; exit 0; }
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-CFLAGS="$(pkg-config --cflags gtk4)"
-LIBS="$(pkg-config --libs gtk4)"
+CFLAGS="$(pkg-config --cflags gtk4 epoxy)"
+LIBS="$(pkg-config --libs gtk4 epoxy)"
 
 gcc -c -o "$TMP/backend.o" backend/aether_ui_gtk4.c -Ibackend $CFLAGS || {
     echo "FAIL: backend did not compile"; exit 1; }

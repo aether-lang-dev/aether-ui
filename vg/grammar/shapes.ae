@@ -36,7 +36,7 @@
 
 exports (
     shape_circle, shape_rectangle, shape_line, shape_path,
-    shape_group, shape_text, mapped_points,
+    shape_group, shape_text, mapped_points, plain_rect_path, rounded_rect_path,
     // Exported for vg/test/test_font_family.ae, which pins what a single
     // mono/not-mono bit cannot carry about a CSS font stack.
     is_monospace

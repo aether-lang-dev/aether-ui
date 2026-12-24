@@ -47,6 +47,7 @@ import std.math
 // pure pass-throughs, so the backend speaks the shared C canvas ABI
 // directly — same commands, no cycle. Misnamed "gtk" for history: these
 // impls exist on every backend.
+import vg.raster.pixmap
 import vg.raster.rasterize
 import vg.backend.dispatch
 import vg.grammar.flatpath
@@ -95,12 +96,22 @@ extern aether_ui_canvas_group_begin_impl(canvas_id: int)
 extern aether_ui_canvas_group_end_impl(canvas_id: int, alpha: float)
 extern aether_ui_canvas_clip_path_impl(canvas_id: int, even_odd: int)
 extern aether_ui_canvas_redraw_impl(canvas_id: int)
+extern aether_ui_canvas_cmd_count_impl(canvas_id: int) -> int
+extern aether_ui_canvas_render_range_rgba_impl(canvas_id: int, start: int, end: int,
+                                               ox: float, oy: float, w: int, h: int,
+                                               out: ptr, out_len: int) -> int
 
 // ─── Backend handle ──────────────────────────────────────────────
 
 struct GtkBackend {
     canvas_id: int       // aether_ui canvas id (from canvas_create)
     raster_skipped: int  // count of skipped raster dispatches (telemetry)
+    glass: ptr           // the blurred backdrop last taken, or null
+    gx: int              // where it goes, in canvas px
+    gy: int
+    gcw: int             // its cells, and the px each covers
+    gch: int
+    gf: int
 }
 
 // Create an adapter backend around an existing aether_ui canvas id.
@@ -112,6 +123,7 @@ gtk_backend_new(canvas_id: int) -> ptr {
     b = malloc(sizeof(GtkBackend)) as *GtkBackend
     b.canvas_id = canvas_id
     b.raster_skipped = 0
+    b.glass = null
     d = dispatch.backend_make(b) callback |be: ptr, op: int, opts: ptr| {
         if op == 0 { return canvas_circle(be, opts) }
         if op == 1 { return canvas_rectangle(be, opts) }
@@ -122,6 +134,8 @@ gtk_backend_new(canvas_id: int) -> ptr {
         if op == 7 { return canvas_group_begin_op(be) }
         if op == 8 { return canvas_group_end_op(be, opts) }
         if op == 9 { return canvas_clip_op(be, opts) }
+        if op == 10 { return canvas_backdrop_take(be, opts) }
+        if op == 11 { return canvas_backdrop(be) }
         return canvas_tappable_raster(be, opts)
     }
     dispatch.backend_set_flat(d)
@@ -189,6 +203,50 @@ canvas_clip_op(p: ptr, opts: ptr) -> ptr {
     if string.equals(opt_s(opts, "clipRule"), "evenodd") == 1 { eo = 1 }
     aether_ui_canvas_clip_path_impl(b.canvas_id, eo)
     return fresh_handle()
+}
+
+// Take the blurred picture of what the canvas holds so far: the commands up
+// to here, rendered off the screen. A backend that cannot (the plain GDI
+// renderer on Windows) gives none, and the shape is drawn over what is
+// behind it as if it had no backdrop_blur.
+canvas_backdrop_take(p: ptr, opts: ptr) -> ptr {
+    b = p as *GtkBackend
+    if b.glass != null { free(b.glass) }
+    b.glass = null
+    n = aether_ui_canvas_cmd_count_impl(b.canvas_id)
+    if n <= 0 { return null }
+    sigma = opt_f(opts, "sigma", 0.0)
+    a = pixmap.backdrop_area(opt_f(opts, "x", 0.0), opt_f(opts, "y", 0.0), opt_f(opts, "w", 0.0), opt_f(opts, "h", 0.0),
+                             sigma, opt_i(opts, "canvasW", 0), opt_i(opts, "canvasH", 0)) as *pixmap.Area
+    if a.cw > 0 {
+        need = a.w * a.h * 4
+        px = malloc(need)
+        got = aether_ui_canvas_render_range_rgba_impl(b.canvas_id, 0, n, a.x * 1.0, a.y * 1.0, a.w, a.h, px, need)
+        if got == need {
+            b.glass = pixmap.blurred(px, a.w, a.h, a.x, a.y, a.x0, a.y0, a.cw, a.ch, a.f, sigma)
+            b.gx = a.x0
+            b.gy = a.y0
+            b.gcw = a.cw
+            b.gch = a.ch
+            b.gf = a.f
+        }
+        free(px)
+    }
+    free(a as ptr)
+    return null
+}
+
+canvas_backdrop(p: ptr) -> ptr {
+    b = p as *GtkBackend
+    if b.glass == null { return null }
+    // 2: smooth when enlarging too, which Windows otherwise does not.
+    aether_ui_canvas_image_smoothing_impl(b.canvas_id, 2)
+    aether_ui_canvas_draw_image_scaled_impl_ptr(b.canvas_id, b.gx * 1.0, b.gy * 1.0,
+        b.gcw * b.gf * 1.0, b.gch * b.gf * 1.0, b.gcw, b.gch, b.glass, b.gcw * b.gch * 4)
+    aether_ui_canvas_image_smoothing_impl(b.canvas_id, 1)
+    free(b.glass)
+    b.glass = null
+    return null
 }
 
 // The canvas id / redraw helpers unwrap the dispatch ptr back to the

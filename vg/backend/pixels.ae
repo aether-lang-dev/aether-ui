@@ -21,6 +21,7 @@
 //   group begin / end   an offscreen layer composited at the group's alpha
 //   clip                intersects the clip with an outline until the
 //                       enclosing group ends
+//   backdrop            the frame so far, blurred, inside the clip
 //
 // Anti-aliasing: four sub-scanlines a pixel row, each span's coverage exact
 // along x. Strokes become polygons (each segment a quad, joins miter / round /
@@ -50,6 +51,7 @@ import std.list
 import std.floatarr
 import vg
 import vg.raster.rasterize
+import vg.raster.pixmap
 import vg.backend.dispatch
 import vg.grammar.utils
 import vg.grammar.shapes
@@ -95,6 +97,8 @@ struct PxBackend {
     gy2: float       // linear: the axis; radial: centre (gx1, gy1), radius gx2
     mask_mode: int   // 1 while a clip outline is being rasterized into `mask`
     mask: ptr        // the mask being built (mask_mode 1)
+    glass: ptr       // the blurred backdrop last taken (vg.backdrop_blur), and its Area
+    garea: ptr
     font_ctx: ptr    // identity context, for flattening glyph outlines
 }
 
@@ -137,6 +141,8 @@ pixels_backend_new(w: int, h: int) -> ptr {
     b.spread = 0
     b.mask_mode = 0
     b.mask = null
+    b.glass = null
+    b.garea = null
     id = transform.affine_identity()
     fw = w * 1.0
     fh = h * 1.0
@@ -150,6 +156,8 @@ pixels_backend_new(w: int, h: int) -> ptr {
         if op == 7 { return px_group_begin(be) }
         if op == 8 { return px_group_end(be, opts) }
         if op == 9 { return px_clip(be, opts) }
+        if op == 10 { return px_backdrop_take(be, opts) }
+        if op == 11 { return px_backdrop(be) }
         return px_raster(be, opts)
     }
     dispatch.backend_set_image(d) callback |be: ptr, opts: ptr, rgba: ptr, byte_len: int| {
@@ -1121,6 +1129,79 @@ _bilinear(b: *PxBackend, src: ptr, pw: int, ph: int, u: float, v: float) {
     b.cg = g / a
     b.cb = bl / a
     b.ca = a / 255.0
+}
+
+// ─── the blurred backdrop ────────────────────────────────────────
+//
+// Taken from the frame with every open layer on it, as the canvas backends
+// take it from all that is drawn so far.
+px_backdrop_take(p: ptr, opts: ptr) -> ptr {
+    b = p as *PxBackend
+    _glass_drop(b)
+    sigma = _of(opts, "sigma", 0.0)
+    ap = pixmap.backdrop_area(_of(opts, "x", 0.0), _of(opts, "y", 0.0), _of(opts, "w", 0.0), _of(opts, "h", 0.0), sigma, b.w, b.h)
+    a = ap as *pixmap.Area
+    if a.cw <= 0 { free(ap); return _fresh() }
+    px = malloc(a.w * a.h * 4)
+    for (y = 0; y < a.h; y++) {
+        for (x = 0; x < a.w; x++) {
+            o = ((a.y + y) * b.w + a.x + x) * 4
+            r = 0; g = 0; bl = 0; al = 0
+            for (k = 0; k <= list.size(b.layers); k++) {
+                src = b.target
+                if k < list.size(b.layers) {
+                    item, _e = list.get(b.layers, k)
+                    l = item as *PxLayer
+                    src = l.prev_target
+                }
+                sa = mem.get_byte_unchecked(src, o + 3)
+                if sa == 0 { continue }
+                r = mem.get_byte_unchecked(src, o) + (r * (255 - sa) + 127) / 255
+                g = mem.get_byte_unchecked(src, o + 1) + (g * (255 - sa) + 127) / 255
+                bl = mem.get_byte_unchecked(src, o + 2) + (bl * (255 - sa) + 127) / 255
+                al = sa + (al * (255 - sa) + 127) / 255
+            }
+            t = (y * a.w + x) * 4
+            if al > 0 && al < 255 {
+                r = _unpremul(r, al)
+                g = _unpremul(g, al)
+                bl = _unpremul(bl, al)
+            }
+            _1 = mem.set_byte_unchecked(px, t, r)
+            _2 = mem.set_byte_unchecked(px, t + 1, g)
+            _3 = mem.set_byte_unchecked(px, t + 2, bl)
+            _4 = mem.set_byte_unchecked(px, t + 3, al)
+        }
+    }
+    b.glass = pixmap.blurred(px, a.w, a.h, a.x, a.y, a.x0, a.y0, a.cw, a.ch, a.f, sigma)
+    b.garea = ap
+    free(px)
+    return _fresh()
+}
+
+px_backdrop(p: ptr) -> ptr {
+    b = p as *PxBackend
+    if b.glass == null { return _fresh() }
+    a = b.garea as *pixmap.Area
+    o = map.new()
+    _1 = map.put(o, "x", string.from_int(a.x0))
+    _2 = map.put(o, "y", string.from_int(a.y0))
+    _3 = map.put(o, "w", string.from_int(a.cw * a.f))
+    _4 = map.put(o, "h", string.from_int(a.ch * a.f))
+    _5 = map.put(o, "pw", string.from_int(a.cw))
+    _6 = map.put(o, "ph", string.from_int(a.ch))
+    px_image(p, o, b.glass, a.cw * a.ch * 4)
+    map.free(o)
+    _glass_drop(b)
+    return _fresh()
+}
+
+_glass_drop(b: *PxBackend) {
+    if b.glass == null { return }
+    free(b.glass)
+    free(b.garea)
+    b.glass = null
+    b.garea = null
 }
 
 // ─── groups and clips ────────────────────────────────────────────

@@ -43,7 +43,7 @@ exports (
     circle, rect, rrect, line, path, text, text_sized, text_anchored, g,
     // Raster element: image(x, y, w, h) { image_pixels(...) / image_bytes(...) / image_fit(...) }
     // and the same three from anywhere later, by the node image() returned.
-    image, image_pixels, image_bytes, image_bytes_str, image_fit, image_rendering,
+    image, image_pixels, image_bytes, image_bytes_str, image_fit, image_rendering, image_mask, image_mask_bytes, image_mask_bytes_str,
     image_set_pixels, image_set_bytes, image_set_fit, image_pixel_w, image_pixel_h, image_box,
     use_font, typeface, outline_font, text_paths, text_paths_width, text_paths_ascent, text_paths_descent,
     font_open, text_paths_in, text_path_in, text_paths_width_in, text_paths_ascent_in, text_paths_descent_in, text_path, text_path_anchored,
@@ -53,7 +53,7 @@ exports (
     defs, css, clip_path, clip_rect, css_class, css_id,
     // Interaction modifiers (attach a handler to the shape's element).
     on_click, on_hover, on_double_click, on_right_click, cursor, tooltip, hit_outline,
-    shadow, group_begin, group_end, behavior,
+    shadow, backdrop_blur, group_begin, group_end, behavior,
     on_click_recolor, visible_when,
     bind_fill, bind_stroke, bind_opacity, bind_text, bind_pos,
     // Re-exported element mutators so a handler can recolor the element it
@@ -98,6 +98,7 @@ import std.mem
 import std.os (os_getenv)
 import vg.raster.render_as_raster
 import vg.raster.rasterize
+import vg.raster.pixmap
 import vg.backend.dispatch
 import vg.grammar.reactive
 import vg.grammar.bind
@@ -596,7 +597,9 @@ image_set_pixels(node: ptr, rgba: @keep ptr, pw: int, ph: int) { image_pixels(no
 // image_bytes(data, len) — decode PNG / JPEG / GIF / BMP bytes through the
 // toolkit's decoder into pixels the element owns. Returns 1 when decoded;
 // 0 leaves the element as it was (nothing drawn, or the previous pixels).
-image_bytes(_ctx: ptr, data: ptr, len: int) -> int {
+image_bytes(_ctx: ptr, data: ptr, len: int) -> int { return _image_decode(_ctx, data, len, 0) }
+
+_image_decode(_ctx: ptr, data: ptr, len: int, as_mask: int) -> int {
     el = node_payload(_ctx)
     if el == null { return 0 }
     if data == null { return 0 }
@@ -610,8 +613,25 @@ image_bytes(_ctx: ptr, data: ptr, len: int) -> int {
     free(wh)
     if pix == null { return 0 }
     if w <= 0 || h <= 0 { free(pix); return 0 }
-    element.element_set_raster(el, pix, w, h, 1)
+    if as_mask == 1 { element.element_set_mask(el, pix, w, h, 1) } else { element.element_set_raster(el, pix, w, h, 1) }
     return 1
+}
+
+// image_mask(rgba, pw, ph) — show this image only where another picture has
+// ink: its alpha is multiplied by the mask's, which is stretched over the
+// image's box whatever the two sizes and the image_fit are. Only the mask's
+// alpha is read, not its colours, so a mask with no see-through part masks
+// nothing. BORROWED, as image_pixels is: change it in place and flush again.
+// null takes it off.
+image_mask(_ctx: ptr, rgba: @keep ptr, pw: int, ph: int) {
+    el = node_payload(_ctx)
+    if el == null { return }
+    element.element_set_mask(el, rgba, pw, ph, 0)
+}
+// The mask from PNG (or other) bytes: 1 when decoded, as image_bytes.
+image_mask_bytes(_ctx: ptr, data: ptr, len: int) -> int { return _image_decode(_ctx, data, len, 1) }
+image_mask_bytes_str(_ctx: ptr, data: string, len: int) -> int {
+    return _image_decode(_ctx, aether_ui_string_ptr(data), len, 1)
 }
 image_set_bytes(node: ptr, data: ptr, len: int) -> int { return image_bytes(node, data, len) }
 
@@ -799,6 +819,12 @@ draw_image_el(ctx: ptr, be: ptr, a: ptr, el: ptr) {
     ov = element.element_last_opacity(el)
     if element.element_has_opacity(el) == 1 { if ov < 1.0 { put_f(opts, "opacity", ov) } }
     if element.element_raster_pixelated(el) == 1 { _o3 = map.put(opts, "pixelated", "1") }
+    mask = element.element_mask_pixels(el)
+    if mask != null && element.element_mask_w(el) > 0 && element.element_mask_h(el) > 0 {
+        _draw_masked(be, el, opts, sx, sy, sw, sh, (dx - bx) / bw, (dy - by) / bh, (dx + dw - bx) / bw, (dy + dh - by) / bh, dw, dh)
+        map.free(opts)
+        return
+    }
     if sw == pw && sh == ph {
         _d1 = dispatch.dispatch_image(be, opts, pix, pw * ph * 4)
     } else {
@@ -807,6 +833,30 @@ draw_image_el(ctx: ptr, be: ptr, a: ptr, el: ptr) {
         free(crop)
     }
     map.free(opts)
+}
+
+// Draw an image through its mask: the window (sx, sy, sw, sh) of its pixels,
+// which goes in the part (u0, v0)-(u1, v1) of its box, dw x dh canvas px. The
+// result is kept until the pixels, the mask or the sizes change.
+_draw_masked(be: ptr, el: ptr, opts: ptr, sx: int, sy: int, sw: int, sh: int,
+             u0: float, v0: float, u1: float, v1: float, dw: float, dh: float) {
+    pix = element.element_raster_pixels(el)
+    pw = element.element_raster_w(el)
+    ph = element.element_raster_h(el)
+    mask = element.element_mask_pixels(el)
+    mw = element.element_mask_w(el)
+    mh = element.element_mask_h(el)
+    ow = pixmap.masked_size(sw, mw * (u1 - u0), dw)
+    oh = pixmap.masked_size(sh, mh * (v1 - v0), dh)
+    key = "${pixmap.sum_bytes(pix, pw * ph * 4)} ${pixmap.sum_bytes(mask, mw * mh * 4)} ${pw} ${ph} ${mw} ${mh} ${sx} ${sy} ${sw} ${sh} ${ow} ${oh} ${u0} ${v0} ${u1} ${v1} ${element.element_raster_pixelated(el)}"
+    out = element.element_masked(el, key)
+    if out == null {
+        out = pixmap.masked(pix, pw, sx, sy, sw, sh, element.element_raster_pixelated(el), mask, mw, mh, u0, v0, u1, v1, ow, oh)
+        element.element_set_masked(el, key, out)
+    }
+    _1 = map.put(opts, "pw", string.from_int(ow))
+    _2 = map.put(opts, "ph", string.from_int(oh))
+    _3 = dispatch.dispatch_image(be, opts, out, ow * oh * 4)
 }
 
 // A sw x sh window of a pw-wide RGBA8 buffer, at (sx, sy), as a new buffer.
@@ -1222,6 +1272,28 @@ shadow(_ctx: ptr, dx: float, dy: float, blur: float, color: string) {
     if el != null {
         element.element_set_shadow(el, dx, dy, blur, color)
     }
+}
+
+// backdrop_blur(blur) — frosted glass: inside this shape's outline, what was
+// drawn before it on the same canvas is blurred, `blur` being the Gaussian's
+// standard deviation in viewBox units (as shadow's, and CSS's
+// backdrop-filter: blur()). The shape's own paint goes on top, so a
+// translucent fill is the glass's tint (fill("none") for clear: a shape given
+// no fill is black) and a thin stroke its edge:
+//
+//   rrect(40, 40, 220, 120, 18) {
+//       backdrop_blur(12); fill("rgba(255,255,255,0.25)"); stroke("rgba(255,255,255,0.5)", 1)
+//   }
+//
+// Any rect, circle, path (text_path too) or image; not a line, a text() or a
+// g(). It follows the shape's transform, and opacity(a) fades the glass with
+// the shape. The shape's own shadow is not seen through it. Only what this
+// canvas drew is blurred: a widget behind the canvas is not, and where the
+// canvas was left see-through the glass is too, so paint a background first.
+// 0 takes it off.
+backdrop_blur(_ctx: ptr, blur: float) {
+    el = node_payload(_ctx)
+    if el != null { element.element_set_backdrop(el, blur) }
 }
 
 // behavior(prop, ms, easing) — QML-Behavior-alike: after this, every
@@ -2268,9 +2340,14 @@ _flush_one_body(ctx: ptr, be: ptr, p: ptr, es: ptr) {
         map.free(gopts2)
         return
     }
+    // Frosted glass (backdrop_blur): taken before the shape's shadow, drawn
+    // after it.
+    glass = null
+    if element.element_backdrop(el) > 0.0 { glass = _glass_take(ctx, be, pend) }
     // Image: its own mapping + blit (no shape factory); bounds and the
     // rect geometry a bind_pos needs are set on the placeholder directly.
     if pend.kind == 7 {
+        if glass != null { _glass_draw(be, el, glass) }
         draw_image_el(ctx, be, a, el)
         return
     }
@@ -2326,6 +2403,7 @@ _flush_one_body(ctx: ptr, be: ptr, p: ptr, es: ptr) {
             element.element_set_shadow_cache(el, nc)
         }
     }
+    if glass != null { _glass_draw(be, el, glass) }
     drawn = null
     if pend.kind == 0 { drawn = shapes.shape_circle(ctx, be, a) }
     if pend.kind == 1 { drawn = shapes.shape_rectangle(ctx, be, a) }
@@ -2353,6 +2431,66 @@ _flush_one_body(ctx: ptr, be: ptr, p: ptr, es: ptr) {
         // thousands per second).
         element.element_release(drawn)
     }
+}
+
+// A shape's outline as SVG path data in its own user space, "" for one with
+// none (a line, a text).
+_outline_of(pend: *VgPending) -> string {
+    a = pend.attrs
+    if pend.kind == 0 { r = attr_f(a, "r"); return utils.ellipse_to_path(attr_f(a, "cx"), attr_f(a, "cy"), r, r) }
+    if pend.kind == 1 || pend.kind == 7 {
+        w = attr_f(a, "width")
+        h = attr_f(a, "height")
+        rx = attr_f(a, "rx")
+        if rx > w / 2.0 { rx = w / 2.0 }
+        ry = attr_f(a, "rx")
+        if ry > h / 2.0 { ry = h / 2.0 }
+        if rx > 0.0 && ry > 0.0 { return shapes.rounded_rect_path(attr_f(a, "x"), attr_f(a, "y"), w, h, rx, ry) }
+        return shapes.plain_rect_path(attr_f(a, "x"), attr_f(a, "y"), w, h)
+    }
+    if pend.kind == 3 {
+        d, _e = map.get_string(a, "d")
+        if d != null { return d }
+    }
+    return ""
+}
+
+// Have the backend take the blurred picture behind a shape. The opts to draw
+// it with (freed by _glass_draw), the shape's outline among them; null when
+// it has none.
+_glass_take(ctx: ptr, be: ptr, pend: *VgPending) -> ptr {
+    el = pend.element
+    d = _outline_of(pend)
+    if string.length(d) == 0 { return null }
+    tf = element.element_last_transform(el)
+    if string.length(tf) > 0 { rendering.push_transform_str(ctx, tf) }
+    sigma = rendering.map_length(ctx, element.element_backdrop(el)) * xf.affine_average_scale_p(rendering.current_transform(ctx))
+    flat = flatpath.path_flat(ctx, d)
+    if string.length(tf) > 0 { rendering.pop_transform(ctx) }
+    if flatpath.flat_has_points(flat) == 0 { flatpath.path_flat_done(flat); return null }
+    o = map.new()
+    _p = map.put(o, "points", string.trim(flatpath.flat_points_string(flat)))
+    put_f(o, "x", flatpath.flat_min_x(flat))
+    put_f(o, "y", flatpath.flat_min_y(flat))
+    put_f(o, "w", flatpath.flat_max_x(flat) - flatpath.flat_min_x(flat))
+    put_f(o, "h", flatpath.flat_max_y(flat) - flatpath.flat_min_y(flat))
+    flatpath.path_flat_done(flat)
+    put_f(o, "sigma", sigma)
+    m = context.ctx_mapping(ctx)
+    _w = map.put(o, "canvasW", string.from_int(lrint(context.mapping_canvas_width(m)) as int))
+    _h = map.put(o, "canvasH", string.from_int(lrint(context.mapping_canvas_height(m)) as int))
+    _t = dispatch.dispatch_backdrop_take(be, o)
+    return o
+}
+
+_glass_draw(be: ptr, el: ptr, o: ptr) {
+    alpha = 1.0
+    if element.element_has_opacity(el) == 1 { alpha = element.element_last_opacity(el) }
+    _begin_layer(be)
+    _c = dispatch.dispatch_clip(be, o)
+    _b = dispatch.dispatch_backdrop(be, o)
+    _end_layer(be, alpha)
+    map.free(o)
 }
 
 // Write the element's current geo0..3 back into the draw attrs map, keyed by

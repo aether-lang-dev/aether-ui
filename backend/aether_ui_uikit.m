@@ -3461,6 +3461,7 @@ static void canvas_replay_range(CGContextRef cg, CanvasState* cs,
     for (int j = start - 1; j >= 0; j--) {
         if (cs->cmds[j].type == CANVAS_IMAGE_SMOOTHING) { smooth = cs->cmds[j].x != 0.0; break; }
     }
+    int open = 0;   /* groups the range has begun and not ended */
     CGContextSaveGState(cg);
     for (int i = start; i < end; i++) {
         CanvasCmd* c = &cs->cmds[i];
@@ -3516,12 +3517,15 @@ static void canvas_replay_range(CGContextRef cg, CanvasState* cs,
                 CGContextSetAlpha(cg, ga);
                 CGContextBeginTransparencyLayer(cg, NULL);
                 CGContextSaveGState(cg);
+                open++;
                 break;
             }
             case CANVAS_GROUP_END:
                 /* The alpha was applied at BEGIN; ending the layer composites
                    it once, which is the whole point -- painting each child at
                    the group alpha instead makes overlaps double-darken. */
+                if (open <= 0) break;
+                open--;
                 CGContextRestoreGState(cg);
                 CGContextEndTransparencyLayer(cg);
                 CGContextRestoreGState(cg);
@@ -3804,6 +3808,13 @@ static void canvas_replay_range(CGContextRef cg, CanvasState* cs,
             case CANVAS_CLEAR:
                 break;
         }
+    }
+    /* A range that stops inside a group (a backdrop taken while one is being
+       drawn) shows what the group has so far. */
+    for (; open > 0; open--) {
+        CGContextRestoreGState(cg);
+        CGContextEndTransparencyLayer(cg);
+        CGContextRestoreGState(cg);
     }
     CGContextRestoreGState(cg);
     }

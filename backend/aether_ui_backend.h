@@ -1132,11 +1132,9 @@ void aether_ui_canvas_redraw_impl(int canvas_id);
    RGBA8 -- the form canvas_draw_image takes, so a rendered frame can be
    blitted back.
 
-   Implemented on GTK4 only for now. win32 and macOS return 0/-1, and
-   ui.frames treats that as "this backend cannot cache" and draws inline, so
-   they are gated OFF rather than left enabled-and-wrong (see the four-OS
-   parity rule in docs/design/retained-compositor.md). Both already have an
-   offscreen replay for write_png to build on when they are ported. */
+   A range that stops inside a group shows what the group has so far. On every
+   backend; 0/-1 where it cannot (Windows with the plain GDI renderer), and
+   callers then draw inline. */
 void aether_ui_canvas_draw_image_impl_ptr(int canvas_id, double x, double y,
                                           int iw, int ih,
                                           const unsigned char* rgba, int byte_len);

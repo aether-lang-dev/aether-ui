@@ -496,7 +496,7 @@ _composite_frame(hst: *FrameHost, bf: *Frame, rn: ptr, t: float) {
     got = canvas_render_range_rgba(cid, start, fin, bf.x, bf.y,
                                    iw, ih, bytes.data(buf), need)
     if got != need {
-        // Capture unavailable (win32/macOS today) -- stay uncached. The
+        // Capture unavailable (Windows, plain GDI) -- stay uncached. The
         // frame was already drawn into the canvas above, so it IS painted.
         bf.surface_valid = 0
         return

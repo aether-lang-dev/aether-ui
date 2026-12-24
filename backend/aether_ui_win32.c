@@ -12393,7 +12393,7 @@ void aether_ui_canvas_line_to_impl(int canvas_id, double x, double y) {
    cairo_push_group all along. See CV_GROUP_BEGIN/END in the GDI+ replay. */
 void aether_ui_canvas_image_smoothing_impl(int canvas_id, int on) {
     CanvasCmd c = {0};
-    c.k = CV_IMAGE_SMOOTHING; c.p0 = on ? 1.0 : 0.0;
+    c.k = CV_IMAGE_SMOOTHING; c.p0 = on;
     canvas_add_cmd(canvas_id, c);
 }
 
@@ -13862,6 +13862,13 @@ static void w32_gdip_cap_dot(GpGraphics* g, CanvasCmd* cmd, int x, int y, float 
     GdipDeleteBrush(br);
 }
 
+__declspec(dllimport) int __stdcall GdipFlush(GpGraphics* g, int intention);
+__declspec(dllimport) int __stdcall GdipTranslateWorldTransform(GpGraphics* g,
+    float dx, float dy, int order);
+static void canvas_replay_gdiplus(Canvas* cv, GpGraphics* base, int start, int end,
+                                  double ox, double oy, int width, int height,
+                                  unsigned int wash_argb);
+
 static void canvas_replay_to_dc_gdiplus(Canvas* cv, HDC mem, int width, int height, COLORREF backdrop) {
     if (!cv) return;
     ensure_gdiplus();
@@ -13870,6 +13877,21 @@ static void canvas_replay_to_dc_gdiplus(Canvas* cv, HDC mem, int width, int heig
         canvas_replay_to_dc_gdi(cv, mem, width, height, backdrop);
         return;
     }
+    canvas_replay_gdiplus(cv, g, 0, cv->cmd_count, 0.0, 0.0, width, height,
+                          0xFF000000u | ((unsigned)GetRValue(backdrop) << 16)
+                          | ((unsigned)GetGValue(backdrop) << 8) | (unsigned)GetBValue(backdrop));
+    GdipDeleteGraphics(g);
+}
+
+/* Commands [start, end) onto `base`, a surface of width x height whose
+   top-left is the canvas's (ox, oy), over `wash_argb` (0: over nothing, so
+   the surface keeps the alpha of what is drawn). */
+static void canvas_replay_gdiplus(Canvas* cv, GpGraphics* base, int start, int end,
+                                  double ox, double oy, int width, int height,
+                                  unsigned int wash_argb) {
+    GpGraphics* g = base;
+    if (start < 0) start = 0;
+    if (end > cv->cmd_count) end = cv->cmd_count;
     /* Match GDI's opening white wash so a partially-ported renderer differs
        only where a PORTED command draws -- otherwise every unported scene
        would score a huge MAE for the background alone and the comparison
@@ -13881,9 +13903,7 @@ static void canvas_replay_to_dc_gdiplus(Canvas* cv, HDC mem, int width, int heig
        24 of 24 samples, while row 1 matched legacy. Fill opaque, then
        enable AA for the drawing that follows. */
     GpBrush* wash = NULL;
-    unsigned int wash_argb = 0xFF000000u | ((unsigned)GetRValue(backdrop) << 16)
-                           | ((unsigned)GetGValue(backdrop) << 8) | (unsigned)GetBValue(backdrop);
-    if (GdipCreateSolidFill(wash_argb, &wash) == 0) {
+    if (wash_argb && GdipCreateSolidFill(wash_argb, &wash) == 0) {
         GdipFillRectangleI(g, (GpBrush*)wash, 0, 0, width, height);
         GdipDeleteBrush((GpBrush*)wash);
     }
@@ -13895,6 +13915,8 @@ static void canvas_replay_to_dc_gdiplus(Canvas* cv, HDC mem, int width, int heig
        calls, so a clip left by the previous replay would intersect with this
        one and shrink the visible area a little more every frame. */
     GdipResetClip(g);
+    int moved = ox != 0.0 || oy != 0.0;
+    if (moved) GdipTranslateWorldTransform(g, (float)-ox, (float)-oy, 0);
 
     GpPen* cur_pen = NULL;
     /* Group-layer stack. `g` is redirected at CV_GROUP_BEGIN to draw into an
@@ -13907,11 +13929,13 @@ static void canvas_replay_to_dc_gdiplus(Canvas* cv, HDC mem, int width, int heig
     void*       grp_bmp[GRP_MAX];
     int grp_depth = 0;
     int smooth = 1;   /* CV_IMAGE_SMOOTHING: image_rendering "pixelated" */
-    for (int i = 0; i < cv->cmd_count; i++) {
+    for (int i = start - 1; i >= 0; i--)
+        if (cv->cmds[i].k == CV_IMAGE_SMOOTHING) { smooth = (int)cv->cmds[i].p0; break; }
+    for (int i = start; i < end; i++) {
         CanvasCmd* cmd = &cv->cmds[i];
         switch (cmd->k) {
             case CV_IMAGE_SMOOTHING:
-                smooth = cmd->p0 != 0.0;
+                smooth = (int)cmd->p0;
                 break;
             case CV_GROUP_BEGIN: {
                 if (grp_depth >= GRP_MAX) break;
@@ -13929,6 +13953,7 @@ static void canvas_replay_to_dc_gdiplus(Canvas* cv, HDC mem, int width, int heig
                    alpha into the composite, so the backdrop shows through
                    where the group is empty. */
                 GdipSetSmoothingMode(lg, GDIP_SMOOTHING_AA);
+                if (moved) GdipTranslateWorldTransform(lg, (float)-ox, (float)-oy, 0);
                 grp_saved[grp_depth] = g;
                 grp_bmp[grp_depth] = bmp;
                 grp_depth++;
@@ -13944,6 +13969,8 @@ static void canvas_replay_to_dc_gdiplus(Canvas* cv, HDC mem, int width, int heig
                 float a = (float)cmd->calpha;
                 if (a < 0.0f) a = 0.0f;
                 if (a > 1.0f) a = 1.0f;
+                /* The layer is the surface's size, so it goes back unmoved. */
+                if (moved) GdipTranslateWorldTransform(g, (float)ox, (float)oy, 0);
                 /* Identity colour matrix with the alpha row scaled -- the
                    GDI+ spelling of cairo_paint_with_alpha. */
                 float cm[5][5] = {
@@ -13960,6 +13987,7 @@ static void canvas_replay_to_dc_gdiplus(Canvas* cv, HDC mem, int width, int heig
                 } else {
                     GdipDrawImageRectI(g, bmp, 0, 0, width, height);
                 }
+                if (moved) GdipTranslateWorldTransform(g, (float)-ox, (float)-oy, 0);
                 GdipDeleteGraphics(lg);
                 GdipDisposeImage(bmp);
                 break;
@@ -13982,7 +14010,7 @@ static void canvas_replay_to_dc_gdiplus(Canvas* cv, HDC mem, int width, int heig
                 break;
             case CV_CLEAR: {
                 GpBrush* br = NULL;
-                if (GdipCreateSolidFill(wash_argb, &br) == 0) {
+                if (wash_argb && GdipCreateSolidFill(wash_argb, &br) == 0) {
                     GdipFillRectangleI(g, (GpBrush*)br, 0, 0, width, height);
                     GdipDeleteBrush((GpBrush*)br);
                 }
@@ -15144,7 +15172,9 @@ static void canvas_replay_to_dc_gdiplus(Canvas* cv, HDC mem, int width, int heig
                        unsmoothed -- stated in README's vg.image section. */
                     int enlarging = (ddw > cmd->iw || ddh > cmd->ih);
                     /* image_rendering "pixelated": nearest when shrinking too. */
-                    GdipSetInterpolationMode(g, (enlarging || !smooth) ? 5 /* NearestNeighbor */
+                    /* smooth 2 (a blurred backdrop): smoothed when enlarging too. */
+                    GdipSetInterpolationMode(g, smooth == 2 ? 3 /* Bilinear */
+                                                : (enlarging || !smooth) ? 5 /* NearestNeighbor */
                                                                        : 6 /* HighQualityBilinear */);
                     GdipSetPixelOffsetMode(g, 4 /* PixelOffsetModeHalf */);
                     void* ia = NULL;
@@ -15216,7 +15246,8 @@ static void canvas_replay_to_dc_gdiplus(Canvas* cv, HDC mem, int width, int heig
         }
     }
     if (cur_pen) GdipDeletePen(cur_pen);
-    /* A group left open by a malformed command stream would otherwise leak
+    /* A group left open -- by a malformed command stream, or a range that stops
+       inside one, as a backdrop taken in a group does -- would otherwise leak
        its layer AND silently swallow everything drawn inside it (the layer is
        never composited back). Unwind: paint each pending layer at full alpha,
        innermost first, so the drawing still lands. */
@@ -15224,12 +15255,13 @@ static void canvas_replay_to_dc_gdiplus(Canvas* cv, HDC mem, int width, int heig
         grp_depth--;
         GpGraphics* lg = g;
         g = grp_saved[grp_depth];
+        if (moved) GdipTranslateWorldTransform(g, (float)ox, (float)oy, 0);
         GdipDrawImageRectI(g, grp_bmp[grp_depth], 0, 0, width, height);
+        if (moved) GdipTranslateWorldTransform(g, (float)-ox, (float)-oy, 0);
         GdipDeleteGraphics(lg);
         GdipDisposeImage(grp_bmp[grp_depth]);
     }
     #undef GRP_MAX
-    GdipDeleteGraphics(g);
 }
 
 static void canvas_paint(HWND hwnd, HDC hdc, int width, int height) {
@@ -17514,15 +17546,36 @@ int aether_ui_canvas_painted_pixels_impl(int canvas_id) {
 }
 
 int aether_ui_canvas_cmd_count_impl(int canvas_id) {
-    (void)canvas_id;
-    return -1;
+    if (canvas_id < 1 || canvas_id > canvas_count) return -1;
+    return canvases[canvas_id - 1].cmd_count;
 }
 
+/* The plain GDI renderer keeps no alpha, so with it chosen there is no
+   picture to give and this answers 0, which callers take as "cannot". */
 int aether_ui_canvas_render_range_rgba_impl(int canvas_id, int start, int end,
                                             double ox, double oy,
                                             int width, int height,
                                             unsigned char* out, int out_len) {
-    (void)canvas_id; (void)start; (void)end; (void)ox; (void)oy;
-    (void)width; (void)height; (void)out; (void)out_len;
-    return 0;
+    if (canvas_id < 1 || canvas_id > canvas_count) return 0;
+    if (!out || width <= 0 || height <= 0 || !win32_use_gdiplus()) return 0;
+    int need = width * height * 4;
+    if (out_len < need) return 0;
+    ensure_gdiplus();
+    memset(out, 0, (size_t)need);
+    void* bmp = NULL;
+    GpGraphics* g = NULL;
+    if (GdipCreateBitmapFromScan0(width, height, width * 4, GDIP_FMT_32BPP_ARGB, out, &bmp) != 0 || !bmp)
+        return 0;
+    if (GdipGetImageGraphicsContext(bmp, &g) != 0 || !g) { GdipDisposeImage(bmp); return 0; }
+    canvas_replay_gdiplus(&canvases[canvas_id - 1], g, start, end, ox, oy, width, height, 0);
+    GdipFlush(g, 1 /* FlushIntentionSync */);
+    GdipDeleteGraphics(g);
+    GdipDisposeImage(bmp);
+    /* ARGB is BGRA in memory, and straight already. */
+    for (int i = 0; i < need; i += 4) {
+        unsigned char b = out[i];
+        out[i] = out[i + 2];
+        out[i + 2] = b;
+    }
+    return need;
 }

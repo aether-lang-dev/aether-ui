@@ -94,6 +94,8 @@ backend_new() -> ptr {
         if op == 7 { return canvas_group_begin(be, opts) }
         if op == 8 { return canvas_group_end(be, opts) }
         if op == 9 { return record_one(be, "clip", opts) }
+        if op == 10 { return null }
+        if op == 11 { return record_one(be, "backdrop", opts) }
         return canvas_tappable_raster(be, opts)
     }
     // The image element's blit records as "image" with its dest rect and

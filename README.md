@@ -582,6 +582,33 @@ and scale are exact, a rotation draws the unrotated image into the rotated
 box's bounds. `examples/vg_image_demo` and `tests/vg_image_demo` are the
 example and the pixel-reading spec; sae's `vg.raster` / `vg.image` sit on it.
 
+`image_mask(rgba, w, h)` shows an image only where another picture has ink:
+its alpha times the mask's, the mask stretched over the image's box whatever
+the two sizes are. Borrowed, as `image_pixels` is; `image_mask_bytes(data,
+len)` decodes one. Only the mask's alpha is read, not its colours.
+
+### Frosted glass: `backdrop_blur`
+
+```aether
+rrect(40, 40, 220, 120, 18) {
+    backdrop_blur(12)                       // the blur's standard deviation, in viewBox units
+    fill("rgba(255,255,255,0.25)")          // the glass's tint; fill("none") for clear
+    stroke("rgba(255,255,255,0.5)", 1)      // its edge
+}
+```
+
+Inside the shape's outline, what was drawn before it on the same canvas is
+blurred, and the shape's own paint goes on top: CSS's `backdrop-filter:
+blur()`, for any rect, circle, path or image. It follows the shape's
+transform, `opacity` fades it with the shape, and the shape's own `shadow` is
+not seen through it. Two limits: a *widget* behind the canvas is not blurred,
+and where the canvas was left see-through so is the glass, so paint a
+background first. On Windows the plain GDI renderer
+(`AETHER_UI_WIN32_RENDERER=legacy`) draws the shape without the blur. It is
+worked out at every flush: about 1 ms for a window-sized pane in optimised
+code, 10 ms at `-O0`, besides drawing what is behind it once more.
+`examples/glass_demo` shows both.
+
 ## Reactive state
 
 ```aether
@@ -903,6 +930,7 @@ To find the example that already does what you are writing, start from
 | [`examples/keyhandler_demo`](examples/keyhandler_demo) | window_on_key type-ahead, and accelerator priority |
 | [`examples/filedrop_demo`](examples/filedrop_demo) | on_file_drop, files dropped from another app |
 | [`examples/svgimage_demo`](examples/svgimage_demo) | ui.svg: an SVG file as a widget, drawn through vg |
+| [`examples/glass_demo`](examples/glass_demo) | Frosted glass (`backdrop_blur`) and a picture masked by a picture (`image_mask`) |
 | [`examples/vg_image_demo`](examples/vg_image_demo) | vg.image: a program's RGBA buffer, a decoded PNG, fit modes, opacity and transform in a scene |
 | [`examples/scrollbg_demo`](examples/scrollbg_demo) | small content inside a scroll area, and theming it |
 | [`examples/dropon_demo`](examples/dropon_demo) | a grid's row dragged onto a target: `on_drag`, `widget_rect`, `widget_shown_rect` |

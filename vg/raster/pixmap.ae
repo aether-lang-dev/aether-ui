@@ -1,0 +1,307 @@
+// vg/raster/pixmap.ae — two operations on RGBA8 buffers, pure Aether, so
+// every backend draws the same: the blurred picture behind a shape
+// (vg.backdrop_blur), and a picture with another's alpha (vg.image_mask).
+//
+// Buffers are straight (not premultiplied) RGBA8 in and out, rows packed.
+
+exports (Area, backdrop_area, blur_scale, blurred, box_radius, box_end, masked, masked_size, sum_bytes)
+
+import std.mem
+import std.math
+
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+
+_clamp(v: int, lo: int, hi: int) -> int {
+    if v < lo { return lo }
+    if v > hi { return hi }
+    return v
+}
+
+// ─── blur ────────────────────────────────────────────────────────
+
+// How many pixels one cell of blurred()'s picture covers, each way. A blur
+// leaves nothing finer than its own width, so a wide one is worked out small
+// and drawn large.
+blur_scale(sigma: float) -> int {
+    return _clamp((sigma / 1.5) as int, 1, 8)
+}
+
+// What a blurred backdrop is made of and covers, in canvas px: the pixels to
+// read (x, y, w, h), and the cells to work out (cw x ch, f px each, from
+// (x0, y0)).
+struct Area {
+    x: int
+    y: int
+    w: int
+    h: int
+    x0: int
+    y0: int
+    cw: int      // 0: nothing of the shape is on the canvas
+    ch: int
+    f: int
+}
+
+// The Area for a shape's box on a canvas of W x H: the box, and round it as
+// far as the blur reaches, whatever of that is off the canvas. Freed by the
+// caller.
+backdrop_area(bx: float, by: float, bw: float, bh: float, sigma: float, W: int, H: int) -> ptr {
+    a = malloc(sizeof(Area)) as *Area
+    a.cw = 0
+    l = _clamp(math.floor(bx) as int, 0, W)
+    t = _clamp(math.floor(by) as int, 0, H)
+    r = _clamp(math.ceil(bx + bw) as int, 0, W)
+    b = _clamp(math.ceil(by + bh) as int, 0, H)
+    if r <= l || b <= t || sigma <= 0.0 { return a }
+    f = blur_scale(sigma)
+    pad = (math.ceil(sigma * 3.0 / f) as int + 1) * f
+    a.f = f
+    a.x0 = l - pad
+    a.y0 = t - pad
+    a.cw = (r + pad - a.x0 + f - 1) / f
+    a.ch = (b + pad - a.y0 + f - 1) / f
+    a.x = _clamp(a.x0, 0, W)
+    a.y = _clamp(a.y0, 0, H)
+    a.w = _clamp(r + pad, 0, W) - a.x
+    a.h = _clamp(b + pad, 0, H) - a.y
+    return a
+}
+
+// Three passes of one box come to a Gaussian of `sigma` when each has a
+// third of its variance. A whole number of pixels rarely has, so the box is
+// box_radius each side of its middle, and box_end(sigma) 256ths of the pixel
+// past either end.
+box_radius(sigma: float) -> int {
+    return ((math.sqrt(4.0 * sigma * sigma + 1.0) - 1.0) / 2.0) as int
+}
+box_end(sigma: float) -> int {
+    v = sigma * sigma / 3.0
+    r = box_radius(sigma) * 1.0
+    return (256.0 * (2.0 * r + 1.0) * (r * (r + 1.0) - 3.0 * v) / (6.0 * (v - (r + 1.0) * (r + 1.0))) + 0.5) as int
+}
+
+// The cw x ch cells, `f` px each way, whose top-left is at canvas px
+// (x0, y0), blurred by `sigma` canvas px. `src` is sw x sh with its own
+// top-left at canvas px (ox, oy); past its edges its edge pixels go on, so
+// a shape at the canvas's edge does not fade there. A new buffer.
+blurred(src: ptr, sw: int, sh: int, ox: int, oy: int,
+        x0: int, y0: int, cw: int, ch: int, f: int, sigma: float) -> ptr {
+    n = cw * ch * 4
+    a = malloc(n)
+    // Down to cells, premultiplied: the average of every one of its pixels,
+    // since leaving some out would beat with a fine pattern behind.
+    for (j = 0; j < ch; j++) {
+        for (i = 0; i < cw; i++) {
+            r = 0; g = 0; b = 0; al = 0; k = 0
+            for (v = 0; v < f; v++) {
+                row = _clamp(y0 + j * f + v - oy, 0, sh - 1) * sw
+                for (u = 0; u < f; u++) {
+                    o = (row + _clamp(x0 + i * f + u - ox, 0, sw - 1)) * 4
+                    pa = mem.get_byte_unchecked(src, o + 3)
+                    r += mem.get_byte_unchecked(src, o) * pa
+                    g += mem.get_byte_unchecked(src, o + 1) * pa
+                    b += mem.get_byte_unchecked(src, o + 2) * pa
+                    al += pa
+                    k++
+                }
+            }
+            t = (j * cw + i) * 4
+            _1 = mem.set_byte_unchecked(a, t, (r / k + 127) / 255)
+            _2 = mem.set_byte_unchecked(a, t + 1, (g / k + 127) / 255)
+            _3 = mem.set_byte_unchecked(a, t + 2, (b / k + 127) / 255)
+            _4 = mem.set_byte_unchecked(a, t + 3, (al + k / 2) / k)
+        }
+    }
+    // Each pass blurs along x and writes its result turned, so the second
+    // of a pair is the pass along y and turns it back.
+    c = malloc(n)
+    // Less what averaging into cells (1/12) and drawing them smoothed (1/6)
+    // blur by themselves.
+    s = sigma / f
+    if f > 1 { s = math.sqrt(s * s - 0.25) }
+    rad = box_radius(s)
+    end = box_end(s)
+    for (p = 0; p < 3; p++) {
+        _box_turned(a, c, cw, ch, rad, end)
+        _box_turned(c, a, ch, cw, rad, end)
+    }
+    free(c)
+    for (q = 0; q < n; q += 4) {
+        z = mem.get_byte_unchecked(a, q + 3)
+        if z == 0 || z == 255 { continue }
+        for (e = 0; e < 3; e++) {
+            _5 = mem.set_byte_unchecked(a, q + e, _clamp((mem.get_byte_unchecked(a, q + e) * 255 + z / 2) / z, 0, 255))
+        }
+    }
+    return a
+}
+
+_box_turned(src: ptr, dst: ptr, w: int, h: int, rad: int, end: int) {
+    d = (2 * rad + 1) * 256 + 2 * end
+    half = d / 2
+    for (y = 0; y < h; y++) {
+        row = y * w * 4
+        for (ch = 0; ch < 4; ch++) {
+            last = row + (w - 1) * 4 + ch
+            first = mem.get_byte_unchecked(src, row + ch)
+            sum = first * rad
+            for (i = 0; i <= rad; i++) {
+                o = row + i * 4 + ch
+                if o > last { o = last }
+                sum += mem.get_byte_unchecked(src, o)
+            }
+            t = y * 4 + ch
+            for (x = 0; x < w; x++) {
+                into = row + (x + rad + 1) * 4 + ch
+                if into > last { into = last }
+                before = row + ch
+                if x > rad { before = row + (x - rad - 1) * 4 + ch }
+                past = mem.get_byte_unchecked(src, before) + mem.get_byte_unchecked(src, into)
+                _s = mem.set_byte_unchecked(dst, t, (sum * 256 + past * end + half) / d)
+                t += h * 4
+                out = row + ch
+                if x > rad { out = row + (x - rad) * 4 + ch }
+                sum += mem.get_byte_unchecked(src, into) - mem.get_byte_unchecked(src, out)
+            }
+        }
+    }
+}
+
+// ─── mask ────────────────────────────────────────────────────────
+
+// The size to work a masked picture out at, along one axis: the finer of
+// the picture's `n` pixels and the mask's `m` over the `d` canvas px they
+// are drawn in, but never past two a canvas px, which is all a screen shows.
+masked_size(n: int, m: float, d: float) -> int {
+    want = n
+    fine = math.ceil(m) as int
+    if fine > want { want = fine }
+    most = math.ceil(d * 2.0) as int
+    if want > most { want = most }
+    if want < 1 { want = 1 }
+    return want
+}
+
+// The sw x sh window at (sx, sy) of the pw-wide picture `src`, as ow x oh,
+// each pixel's alpha times the mask's there. The mask, mw x mh (only its
+// alpha is read), covers the picture's box, of which this window is drawn in
+// the part from (u0, v0) to (u1, v1), as fractions of it. Outside the mask
+// nothing shows. nearest 1: the picture's own pixels, unsmoothed. A new buffer.
+masked(src: ptr, pw: int, sx: int, sy: int, sw: int, sh: int, nearest: int,
+       mask: ptr, mw: int, mh: int,
+       u0: float, v0: float, u1: float, v1: float, ow: int, oh: int) -> ptr {
+    out = malloc(ow * oh * 4)
+    px = malloc(16)
+    kx = sw * 1.0 / ow
+    ky = sh * 1.0 / oh
+    mkx = (u1 - u0) * mw / ow
+    mky = (v1 - v0) * mh / oh
+    for (y = 0; y < oh; y++) {
+        for (x = 0; x < ow; x++) {
+            t = (y * ow + x) * 4
+            m = _alpha_at(mask, mw, mh, u0 * mw + x * mkx, v0 * mh + y * mky, mkx, mky)
+            if m == 0 {
+                _0 = mem.set_int_unchecked(out, t, 0)
+                continue
+            }
+            if (sw == ow && sh == oh) || nearest == 1 {
+                o = ((sy + (y * ky + ky / 2.0) as int) * pw + sx + (x * kx + kx / 2.0) as int) * 4
+                _1 = mem.set_int_unchecked(out, t, mem.get_int_unchecked(src, o))
+            } else {
+                _colour_at(src, pw, sx, sy, sw, sh, x * kx, y * ky, kx, ky, px)
+                _2 = mem.set_int_unchecked(out, t, mem.get_int_unchecked(px, 0))
+            }
+            _3 = mem.set_byte_unchecked(out, t + 3, (mem.get_byte_unchecked(out, t + 3) * m + 127) / 255)
+        }
+    }
+    free(px)
+    return out
+}
+
+// Where sample `i` of `n` falls for a span of `k` source px from `at`:
+// shrinking, evenly inside the span; enlarging, half a source px either side
+// of its middle, which is linear interpolation once weighted.
+_taps(k: float) -> int {
+    if k <= 1.0 { return 2 }
+    return _clamp(math.ceil(k) as int, 2, 4)
+}
+_tap_at(at: float, k: float, i: int, n: int) -> float {
+    if k <= 1.0 { return at + k / 2.0 - 0.5 + i }
+    return at + k * (i + 0.5) / n
+}
+_tap_weight(p: float, k: float, i: int) -> float {
+    if k > 1.0 { return 1.0 }
+    fr = p - math.floor(p)
+    if i == 0 { return 1.0 - fr }
+    return fr
+}
+
+_alpha_at(m: ptr, w: int, h: int, x: float, y: float, kx: float, ky: float) -> int {
+    if x + kx <= 0.0 || y + ky <= 0.0 || x >= w * 1.0 || y >= h * 1.0 { return 0 }
+    if kx == 1.0 && ky == 1.0 {
+        cx = _clamp((x + 0.5) as int, 0, w - 1)
+        cy = _clamp((y + 0.5) as int, 0, h - 1)
+        return mem.get_byte_unchecked(m, (cy * w + cx) * 4 + 3)
+    }
+    nx = _taps(kx)
+    ny = _taps(ky)
+    sum = 0.0
+    tot = 0.0
+    for (j = 0; j < ny; j++) {
+        py = _tap_at(y, ky, j, ny)
+        wy = _tap_weight(py, ky, j)
+        row = _clamp(math.floor(py) as int, 0, h - 1) * w
+        for (i = 0; i < nx; i++) {
+            px = _tap_at(x, kx, i, nx)
+            wt = wy * _tap_weight(px, kx, i)
+            sum += mem.get_byte_unchecked(m, (row + _clamp(math.floor(px) as int, 0, w - 1)) * 4 + 3) * wt
+            tot += wt
+        }
+    }
+    return (sum / tot + 0.5) as int
+}
+
+_colour_at(s: ptr, pw: int, sx: int, sy: int, sw: int, sh: int,
+           x: float, y: float, kx: float, ky: float, out: ptr) {
+    nx = _taps(kx)
+    ny = _taps(ky)
+    r = 0.0; g = 0.0; b = 0.0; a = 0.0; tot = 0.0
+    for (j = 0; j < ny; j++) {
+        py = _tap_at(y, ky, j, ny)
+        wy = _tap_weight(py, ky, j)
+        row = (sy + _clamp(math.floor(py) as int, 0, sh - 1)) * pw + sx
+        for (i = 0; i < nx; i++) {
+            px = _tap_at(x, kx, i, nx)
+            wt = wy * _tap_weight(px, kx, i)
+            o = (row + _clamp(math.floor(px) as int, 0, sw - 1)) * 4
+            wa = mem.get_byte_unchecked(s, o + 3) * wt
+            r += mem.get_byte_unchecked(s, o) * wa
+            g += mem.get_byte_unchecked(s, o + 1) * wa
+            b += mem.get_byte_unchecked(s, o + 2) * wa
+            a += wa
+            tot += wt
+        }
+    }
+    if a <= 0.0 {
+        _0 = mem.set_int_unchecked(out, 0, 0)
+        return
+    }
+    _1 = mem.set_byte_unchecked(out, 0, (r / a + 0.5) as int)
+    _2 = mem.set_byte_unchecked(out, 1, (g / a + 0.5) as int)
+    _3 = mem.set_byte_unchecked(out, 2, (b / a + 0.5) as int)
+    _4 = mem.set_byte_unchecked(out, 3, (a / tot + 0.5) as int)
+}
+
+// A number that changes when any of the n bytes (a multiple of 4) do, to
+// tell a buffer its owner changed in place.
+sum_bytes(p: ptr, n: int) -> long {
+    long h = 1469598103934665603
+    i = 0
+    while i + 8 <= n {
+        h = (h ^ mem.get_long_unchecked(p, i)) * 1099511628211
+        h = h ^ (h >> 29)
+        i += 8
+    }
+    if i < n { h = (h ^ mem.get_int_unchecked(p, i)) * 1099511628211 }
+    return h
+}

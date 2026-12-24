@@ -12437,10 +12437,8 @@ canvas_cmd_count(cid: int) -> int {
 // does not support it; callers must treat 0 as "cannot cache" and fall back to
 // drawing inline.
 //
-// Real on GTK4 (a cairo image surface) and on macOS (a CGBitmapContext, which
-// un-premultiplies on the way out since this contract is non-premultiplied).
-// WIN32 IS THE ONLY ONE THAT RETURNS 0: this comment used to name macOS as
-// unsupported too, long after the CoreGraphics path landed.
+// Real on every backend, but on Windows not with the plain GDI renderer
+// (AETHER_UI_WIN32_RENDERER=legacy), which keeps no alpha.
 canvas_render_range_rgba(cid: int, start: int, end: int, ox: float, oy: float,
                          width: int, height: int, out: ptr, out_len: int) -> int {
     return aether_ui_canvas_render_range_rgba_impl(cid, start, end, ox, oy, width, height, out, out_len)

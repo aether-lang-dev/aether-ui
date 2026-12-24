@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`backdrop_blur(blur)`: frosted glass, for any AeVG shape.** What was drawn
+  before the shape on its canvas is blurred inside its outline, under the
+  shape's own translucent fill. All five backends and the offscreen one; run
+  on GTK4, macOS, Windows and the iOS simulator. `examples/glass_demo` and its
+  spec show it.
+- **`image_mask(rgba, w, h)`, `image_mask_bytes`**: a `vg` image shown only
+  where another picture has ink. Same places.
+- **`canvas_render_range_rgba` on Windows** (GDI+), so `ui.frames` keeps a
+  frame that has not changed there too, instead of drawing it at every paint.
+  A range that stops inside a group now shows what the group has so far, on
+  every backend.
 - **`zstack_raise(h)`: a zstack's child above the others.** It keeps its
   place, its state and the keyboard, so panels that overlap can come forward
   when they are clicked. All five backends; run on GTK4, macOS and Windows,

@@ -7550,6 +7550,7 @@ static void canvas_replay_range(cairo_t* cr, CanvasState* cs,
     for (int j = start - 1; j >= 0; j--) {
         if (cs->cmds[j].type == CANVAS_IMAGE_SMOOTHING) { smooth = cs->cmds[j].x != 0.0; break; }
     }
+    int open = 0;   /* groups the range has begun and not ended */
     cairo_save(cr);
     for (int i = start; i < end; i++) {
         CanvasCmd* c = &cs->cmds[i];
@@ -7809,13 +7810,23 @@ static void canvas_replay_range(cairo_t* cr, CanvasState* cs,
                 // children don't double-darken (the reason this exists).
                 cairo_push_group(cr);
                 cairo_save(cr);
+                open++;
                 break;
             case CANVAS_GROUP_END:
+                if (open <= 0) break;
+                open--;
                 cairo_restore(cr);
                 cairo_pop_group_to_source(cr);
                 cairo_paint_with_alpha(cr, c->x);
                 break;
         }
+    }
+    /* A range that stops inside a group (a backdrop taken while one is being
+       drawn) shows what the group has so far. */
+    for (; open > 0; open--) {
+        cairo_restore(cr);
+        cairo_pop_group_to_source(cr);
+        cairo_paint(cr);
     }
     cairo_restore(cr);
 }

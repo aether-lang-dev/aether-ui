@@ -15,6 +15,9 @@ The headline result: a static frame's content is produced ONCE and presented
 every paint (`gdraw=1` across 102 paints, previously 108/108), and a frame
 fully covered by an opaque frame is skipped entirely (`ddraw=0`).
 
+*(2026-12: `canvas_render_range_rgba` works on win32 with the GDI+ renderer,
+so it caches there too; what follows about win32 is the plain GDI one.)*
+
 **Occlusion is independent of caching.** It is a Z-order plus containment
 test, so it works on win32 even though `canvas_render_range_rgba` returns 0
 there and nothing is cached: measured `rerender=4 blit=0 cache=0 occ=1/65
