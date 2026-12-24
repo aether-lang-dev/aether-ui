@@ -790,6 +790,34 @@ static const unsigned char half_red_png[] = {
     0xae, 0x42, 0x60, 0x82,
 };
 
+// Whether the system's own STATIC draws its bitmap when asked to print itself
+// away from the DC's corner, as a capture asks each widget to, with nothing of
+// the backend's in it. Windows' does. Wine's prints at the corner (0, 0) and
+// draws nothing at (30, 0), so an image is not in a capture there.
+static int static_prints_its_bitmap(void) {
+    HDC screen = GetDC(NULL), dc = CreateCompatibleDC(screen);
+    HBITMAP red = CreateCompatibleBitmap(screen, 10, 10), out = CreateCompatibleBitmap(screen, 40, 10);
+    ReleaseDC(NULL, screen);
+    HGDIOBJ old = SelectObject(dc, red);
+    PatBlt(dc, 0, 0, 10, 10, BLACKNESS);
+    SetPixel(dc, 5, 5, RGB(255, 0, 0));
+    SelectObject(dc, out);
+    PatBlt(dc, 0, 0, 40, 10, BLACKNESS);
+    HWND h = CreateWindowExW(0, L"STATIC", L"", WS_POPUP | SS_BITMAP, 0, 0, 10, 10, NULL, NULL,
+                             GetModuleHandleW(NULL), NULL);
+    SendMessageW(h, STM_SETIMAGE, IMAGE_BITMAP, (LPARAM)red);
+    SetViewportOrgEx(dc, 30, 0, NULL);
+    SendMessageW(h, WM_PRINT, (WPARAM)dc, PRF_CLIENT | PRF_ERASEBKGND);
+    SetViewportOrgEx(dc, 0, 0, NULL);
+    int drawn = GetPixel(dc, 35, 5) == RGB(255, 0, 0);
+    DestroyWindow(h);
+    SelectObject(dc, old);
+    DeleteDC(dc);
+    DeleteObject(red);
+    DeleteObject(out);
+    return drawn;
+}
+
 static void capture_stacks_widgets_as_the_screen_does(void) {
     int root = aether_ui_vstack_create(0);
     int z = aether_ui_zstack_create();
@@ -873,7 +901,21 @@ static void capture_stacks_widgets_as_the_screen_does(void) {
     expect_eq(room, BLUE, "picture: what is under the room beside it shows");
     expect_eq(clear_top, BLUE, "picture: and through its see-through half");
     expect_eq(clear_low, 0xFF00FF00u, "picture: whatever is there");
-    expect_eq(drawn, RED, "picture: and the rest is drawn");
+    // The rest is drawn: in the bitmap the image shows, inside the shape of
+    // its window, and so in the capture where a STATIC prints.
+    HWND ph = (HWND)aether_ui_get_widget(pic);
+    HRGN shape = CreateRectRgn(0, 0, 0, 0);
+    expect_eq((unsigned)(GetWindowRgn(ph, shape) != ERROR), 1u, "picture: its window has a shape");
+    expect_eq((unsigned)(PtInRegion(shape, 26, 5) != 0), 1u, "picture: with what it draws in it");
+    expect_eq((unsigned)(PtInRegion(shape, 14, 5) != 0), 0u, "picture: and not what it does not");
+    DeleteObject(shape);
+    HDC pdc = CreateCompatibleDC(NULL);
+    HGDIOBJ was = SelectObject(pdc, (HBITMAP)SendMessageW(ph, STM_GETIMAGE, IMAGE_BITMAP, 0));
+    expect_eq((unsigned)GetPixel(pdc, 26, 5), (unsigned)RGB(255, 0, 0), "picture: the rest is red");
+    SelectObject(pdc, was);
+    DeleteDC(pdc);
+    if (static_prints_its_bitmap()) expect_eq(drawn, RED, "picture: and drawn in the capture");
+    else printf("  (this system's STATIC prints nothing away from the corner: the capture has no picture to check)\n");
 }
 
 // A press on a widget the pointer passes through is the press of what is
