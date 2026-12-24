@@ -6096,6 +6096,9 @@ static LRESULT CALLBACK w32_ta_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
             if (w->ta == ta && !ta->quiet) { w32_ta_sync(w, 1); w32_ta_poll(w); }
             return 0;
         }
+        case WM_PRINTCLIENT:   // the driver's picture of a window never painted
+            w32_ta_restyle(w);
+            break;
         case WM_PAINT: {
             w32_ta_restyle(w);
             LRESULT r = DefSubclassProc(hwnd, msg, wp, lp);

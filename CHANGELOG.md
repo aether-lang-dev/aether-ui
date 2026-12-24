@@ -644,6 +644,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was heard only under `AETHER_UI_HEADLESS`, so a spec with a window on screen
   got the real file dialog, waiting for a person. On all five backends;
   `spec_shown_prompt` covers it. From the Slint ports, for GTK4.
+- **Windows: a text area's colours are in the driver's `/screenshot`** of a
+  window that is not on the screen. It took them only when it was painted, so
+  the picture showed it white.
 - **The driver's `/widget/{id}/a11y` gives up to 4095 bytes of a description**,
   not 511. Reported by the Slint ports.
 - **A text field as low as it is asked to be, on GTK4.** The theme's own
