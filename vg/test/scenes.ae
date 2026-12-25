@@ -17,13 +17,15 @@
 // whole-pixel move moves the pixels. scene_build(i) is the same scene for a
 // vg() or frame(off) block.
 
-exports ( scene_count, scene_name, scene_build, surface, surface_of_scale, surface_draw, surface_work, surface_track, surface_draw_damage, surface_poke, surface_width, surface_height, SCENE_W, SCENE_H )
+exports ( scene_count, scene_name, scene_build, surface, surface_of_scale, surface_draw, surface_work, surface_track, surface_draw_damage, surface_poke, surface_width, surface_height, SCENE_W, SCENE_H,
+          surface_rec, surface_rec_of_scale, surface_rec_draw, surface_rec_kind, surface_rec_backend )
 
 import vg
 import vg (rect, rrect, circle, line, path, text_anchored, g, defs, fill, stroke, opacity,
            transform, linejoin, linecap, clip_path, shadow, backdrop_blur, css, css_class)
 import std.string
 import vg.backend.pixels
+import vg.backend.records
 import vg.grammar.factories
 import vg.grammar.context
 
@@ -75,8 +77,9 @@ scene_build(_ctx: ptr, i: int) {
 struct Surface {
     w: int
     h: int
-    px: ptr       // the pixels backend
+    px: ptr       // the pixels backend, or the records backend (surface_rec)
     scene: ptr
+    kind: int     // what the last surface_rec_draw drew: draw.NONE, PART, ALL
 }
 
 surface(i: int, scale: int, dx: int, dy: int) -> ptr {
@@ -91,11 +94,38 @@ surface_of_scale(i: int, scale: int) -> ptr {
 }
 
 _surface(i: int, scale: int, dx: int, dy: int, be_scale: int) -> ptr {
+    return _surface_on(i, scale, dx, dy, be_scale, 0)
+}
+
+// The same scenes on the backend that keeps records (vg.backend.records)
+// and draws them afterwards: surface_rec_draw for a frame.
+surface_rec(i: int, scale: int) -> ptr { return _surface_on(i, scale, 0, 0, 1, 1) }
+surface_rec_of_scale(i: int, scale: int) -> ptr { return _surface_on(i, 1, 0, 0, scale, 1) }
+
+// A frame: the ops once, into records; then what they changed, drawn.
+surface_rec_draw(p: ptr) -> ptr {
+    sf = p as *Surface
+    records.records_begin(sf.px)
+    vg.vg_flush(sf.scene)
+    records.records_end(sf.px)
+    sf.kind = records.records_draw(sf.px)
+    return records.records_pixels(sf.px)
+}
+surface_rec_kind(p: ptr) -> int { sf = p as *Surface; return sf.kind }
+surface_rec_backend(p: ptr) -> ptr { sf = p as *Surface; return sf.px }
+
+_surface_on(i: int, scale: int, dx: int, dy: int, be_scale: int, rec: int) -> ptr {
     sf = malloc(sizeof(Surface)) as *Surface
     sf.w = SCENE_W * scale * be_scale
     sf.h = SCENE_H * scale * be_scale
-    sf.px = pixels.pixels_backend_new(sf.w, sf.h)
-    pixels.pixels_set_scale(sf.px, be_scale * 1.0)
+    sf.kind = 0
+    if rec == 1 {
+        sf.px = records.records_backend_new(sf.w, sf.h)
+        records.records_set_scale(sf.px, be_scale * 1.0)
+    } else {
+        sf.px = pixels.pixels_backend_new(sf.w, sf.h)
+        pixels.pixels_set_scale(sf.px, be_scale * 1.0)
+    }
     fopts = factories.opts_new()
     // The move in page units, in sixteenths: exact in binary whatever the scale.
     factories.opts_set_view_box(fopts, "${_frac(-dx, scale)} ${_frac(-dy, scale)} ${SCENE_W} ${SCENE_H}")

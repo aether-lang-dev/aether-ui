@@ -1,0 +1,1044 @@
+// vgcore/draw.ae — a scene's records as pixels, on the CPU.
+//
+// One consumer of vgcore.scene; vgcore.batch is another. It reads the
+// scene through its accessors and writes a premultiplied RGBA8 buffer of
+// its own with the rest of this directory: lines from outline, coverage
+// from cover, colour from paint, onto a surface.
+//
+//   d = draw.draw_new(800, 600)
+//   draw.draw_scene(d, s)                 // all of it
+//   …the scene changes…
+//   kind = draw.draw_damage(d, s)         // only what the change touched
+//   scene.scene_damage_clear(s)           // once everyone has drawn
+//   buf = draw.draw_pixels(d)             // w * h * 4 bytes, rows top down
+//
+// draw_damage leaves the buffer what draw_scene would have, to the byte
+// (vgcore/test/test_scene.ae): a shape that reaches into a damaged
+// rectangle has its coverage worked out as for the whole shape, and only
+// the painting of it keeps to the rectangle.
+//
+// EFFECTIVE, NOT REQUESTED. What it cannot draw as asked it does not draw,
+// and counts (draw_skipped):
+//   a picture under a transform that turns or skews it;
+//   glyphs when no one has said where their outlines come from
+//   (draw_glyph_source).
+// What it draws nearly as asked:
+//   a stroke, a radial gradient and a rounded corner under a transform that
+//   stretches one way more than another are those of the mean stretch;
+//   a linear gradient under one is the gradient between its two ends moved.
+//
+// Glyphs are masks, kept by face, size and quarter pixel (vgcore.masks),
+// when they are upright, no taller than 64 pixels and opaque; else their
+// outlines are filled. The face is the caller's: draw_glyph_source says how
+// to get a glyph's outline from it.
+//
+// Nothing of the toolkit and nothing of vg (ci.sh keeps it so).
+
+exports (
+    draw_new, draw_free, draw_width, draw_height, draw_pixels, draw_at,
+    draw_scene, draw_damage, draw_items, draw_rect,
+    draw_glyph_source, draw_glyph_point, draw_glyph_contour,
+    draw_work, draw_skipped, draw_drawn,
+    NONE, PART, ALL
+)
+
+import std.mem
+import std.math
+import std.floatarr
+import vgcore.scene
+import vgcore.cover
+import vgcore.outline
+import vgcore.paint
+import vgcore.surface
+import vgcore.flatten
+import vgcore.masks
+import vgcore.pixmap
+
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+
+const NONE: int = 0
+const PART: int = 1
+const ALL: int = 2
+
+const GLYPH_MOST_EM: float = 64.0
+const GLYPH_FACES: int = 16
+
+struct Draw {
+    w: int
+    h: int
+    base: ptr        // premultiplied RGBA8, w*h*4: the picture
+    target: ptr      // where items draw: base, or the innermost layer
+    clip: ptr        // the mask of the clip in force (w*h, 0..255), or null
+    cov: ptr         // floatarr w+2: one pixel row's coverage
+    ol: ptr          // vgcore.outline: the lines of the shape at hand
+    pt: ptr          // vgcore.paint: its paint
+    cv: ptr          // vgcore.cover: the patch a fill is worked out in
+    pts: ptr         // floatarr: points moved or copied out of the pool
+    s: float         // device pixels to a unit, of the scene at hand
+    mask_mode: int   // 1 while a clip's outline is being filled into `mask`
+    mask: ptr
+    clips: ptr       // this pass's masks, a pointer a clip slot
+    n_clips: int
+    lays: ptr        // open layers: the target under each (a pointer), innermost last
+    lay_n: int
+    lay_cap: int
+    glass: ptr       // the blurred backdrop last taken, and its Area
+    garea: ptr
+    glyphs: ptr      // vgcore.masks
+    faces: ptr       // the faces those are of, GLYPH_FACES pointers
+    n_faces: int
+    gsrc: ptr        // closure (sink, face, gid, chords): a glyph's outline
+    gpts: ptr        // floatarr: the outline being given, font units
+    gn: int
+    gends: ptr       // floatarr: the last point of each contour
+    gnc: int
+    part: int        // 1: drawing a rectangle of the picture alone
+    rx0: int         // the rectangle drawing keeps to (x1, y1 one past)
+    ry0: int
+    rx1: int
+    ry1: int
+    n_fills: int     // since the last whole draw: shapes filled,
+    n_edges: int     //   the lines they were made of,
+    n_rows: int      //   rows composited,
+    n_px: int        //   and the pixels those rows looked at
+    skipped: int     // items not drawn as asked
+    drawn: int       // items drawn in the last draw
+}
+
+draw_new(w: int, h: int) -> ptr {
+    d = malloc(sizeof(Draw)) as *Draw
+    d.w = w
+    d.h = h
+    d.base = malloc(w * h * 4)
+    _z = mem.set(d.base, 0, w * h * 4)
+    d.target = d.base
+    d.clip = null
+    d.cov, _e1 = floatarr.new(w + 2)
+    d.ol = outline.outline_new()
+    d.pt = paint.paint_new()
+    d.cv = cover.cover_new()
+    d.pts, _e2 = floatarr.new(1024)
+    d.s = 1.0
+    d.mask_mode = 0
+    d.mask = null
+    d.clips = null
+    d.n_clips = 0
+    d.lay_cap = 8
+    d.lays = malloc(d.lay_cap * 8)
+    d.lay_n = 0
+    d.glass = null
+    d.garea = null
+    d.glyphs = masks.masks_new(4194304)
+    d.faces = malloc(GLYPH_FACES * 8)
+    d.n_faces = 0
+    d.gsrc = null
+    d.gpts, _e3 = floatarr.new(512)
+    d.gn = 0
+    d.gends, _e4 = floatarr.new(32)
+    d.gnc = 0
+    d.part = 0
+    d.rx0 = 0
+    d.ry0 = 0
+    d.rx1 = w
+    d.ry1 = h
+    d.n_fills = 0
+    d.n_edges = 0
+    d.n_rows = 0
+    d.n_px = 0
+    d.skipped = 0
+    d.drawn = 0
+    return d as ptr
+}
+
+draw_free(p: ptr) {
+    if p == null { return }
+    d = p as *Draw
+    _glass_drop(d)
+    free(d.base)
+    floatarr.floatarr_free(d.cov)
+    outline.outline_free(d.ol)
+    paint.paint_free(d.pt)
+    cover.cover_free(d.cv)
+    floatarr.floatarr_free(d.pts)
+    free(d.lays)
+    masks.masks_free(d.glyphs)
+    free(d.faces)
+    floatarr.floatarr_free(d.gpts)
+    floatarr.floatarr_free(d.gends)
+    free(p)
+}
+
+draw_width(p: ptr) -> int { d = p as *Draw; return d.w }
+draw_height(p: ptr) -> int { d = p as *Draw; return d.h }
+// The picture: premultiplied RGBA8, w*h*4 bytes, rows top down. Borrowed.
+draw_pixels(p: ptr) -> ptr { d = p as *Draw; return d.base }
+// One pixel as straight (r, g, b, a).
+draw_at(p: ptr, x: int, y: int) -> (int, int, int, int) {
+    d = p as *Draw
+    return surface.surface_pixel(d.base, d.w, d.h, x, y)
+}
+// What the draws since the last whole one asked: shapes filled, the lines
+// they were made of, rows composited, pixels those rows looked at.
+draw_work(p: ptr) -> (int, int, int, int) {
+    d = p as *Draw
+    return d.n_fills, d.n_edges, d.n_rows, d.n_px
+}
+// Items of the last draw that were not drawn as asked, and that were drawn.
+draw_skipped(p: ptr) -> int { d = p as *Draw; return d.skipped }
+draw_drawn(p: ptr) -> int { d = p as *Draw; return d.drawn }
+
+// ─── glyph outlines, from the caller ─────────────────────────────
+
+// draw_glyph_source(d, cb) — where a glyph's outline comes from:
+// cb(sink, face, gid, chords) gives glyph `gid` of `face` (the pointer the
+// scene was given, scene_face) by calling draw_glyph_point(sink, x, y) for
+// each point of a contour, in font units with y up, each curve cut into
+// `chords` lines, and draw_glyph_contour(sink) as each contour ends.
+draw_glyph_source(p: ptr, cb: @keep fn) {
+    d = p as *Draw
+    d.gsrc = cb
+}
+
+draw_glyph_point(sink: ptr, x: float, y: float) {
+    d = sink as *Draw
+    if (d.gn + 1) * 2 > floatarr.floatarr_size(d.gpts) { d.gpts = _wider(d.gpts, d.gn * 2, (d.gn + 1) * 4) }
+    floatarr.set_unchecked(d.gpts, d.gn * 2, x)
+    floatarr.set_unchecked(d.gpts, d.gn * 2 + 1, y)
+    d.gn = d.gn + 1
+}
+
+draw_glyph_contour(sink: ptr) {
+    d = sink as *Draw
+    if d.gnc + 1 > floatarr.floatarr_size(d.gends) { d.gends = _wider(d.gends, d.gnc, (d.gnc + 1) * 2) }
+    floatarr.set_unchecked(d.gends, d.gnc, (d.gn - 1) * 1.0)
+    d.gnc = d.gnc + 1
+}
+
+_wider(a: @into ptr, used: int, size: int) -> ptr {
+    n, _e = floatarr.new(size)
+    for (i = 0; i < used; i++) { floatarr.set_unchecked(n, i, floatarr.get_unchecked(a, i)) }
+    floatarr.floatarr_free(a)
+    return n
+}
+
+// A glyph's outline into gpts / gends. 0 when no one gives outlines.
+_glyph(d: *Draw, face: ptr, gid: int, chords: int) -> int {
+    d.gn = 0
+    d.gnc = 0
+    if d.gsrc == null { return 0 }
+    _ask(d.gsrc, d as ptr, face, gid, chords)
+    return 1
+}
+_ask(cb: fn, sink: ptr, face: ptr, gid: int, chords: int) {
+    cb(sink, face, gid, chords)
+}
+
+// ─── drawing a scene ─────────────────────────────────────────────
+
+// draw_scene(d, s) — every item, onto a cleared picture.
+draw_scene(p: ptr, s: ptr) {
+    d = p as *Draw
+    scene.scene_settle(s)
+    _counts(d)
+    _pass(d, s, 0, 0, d.w, d.h, 0, null, 0)
+}
+
+// draw_damage(d, s) — what the scene says changed since its damage was
+// last cleared: NONE, PART (its rectangles, drawn) or ALL (all of it,
+// drawn). The scene's damage is left for the next consumer:
+// scene.scene_damage_clear when all have drawn.
+draw_damage(p: ptr, s: ptr) -> int {
+    d = p as *Draw
+    scene.scene_settle(s)
+    if scene.scene_damage_all(s) == 1 {
+        _counts(d)
+        _pass(d, s, 0, 0, d.w, d.h, 0, null, 0)
+        return ALL
+    }
+    n = scene.scene_damage_count(s)
+    if n == 0 { return NONE }
+    _counts(d)
+    for (k = 0; k < n; k++) {
+        x0, y0, x1, y1 = scene.scene_damage_rect(s, k)
+        _pass(d, s, x0, y0, x1, y1, 1, null, 0)
+    }
+    return PART
+}
+
+// draw_rect(d, s, x0, y0, x1, y1) — that rectangle of the picture alone
+// (x1, y1 one past), whatever the scene's damage says.
+draw_rect(p: ptr, s: ptr, x0: int, y0: int, x1: int, y1: int) {
+    d = p as *Draw
+    scene.scene_settle(s)
+    if x0 < 0 { x0 = 0 }
+    if y0 < 0 { y0 = 0 }
+    if x1 > d.w { x1 = d.w }
+    if y1 > d.h { y1 = d.h }
+    if x0 >= x1 || y0 >= y1 { return }
+    _pass(d, s, x0, y0, x1, y1, 1, null, 0)
+}
+
+// draw_items(d, s, list, n) — the `n` items whose numbers are the ints at
+// `list`, in that sequence, onto a cleared picture: for a sequence other
+// than the scene's own (vgcore.batch's, by order).
+draw_items(p: ptr, s: ptr, list: ptr, n: int) {
+    d = p as *Draw
+    scene.scene_settle(s)
+    _counts(d)
+    _pass(d, s, 0, 0, d.w, d.h, 0, list, n)
+}
+
+_counts(d: *Draw) {
+    d.n_fills = 0
+    d.n_edges = 0
+    d.n_rows = 0
+    d.n_px = 0
+    d.skipped = 0
+    d.drawn = 0
+}
+
+_pass(d: *Draw, s: ptr, x0: int, y0: int, x1: int, y1: int, part: int, list: ptr, ln: int) {
+    d.s = scene.scene_scale(s)
+    outline.outline_set_scale(d.ol, d.s)
+    paint.paint_set_scale(d.pt, d.s)
+    d.part = part
+    d.rx0 = x0
+    d.ry0 = y0
+    d.rx1 = x1
+    d.ry1 = y1
+    d.target = d.base
+    d.clip = null
+    d.lay_n = 0
+    if part == 1 {
+        surface.surface_clear_in(d.base, d.w, x0, y0, x1, y1)
+    } else {
+        _z = mem.set(d.base, 0, d.w * d.h * 4)
+    }
+    d.n_clips = scene.scene_clip_count(s)
+    d.clips = malloc(d.n_clips * 8 + 8)
+    _c = mem.set(d.clips, 0, d.n_clips * 8 + 8)
+    n = scene.scene_count(s)
+    if list != null { n = ln }
+    for (k = 0; k < n; k++) {
+        i = k
+        if list != null { i = mem.get_int_unchecked(list, k * 4) }
+        kind = scene.scene_kind(s, i)
+        if kind == scene.GONE { continue }
+        if (scene.scene_flags(s, i) & scene.F_HIDDEN) != 0 && kind != scene.LAYER && kind != scene.LAYER_END { continue }
+        if kind == scene.BACKDROP_TAKE {
+            // (a part is never drawn with a backdrop in reach: scene.ae)
+            if part == 0 { _backdrop_take(d, s, i) }
+            continue
+        }
+        bx0, by0, bx1, by1 = scene.scene_box(s, i)
+        if bx0 >= bx1 || by0 >= by1 { continue }
+        if bx0 >= x1 || bx1 <= x0 || by0 >= y1 || by1 <= y0 { continue }
+        if kind == scene.LAYER { _layer_begin(d, bx0, by0, bx1, by1); continue }
+        if kind == scene.LAYER_END { _layer_end(d, s, i, bx0, by0, bx1, by1); continue }
+        cl = scene.scene_item_clip(s, i)
+        d.clip = null
+        if cl > 0 { d.clip = _clip_mask(d, s, cl) }
+        d.drawn = d.drawn + 1
+        if kind == scene.FILL { _do_fill(d, s, i); continue }
+        if kind == scene.STROKE { _do_stroke(d, s, i); continue }
+        if kind == scene.RECT { _do_rect(d, s, i); continue }
+        if kind == scene.DISC { _do_disc(d, s, i, 0); continue }
+        if kind == scene.RING { _do_disc(d, s, i, 1); continue }
+        if kind == scene.GLYPHS { _do_glyphs(d, s, i); continue }
+        if kind == scene.IMAGE { _do_image(d, s, i); continue }
+        if kind == scene.BACKDROP {
+            if part == 0 { _backdrop(d) }
+            continue
+        }
+        // a kind this consumer does not know
+        d.drawn = d.drawn - 1
+        d.skipped = d.skipped + 1
+    }
+    // (a scene with a layer left open: it lands as it is)
+    while d.lay_n > 0 {
+        d.lay_n = d.lay_n - 1
+        under = mem.get_ptr_unchecked(d.lays, d.lay_n * 8)
+        surface.surface_over_in(d.target, under, d.w, x0, y0, x1, y1, 1.0)
+        free(d.target)
+        d.target = under
+    }
+    for (c = 0; c < d.n_clips; c++) {
+        m = mem.get_ptr_unchecked(d.clips, c * 8)
+        if m != null { free(m) }
+    }
+    free(d.clips)
+    d.clips = null
+    d.clip = null
+    _glass_drop(d)
+    d.part = 0
+    d.rx0 = 0
+    d.ry0 = 0
+    d.rx1 = d.w
+    d.ry1 = d.h
+}
+
+// ─── transforms ──────────────────────────────────────────────────
+
+// How much the mean length changes under a transform.
+_stretch(a: float, b: float, c: float, d: float) -> float {
+    det = a * d - b * c
+    if det < 0.0 { det = -det }
+    return math.sqrt(det)
+}
+
+// ─── the scan converter ──────────────────────────────────────────
+
+// Fill the lines gathered so far with the paint at hand (or, in mask mode,
+// into the clip being built), then forget them.
+_fill(d: *Draw, evenodd: int) {
+    ne = outline.outline_count(d.ol)
+    if ne == 0 { return }
+    d.n_fills = d.n_fills + 1
+    d.n_edges = d.n_edges + ne
+    e = outline.outline_lines(d.ol)
+    ymin = floatarr.get_unchecked(e, 1)
+    ymax = ymin
+    xmin = floatarr.get_unchecked(e, 0)
+    xmax = xmin
+    for (i = 0; i < ne; i++) {
+        for (k = 0; k < 2; k++) {
+            ex = floatarr.get_unchecked(e, i * 4 + k * 2)
+            ey = floatarr.get_unchecked(e, i * 4 + k * 2 + 1)
+            if ey < ymin { ymin = ey }
+            if ey > ymax { ymax = ey }
+            if ex < xmin { xmin = ex }
+            if ex > xmax { xmax = ex }
+        }
+    }
+    y0 = math.floor(ymin) as int
+    y1 = math.ceil(ymax) as int
+    if y0 < 0 { y0 = 0 }
+    if y1 > d.h { y1 = d.h }
+    rx0 = math.floor(xmin) as int
+    rx1 = math.ceil(xmax) as int
+    if rx0 < 0 { rx0 = 0 }
+    if rx1 > d.w - 1 { rx1 = d.w - 1 }
+    if y0 >= y1 || rx0 > rx1 { outline.outline_reset(d.ol); return }
+    if d.part == 1 {
+        if rx0 >= d.rx1 || rx1 < d.rx0 || y0 >= d.ry1 || y1 <= d.ry0 { outline.outline_reset(d.ol); return }
+    }
+    cover.cover_begin(d.cv, rx1 - rx0 + 1, y1 - y0)
+    ox = rx0 * 1.0
+    oy = y0 * 1.0
+    for (i = 0; i < ne; i++) {
+        cover.cover_line(d.cv, floatarr.get_unchecked(e, i * 4) - ox, floatarr.get_unchecked(e, i * 4 + 1) - oy,
+                         floatarr.get_unchecked(e, i * 4 + 2) - ox, floatarr.get_unchecked(e, i * 4 + 3) - oy)
+    }
+    for (y = y0; y < y1; y++) {
+        // (drawing a part: the coverage was worked out as for the whole
+        // shape, and the rows outside the part are let go unread)
+        if y < d.ry0 || y >= d.ry1 { cover.cover_row_drop(d.cv, y - y0); continue }
+        if cover.cover_row_rule(d.cv, y - y0, d.cov, rx0, evenodd) == 1 {
+            _row(d, y, rx0 + cover.cover_row_first(d.cv), rx0 + cover.cover_row_last(d.cv))
+        }
+    }
+    outline.outline_reset(d.ol)
+}
+
+// A row of coverage (d.cov, x0 .. x1) onto the target in the paint at hand,
+// or into the clip being built.
+_row(d: *Draw, y: int, x0: int, x1: int) {
+    d.n_rows = d.n_rows + 1
+    d.n_px = d.n_px + x1 - x0 + 1
+    if d.mask_mode == 1 {
+        paint.paint_mask_row(d.mask, d.w, y, x0, x1, d.cov, d.clip)
+        return
+    }
+    if d.part == 1 {
+        paint.paint_row_in(d.pt, d.target, d.w, y, x0, x1, d.cov, d.clip, d.rx0, d.rx1 - 1)
+        return
+    }
+    paint.paint_row(d.pt, d.target, d.w, y, x0, x1, d.cov, d.clip)
+}
+
+// ─── paints ──────────────────────────────────────────────────────
+
+// The paint at hand is paint `pn` of the scene, as transform `xf` leaves
+// it. 0 when there is nothing to paint with.
+_set_paint(d: *Draw, s: ptr, pn: int, xf: int) -> int {
+    if pn < 0 { return 0 }
+    f = scene.scene_floats(s)
+    o = scene.scene_paint_at(s, pn)
+    kind = floatarr.get_unchecked(f, o) as int
+    if kind == 0 {
+        a = floatarr.get_unchecked(f, o + 6)
+        paint.paint_solid(d.pt, floatarr.get_unchecked(f, o + 3), floatarr.get_unchecked(f, o + 4), floatarr.get_unchecked(f, o + 5), a)
+        if a <= 0.0 { return 0 }
+        return 1
+    }
+    n = floatarr.get_unchecked(f, o + 2) as int
+    if n == 0 { return 0 }
+    paint.paint_stops_clear(d.pt)
+    for (k = 0; k < n; k++) {
+        q = o + 16 + k * 5
+        _k = paint.paint_stop(d.pt, floatarr.get_unchecked(f, q), floatarr.get_unchecked(f, q + 1), floatarr.get_unchecked(f, q + 2),
+                              floatarr.get_unchecked(f, q + 3), floatarr.get_unchecked(f, q + 4))
+    }
+    spread = floatarr.get_unchecked(f, o + 1) as int
+    g1 = floatarr.get_unchecked(f, o + 7)
+    g2 = floatarr.get_unchecked(f, o + 8)
+    g3 = floatarr.get_unchecked(f, o + 9)
+    g4 = floatarr.get_unchecked(f, o + 10)
+    if kind == 1 {
+        if xf > 0 {
+            a, b, c, dd, e, ff = scene.scene_world(s, xf)
+            paint.paint_linear(d.pt, a * g1 + c * g2 + e, b * g1 + dd * g2 + ff, a * g3 + c * g4 + e, b * g3 + dd * g4 + ff, spread)
+        } else {
+            paint.paint_linear(d.pt, g1, g2, g3, g4, spread)
+        }
+        return 1
+    }
+    rot = floatarr.get_unchecked(f, o + 11)
+    fx = floatarr.get_unchecked(f, o + 12)
+    fy = floatarr.get_unchecked(f, o + 13)
+    if xf > 0 {
+        a, b, c, dd, e, ff = scene.scene_world(s, xf)
+        k = _stretch(a, b, c, dd)
+        paint.paint_radial(d.pt, a * g1 + c * g2 + e, b * g1 + dd * g2 + ff, g3 * k, g4 * k,
+                           rot + math.atan2(b, a) * 180.0 / math.pi(), a * fx + c * fy + e, b * fx + dd * fy + ff, spread)
+    } else {
+        paint.paint_radial(d.pt, g1, g2, g3, g4, rot, fx, fy, spread)
+    }
+    return 1
+}
+
+// ─── paths ───────────────────────────────────────────────────────
+
+// A path's points for outline to read: the pool itself and where they are
+// in it (in points) when nothing moves them and nothing will write to
+// them; else a copy in d.pts, moved by the transform, from 0.
+_points(d: *Draw, s: ptr, g: int, xf: int, copy: int) -> (ptr, int) {
+    f = scene.scene_floats(s)
+    at = floatarr.get_unchecked(f, g + 7) as int
+    if xf <= 0 && copy == 0 { return f, at / 2 }
+    n = floatarr.get_unchecked(f, g + 5) as int
+    if n * 2 > floatarr.floatarr_size(d.pts) { d.pts = _wider(d.pts, 0, n * 2 + 64) }
+    if xf <= 0 {
+        for (i = 0; i < n * 2; i++) { floatarr.set_unchecked(d.pts, i, floatarr.get_unchecked(f, at + i)) }
+        return d.pts, 0
+    }
+    a, b, c, dd, e, ff = scene.scene_world(s, xf)
+    for (i = 0; i < n; i++) {
+        x = floatarr.get_unchecked(f, at + i * 2)
+        y = floatarr.get_unchecked(f, at + i * 2 + 1)
+        floatarr.set_unchecked(d.pts, i * 2, a * x + c * y + e)
+        floatarr.set_unchecked(d.pts, i * 2 + 1, b * x + dd * y + ff)
+    }
+    return d.pts, 0
+}
+
+// Every subpath of the path at `g`, closed, as the lines of a fill.
+_path_fill(d: *Draw, s: ptr, g: int, xf: int) {
+    f = scene.scene_floats(s)
+    src, base = _points(d, s, g, xf, 0)
+    nsubs = floatarr.get_unchecked(f, g + 6) as int
+    for (k = 0; k < nsubs; k++) {
+        outline.outline_fill(d.ol, src, base + (floatarr.get_unchecked(f, g + 8 + k * 3) as int), floatarr.get_unchecked(f, g + 9 + k * 3) as int)
+    }
+}
+
+_do_fill(d: *Draw, s: ptr, i: int) {
+    xf = scene.scene_item_xf(s, i)
+    if _set_paint(d, s, scene.scene_item_paint(s, i), xf) == 0 { return }
+    _path_fill(d, s, scene.scene_item_geom(s, i), xf)
+    _fill(d, scene.scene_flags(s, i) & scene.F_EVENODD)
+}
+
+_do_stroke(d: *Draw, s: ptr, i: int) {
+    xf = scene.scene_item_xf(s, i)
+    if _set_paint(d, s, scene.scene_item_paint(s, i), xf) == 0 { return }
+    f = scene.scene_floats(s)
+    g = scene.scene_item_geom(s, i)
+    aux = scene.scene_item_aux(s, i)
+    width = floatarr.get_unchecked(f, aux)
+    if xf > 0 {
+        a, b, c, dd, _e, _ff = scene.scene_world(s, xf)
+        width = width * _stretch(a, b, c, dd)
+    }
+    flags = scene.scene_flags(s, i)
+    // (outline drops repeated points in place: never in the scene's pool)
+    src, base = _points(d, s, g, xf, 1)
+    nsubs = floatarr.get_unchecked(f, g + 6) as int
+    for (k = 0; k < nsubs; k++) {
+        closed = 0
+        if floatarr.get_unchecked(f, g + 10 + k * 3) != 0.0 { closed = 1 }
+        outline.outline_stroke(d.ol, src, base + (floatarr.get_unchecked(f, g + 8 + k * 3) as int), floatarr.get_unchecked(f, g + 9 + k * 3) as int,
+                               closed, width, (flags >> scene.CAP_SHIFT) & 3, (flags >> scene.JOIN_SHIFT) & 3, floatarr.get_unchecked(f, aux + 1))
+    }
+    _fill(d, 0)
+}
+
+// ─── rectangles and discs ────────────────────────────────────────
+
+// Point k of the polygon at hand, moved by the transform (a .. ff) when `xf`.
+_poly(d: *Draw, k: int, x: float, y: float, xf: int, a: float, b: float, c: float, dd: float, e: float, ff: float) {
+    if xf > 0 {
+        outline.outline_point(d.ol, k, a * x + c * y + e, b * x + dd * y + ff)
+        return
+    }
+    outline.outline_point(d.ol, k, x, y)
+}
+
+_do_rect(d: *Draw, s: ptr, i: int) {
+    xf = scene.scene_item_xf(s, i)
+    if _set_paint(d, s, scene.scene_item_paint(s, i), xf) == 0 { return }
+    f = scene.scene_floats(s)
+    g = scene.scene_item_geom(s, i)
+    x = floatarr.get_unchecked(f, g + 4)
+    y = floatarr.get_unchecked(f, g + 5)
+    x2 = floatarr.get_unchecked(f, g + 6)
+    y2 = floatarr.get_unchecked(f, g + 7)
+    rx = floatarr.get_unchecked(f, g + 8)
+    ry = floatarr.get_unchecked(f, g + 9)
+    a = 1.0
+    b = 0.0
+    c = 0.0
+    dd = 1.0
+    e = 0.0
+    ff = 0.0
+    if xf > 0 { a, b, c, dd, e, ff = scene.scene_world(s, xf) }
+    if rx <= 0.0 || ry <= 0.0 {
+        _poly(d, 0, x, y, xf, a, b, c, dd, e, ff)
+        _poly(d, 1, x2, y, xf, a, b, c, dd, e, ff)
+        _poly(d, 2, x2, y2, xf, a, b, c, dd, e, ff)
+        _poly(d, 3, x, y2, xf, a, b, c, dd, e, ff)
+        outline.outline_close(d.ol, 4, 0)
+        _fill(d, 0)
+        return
+    }
+    if x2 < x { t = x; x = x2; x2 = t }
+    if y2 < y { t2 = y; y = y2; y2 = t2 }
+    if rx > (x2 - x) / 2.0 { rx = (x2 - x) / 2.0 }
+    if ry > (y2 - y) / 2.0 { ry = (y2 - y) / 2.0 }
+    // a quarter of an ellipse a corner, with as many chords as the pixels
+    // it is drawn in ask for
+    big = rx
+    if ry > big { big = ry }
+    q = (big * d.s * _stretch(a, b, c, dd) * 0.4) as int + 3
+    if q > 64 { q = 64 }
+    n = 0
+    for (corner = 0; corner < 4; corner++) {
+        cx = x2 - rx
+        cy = y + ry
+        if corner == 1 { cy = y2 - ry }
+        if corner == 2 { cx = x + rx; cy = y2 - ry }
+        if corner == 3 { cx = x + rx }
+        from = (corner - 1) * math.pi() / 2.0
+        for (k = 0; k <= q; k++) {
+            ang = from + (k * 1.0) * math.pi() / 2.0 / (q * 1.0)
+            _poly(d, n, cx + rx * math.cos(ang), cy + ry * math.sin(ang), xf, a, b, c, dd, e, ff)
+            n = n + 1
+        }
+    }
+    outline.outline_close(d.ol, n, 0)
+    _fill(d, 0)
+}
+
+// A disc (ring 0) or a ring (1): a circle and, for a ring, a smaller one
+// turned the other way.
+_do_disc(d: *Draw, s: ptr, i: int, ring: int) {
+    xf = scene.scene_item_xf(s, i)
+    if _set_paint(d, s, scene.scene_item_paint(s, i), xf) == 0 { return }
+    f = scene.scene_floats(s)
+    g = scene.scene_item_geom(s, i)
+    cx = floatarr.get_unchecked(f, g + 4)
+    cy = floatarr.get_unchecked(f, g + 5)
+    r = floatarr.get_unchecked(f, g + 6)
+    if xf <= 0 {
+        if ring == 0 {
+            outline.outline_disc(d.ol, cx, cy, r, 0)
+        } else {
+            hw = floatarr.get_unchecked(f, g + 7) / 2.0
+            outline.outline_disc(d.ol, cx, cy, r + hw, 1)
+            n0 = outline.outline_count(d.ol)
+            outline.outline_disc(d.ol, cx, cy, r - hw, 1)
+            outline.outline_reverse_from(d.ol, n0)
+        }
+        _fill(d, 0)
+        return
+    }
+    a, b, c, dd, e, ff = scene.scene_world(s, xf)
+    if ring == 0 {
+        _circle(d, cx, cy, r, 0, a, b, c, dd, e, ff)
+    } else {
+        hw = floatarr.get_unchecked(f, g + 7) / 2.0
+        _circle(d, cx, cy, r + hw, 1, a, b, c, dd, e, ff)
+        n0 = outline.outline_count(d.ol)
+        _circle(d, cx, cy, r - hw, 1, a, b, c, dd, e, ff)
+        outline.outline_reverse_from(d.ol, n0)
+    }
+    _fill(d, 0)
+}
+
+// A circle under a transform: its points moved, so a stretch makes the
+// ellipse it should.
+_circle(d: *Draw, cx: float, cy: float, r: float, same_way: int, a: float, b: float, c: float, dd: float, e: float, ff: float) {
+    if r <= 0.0 { return }
+    n = (r * d.s * _stretch(a, b, c, dd) * 1.5) as int + 12
+    if n > 256 { n = 256 }
+    step = math.tau() / (n * 1.0)
+    for (k = 0; k < n; k++) {
+        ang = step * k
+        x = cx + r * math.cos(ang)
+        y = cy + r * math.sin(ang)
+        outline.outline_point(d.ol, k, a * x + c * y + e, b * x + dd * y + ff)
+    }
+    outline.outline_close(d.ol, n, same_way)
+}
+
+// ─── glyphs ──────────────────────────────────────────────────────
+
+_do_glyphs(d: *Draw, s: ptr, i: int) {
+    xf = scene.scene_item_xf(s, i)
+    pn = scene.scene_item_paint(s, i)
+    if _set_paint(d, s, pn, xf) == 0 { return }
+    if d.gsrc == null { d.skipped = d.skipped + 1; d.drawn = d.drawn - 1; return }
+    f = scene.scene_floats(s)
+    g = scene.scene_item_geom(s, i)
+    res = scene.scene_item_res(s, i)
+    face = scene.scene_res_ptr(s, res)
+    upem = scene.scene_res_w(s, res) * 1.0
+    if face == null || upem <= 0.0 { return }
+    x = floatarr.get_unchecked(f, g + 4)
+    y = floatarr.get_unchecked(f, g + 5)
+    size = floatarr.get_unchecked(f, g + 6)
+    count = floatarr.get_unchecked(f, g + 7) as int
+    a = 1.0
+    b = 0.0
+    c = 0.0
+    dd = 1.0
+    e = 0.0
+    ff = 0.0
+    if xf > 0 { a, b, c, dd, e, ff = scene.scene_world(s, xf) }
+    upright = 0
+    if b == 0.0 && c == 0.0 && a == dd && a > 0.0 { upright = 1 }
+    em = size * a * d.s
+    if xf <= 0 { em = size * d.s }
+    solid = 0
+    if paint.paint_kind(d.pt) == paint.SOLID && paint.paint_a(d.pt) >= 0.999 { solid = 1 }
+    if upright == 1 && solid == 1 && em <= GLYPH_MOST_EM && em > 0.0 && d.w >= 200 && d.mask_mode == 0 {
+        fi = -1
+        for (k = 0; k < d.n_faces; k++) {
+            if mem.get_ptr_unchecked(d.faces, k * 8) == face { fi = k }
+        }
+        if fi < 0 && d.n_faces < GLYPH_FACES {
+            fi = d.n_faces
+            _f1 = mem.set_ptr_unchecked(d.faces, fi * 8, face)
+            d.n_faces = d.n_faces + 1
+        }
+        if fi >= 0 {
+            _glyphs_masks(d, f, g, count, face, fi, upem, x, y, size, em, xf, a, e, ff)
+            return
+        }
+    }
+    _glyphs_outlines(d, f, g, count, face, upem, x, y, size, xf, a, b, c, dd, e, ff)
+}
+
+// The run from kept masks: each glyph of a face at a size is worked out
+// once for each quarter of a pixel its pen can sit at, and put down
+// wherever it comes again. The baseline sits on a whole pixel row.
+_glyphs_masks(d: *Draw, f: ptr, g: int, count: int, face: ptr, fi: int, upem: float, x: float, y: float, size: float, em: float,
+              xf: int, a: float, e: float, ff: float) {
+    k = em / upem                         // device pixels to a font unit
+    emq = (em * 16.0 + 0.5) as int        // the size, to a sixteenth of a pixel
+    iy = math.floor(y * d.s + 0.5) as int
+    if xf > 0 { iy = math.floor((a * y + ff) * d.s + 0.5) as int }
+    for (n = 0; n < count; n++) {
+        gid = floatarr.get_unchecked(f, g + 8 + n * 2) as int
+        px = (x + floatarr.get_unchecked(f, g + 9 + n * 2) * size / upem) * d.s
+        if xf > 0 { px = (a * (x + floatarr.get_unchecked(f, g + 9 + n * 2) * size / upem) + e) * d.s }
+        ix = math.floor(px) as int
+        sub = ((px - ix * 1.0) * 4.0) as int
+        if sub > 3 { sub = 3 }
+        long key = fi as long
+        key = ((key * 65536 + gid as long) * 65536 + emq as long) * 4 + sub as long
+        m = masks.masks_get(d.glyphs, key)
+        if m == null { m = _glyph_mask(d, face, gid, k, em, sub, key) }
+        mw = masks.mask_w(m)
+        if mw == 0 { continue }
+        mh = masks.mask_h(m)
+        data = masks.mask_data(m)
+        left = ix + masks.mask_left(m)
+        top = iy - masks.mask_top(m)
+        x0 = left
+        if x0 < 0 { x0 = 0 }
+        x1 = left + mw - 1
+        if x1 > d.w - 1 { x1 = d.w - 1 }
+        if x0 > x1 { continue }
+        // (drawing a part: one colour, so each pixel is its own)
+        if x0 < d.rx0 { x0 = d.rx0 }
+        if x1 > d.rx1 - 1 { x1 = d.rx1 - 1 }
+        if x0 > x1 { continue }
+        for (r = 0; r < mh; r++) {
+            ty = top + r
+            if ty < d.ry0 || ty >= d.ry1 { continue }
+            any = 0
+            for (tx = x0; tx <= x1; tx++) {
+                cvr = mem.get_byte_unchecked(data, r * mw + tx - left)
+                if cvr != 0 {
+                    floatarr.set_unchecked(d.cov, tx, cvr / 255.0)
+                    any = 1
+                }
+            }
+            if any == 1 { _row(d, ty, x0, x1) }
+        }
+    }
+}
+
+// One glyph's mask at k device pixels to a font unit, its pen `sub`
+// quarters of a pixel into its pixel, made and kept under `key`.
+_glyph_mask(d: *Draw, face: ptr, gid: int, k: float, em: float, sub: int, key: long) -> ptr {
+    chords = flatten.quad_chords(0.0, 0.0, em * 0.15, 0.0, em * 0.15, em * 0.15, flatten.TOLERANCE * 2.0)
+    if chords < 3 { chords = 3 }
+    _g = _glyph(d, face, gid, chords)
+    n = d.gn
+    if n == 0 { return masks.masks_put(d.glyphs, key, 0, 0, 0, 0) }
+    o = d.gpts
+    off = sub / 4.0
+    mnx = floatarr.get_unchecked(o, 0); mxx = mnx
+    mny = floatarr.get_unchecked(o, 1); mxy = mny
+    for (i = 1; i < n; i++) {
+        vx = floatarr.get_unchecked(o, i * 2)
+        vy = floatarr.get_unchecked(o, i * 2 + 1)
+        if vx < mnx { mnx = vx }
+        if vx > mxx { mxx = vx }
+        if vy < mny { mny = vy }
+        if vy > mxy { mxy = vy }
+    }
+    left = math.floor(mnx * k + off) as int
+    right = math.ceil(mxx * k + off) as int
+    top = math.ceil(mxy * k) as int             // rows above the baseline
+    bottom = math.floor(mny * k) as int
+    w = right - left
+    h = top - bottom
+    if w <= 0 || h <= 0 || w + 2 > d.w { return masks.masks_put(d.glyphs, key, 0, 0, 0, 0) }
+    cover.cover_begin(d.cv, w, h)
+    start = 0
+    for (ci = 0; ci < d.gnc; ci++) {
+        last = floatarr.get_unchecked(d.gends, ci) as int
+        for (i = start; i <= last; i++) {
+            j = i + 1
+            if j > last { j = start }
+            cover.cover_line(d.cv, floatarr.get_unchecked(o, i * 2) * k + off - left * 1.0, top * 1.0 - floatarr.get_unchecked(o, i * 2 + 1) * k,
+                             floatarr.get_unchecked(o, j * 2) * k + off - left * 1.0, top * 1.0 - floatarr.get_unchecked(o, j * 2 + 1) * k)
+        }
+        start = last + 1
+    }
+    m = masks.masks_put(d.glyphs, key, w, h, left, top)
+    data = masks.mask_data(m)
+    for (r = 0; r < h; r++) {
+        if cover.cover_row(d.cv, r, d.cov, 0) == 0 { continue }
+        for (cx = cover.cover_row_first(d.cv); cx <= cover.cover_row_last(d.cv); cx++) {
+            _s = mem.set_byte_unchecked(data, r * w + cx, (floatarr.get_unchecked(d.cov, cx) * 255.0 + 0.5) as int)
+            floatarr.set_unchecked(d.cov, cx, 0.0)
+        }
+    }
+    return m
+}
+
+// The run from its outlines, filled as one shape: for glyphs that are
+// turned, large, or not opaque.
+_glyphs_outlines(d: *Draw, f: ptr, g: int, count: int, face: ptr, upem: float, x: float, y: float, size: float,
+                 xf: int, a: float, b: float, c: float, dd: float, e: float, ff: float) {
+    em = size * d.s * _stretch(a, b, c, dd)
+    chords = flatten.quad_chords(0.0, 0.0, em * 0.15, 0.0, em * 0.15, em * 0.15, flatten.TOLERANCE * 2.0)
+    if chords < 3 { chords = 3 }
+    u = size / upem
+    for (n = 0; n < count; n++) {
+        gid = floatarr.get_unchecked(f, g + 8 + n * 2) as int
+        pen = x + floatarr.get_unchecked(f, g + 9 + n * 2) * u
+        _g = _glyph(d, face, gid, chords)
+        start = 0
+        for (ci = 0; ci < d.gnc; ci++) {
+            last = floatarr.get_unchecked(d.gends, ci) as int
+            for (i = start; i <= last; i++) {
+                _poly(d, i - start, pen + floatarr.get_unchecked(d.gpts, i * 2) * u, y - floatarr.get_unchecked(d.gpts, i * 2 + 1) * u,
+                      xf, a, b, c, dd, e, ff)
+            }
+            outline.outline_close(d.ol, last - start + 1, 0)
+            start = last + 1
+        }
+    }
+    _fill(d, 0)
+}
+
+// ─── pictures ────────────────────────────────────────────────────
+
+_do_image(d: *Draw, s: ptr, i: int) {
+    f = scene.scene_floats(s)
+    g = scene.scene_item_geom(s, i)
+    res = scene.scene_item_res(s, i)
+    rgba = scene.scene_res_ptr(s, res)
+    pw = scene.scene_res_w(s, res)
+    ph = scene.scene_res_h(s, res)
+    if rgba == null || pw <= 0 || ph <= 0 || scene.scene_res_len(s, res) < pw * ph * 4 { return }
+    xf = scene.scene_item_xf(s, i)
+    flags = scene.scene_flags(s, i)
+    dx = floatarr.get_unchecked(f, g + 4)
+    dy = floatarr.get_unchecked(f, g + 5)
+    dw = floatarr.get_unchecked(f, g + 6)
+    dh = floatarr.get_unchecked(f, g + 7)
+    opacity = floatarr.get_unchecked(f, g + 8)
+    if (flags & scene.F_RASTER) != 0 {
+        // pixel for pixel, from the whole pixel nearest where it was put
+        dx = ((dx + 0.5) as int) * 1.0
+        dy = ((dy + 0.5) as int) * 1.0
+        if xf <= 0 && d.s == 1.0 {
+            surface.surface_blit(d.target, d.w, d.rx0, d.ry0, d.rx1, d.ry1, d.clip, rgba, pw, ph, dx as int, dy as int)
+            return
+        }
+    }
+    if xf > 0 {
+        a, b, c, dd, e, ff = scene.scene_world(s, xf)
+        if b != 0.0 || c != 0.0 || a <= 0.0 || dd <= 0.0 {
+            d.skipped = d.skipped + 1
+            d.drawn = d.drawn - 1
+            return
+        }
+        dx = a * dx + e
+        dy = dd * dy + ff
+        dw = dw * a
+        dh = dh * dd
+    }
+    near = 0
+    if (flags & scene.F_PIXELATED) != 0 { near = 1 }
+    surface.surface_image(d.target, d.w, d.rx0, d.ry0, d.rx1, d.ry1, d.clip, rgba, pw, ph, dx * d.s, dy * d.s, dw * d.s, dh * d.s, opacity, near)
+}
+
+// ─── the blurred backdrop ────────────────────────────────────────
+//
+// Taken from the picture with every open layer on it.
+_backdrop_take(d: *Draw, s: ptr, i: int) {
+    _glass_drop(d)
+    f = scene.scene_floats(s)
+    g = scene.scene_item_geom(s, i)
+    sigma = floatarr.get_unchecked(f, g + 8) * d.s
+    ap = pixmap.backdrop_area(floatarr.get_unchecked(f, g + 4) * d.s, floatarr.get_unchecked(f, g + 5) * d.s,
+                              floatarr.get_unchecked(f, g + 6) * d.s, floatarr.get_unchecked(f, g + 7) * d.s, sigma, d.w, d.h)
+    a = ap as *pixmap.Area
+    if a.cw <= 0 { free(ap); return }
+    px = malloc(a.w * a.h * 4)
+    for (y = 0; y < a.h; y++) {
+        for (x = 0; x < a.w; x++) {
+            o = ((a.y + y) * d.w + a.x + x) * 4
+            r = 0; gg = 0; bl = 0; al = 0
+            for (k = 0; k <= d.lay_n; k++) {
+                src = d.target
+                if k < d.lay_n { src = mem.get_ptr_unchecked(d.lays, k * 8) }
+                r, gg, bl, al = surface.surface_under(src, o, r, gg, bl, al)
+            }
+            t = (y * a.w + x) * 4
+            if al > 0 && al < 255 {
+                r = surface.surface_unpremul(r, al)
+                gg = surface.surface_unpremul(gg, al)
+                bl = surface.surface_unpremul(bl, al)
+            }
+            _1 = mem.set_byte_unchecked(px, t, r)
+            _2 = mem.set_byte_unchecked(px, t + 1, gg)
+            _3 = mem.set_byte_unchecked(px, t + 2, bl)
+            _4 = mem.set_byte_unchecked(px, t + 3, al)
+        }
+    }
+    d.glass = pixmap.blurred(px, a.w, a.h, a.x, a.y, a.x0, a.y0, a.cw, a.ch, a.f, sigma)
+    d.garea = ap
+    free(px)
+}
+
+_backdrop(d: *Draw) {
+    if d.glass == null { return }
+    a = d.garea as *pixmap.Area
+    surface.surface_image(d.target, d.w, d.rx0, d.ry0, d.rx1, d.ry1, d.clip, d.glass, a.cw, a.ch,
+                          a.x0 * 1.0, a.y0 * 1.0, (a.cw * a.f) * 1.0, (a.ch * a.f) * 1.0, 1.0, 0)
+    _glass_drop(d)
+}
+
+_glass_drop(d: *Draw) {
+    if d.glass == null { return }
+    free(d.glass)
+    free(d.garea)
+    d.glass = null
+    d.garea = null
+}
+
+// ─── layers and clips ────────────────────────────────────────────
+
+// A layer of its own to draw into: only its box (what is in it reaches no
+// further), and of that only what this pass draws.
+_layer_begin(d: *Draw, x0: int, y0: int, x1: int, y1: int) {
+    if d.lay_n >= d.lay_cap {
+        n = malloc(d.lay_cap * 16)
+        _c = mem.copy(n, d.lays, d.lay_n * 8)
+        free(d.lays)
+        d.lays = n
+        d.lay_cap = d.lay_cap * 2
+    }
+    _1 = mem.set_ptr_unchecked(d.lays, d.lay_n * 8, d.target)
+    d.lay_n = d.lay_n + 1
+    layer = malloc(d.w * d.h * 4)
+    x0, y0, x1, y1 = _within(d, x0, y0, x1, y1)
+    surface.surface_clear_in(layer, d.w, x0, y0, x1, y1)
+    d.target = layer
+}
+
+// The innermost layer onto what is under it, at its opacity.
+_layer_end(d: *Draw, s: ptr, i: int, x0: int, y0: int, x1: int, y1: int) {
+    if d.lay_n == 0 { return }
+    b = scene.scene_item_link(s, i)
+    alpha = 1.0
+    hidden = 0
+    if b >= 0 {
+        alpha = floatarr.get_unchecked(scene.scene_floats(s), scene.scene_item_aux(s, b))
+        if (scene.scene_flags(s, b) & scene.F_HIDDEN) != 0 { hidden = 1 }
+    }
+    d.lay_n = d.lay_n - 1
+    under = mem.get_ptr_unchecked(d.lays, d.lay_n * 8)
+    x0, y0, x1, y1 = _within(d, x0, y0, x1, y1)
+    if hidden == 0 { surface.surface_over_in(d.target, under, d.w, x0, y0, x1, y1, alpha) }
+    free(d.target)
+    d.target = under
+}
+
+// A box, kept to the rectangle this pass draws.
+_within(d: *Draw, x0: int, y0: int, x1: int, y1: int) -> (int, int, int, int) {
+    if x0 < d.rx0 { x0 = d.rx0 }
+    if y0 < d.ry0 { y0 = d.ry0 }
+    if x1 > d.rx1 { x1 = d.rx1 }
+    if y1 > d.ry1 { y1 = d.ry1 }
+    if x0 >= x1 || y0 >= y1 { return 0, 0, 0, 0 }
+    return x0, y0, x1, y1
+}
+
+// The mask of clip `c`: its outline's coverage times its parent's mask,
+// made the first time an item of this pass needs it.
+_clip_mask(d: *Draw, s: ptr, c: int) -> ptr {
+    m = mem.get_ptr_unchecked(d.clips, c * 8)
+    if m != null { return m }
+    par = scene.scene_clip_parent(s, c)
+    ptr under = null
+    if par > 0 { under = _clip_mask(d, s, par) }
+    m = malloc(d.w * d.h)
+    // (only the rows and columns this pass draws are ever read)
+    for (y = d.ry0; y < d.ry1; y++) {
+        _z = mem.fill_at(m, (y * d.w + d.rx0) as long, 0, (d.rx1 - d.rx0) as long)
+    }
+    g = scene.scene_clip_geom(s, c)
+    if g >= 0 {
+        was = d.clip
+        d.clip = under
+        d.mask = m
+        d.mask_mode = 1
+        _path_fill(d, s, g, scene.scene_clip_xf(s, c))
+        _fill(d, scene.scene_clip_rule(s, c))
+        d.mask_mode = 0
+        d.mask = null
+        d.clip = was
+    }
+    _1 = mem.set_ptr_unchecked(d.clips, c * 8, m)
+    return m
+}

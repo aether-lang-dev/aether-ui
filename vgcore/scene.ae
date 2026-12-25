@@ -1,0 +1,2170 @@
+// vgcore/scene.ae — a picture as records: what to draw, held as data.
+//
+// Nothing here draws. A scene is flat arrays that any number of consumers
+// read: vgcore.draw fills pixels from it, vgcore.batch sorts it into the
+// runs a GPU draws in one call each, vgcore.scenedump prints it. A consumer
+// needs the accessors at the foot of this file and nothing else.
+//
+//   s = scene.scene_new(800, 600, 1.0)            // device pixels, and pixels to a unit
+//   red = scene.scene_paint_solid(s, 255.0, 0.0, 0.0, 1.0)
+//   scene.scene_id(s, 7)                          // whose records follow
+//   card = scene.scene_xf(s, 0, 1.0, 0.0, 0.0, 1.0, 40.0, 40.0)
+//   scene.scene_use_xf(s, card)
+//   r = scene.scene_rect(s, 0.0, 0.0, 120.0, 80.0, 8.0, 8.0, red)
+//   …
+//   scene.scene_xf_set(s, card, 1.0, 0.0, 0.0, 1.0, 60.0, 40.0)    // it moves
+//   scene.scene_settle(s)                         // bounds, order, damage
+//   scene.scene_damage_count(s) …                 // the rectangles to draw again
+//   scene.scene_at(s, 70, 50)                     // the record under a point
+//
+// THE SHAPE OF IT
+//
+//   items      64 bytes each, in the order they are painted. Kind, flags, the
+//              caller's id, and indexes: a transform, a clip, a paint, a
+//              resource, where its numbers are in the pool. Its box in device
+//              pixels and its order (below) are worked out, not given.
+//   the pool   one array of numbers: every item's geometry, in the item's
+//              own units, with the box of it first.
+//   transforms 2 x 3 matrices, each with a parent. An item names one. Moving
+//              a group is one matrix written; nothing of its items is touched.
+//   paints     a colour, or a gradient and its stops. An item names one.
+//   clips      an outline and a rule, each inside a parent clip. An item
+//              names one: there is no clip state for a consumer to track.
+//   resources  the only pointers: pictures and font faces of the caller's.
+//
+// Everything refers to everything else by index, so a scene can be copied,
+// kept, compared, sent to another thread or put in a GPU buffer as it is.
+//
+// ORDER
+//
+// Items are painted in the order given. `order` says how little of that
+// order matters: an item's is one more than the highest among the earlier
+// items its box overlaps. Two items of one order touch no pixel in common,
+// so they may be drawn in either sequence, on two threads, or in one GPU
+// call; drawn by ascending order the picture is the same to the byte
+// (vgcore/test/test_scene.ae). A layer's start and end, and a blurred
+// backdrop, are above everything before them and below everything after.
+// The overlap is asked of a grid of 32-pixel cells, each remembering the
+// last few items to reach into it: exact while a cell is not crowded, and
+// past that erring towards more orders than there need be, never fewer.
+//
+// TWO WAYS TO CHANGE IT
+//
+//   Kept    change what is there: a transform (scene_xf_set), a colour
+//           (scene_paint_set_solid), a layer's opacity, a rectangle's sides,
+//           hide or remove an item, append more. scene_settle then knows
+//           what each change touched.
+//   Rebuilt scene_rebuild_begin, give every item again, scene_rebuild_end.
+//           Items are matched to the frame before by id (and how many of
+//           that id came before), not by their place: one more item in the
+//           middle damages itself alone.
+//
+// Either way the damage is up to 8 rectangles that do not overlap, in device
+// pixels. A consumer draws the items whose boxes reach into them.
+//
+// WHAT A CONSUMER MAY NOT BE ABLE TO DO
+//
+// The format says what is wanted; a consumer says what it did. vgcore.draw
+// counts the items it could not draw as asked (draw_skipped). Kinds from
+// HOST up are the caller's own: a consumer that does not know one steps
+// over it, since every item says where its numbers are and its box.
+//
+// NOT HERE YET
+//
+//   Curves. Geometry is polylines, flattened by the caller for the size it
+//   is drawn at (a path's `form` is there for another kind of geometry). A
+//   transform that enlarges a path several times shows its chords.
+//   An item put between two others of a kept scene: items are appended, or
+//   the scene is rebuilt.
+//   Any index but the order grid: scene_at and scene_in read every item's
+//   box (10,000 items: see benchmarks/scene_bench.ae).
+//
+// Nothing of the toolkit and nothing of vg (ci.sh keeps it so).
+
+exports (
+    scene_new, scene_free, scene_clear, scene_width, scene_height, scene_scale, scene_set_scale, scene_bytes,
+    scene_id, scene_use_xf, scene_use_clip, scene_current_clip,
+    scene_xf, scene_xf_set, scene_xf_move, scene_xf_count, scene_world,
+    scene_paint_solid, scene_color, scene_paint_linear, scene_paint_radial, scene_paint_stop, scene_paint_set_solid,
+    scene_paint_count, scene_paint_at,
+    scene_path_begin, scene_path_move, scene_path_line, scene_path_close, scene_path_end, scene_path_points,
+    scene_clip, scene_clip_count, scene_clip_parent, scene_clip_geom, scene_clip_rule, scene_clip_xf, scene_clip_box,
+    scene_res, scene_face, scene_res_count, scene_res_ptr, scene_res_w, scene_res_h, scene_res_len,
+    scene_fill, scene_stroke, scene_rect, scene_disc, scene_ring,
+    scene_glyphs_begin, scene_glyph, scene_glyphs_end, scene_image, scene_raster,
+    scene_layer_begin, scene_layer_end, scene_backdrop_take, scene_backdrop, scene_host,
+    scene_hide, scene_remove, scene_touch, scene_rect_set, scene_layer_set_alpha,
+    scene_settle, scene_rebuild_begin, scene_rebuild_end,
+    scene_damage_count, scene_damage_all, scene_damage_rect, scene_damage_clear, scene_damage_everything,
+    scene_at, scene_in, scene_find, scene_id_box,
+    scene_count, scene_kind, scene_flags, scene_item_id, scene_item_xf, scene_item_clip, scene_item_paint,
+    scene_item_geom, scene_item_aux, scene_item_res, scene_item_link, scene_order, scene_box, scene_floats,
+    scene_items, scene_item_bytes, scene_orders,
+    GONE, FILL, STROKE, RECT, DISC, RING, GLYPHS, IMAGE, LAYER, LAYER_END, BACKDROP_TAKE, BACKDROP, HOST,
+    F_EVENODD, F_HIDDEN, F_PIXELATED, F_RASTER, CAP_SHIFT, JOIN_SHIFT, FORM_POLY, MOST_DAMAGE, CELL_SHIFT
+)
+
+import std.mem
+import std.math
+import std.floatarr
+import std.intmap
+import vgcore.damage
+
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+
+// ─── kinds ───────────────────────────────────────────────────────
+
+const GONE: int = 0             // removed: a hole in the sequence
+const FILL: int = 1             // a path's inside, by either rule
+const STROKE: int = 2           // a path's line: a width, a cap, a joint
+const RECT: int = 3             // a rectangle, its corners rounded or not
+const DISC: int = 4             // a filled circle
+const RING: int = 5             // a circle's line
+const GLYPHS: int = 6           // a run of glyphs of one face at one size
+const IMAGE: int = 7            // a picture onto a rectangle
+const LAYER: int = 8            // what follows, to its LAYER_END, is drawn apart
+const LAYER_END: int = 9        //   and lands at the layer's opacity
+const BACKDROP_TAKE: int = 10   // what is drawn so far, blurred, is taken
+const BACKDROP: int = 11        //   and put down where it was taken from
+const HOST: int = 64            // from here up: the caller's own kinds
+
+const F_EVENODD: int = 1
+const F_HIDDEN: int = 2
+const F_PIXELATED: int = 4      // an IMAGE scaled by its nearest pixel
+const F_RASTER: int = 8         // an IMAGE put down pixel for pixel
+const F_DIRTY: int = 16         // (changed since the scene was last settled)
+const F_NEW: int = 32           // (not there when it was last settled)
+const CAP_SHIFT: int = 8        // flags >> CAP_SHIFT & 3: butt, round, square
+const JOIN_SHIFT: int = 10      // flags >> JOIN_SHIFT & 3: miter, round, bevel
+
+const FORM_POLY: int = 0        // a path's geometry is polylines
+
+// An item, 64 bytes.
+const ITEM: int = 64
+const I_KIND: int = 0
+const I_FLAGS: int = 4
+const I_ID: int = 8             // a long
+const I_XF: int = 16
+const I_CLIP: int = 20
+const I_PAINT: int = 24
+const I_GEOM: int = 28          // where its numbers are in the pool; -1 for none
+const I_AUX: int = 32           // more of them (a stroke's width, a layer's opacity); -1
+const I_ORDER: int = 36
+const I_X0: int = 40            // its box in device pixels (x1, y1 one past)
+const I_Y0: int = 44
+const I_X1: int = 48
+const I_Y1: int = 52
+const I_RES: int = 56           // a picture or a face; -1
+const I_LINK: int = 60          // a layer's end, an end's layer, a backdrop's take; -1
+
+// A transform: its parent, whether it changed, its own six numbers and the
+// six of it with every parent's applied.
+const XF: int = 14
+// A paint, in the pool: kind, spread, how many stops, colour (r g b a); a
+// gradient goes on with its geometry (9), then the stops (offset r g b a
+// each).
+const PAINT_HEAD: int = 16
+// A paint's entry: where it is in the pool, whether it changed, its hash.
+const PN: int = 16
+// A clip: parent, geometry, rule, transform, box (4), changed, spare, hash.
+const CL: int = 48
+// A resource: pointer, w, h, bytes, owned, used, kind, hash.
+const RS: int = 40
+
+const MOST_DAMAGE: int = 8
+const CELL_SHIFT: int = 5
+// A cell of the order grid: the order below which nothing in it need be
+// asked, how many items it remembers, and those items.
+const CELL_KEEPS: int = 6
+const CELL: int = 32
+
+struct Scene {
+    w: int
+    h: int
+    s: float
+    items: ptr       // ITEM bytes each
+    n: int
+    cap: int
+    pool: ptr        // floatarr
+    pool_n: int
+    xfs: ptr         // floatarr, XF each; slot 0 is the identity
+    xf_n: int
+    xf_dirty: int
+    pns: ptr         // PN bytes each
+    pn_n: int
+    pn_cap: int
+    pn_dirty: int
+    cls: ptr         // CL bytes each; slot 0 is "no clip"
+    cl_n: int
+    cl_cap: int
+    rss: ptr         // RS bytes each
+    rs_n: int
+    rs_cap: int
+    colours: ptr     // intmap: a colour's bits to its paint (scene_color)
+    cur_id: long
+    cur_xf: int
+    cur_clip: int
+    // a path being given
+    pb: int          // where it starts in the pool; -1 when none
+    pb_pts: ptr      // floatarr: its points so far
+    pb_n: int
+    pb_subs: ptr     // floatarr: its subpaths so far (start, count, closed)
+    pb_nsubs: int
+    pb_start: int
+    pb_open: int
+    // glyphs being given
+    gl: int          // the item; -1 when none
+    gl_n: int
+    // open layers
+    lay: ptr         // ints: the LAYER items open, innermost last
+    lay_n: int
+    lay_cap: int
+    n_layers: int    // LAYER items given
+    last_take: int   // the last BACKDROP_TAKE
+    // the order grid
+    grid: ptr
+    gw: int
+    gh: int
+    top: int         // the highest order given
+    moved: int       // a box changed, or an item came or went: the orders are to be worked out again
+    settled: int
+    // damage
+    dm: ptr          // MOST_DAMAGE + 1 rectangles of 4 ints
+    dm_n: int
+    dm_all: int
+    // the frame before, while and after a rebuild
+    rebuilding: int
+    prev: ptr        // its items
+    prev_n: int
+    prev_cap: int
+    hs: ptr          // a hash an item (rebuilt scenes only)
+    ks: ptr          // a key an item
+    hk_cap: int
+    phs: ptr
+    pks: ptr
+    phk_cap: int
+    had_prev: int
+}
+
+// ─── making one ──────────────────────────────────────────────────
+
+// A scene of w x h device pixels, `scale` of them to a unit of its items.
+scene_new(w: int, h: int, scale: float) -> ptr {
+    s = malloc(sizeof(Scene)) as *Scene
+    s.w = w
+    s.h = h
+    s.s = scale
+    s.cap = 64
+    s.items = malloc(s.cap * ITEM)
+    s.n = 0
+    s.pool, _e1 = floatarr.new(1024)
+    s.pool_n = 0
+    s.xfs, _e2 = floatarr.new(8 * XF)
+    s.pn_cap = 32
+    s.pns = malloc(s.pn_cap * PN)
+    s.cl_cap = 8
+    s.cls = malloc(s.cl_cap * CL)
+    s.rs_cap = 8
+    s.rss = malloc(s.rs_cap * RS)
+    s.rs_n = 0
+    s.colours = intmap.new(0)
+    s.pb = -1
+    s.pb_pts, _e3 = floatarr.new(512)
+    s.pb_subs, _e4 = floatarr.new(48)
+    s.gl = -1
+    s.lay_cap = 8
+    s.lay = malloc(s.lay_cap * 4)
+    s.gw = ((w - 1) >> CELL_SHIFT) + 1
+    s.gh = ((h - 1) >> CELL_SHIFT) + 1
+    if s.gw < 1 { s.gw = 1 }
+    if s.gh < 1 { s.gh = 1 }
+    s.grid = malloc(s.gw * s.gh * CELL)
+    s.dm = malloc((MOST_DAMAGE + 1) * 16)
+    s.prev = null
+    s.prev_n = 0
+    s.prev_cap = 0
+    s.hs = null
+    s.ks = null
+    s.hk_cap = 0
+    s.phs = null
+    s.pks = null
+    s.phk_cap = 0
+    s.had_prev = 0
+    s.rebuilding = 0
+    _empty(s)
+    s.dm_n = 0
+    s.dm_all = 1          // nothing of it is drawn yet
+    return s as ptr
+}
+
+// Everything given so far is gone; pictures the scene copied stay until a
+// rebuild finds them unused.
+_empty(s: *Scene) {
+    s.n = 0
+    s.pool_n = 0
+    s.xf_n = 1
+    for (i = 0; i < XF; i++) { floatarr.set_unchecked(s.xfs, i, 0.0) }
+    floatarr.set_unchecked(s.xfs, 2, 1.0)
+    floatarr.set_unchecked(s.xfs, 5, 1.0)
+    floatarr.set_unchecked(s.xfs, 8, 1.0)
+    floatarr.set_unchecked(s.xfs, 11, 1.0)
+    s.xf_dirty = 0
+    s.pn_n = 0
+    s.pn_dirty = 0
+    s.cl_n = 1
+    _z = mem.set(s.cls, 0, CL)
+    intmap.clear(s.colours)
+    s.cur_id = 0
+    s.cur_xf = 0
+    s.cur_clip = 0
+    s.pb = -1
+    s.gl = -1
+    s.lay_n = 0
+    s.n_layers = 0
+    s.last_take = -1
+    s.top = 0
+    s.moved = 1
+    s.settled = 0
+}
+
+// scene_clear(s) — a scene with nothing in it, all of it to be drawn again.
+scene_clear(p: ptr) {
+    s = p as *Scene
+    _empty(s)
+    _res_sweep(s, 1)
+    s.had_prev = 0
+    s.rebuilding = 0
+    s.dm_n = 0
+    s.dm_all = 1
+}
+
+scene_free(p: ptr) {
+    if p == null { return }
+    s = p as *Scene
+    _res_sweep(s, 1)
+    free(s.items)
+    floatarr.floatarr_free(s.pool)
+    floatarr.floatarr_free(s.xfs)
+    free(s.pns)
+    free(s.cls)
+    free(s.rss)
+    intmap.free(s.colours)
+    floatarr.floatarr_free(s.pb_pts)
+    floatarr.floatarr_free(s.pb_subs)
+    free(s.lay)
+    free(s.grid)
+    free(s.dm)
+    if s.prev != null { free(s.prev) }
+    if s.hs != null { free(s.hs) }
+    if s.ks != null { free(s.ks) }
+    if s.phs != null { free(s.phs) }
+    if s.pks != null { free(s.pks) }
+    free(p)
+}
+
+scene_width(p: ptr) -> int { s = p as *Scene; return s.w }
+scene_height(p: ptr) -> int { s = p as *Scene; return s.h }
+scene_scale(p: ptr) -> float { s = p as *Scene; return s.s }
+
+// Device pixels to a unit. Every box changes with it, so all is damage.
+scene_set_scale(p: ptr, scale: float) {
+    s = p as *Scene
+    if scale <= 0.0 || scale == s.s { return }
+    s.s = scale
+    s.settled = 0
+    s.dm_all = 1
+    for (i = 0; i < s.n; i++) { _flag(s, i, F_DIRTY) }
+}
+
+// The bytes the scene holds for what is in it now (not what it has room
+// for, and not the pictures it was lent).
+scene_bytes(p: ptr) -> int {
+    s = p as *Scene
+    b = s.n * ITEM + s.pool_n * 8 + s.xf_n * XF * 8 + s.pn_n * PN + s.cl_n * CL + s.rs_n * RS
+    if s.had_prev == 1 || s.rebuilding == 1 { b = b + s.n * 16 + s.prev_n * (ITEM + 16) }
+    for (i = 0; i < s.rs_n; i++) {
+        if mem.get_int_unchecked(s.rss, i * RS + 20) == 1 { b = b + mem.get_int_unchecked(s.rss, i * RS + 16) }
+    }
+    return b
+}
+
+// ─── room ────────────────────────────────────────────────────────
+
+_grown(old: ptr, used: int, size: int) -> ptr {
+    n = malloc(size)
+    if used > 0 { _c = mem.copy(n, old, used) }
+    free(old)
+    return n
+}
+
+_pool_room(s: *Scene, more: int) {
+    need = s.pool_n + more
+    have = floatarr.floatarr_size(s.pool)
+    if need <= have { return }
+    size = have * 2
+    if size < need { size = need + 256 }
+    n, _e = floatarr.new(size)
+    for (i = 0; i < s.pool_n; i++) { floatarr.set_unchecked(n, i, floatarr.get_unchecked(s.pool, i)) }
+    floatarr.floatarr_free(s.pool)
+    s.pool = n
+}
+
+_farr_room(a: @into ptr, used: int, need: int) -> ptr {
+    have = floatarr.floatarr_size(a)
+    if need <= have { return a }
+    size = have * 2
+    if size < need { size = need + 64 }
+    n, _e = floatarr.new(size)
+    for (i = 0; i < used; i++) { floatarr.set_unchecked(n, i, floatarr.get_unchecked(a, i)) }
+    floatarr.floatarr_free(a)
+    return n
+}
+
+_put(s: *Scene, v: float) {
+    floatarr.set_unchecked(s.pool, s.pool_n, v)
+    s.pool_n = s.pool_n + 1
+}
+
+_f(s: *Scene, i: int) -> float { return floatarr.get_unchecked(s.pool, i) }
+
+_ii(s: *Scene, i: int, off: int) -> int { return mem.get_int_unchecked(s.items, i * ITEM + off) }
+_si(s: *Scene, i: int, off: int, v: int) { _x = mem.set_int_unchecked(s.items, i * ITEM + off, v) }
+_flag(s: *Scene, i: int, f: int) { _si(s, i, I_FLAGS, _ii(s, i, I_FLAGS) | f) }
+
+// ─── the state items are made in ─────────────────────────────────
+
+// scene_id(s, id) — the items that follow are this id's: what the caller
+// knows them by (an element, a widget), any number of items to an id. 0 for
+// none. Ids are how a rebuilt scene finds an item in the frame before.
+scene_id(p: ptr, id: long) { s = p as *Scene; s.cur_id = id }
+
+// The transform and the clip the items that follow are given.
+scene_use_xf(p: ptr, slot: int) {
+    s = p as *Scene
+    if slot < 0 || slot >= s.xf_n { slot = 0 }
+    s.cur_xf = slot
+}
+scene_use_clip(p: ptr, slot: int) {
+    s = p as *Scene
+    if slot < 0 || slot >= s.cl_n { slot = 0 }
+    s.cur_clip = slot
+}
+scene_current_clip(p: ptr) -> int { s = p as *Scene; return s.cur_clip }
+
+// ─── transforms ──────────────────────────────────────────────────
+
+// A transform inside `parent` (0: none): x' = a x + c y + e, y' = b x + d y + f.
+scene_xf(p: ptr, parent: int, a: float, b: float, c: float, d: float, e: float, f: float) -> int {
+    s = p as *Scene
+    if parent < 0 || parent >= s.xf_n { parent = 0 }
+    s.xfs = _farr_room(s.xfs, s.xf_n * XF, (s.xf_n + 1) * XF)
+    slot = s.xf_n
+    s.xf_n = slot + 1
+    o = slot * XF
+    floatarr.set_unchecked(s.xfs, o, parent * 1.0)
+    floatarr.set_unchecked(s.xfs, o + 1, 1.0)
+    _xf_put(s, o + 2, a, b, c, d, e, f)
+    s.xf_dirty = 1
+    s.settled = 0
+    return slot
+}
+
+_xf_put(s: *Scene, o: int, a: float, b: float, c: float, d: float, e: float, f: float) {
+    floatarr.set_unchecked(s.xfs, o, a)
+    floatarr.set_unchecked(s.xfs, o + 1, b)
+    floatarr.set_unchecked(s.xfs, o + 2, c)
+    floatarr.set_unchecked(s.xfs, o + 3, d)
+    floatarr.set_unchecked(s.xfs, o + 4, e)
+    floatarr.set_unchecked(s.xfs, o + 5, f)
+}
+
+// The transform is this one now: every item under it, however far down, is
+// where the new one puts it at the next scene_settle.
+scene_xf_set(p: ptr, slot: int, a: float, b: float, c: float, d: float, e: float, f: float) {
+    s = p as *Scene
+    if slot <= 0 || slot >= s.xf_n { return }
+    o = slot * XF
+    _xf_put(s, o + 2, a, b, c, d, e, f)
+    floatarr.set_unchecked(s.xfs, o + 1, 1.0)
+    s.xf_dirty = 1
+    s.settled = 0
+}
+
+// The same, for the commonest change: where it is.
+scene_xf_move(p: ptr, slot: int, e: float, f: float) {
+    s = p as *Scene
+    if slot <= 0 || slot >= s.xf_n { return }
+    o = slot * XF
+    floatarr.set_unchecked(s.xfs, o + 6, e)
+    floatarr.set_unchecked(s.xfs, o + 7, f)
+    floatarr.set_unchecked(s.xfs, o + 1, 1.0)
+    s.xf_dirty = 1
+    s.settled = 0
+}
+
+scene_xf_count(p: ptr) -> int { s = p as *Scene; return s.xf_n }
+
+// A transform with all its parents', as of the last scene_settle.
+scene_world(p: ptr, slot: int) -> (float, float, float, float, float, float) {
+    s = p as *Scene
+    o = slot * XF + 8
+    return floatarr.get_unchecked(s.xfs, o), floatarr.get_unchecked(s.xfs, o + 1), floatarr.get_unchecked(s.xfs, o + 2),
+           floatarr.get_unchecked(s.xfs, o + 3), floatarr.get_unchecked(s.xfs, o + 4), floatarr.get_unchecked(s.xfs, o + 5)
+}
+
+// Every world matrix, parents first (a slot's parent is always before it).
+_worlds(s: *Scene) {
+    x = s.xfs
+    for (i = 1; i < s.xf_n; i++) {
+        o = i * XF
+        par = floatarr.get_unchecked(x, o) as int
+        po = par * XF
+        changed = floatarr.get_unchecked(x, o + 1)
+        if par > 0 && floatarr.get_unchecked(x, po + 1) != 0.0 { changed = 1.0 }
+        floatarr.set_unchecked(x, o + 1, changed)
+        if changed == 0.0 { continue }
+        a = floatarr.get_unchecked(x, o + 2)
+        b = floatarr.get_unchecked(x, o + 3)
+        c = floatarr.get_unchecked(x, o + 4)
+        d = floatarr.get_unchecked(x, o + 5)
+        e = floatarr.get_unchecked(x, o + 6)
+        f = floatarr.get_unchecked(x, o + 7)
+        pa = floatarr.get_unchecked(x, po + 8)
+        pb = floatarr.get_unchecked(x, po + 9)
+        pc = floatarr.get_unchecked(x, po + 10)
+        pd = floatarr.get_unchecked(x, po + 11)
+        pe = floatarr.get_unchecked(x, po + 12)
+        pf = floatarr.get_unchecked(x, po + 13)
+        floatarr.set_unchecked(x, o + 8, pa * a + pc * b)
+        floatarr.set_unchecked(x, o + 9, pb * a + pd * b)
+        floatarr.set_unchecked(x, o + 10, pa * c + pc * d)
+        floatarr.set_unchecked(x, o + 11, pb * c + pd * d)
+        floatarr.set_unchecked(x, o + 12, pa * e + pc * f + pe)
+        floatarr.set_unchecked(x, o + 13, pb * e + pd * f + pf)
+    }
+}
+
+_xf_changed(s: *Scene, slot: int) -> int {
+    if slot <= 0 { return 0 }
+    if floatarr.get_unchecked(s.xfs, slot * XF + 1) != 0.0 { return 1 }
+    return 0
+}
+
+// ─── paints ──────────────────────────────────────────────────────
+
+_paint_new(s: *Scene, kind: int) -> int {
+    if s.pn_n >= s.pn_cap {
+        s.pns = _grown(s.pns, s.pn_n * PN, s.pn_cap * 2 * PN)
+        s.pn_cap = s.pn_cap * 2
+    }
+    // (a plain colour is its first 7 numbers and no more)
+    head = PAINT_HEAD
+    if kind == 0 { head = 7 }
+    _pool_room(s, head)
+    slot = s.pn_n
+    s.pn_n = slot + 1
+    _1 = mem.set_int_unchecked(s.pns, slot * PN, s.pool_n)
+    _2 = mem.set_int_unchecked(s.pns, slot * PN + 4, 0)
+    _3 = mem.set_long_unchecked(s.pns, slot * PN + 8, 0)
+    _put(s, kind * 1.0)
+    for (i = 1; i < head; i++) { _put(s, 0.0) }
+    return slot
+}
+
+// One colour of the item's own: r, g, b in 0..255, a in 0..1. Changing it
+// (scene_paint_set_solid) changes the items that name it and no others.
+scene_paint_solid(p: ptr, r: float, g: float, b: float, a: float) -> int {
+    s = p as *Scene
+    slot = _paint_new(s, 0)
+    o = mem.get_int_unchecked(s.pns, slot * PN)
+    floatarr.set_unchecked(s.pool, o + 3, r)
+    floatarr.set_unchecked(s.pool, o + 4, g)
+    floatarr.set_unchecked(s.pool, o + 5, b)
+    floatarr.set_unchecked(s.pool, o + 6, a)
+    return slot
+}
+
+// The same colour as one paint however often it is asked for: less to keep,
+// and one batch for a GPU. Not for a colour that will be changed.
+scene_color(p: ptr, r: float, g: float, b: float, a: float) -> int {
+    s = p as *Scene
+    long key = damage.hash_float(damage.hash_float(damage.hash_float(damage.hash_float(damage.hash_start(0), r), g), b), a)
+    got = intmap.get(s.colours, key, -1)
+    if got >= 0 {
+        // (a hash is not the colour: look)
+        o = mem.get_int_unchecked(s.pns, (got as int) * PN)
+        if _f(s, o + 3) == r && _f(s, o + 4) == g && _f(s, o + 5) == b && _f(s, o + 6) == a { return got as int }
+    }
+    slot = scene_paint_solid(p, r, g, b, a)
+    _k = intmap.put(s.colours, key, slot as long)
+    return slot
+}
+
+// A gradient along the line (x1, y1) to (x2, y2), in the item's units; give
+// its stops next (scene_paint_stop). spread: 0 pad, 1 reflect, 2 repeat.
+scene_paint_linear(p: ptr, x1: float, y1: float, x2: float, y2: float, spread: int) -> int {
+    s = p as *Scene
+    slot = _paint_new(s, 1)
+    o = mem.get_int_unchecked(s.pns, slot * PN)
+    floatarr.set_unchecked(s.pool, o + 1, spread * 1.0)
+    floatarr.set_unchecked(s.pool, o + 7, x1)
+    floatarr.set_unchecked(s.pool, o + 8, y1)
+    floatarr.set_unchecked(s.pool, o + 9, x2)
+    floatarr.set_unchecked(s.pool, o + 10, y2)
+    return slot
+}
+
+// A gradient out from (fx, fy) to the ellipse about (cx, cy), radii rx and
+// ry, turned `rot` degrees.
+scene_paint_radial(p: ptr, cx: float, cy: float, rx: float, ry: float, rot: float, fx: float, fy: float, spread: int) -> int {
+    s = p as *Scene
+    slot = _paint_new(s, 2)
+    o = mem.get_int_unchecked(s.pns, slot * PN)
+    floatarr.set_unchecked(s.pool, o + 1, spread * 1.0)
+    floatarr.set_unchecked(s.pool, o + 7, cx)
+    floatarr.set_unchecked(s.pool, o + 8, cy)
+    floatarr.set_unchecked(s.pool, o + 9, rx)
+    floatarr.set_unchecked(s.pool, o + 10, ry)
+    floatarr.set_unchecked(s.pool, o + 11, rot)
+    floatarr.set_unchecked(s.pool, o + 12, fx)
+    floatarr.set_unchecked(s.pool, o + 13, fy)
+    return slot
+}
+
+// A stop of the gradient just made (and of no other: stops follow their
+// gradient in the pool): offset 0..1, r, g, b, a in 0..255. 0 when `paint`
+// is not the last paint made.
+scene_paint_stop(p: ptr, paint: int, off: float, r: float, g: float, b: float, a: float) -> int {
+    s = p as *Scene
+    if paint != s.pn_n - 1 { return 0 }
+    o = mem.get_int_unchecked(s.pns, paint * PN)
+    if _f(s, o) == 0.0 { return 0 }
+    n = _f(s, o + 2) as int
+    if s.pool_n != o + PAINT_HEAD + n * 5 { return 0 }
+    _pool_room(s, 5)
+    _put(s, off)
+    _put(s, r)
+    _put(s, g)
+    _put(s, b)
+    _put(s, a)
+    floatarr.set_unchecked(s.pool, o + 2, (n + 1) * 1.0)
+    return 1
+}
+
+// The colour of a paint made by scene_paint_solid is this one now.
+scene_paint_set_solid(p: ptr, paint: int, r: float, g: float, b: float, a: float) {
+    s = p as *Scene
+    if paint < 0 || paint >= s.pn_n { return }
+    o = mem.get_int_unchecked(s.pns, paint * PN)
+    if _f(s, o) != 0.0 { return }
+    floatarr.set_unchecked(s.pool, o + 3, r)
+    floatarr.set_unchecked(s.pool, o + 4, g)
+    floatarr.set_unchecked(s.pool, o + 5, b)
+    floatarr.set_unchecked(s.pool, o + 6, a)
+    _1 = mem.set_int_unchecked(s.pns, paint * PN + 4, 1)
+    s.pn_dirty = 1
+    s.settled = 0
+}
+
+scene_paint_count(p: ptr) -> int { s = p as *Scene; return s.pn_n }
+
+// Where a paint is in the pool: kind (0 solid, 1 linear, 2 radial), spread,
+// how many stops, r, g, b, a, then x1 y1 x2 y2 (linear) or cx cy rx ry rot
+// fx fy (radial) from the 7th; the stops from the 16th.
+scene_paint_at(p: ptr, paint: int) -> int {
+    s = p as *Scene
+    return mem.get_int_unchecked(s.pns, paint * PN)
+}
+
+_paint_hash(s: *Scene, paint: int) -> long {
+    if paint < 0 { return 0 }
+    long h = mem.get_long_unchecked(s.pns, paint * PN + 8)
+    if h != 0 { return h }
+    o = mem.get_int_unchecked(s.pns, paint * PN)
+    n = 7
+    if _f(s, o) != 0.0 { n = PAINT_HEAD + (_f(s, o + 2) as int) * 5 }
+    h = damage.hash_start(77)
+    for (i = 0; i < n; i++) { h = damage.hash_float(h, _f(s, o + i)) }
+    if h == 0 { h = 1 }
+    _1 = mem.set_long_unchecked(s.pns, paint * PN + 8, h)
+    return h
+}
+
+// ─── paths ───────────────────────────────────────────────────────
+//
+// A path is given once and may be both filled and stroked: scene_fill and
+// scene_stroke take what scene_path_end returns.
+
+scene_path_begin(p: ptr) {
+    s = p as *Scene
+    s.pb = 0
+    s.pb_n = 0
+    s.pb_nsubs = 0
+    s.pb_open = 0
+}
+
+_sub_end(s: *Scene, closed: int) {
+    if s.pb_open == 0 { return }
+    s.pb_open = 0
+    count = s.pb_n - s.pb_start
+    if count <= 0 { return }
+    s.pb_subs = _farr_room(s.pb_subs, s.pb_nsubs * 3, (s.pb_nsubs + 1) * 3)
+    floatarr.set_unchecked(s.pb_subs, s.pb_nsubs * 3, s.pb_start * 1.0)
+    floatarr.set_unchecked(s.pb_subs, s.pb_nsubs * 3 + 1, count * 1.0)
+    floatarr.set_unchecked(s.pb_subs, s.pb_nsubs * 3 + 2, closed * 1.0)
+    s.pb_nsubs = s.pb_nsubs + 1
+}
+
+_pt(s: *Scene, x: float, y: float) {
+    s.pb_pts = _farr_room(s.pb_pts, s.pb_n * 2, (s.pb_n + 1) * 2)
+    floatarr.set_unchecked(s.pb_pts, s.pb_n * 2, x)
+    floatarr.set_unchecked(s.pb_pts, s.pb_n * 2 + 1, y)
+    s.pb_n = s.pb_n + 1
+}
+
+// A new subpath from (x, y); the one before it is left open.
+scene_path_move(p: ptr, x: float, y: float) {
+    s = p as *Scene
+    _sub_end(s, 0)
+    s.pb_start = s.pb_n
+    s.pb_open = 1
+    _pt(s, x, y)
+}
+
+scene_path_line(p: ptr, x: float, y: float) {
+    s = p as *Scene
+    if s.pb_open == 0 {
+        s.pb_start = s.pb_n
+        s.pb_open = 1
+    }
+    _pt(s, x, y)
+}
+
+scene_path_close(p: ptr) {
+    s = p as *Scene
+    _sub_end(s, 1)
+}
+
+// The path as geometry in the pool: what scene_fill, scene_stroke and
+// scene_clip take. -1 for a path of no points.
+scene_path_end(p: ptr) -> int {
+    s = p as *Scene
+    _sub_end(s, 0)
+    s.pb = -1
+    return scene_path_points(p, s.pb_pts, s.pb_n, s.pb_subs, s.pb_nsubs)
+}
+
+// The same from numbers the caller has already: `npts` points of `pts` (a
+// floatarr of x, y pairs) in `nsubs` subpaths of `subs` (a floatarr of
+// start, count, closed).
+scene_path_points(p: ptr, pts: ptr, npts: int, subs: ptr, nsubs: int) -> int {
+    s = p as *Scene
+    if npts <= 0 || nsubs <= 0 { return -1 }
+    _pool_room(s, 9 + nsubs * 3 + npts * 2)
+    g = s.pool_n
+    at = g + 8 + nsubs * 3
+    if at % 2 == 1 { at = at + 1 }       // points sit at an even place: a consumer reads them as pairs
+    x0 = floatarr.get_unchecked(pts, 0)
+    y0 = floatarr.get_unchecked(pts, 1)
+    x1 = x0
+    y1 = y0
+    for (i = 0; i < npts; i++) {
+        x = floatarr.get_unchecked(pts, i * 2)
+        y = floatarr.get_unchecked(pts, i * 2 + 1)
+        if x < x0 { x0 = x }
+        if x > x1 { x1 = x }
+        if y < y0 { y0 = y }
+        if y > y1 { y1 = y }
+        floatarr.set_unchecked(s.pool, at + i * 2, x)
+        floatarr.set_unchecked(s.pool, at + i * 2 + 1, y)
+    }
+    floatarr.set_unchecked(s.pool, g, x0)
+    floatarr.set_unchecked(s.pool, g + 1, y0)
+    floatarr.set_unchecked(s.pool, g + 2, x1)
+    floatarr.set_unchecked(s.pool, g + 3, y1)
+    floatarr.set_unchecked(s.pool, g + 4, FORM_POLY * 1.0)
+    floatarr.set_unchecked(s.pool, g + 5, npts * 1.0)
+    floatarr.set_unchecked(s.pool, g + 6, nsubs * 1.0)
+    floatarr.set_unchecked(s.pool, g + 7, at * 1.0)
+    for (i = 0; i < nsubs * 3; i++) {
+        floatarr.set_unchecked(s.pool, g + 8 + i, floatarr.get_unchecked(subs, i))
+    }
+    if at != g + 8 + nsubs * 3 { floatarr.set_unchecked(s.pool, at - 1, 0.0) }
+    s.pool_n = at + npts * 2
+    return g
+}
+
+// How many numbers a path's geometry is.
+_path_len(s: *Scene, g: int) -> int {
+    return (_f(s, g + 7) as int) + (_f(s, g + 5) as int) * 2 - g
+}
+
+// ─── clips ───────────────────────────────────────────────────────
+
+// A clip: inside `parent` (0: no clip) and inside the path `geom` under
+// `evenodd`, the path being in the transform now in use. geom -1 is an
+// outline with nothing inside: everything is clipped away.
+scene_clip(p: ptr, parent: int, geom: int, evenodd: int) -> int {
+    s = p as *Scene
+    if parent < 0 || parent >= s.cl_n { parent = 0 }
+    if s.cl_n >= s.cl_cap {
+        s.cls = _grown(s.cls, s.cl_n * CL, s.cl_cap * 2 * CL)
+        s.cl_cap = s.cl_cap * 2
+    }
+    slot = s.cl_n
+    s.cl_n = slot + 1
+    o = slot * CL
+    _1 = mem.set_int_unchecked(s.cls, o, parent)
+    _2 = mem.set_int_unchecked(s.cls, o + 4, geom)
+    _3 = mem.set_int_unchecked(s.cls, o + 8, evenodd)
+    _4 = mem.set_int_unchecked(s.cls, o + 12, s.cur_xf)
+    _5 = mem.set_int_unchecked(s.cls, o + 16, 0)
+    _6 = mem.set_int_unchecked(s.cls, o + 20, 0)
+    _7 = mem.set_int_unchecked(s.cls, o + 24, 0)
+    _8 = mem.set_int_unchecked(s.cls, o + 28, 0)
+    _9 = mem.set_int_unchecked(s.cls, o + 32, 1)
+    _a = mem.set_long_unchecked(s.cls, o + 40, 0)
+    s.settled = 0
+    return slot
+}
+
+scene_clip_count(p: ptr) -> int { s = p as *Scene; return s.cl_n }
+scene_clip_parent(p: ptr, c: int) -> int { s = p as *Scene; return mem.get_int_unchecked(s.cls, c * CL) }
+scene_clip_geom(p: ptr, c: int) -> int { s = p as *Scene; return mem.get_int_unchecked(s.cls, c * CL + 4) }
+scene_clip_rule(p: ptr, c: int) -> int { s = p as *Scene; return mem.get_int_unchecked(s.cls, c * CL + 8) }
+scene_clip_xf(p: ptr, c: int) -> int { s = p as *Scene; return mem.get_int_unchecked(s.cls, c * CL + 12) }
+// A clip's box in device pixels, its parents' taken into account.
+scene_clip_box(p: ptr, c: int) -> (int, int, int, int) {
+    s = p as *Scene
+    o = c * CL
+    return mem.get_int_unchecked(s.cls, o + 16), mem.get_int_unchecked(s.cls, o + 20),
+           mem.get_int_unchecked(s.cls, o + 24), mem.get_int_unchecked(s.cls, o + 28)
+}
+
+_clip_hash(s: *Scene, c: int) -> long {
+    if c <= 0 { return 0 }
+    o = c * CL
+    long h = mem.get_long_unchecked(s.cls, o + 40)
+    if h != 0 { return h }
+    h = damage.hash_start(78)
+    h = damage.hash_long(h, _clip_hash(s, mem.get_int_unchecked(s.cls, o)))
+    h = damage.hash_long(h, mem.get_int_unchecked(s.cls, o + 8) as long)
+    h = _xf_hash(s, h, mem.get_int_unchecked(s.cls, o + 12))
+    g = mem.get_int_unchecked(s.cls, o + 4)
+    if g >= 0 { h = _path_hash(s, h, g) }
+    if h == 0 { h = 1 }
+    _1 = mem.set_long_unchecked(s.cls, o + 40, h)
+    return h
+}
+
+_xf_hash(s: *Scene, h: long, slot: int) -> long {
+    if slot <= 0 { return damage.hash_long(h, 0) }
+    o = slot * XF + 8
+    for (i = 0; i < 6; i++) { h = damage.hash_float(h, floatarr.get_unchecked(s.xfs, o + i)) }
+    return h
+}
+
+// A path's numbers, but for the place of its points (which is where it sits
+// in the pool, not what it is).
+_path_hash(s: *Scene, h: long, g: int) -> long {
+    at = _f(s, g + 7) as int
+    for (i = g + 4; i < g + 7; i++) { h = damage.hash_float(h, _f(s, i)) }
+    nsubs = _f(s, g + 6) as int
+    for (i = 0; i < nsubs * 3; i++) { h = damage.hash_float(h, _f(s, g + 8 + i)) }
+    n = (_f(s, g + 5) as int) * 2
+    for (i = 0; i < n; i++) { h = damage.hash_float(h, _f(s, at + i)) }
+    return h
+}
+
+// ─── resources ───────────────────────────────────────────────────
+
+// A picture: `len` bytes of straight RGBA8, w x h. With `copy` 1 the scene
+// keeps its own copy (for bytes that will not outlive the call); with 0 it
+// is lent the caller's, which must stay until the scene no longer has an
+// item of it. `hash` is a number for what the picture is: the same number
+// is the same picture, and one given again costs nothing. 0: work it out
+// from the bytes.
+scene_res(p: ptr, bytes: ptr, w: int, h: int, len: int, hash: long, copy: int) -> int {
+    s = p as *Scene
+    if hash == 0 { hash = damage.hash_bytes(damage.hash_start(79), bytes, len) }
+    if hash == 0 { hash = 1 }
+    hole = -1
+    for (i = 0; i < s.rs_n; i++) {
+        o = i * RS
+        if mem.get_ptr_unchecked(s.rss, o) == null { hole = i; continue }
+        if mem.get_long_unchecked(s.rss, o + 32) == hash && mem.get_int_unchecked(s.rss, o + 8) == w && mem.get_int_unchecked(s.rss, o + 12) == h {
+            _u = mem.set_int_unchecked(s.rss, o + 24, 1)
+            return i
+        }
+    }
+    slot = hole
+    if slot < 0 {
+        if s.rs_n >= s.rs_cap {
+            s.rss = _grown(s.rss, s.rs_n * RS, s.rs_cap * 2 * RS)
+            s.rs_cap = s.rs_cap * 2
+        }
+        slot = s.rs_n
+        s.rs_n = slot + 1
+    }
+    o = slot * RS
+    keep = bytes
+    if copy == 1 {
+        keep = malloc(len)
+        _c = mem.copy(keep, bytes, len)
+    }
+    _1 = mem.set_ptr_unchecked(s.rss, o, keep)
+    _2 = mem.set_int_unchecked(s.rss, o + 8, w)
+    _3 = mem.set_int_unchecked(s.rss, o + 12, h)
+    _4 = mem.set_int_unchecked(s.rss, o + 16, len)
+    _5 = mem.set_int_unchecked(s.rss, o + 20, copy)
+    _6 = mem.set_int_unchecked(s.rss, o + 24, 1)
+    _7 = mem.set_int_unchecked(s.rss, o + 28, 0)
+    _8 = mem.set_long_unchecked(s.rss, o + 32, hash)
+    return slot
+}
+
+// A font face of the caller's, `upem` font units to its em. The scene only
+// carries the pointer: what a face is, is between the caller and whoever
+// draws glyphs (vgcore.draw asks the caller for a glyph's outline).
+scene_face(p: ptr, face: ptr, upem: int) -> int {
+    s = p as *Scene
+    long hash = damage.hash_long(damage.hash_start(80), mem.ptr_to_long(face))
+    slot = scene_res(p, face, upem, 0, 0, hash, 0)
+    _7 = mem.set_int_unchecked(s.rss, slot * RS + 28, 1)
+    return slot
+}
+
+scene_res_count(p: ptr) -> int { s = p as *Scene; return s.rs_n }
+scene_res_ptr(p: ptr, r: int) -> ptr { s = p as *Scene; return mem.get_ptr_unchecked(s.rss, r * RS) }
+scene_res_w(p: ptr, r: int) -> int { s = p as *Scene; return mem.get_int_unchecked(s.rss, r * RS + 8) }
+scene_res_h(p: ptr, r: int) -> int { s = p as *Scene; return mem.get_int_unchecked(s.rss, r * RS + 12) }
+scene_res_len(p: ptr, r: int) -> int { s = p as *Scene; return mem.get_int_unchecked(s.rss, r * RS + 16) }
+
+// Let go of the resources no item of this frame used (all: every one), and
+// mark the rest unused for the next.
+_res_sweep(s: *Scene, all: int) {
+    for (i = 0; i < s.rs_n; i++) {
+        o = i * RS
+        bytes = mem.get_ptr_unchecked(s.rss, o)
+        if bytes == null { continue }
+        if all == 1 || mem.get_int_unchecked(s.rss, o + 24) == 0 {
+            if mem.get_int_unchecked(s.rss, o + 20) == 1 { free(bytes) }
+            _1 = mem.set_ptr_unchecked(s.rss, o, null)
+            _2 = mem.set_long_unchecked(s.rss, o + 32, 0)
+            _3 = mem.set_int_unchecked(s.rss, o + 20, 0)
+            continue
+        }
+        _4 = mem.set_int_unchecked(s.rss, o + 24, 0)
+    }
+    if all == 1 { s.rs_n = 0 }
+}
+
+// ─── items ───────────────────────────────────────────────────────
+
+_item(s: *Scene, kind: int, flags: int, paint: int, geom: int, aux: int, res: int) -> int {
+    if s.n >= s.cap {
+        s.items = _grown(s.items, s.n * ITEM, s.cap * 2 * ITEM)
+        s.cap = s.cap * 2
+    }
+    i = s.n
+    s.n = i + 1
+    o = i * ITEM
+    t = s.items
+    _0 = mem.set_int_unchecked(t, o + I_KIND, kind)
+    _1 = mem.set_int_unchecked(t, o + I_FLAGS, flags | F_DIRTY | F_NEW)
+    _2 = mem.set_long_unchecked(t, o + I_ID, s.cur_id)
+    _3 = mem.set_int_unchecked(t, o + I_XF, s.cur_xf)
+    _4 = mem.set_int_unchecked(t, o + I_CLIP, s.cur_clip)
+    _5 = mem.set_int_unchecked(t, o + I_PAINT, paint)
+    _6 = mem.set_int_unchecked(t, o + I_GEOM, geom)
+    _7 = mem.set_int_unchecked(t, o + I_AUX, aux)
+    _8 = mem.set_int_unchecked(t, o + I_ORDER, 0)
+    _9 = mem.set_int_unchecked(t, o + I_X0, 0)
+    _a = mem.set_int_unchecked(t, o + I_Y0, 0)
+    _b = mem.set_int_unchecked(t, o + I_X1, 0)
+    _c = mem.set_int_unchecked(t, o + I_Y1, 0)
+    _d = mem.set_int_unchecked(t, o + I_RES, res)
+    _e = mem.set_int_unchecked(t, o + I_LINK, -1)
+    s.moved = 1
+    s.settled = 0
+    return i
+}
+
+// The inside of a path (scene_path_end) in a paint. -1 when there is no path.
+scene_fill(p: ptr, geom: int, paint: int, evenodd: int) -> int {
+    s = p as *Scene
+    if geom < 0 { return -1 }
+    f = 0
+    if evenodd == 1 { f = F_EVENODD }
+    return _item(s, FILL, f, paint, geom, -1, -1)
+}
+
+// The line of a path: `width` wide, cap 0 butt, 1 round, 2 square; join 0
+// miter (a bevel past `miter_limit` widths), 1 round, 2 bevel.
+scene_stroke(p: ptr, geom: int, paint: int, width: float, cap: int, join: int, miter_limit: float) -> int {
+    s = p as *Scene
+    if geom < 0 || width <= 0.0 { return -1 }
+    _pool_room(s, 2)
+    aux = s.pool_n
+    _put(s, width)
+    _put(s, miter_limit)
+    return _item(s, STROKE, ((cap & 3) << CAP_SHIFT) | ((join & 3) << JOIN_SHIFT), paint, geom, aux, -1)
+}
+
+// The rectangle (x, y) to (x2, y2), its corners rounded by rx and ry.
+scene_rect(p: ptr, x: float, y: float, x2: float, y2: float, rx: float, ry: float, paint: int) -> int {
+    s = p as *Scene
+    _pool_room(s, 10)
+    g = s.pool_n
+    _box4(s, x, y, x2, y2)
+    _put(s, x)
+    _put(s, y)
+    _put(s, x2)
+    _put(s, y2)
+    _put(s, rx)
+    _put(s, ry)
+    return _item(s, RECT, 0, paint, g, -1, -1)
+}
+
+// A box, least corner first whichever way round it is given.
+_box4(s: *Scene, x: float, y: float, x2: float, y2: float) {
+    if x2 < x { t = x; x = x2; x2 = t }
+    if y2 < y { t2 = y; y = y2; y2 = t2 }
+    _put(s, x)
+    _put(s, y)
+    _put(s, x2)
+    _put(s, y2)
+}
+
+// The disc of radius r about (cx, cy).
+scene_disc(p: ptr, cx: float, cy: float, r: float, paint: int) -> int {
+    s = p as *Scene
+    if r <= 0.0 { return -1 }
+    _pool_room(s, 7)
+    g = s.pool_n
+    _box4(s, cx - r, cy - r, cx + r, cy + r)
+    _put(s, cx)
+    _put(s, cy)
+    _put(s, r)
+    return _item(s, DISC, 0, paint, g, -1, -1)
+}
+
+// The circle of radius r about (cx, cy), drawn `width` wide.
+scene_ring(p: ptr, cx: float, cy: float, r: float, width: float, paint: int) -> int {
+    s = p as *Scene
+    if width <= 0.0 { return -1 }
+    _pool_room(s, 8)
+    g = s.pool_n
+    o = r + width / 2.0
+    _box4(s, cx - o, cy - o, cx + o, cy + o)
+    _put(s, cx)
+    _put(s, cy)
+    _put(s, r)
+    _put(s, width)
+    return _item(s, RING, 0, paint, g, -1, -1)
+}
+
+// A run of glyphs of the face `face` (scene_face), `size` units to the em,
+// its baseline starting at (x, y). Then scene_glyph for each, and
+// scene_glyphs_end with the box of their ink.
+scene_glyphs_begin(p: ptr, face: int, x: float, y: float, size: float, paint: int) -> int {
+    s = p as *Scene
+    _pool_room(s, 8)
+    g = s.pool_n
+    _put(s, 0.0)
+    _put(s, 0.0)
+    _put(s, 0.0)
+    _put(s, 0.0)
+    _put(s, x)
+    _put(s, y)
+    _put(s, size)
+    _put(s, 0.0)
+    s.gl = _item(s, GLYPHS, 0, paint, g, -1, face)
+    s.gl_n = 0
+    return s.gl
+}
+
+// Glyph `gid`, its pen `adv` font units along the baseline from the run's start.
+scene_glyph(p: ptr, gid: int, adv: float) {
+    s = p as *Scene
+    if s.gl < 0 { return }
+    _pool_room(s, 2)
+    _put(s, gid * 1.0)
+    _put(s, adv)
+    s.gl_n = s.gl_n + 1
+}
+
+// The run is complete; its ink is inside (x0, y0) to (x1, y1), in the
+// item's units.
+scene_glyphs_end(p: ptr, x0: float, y0: float, x1: float, y1: float) {
+    s = p as *Scene
+    if s.gl < 0 { return }
+    g = _ii(s, s.gl, I_GEOM)
+    floatarr.set_unchecked(s.pool, g, x0)
+    floatarr.set_unchecked(s.pool, g + 1, y0)
+    floatarr.set_unchecked(s.pool, g + 2, x1)
+    floatarr.set_unchecked(s.pool, g + 3, y1)
+    floatarr.set_unchecked(s.pool, g + 7, s.gl_n * 1.0)
+    s.gl = -1
+}
+
+// The picture `res` scaled onto the rectangle (dx, dy), dw by dh.
+scene_image(p: ptr, res: int, dx: float, dy: float, dw: float, dh: float, opacity: float, pixelated: int) -> int {
+    s = p as *Scene
+    _pool_room(s, 9)
+    g = s.pool_n
+    _box4(s, dx, dy, dx + dw, dy + dh)
+    _put(s, dx)
+    _put(s, dy)
+    _put(s, dw)
+    _put(s, dh)
+    _put(s, opacity)
+    f = 0
+    if pixelated == 1 { f = F_PIXELATED }
+    return _item(s, IMAGE, f, -1, g, -1, res)
+}
+
+// The picture `res` pixel for pixel with its corner at (x, y): on a scene
+// of scale 1 no pixel of it is worked out; on any other it is scaled.
+scene_raster(p: ptr, res: int, x: float, y: float) -> int {
+    s = p as *Scene
+    w = scene_res_w(p, res) * 1.0
+    h = scene_res_h(p, res) * 1.0
+    i = scene_image(p, res, x, y, w, h, 1.0, 0)
+    _flag(s, i, F_RASTER)
+    return i
+}
+
+// What follows, up to scene_layer_end, is drawn apart and lands as one.
+scene_layer_begin(p: ptr) -> int {
+    s = p as *Scene
+    _pool_room(s, 1)
+    aux = s.pool_n
+    _put(s, 1.0)
+    i = _item(s, LAYER, 0, -1, -1, aux, -1)
+    if s.lay_n >= s.lay_cap {
+        s.lay = _grown(s.lay, s.lay_n * 4, s.lay_cap * 8)
+        s.lay_cap = s.lay_cap * 2
+    }
+    _1 = mem.set_int_unchecked(s.lay, s.lay_n * 4, i)
+    s.lay_n = s.lay_n + 1
+    s.n_layers = s.n_layers + 1
+    return i
+}
+
+// The innermost open layer ends, at `alpha` (0..1). The layer item, or -1
+// when none is open.
+scene_layer_end(p: ptr, alpha: float) -> int {
+    s = p as *Scene
+    if s.lay_n == 0 { return -1 }
+    s.lay_n = s.lay_n - 1
+    b = mem.get_int_unchecked(s.lay, s.lay_n * 4)
+    floatarr.set_unchecked(s.pool, _ii(s, b, I_AUX), alpha)
+    e = _item(s, LAYER_END, 0, -1, -1, -1, -1)
+    _si(s, b, I_LINK, e)
+    _si(s, e, I_LINK, b)
+    // (a layer is its own id's, whoever's item ended it)
+    _1 = mem.set_long_unchecked(s.items, e * ITEM + I_ID, mem.get_long_unchecked(s.items, b * ITEM + I_ID))
+    return b
+}
+
+// What is drawn so far inside the box (x, y), w by h, blurred by `sigma`,
+// is taken, to be put down by the next scene_backdrop.
+scene_backdrop_take(p: ptr, x: float, y: float, w: float, h: float, sigma: float) -> int {
+    s = p as *Scene
+    _pool_room(s, 9)
+    g = s.pool_n
+    _box4(s, x, y, x + w, y + h)
+    _put(s, x)
+    _put(s, y)
+    _put(s, w)
+    _put(s, h)
+    _put(s, sigma)
+    s.last_take = _item(s, BACKDROP_TAKE, 0, -1, g, -1, -1)
+    return s.last_take
+}
+
+// The backdrop last taken, put down.
+scene_backdrop(p: ptr) -> int {
+    s = p as *Scene
+    if s.last_take < 0 { return -1 }
+    i = _item(s, BACKDROP, 0, -1, _ii(s, s.last_take, I_GEOM), -1, -1)
+    _si(s, i, I_LINK, s.last_take)
+    s.last_take = -1
+    return i
+}
+
+// An item of the caller's own kind (HOST or more): its box in its own
+// units, and `more` numbers after the box for the caller to write (from
+// scene_item_geom + 4 of scene_floats). A consumer that does not know the
+// kind steps over it; the scene still orders it, finds it and damages it.
+scene_host(p: ptr, kind: int, x: float, y: float, x2: float, y2: float, more: int) -> int {
+    s = p as *Scene
+    if kind < HOST { return -1 }
+    if more < 0 { more = 0 }
+    _pool_room(s, 4 + more)
+    g = s.pool_n
+    _box4(s, x, y, x2, y2)
+    for (k = 0; k < more; k++) { _put(s, 0.0) }
+    return _item(s, kind, 0, -1, g, -1, -1)
+}
+
+// ─── changing what is there ──────────────────────────────────────
+
+// An item is not drawn (1), or is again (0). Its place in the order is kept.
+scene_hide(p: ptr, i: int, hidden: int) {
+    s = p as *Scene
+    if i < 0 || i >= s.n { return }
+    f = _ii(s, i, I_FLAGS)
+    was = 0
+    if (f & F_HIDDEN) != 0 { was = 1 }
+    if was == hidden { return }
+    if hidden == 1 { f = f | F_HIDDEN } else { f = f & ~F_HIDDEN }
+    _si(s, i, I_FLAGS, f | F_DIRTY)
+    s.settled = 0
+}
+
+// An item is gone. The items after it keep their numbers. A layer is
+// removed with its end, not what is inside it.
+scene_remove(p: ptr, i: int) {
+    s = p as *Scene
+    if i < 0 || i >= s.n { return }
+    k = _ii(s, i, I_KIND)
+    if k == GONE { return }
+    if k == LAYER || k == LAYER_END {
+        o = _ii(s, i, I_LINK)
+        if o >= 0 {
+            _dm_item(s, o)
+            _si(s, o, I_KIND, GONE)
+        }
+    }
+    _dm_item(s, i)
+    _si(s, i, I_KIND, GONE)
+    s.moved = 1
+    s.settled = 0
+}
+
+// The caller wrote to an item's numbers in the pool: it is to be looked at
+// again.
+scene_touch(p: ptr, i: int) {
+    s = p as *Scene
+    if i < 0 || i >= s.n { return }
+    _flag(s, i, F_DIRTY)
+    s.settled = 0
+}
+
+// A RECT's sides are these now.
+scene_rect_set(p: ptr, i: int, x: float, y: float, x2: float, y2: float) {
+    s = p as *Scene
+    if i < 0 || i >= s.n || _ii(s, i, I_KIND) != RECT { return }
+    g = _ii(s, i, I_GEOM)
+    floatarr.set_unchecked(s.pool, g + 4, x)
+    floatarr.set_unchecked(s.pool, g + 5, y)
+    floatarr.set_unchecked(s.pool, g + 6, x2)
+    floatarr.set_unchecked(s.pool, g + 7, y2)
+    if x2 < x { t = x; x = x2; x2 = t }
+    if y2 < y { t2 = y; y = y2; y2 = t2 }
+    floatarr.set_unchecked(s.pool, g, x)
+    floatarr.set_unchecked(s.pool, g + 1, y)
+    floatarr.set_unchecked(s.pool, g + 2, x2)
+    floatarr.set_unchecked(s.pool, g + 3, y2)
+    _flag(s, i, F_DIRTY)
+    s.settled = 0
+}
+
+// A layer's opacity is this now (`i` is what scene_layer_begin returned).
+scene_layer_set_alpha(p: ptr, i: int, alpha: float) {
+    s = p as *Scene
+    if i < 0 || i >= s.n || _ii(s, i, I_KIND) != LAYER { return }
+    floatarr.set_unchecked(s.pool, _ii(s, i, I_AUX), alpha)
+    _flag(s, i, F_DIRTY)
+    s.settled = 0
+}
+
+// ─── boxes ───────────────────────────────────────────────────────
+
+// The box in device pixels of a box in an item's units under transform
+// `slot`, a pixel wider every way than the numbers say (coverage reaches
+// into the pixel past an edge, and a corner worked out from the box is not
+// to the last place the corner worked out from the points).
+_dev_box(s: *Scene, slot: int, x0: float, y0: float, x1: float, y1: float, pad: float) -> (int, int, int, int) {
+    x0 = x0 - pad
+    y0 = y0 - pad
+    x1 = x1 + pad
+    y1 = y1 + pad
+    lx = x0
+    ly = y0
+    hx = x1
+    hy = y1
+    if slot > 0 {
+        o = slot * XF + 8
+        a = floatarr.get_unchecked(s.xfs, o)
+        b = floatarr.get_unchecked(s.xfs, o + 1)
+        c = floatarr.get_unchecked(s.xfs, o + 2)
+        d = floatarr.get_unchecked(s.xfs, o + 3)
+        e = floatarr.get_unchecked(s.xfs, o + 4)
+        f = floatarr.get_unchecked(s.xfs, o + 5)
+        lx = a * x0 + c * y0 + e
+        hx = lx
+        ly = b * x0 + d * y0 + f
+        hy = ly
+        for (k = 1; k < 4; k++) {
+            px = x1
+            py = y0
+            if k == 2 { px = x1; py = y1 }
+            if k == 3 { px = x0; py = y1 }
+            tx = a * px + c * py + e
+            ty = b * px + d * py + f
+            if tx < lx { lx = tx }
+            if tx > hx { hx = tx }
+            if ty < ly { ly = ty }
+            if ty > hy { hy = ty }
+        }
+    }
+    ix0 = math.floor(lx * s.s) as int - 1
+    iy0 = math.floor(ly * s.s) as int - 1
+    ix1 = math.ceil(hx * s.s) as int + 2
+    iy1 = math.ceil(hy * s.s) as int + 1
+    return ix0, iy0, ix1, iy1
+}
+
+// How much the mean length changes under a transform (1 for none).
+_xf_scale(s: *Scene, slot: int) -> float {
+    if slot <= 0 { return 1.0 }
+    o = slot * XF + 8
+    det = floatarr.get_unchecked(s.xfs, o) * floatarr.get_unchecked(s.xfs, o + 3) - floatarr.get_unchecked(s.xfs, o + 1) * floatarr.get_unchecked(s.xfs, o + 2)
+    if det < 0.0 { det = -det }
+    return math.sqrt(det)
+}
+
+// A clip's box, parents first (a clip's parent is always before it).
+_clip_boxes(s: *Scene) {
+    c = s.cls
+    for (i = 1; i < s.cl_n; i++) {
+        o = i * CL
+        par = mem.get_int_unchecked(c, o)
+        xf = mem.get_int_unchecked(c, o + 12)
+        changed = mem.get_int_unchecked(c, o + 32)
+        if _xf_changed(s, xf) == 1 { changed = 1 }
+        if par > 0 && mem.get_int_unchecked(c, par * CL + 32) == 1 { changed = 1 }
+        _1 = mem.set_int_unchecked(c, o + 32, changed)
+        if changed == 0 { continue }
+        g = mem.get_int_unchecked(c, o + 4)
+        x0 = 0
+        y0 = 0
+        x1 = 0
+        y1 = 0
+        if g >= 0 {
+            x0, y0, x1, y1 = _dev_box(s, xf, _f(s, g), _f(s, g + 1), _f(s, g + 2), _f(s, g + 3), 0.0)
+            if par > 0 {
+                po = par * CL
+                x0, y0, x1, y1 = _meet(x0, y0, x1, y1, mem.get_int_unchecked(c, po + 16), mem.get_int_unchecked(c, po + 20),
+                                       mem.get_int_unchecked(c, po + 24), mem.get_int_unchecked(c, po + 28))
+            }
+        }
+        _2 = mem.set_int_unchecked(c, o + 16, x0)
+        _3 = mem.set_int_unchecked(c, o + 20, y0)
+        _4 = mem.set_int_unchecked(c, o + 24, x1)
+        _5 = mem.set_int_unchecked(c, o + 28, y1)
+    }
+}
+
+// What two boxes have in common; 0, 0, 0, 0 for nothing.
+_meet(x0: int, y0: int, x1: int, y1: int, bx0: int, by0: int, bx1: int, by1: int) -> (int, int, int, int) {
+    if bx0 > x0 { x0 = bx0 }
+    if by0 > y0 { y0 = by0 }
+    if bx1 < x1 { x1 = bx1 }
+    if by1 < y1 { y1 = by1 }
+    if x0 >= x1 || y0 >= y1 { return 0, 0, 0, 0 }
+    return x0, y0, x1, y1
+}
+
+// An item's box from its numbers: what it can touch, on the picture.
+_item_box(s: *Scene, i: int) -> (int, int, int, int) {
+    o = i * ITEM
+    t = s.items
+    kind = mem.get_int_unchecked(t, o + I_KIND)
+    flags = mem.get_int_unchecked(t, o + I_FLAGS)
+    g = mem.get_int_unchecked(t, o + I_GEOM)
+    if kind == GONE || (flags & F_HIDDEN) != 0 || g < 0 { return 0, 0, 0, 0 }
+    xf = mem.get_int_unchecked(t, o + I_XF)
+    pad = 0.0
+    if kind == STROKE {
+        aux = mem.get_int_unchecked(t, o + I_AUX)
+        m = _f(s, aux + 1)
+        if m < 1.4143 { m = 1.4143 }
+        pad = _f(s, aux) / 2.0 * m
+    }
+    if kind == GLYPHS { pad = 1.0 / s.s }
+    x0 = 0
+    y0 = 0
+    x1 = 0
+    y1 = 0
+    if kind == BACKDROP_TAKE { return 0, 0, 0, 0 }
+    if kind == BACKDROP {
+        // as far as the blur reads and the blurred picture is put down
+        // (vgcore.pixmap.backdrop_area: three sigma and its cells' rounding)
+        pad = (_f(s, g + 8) * 3.0 * s.s + 32.0) / s.s
+        x0, y0, x1, y1 = _dev_box(s, 0, _f(s, g), _f(s, g + 1), _f(s, g + 2), _f(s, g + 3), pad)
+    } else {
+        x0, y0, x1, y1 = _dev_box(s, xf, _f(s, g), _f(s, g + 1), _f(s, g + 2), _f(s, g + 3), pad)
+        cl = mem.get_int_unchecked(t, o + I_CLIP)
+        if cl > 0 {
+            co = cl * CL
+            x0, y0, x1, y1 = _meet(x0, y0, x1, y1, mem.get_int_unchecked(s.cls, co + 16), mem.get_int_unchecked(s.cls, co + 20),
+                                   mem.get_int_unchecked(s.cls, co + 24), mem.get_int_unchecked(s.cls, co + 28))
+        }
+    }
+    x0, y0, x1, y1 = _meet(x0, y0, x1, y1, 0, 0, s.w, s.h)
+    return x0, y0, x1, y1
+}
+
+// ─── damage ──────────────────────────────────────────────────────
+
+_dm_item(s: *Scene, i: int) {
+    o = i * ITEM
+    _dm_add(s, mem.get_int_unchecked(s.items, o + I_X0), mem.get_int_unchecked(s.items, o + I_Y0),
+            mem.get_int_unchecked(s.items, o + I_X1), mem.get_int_unchecked(s.items, o + I_Y1))
+}
+
+// A rectangle more of damage. The rectangles kept never overlap: one that
+// meets another becomes the box of both, and so on; past MOST_DAMAGE the
+// two whose box wastes least are made one.
+_dm_add(s: *Scene, x0: int, y0: int, x1: int, y1: int) {
+    if s.dm_all == 1 { return }
+    x0, y0, x1, y1 = _meet(x0, y0, x1, y1, 0, 0, s.w, s.h)
+    if x0 >= x1 || y0 >= y1 { return }
+    d = s.dm
+    again = 1
+    while again == 1 {
+        again = 0
+        for (k = 0; k < s.dm_n; k++) {
+            ax0 = mem.get_int_unchecked(d, k * 16)
+            ay0 = mem.get_int_unchecked(d, k * 16 + 4)
+            ax1 = mem.get_int_unchecked(d, k * 16 + 8)
+            ay1 = mem.get_int_unchecked(d, k * 16 + 12)
+            if ax0 < x1 && x0 < ax1 && ay0 < y1 && y0 < ay1 {
+                if ax0 < x0 { x0 = ax0 }
+                if ay0 < y0 { y0 = ay0 }
+                if ax1 > x1 { x1 = ax1 }
+                if ay1 > y1 { y1 = ay1 }
+                // the last takes its place
+                s.dm_n = s.dm_n - 1
+                _c = mem.copy_at(d, (k * 16) as long, d, (s.dm_n * 16) as long, 16)
+                again = 1
+                break
+            }
+        }
+    }
+    _1 = mem.set_int_unchecked(d, s.dm_n * 16, x0)
+    _2 = mem.set_int_unchecked(d, s.dm_n * 16 + 4, y0)
+    _3 = mem.set_int_unchecked(d, s.dm_n * 16 + 8, x1)
+    _4 = mem.set_int_unchecked(d, s.dm_n * 16 + 12, y1)
+    s.dm_n = s.dm_n + 1
+    if s.dm_n <= MOST_DAMAGE { return }
+    // one too many: the pair whose box is least more than the two of them
+    bi = 0
+    bj = 1
+    long best = -1
+    for (i = 0; i < s.dm_n; i++) {
+        for (j = i + 1; j < s.dm_n; j++) {
+            ux0 = _least(mem.get_int_unchecked(d, i * 16), mem.get_int_unchecked(d, j * 16))
+            uy0 = _least(mem.get_int_unchecked(d, i * 16 + 4), mem.get_int_unchecked(d, j * 16 + 4))
+            ux1 = _most(mem.get_int_unchecked(d, i * 16 + 8), mem.get_int_unchecked(d, j * 16 + 8))
+            uy1 = _most(mem.get_int_unchecked(d, i * 16 + 12), mem.get_int_unchecked(d, j * 16 + 12))
+            long waste = ((ux1 - ux0) as long) * ((uy1 - uy0) as long) - _area(d, i) - _area(d, j)
+            if best < 0 || waste < best {
+                best = waste
+                bi = i
+                bj = j
+            }
+        }
+    }
+    ux0 = _least(mem.get_int_unchecked(d, bi * 16), mem.get_int_unchecked(d, bj * 16))
+    uy0 = _least(mem.get_int_unchecked(d, bi * 16 + 4), mem.get_int_unchecked(d, bj * 16 + 4))
+    ux1 = _most(mem.get_int_unchecked(d, bi * 16 + 8), mem.get_int_unchecked(d, bj * 16 + 8))
+    uy1 = _most(mem.get_int_unchecked(d, bi * 16 + 12), mem.get_int_unchecked(d, bj * 16 + 12))
+    // take both out (the later first), and give their box as any other
+    s.dm_n = s.dm_n - 1
+    _c1 = mem.copy_at(d, (bj * 16) as long, d, (s.dm_n * 16) as long, 16)
+    s.dm_n = s.dm_n - 1
+    _c2 = mem.copy_at(d, (bi * 16) as long, d, (s.dm_n * 16) as long, 16)
+    _dm_add(s, ux0, uy0, ux1, uy1)
+}
+
+_least(a: int, b: int) -> int { if a < b { return a }; return b }
+_most(a: int, b: int) -> int { if a > b { return a }; return b }
+_area(d: ptr, k: int) -> long {
+    return ((mem.get_int_unchecked(d, k * 16 + 8) - mem.get_int_unchecked(d, k * 16)) as long) *
+           ((mem.get_int_unchecked(d, k * 16 + 12) - mem.get_int_unchecked(d, k * 16 + 4)) as long)
+}
+
+// How many rectangles are to be drawn again (scene_settle or
+// scene_rebuild_end first). 0 with scene_damage_all 1 is: all of it.
+scene_damage_count(p: ptr) -> int {
+    s = p as *Scene
+    if s.dm_all == 1 { return 0 }
+    return s.dm_n
+}
+scene_damage_all(p: ptr) -> int { s = p as *Scene; return s.dm_all }
+// Rectangle k: x0, y0 inside; x1, y1 one past.
+scene_damage_rect(p: ptr, k: int) -> (int, int, int, int) {
+    s = p as *Scene
+    if k < 0 || k >= s.dm_n { return 0, 0, 0, 0 }
+    d = s.dm
+    return mem.get_int_unchecked(d, k * 16), mem.get_int_unchecked(d, k * 16 + 4),
+           mem.get_int_unchecked(d, k * 16 + 8), mem.get_int_unchecked(d, k * 16 + 12)
+}
+// The damage has been drawn by everyone who draws this scene.
+scene_damage_clear(p: ptr) {
+    s = p as *Scene
+    s.dm_n = 0
+    s.dm_all = 0
+}
+// The picture this scene was last drawn into is not to be relied on.
+scene_damage_everything(p: ptr) {
+    s = p as *Scene
+    s.dm_all = 1
+    s.dm_n = 0
+}
+
+// ─── settling ────────────────────────────────────────────────────
+
+// scene_settle(s) — every transform with its parents', every box, every
+// order, and the damage of whatever changed since the scene was last
+// settled. Nothing to do, and nothing done, when nothing changed.
+scene_settle(p: ptr) {
+    s = p as *Scene
+    if s.rebuilding == 1 { return }
+    _settle(s, 0)
+}
+
+_settle(s: *Scene, quiet: int) {
+    if s.settled == 1 { return }
+    if s.xf_dirty == 1 { _worlds(s) }
+    _clip_boxes(s)
+    t = s.items
+    depth = 0
+    // open layers: the item, and the box of what is in it so far
+    stack = malloc((s.n_layers + 2) * 20)
+    for (i = 0; i < s.n; i++) {
+        o = i * ITEM
+        kind = mem.get_int_unchecked(t, o + I_KIND)
+        if kind == GONE { continue }
+        flags = mem.get_int_unchecked(t, o + I_FLAGS)
+        if kind == LAYER {
+            _1 = mem.set_int_unchecked(stack, depth * 20, i)
+            _2 = mem.set_int_unchecked(stack, depth * 20 + 4, 0)
+            _3 = mem.set_int_unchecked(stack, depth * 20 + 8, 0)
+            _4 = mem.set_int_unchecked(stack, depth * 20 + 12, 0)
+            _5 = mem.set_int_unchecked(stack, depth * 20 + 16, 0)
+            depth = depth + 1
+            continue
+        }
+        if kind == LAYER_END {
+            if depth == 0 { continue }
+            depth = depth - 1
+            b = mem.get_int_unchecked(stack, depth * 20)
+            ux0 = mem.get_int_unchecked(stack, depth * 20 + 4)
+            uy0 = mem.get_int_unchecked(stack, depth * 20 + 8)
+            ux1 = mem.get_int_unchecked(stack, depth * 20 + 12)
+            uy1 = mem.get_int_unchecked(stack, depth * 20 + 16)
+            bo = b * ITEM
+            bf = mem.get_int_unchecked(t, bo + I_FLAGS)
+            if (bf & F_HIDDEN) != 0 { ux0 = 0; uy0 = 0; ux1 = 0; uy1 = 0 }
+            if (bf & F_DIRTY) != 0 && quiet == 0 {
+                if (bf & F_NEW) == 0 { _dm_item(s, b) }
+                _dm_add(s, ux0, uy0, ux1, uy1)
+            }
+            _set_box(s, b, ux0, uy0, ux1, uy1)
+            _set_box(s, i, ux0, uy0, ux1, uy1)
+            _si(s, b, I_FLAGS, bf & ~(F_DIRTY | F_NEW))
+            _si(s, i, I_FLAGS, flags & ~(F_DIRTY | F_NEW))
+            if depth > 0 { _join(stack, depth - 1, ux0, uy0, ux1, uy1) }
+            continue
+        }
+        changed = 0
+        if (flags & F_DIRTY) != 0 { changed = 1 }
+        if changed == 0 && s.xf_dirty == 1 {
+            if _xf_changed(s, mem.get_int_unchecked(t, o + I_XF)) == 1 { changed = 1 }
+        }
+        if changed == 0 && s.pn_dirty == 1 {
+            pn = mem.get_int_unchecked(t, o + I_PAINT)
+            if pn >= 0 && mem.get_int_unchecked(s.pns, pn * PN + 4) == 1 { changed = 1 }
+        }
+        if changed == 0 {
+            cl = mem.get_int_unchecked(t, o + I_CLIP)
+            if cl > 0 && mem.get_int_unchecked(s.cls, cl * CL + 32) == 1 { changed = 1 }
+        }
+        if changed == 1 {
+            if quiet == 0 && (flags & F_NEW) == 0 { _dm_item(s, i) }
+            x0, y0, x1, y1 = _item_box(s, i)
+            _set_box(s, i, x0, y0, x1, y1)
+            if quiet == 0 { _dm_add(s, x0, y0, x1, y1) }
+            _si(s, i, I_FLAGS, flags & ~(F_DIRTY | F_NEW))
+        }
+        if depth > 0 {
+            _join(stack, depth - 1, mem.get_int_unchecked(t, o + I_X0), mem.get_int_unchecked(t, o + I_Y0),
+                  mem.get_int_unchecked(t, o + I_X1), mem.get_int_unchecked(t, o + I_Y1))
+        }
+    }
+    free(stack)
+    // what changed has been seen
+    if s.xf_dirty == 1 {
+        for (i = 1; i < s.xf_n; i++) { floatarr.set_unchecked(s.xfs, i * XF + 1, 0.0) }
+        s.xf_dirty = 0
+    }
+    if s.pn_dirty == 1 {
+        for (i = 0; i < s.pn_n; i++) { _p = mem.set_int_unchecked(s.pns, i * PN + 4, 0) }
+        s.pn_dirty = 0
+    }
+    for (i = 1; i < s.cl_n; i++) { _c = mem.set_int_unchecked(s.cls, i * CL + 32, 0) }
+    if s.moved == 1 { _orders(s) }
+    s.moved = 0
+    if quiet == 0 { _backdrops(s) }
+    s.settled = 1
+}
+
+_set_box(s: *Scene, i: int, x0: int, y0: int, x1: int, y1: int) {
+    o = i * ITEM
+    if mem.get_int_unchecked(s.items, o + I_X0) != x0 || mem.get_int_unchecked(s.items, o + I_Y0) != y0 ||
+       mem.get_int_unchecked(s.items, o + I_X1) != x1 || mem.get_int_unchecked(s.items, o + I_Y1) != y1 { s.moved = 1 }
+    _1 = mem.set_int_unchecked(s.items, o + I_X0, x0)
+    _2 = mem.set_int_unchecked(s.items, o + I_Y0, y0)
+    _3 = mem.set_int_unchecked(s.items, o + I_X1, x1)
+    _4 = mem.set_int_unchecked(s.items, o + I_Y1, y1)
+}
+
+// A box more inside the open layer at `d` of the stack.
+_join(stack: ptr, d: int, x0: int, y0: int, x1: int, y1: int) {
+    if x0 >= x1 || y0 >= y1 { return }
+    o = d * 20
+    ax0 = mem.get_int_unchecked(stack, o + 4)
+    ay0 = mem.get_int_unchecked(stack, o + 8)
+    ax1 = mem.get_int_unchecked(stack, o + 12)
+    ay1 = mem.get_int_unchecked(stack, o + 16)
+    if ax0 < ax1 && ay0 < ay1 {
+        if ax0 < x0 { x0 = ax0 }
+        if ay0 < y0 { y0 = ay0 }
+        if ax1 > x1 { x1 = ax1 }
+        if ay1 > y1 { y1 = ay1 }
+    }
+    _1 = mem.set_int_unchecked(stack, o + 4, x0)
+    _2 = mem.set_int_unchecked(stack, o + 8, y0)
+    _3 = mem.set_int_unchecked(stack, o + 12, x1)
+    _4 = mem.set_int_unchecked(stack, o + 16, y1)
+}
+
+// Every item's order: one more than the highest among the earlier items
+// its box overlaps. A cell of the grid remembers the last CELL_KEEPS items
+// to reach into it, whose boxes are asked exactly; of the ones before
+// those it remembers only the highest order (its floor), which every item
+// reaching into the cell is then put above.
+_orders(s: *Scene) {
+    cells = s.gw * s.gh
+    _z = mem.set(s.grid, 0, cells * CELL)
+    t = s.items
+    gr = s.grid
+    top = 0
+    floor = 0            // every item from here on is above this: set by a layer or a backdrop
+    for (i = 0; i < s.n; i++) {
+        o = i * ITEM
+        kind = mem.get_int_unchecked(t, o + I_KIND)
+        if kind == GONE { continue }
+        if kind == LAYER || kind == LAYER_END || kind == BACKDROP_TAKE || kind == BACKDROP {
+            top = top + 1
+            floor = top
+            _1 = mem.set_int_unchecked(t, o + I_ORDER, top)
+            continue
+        }
+        x0 = mem.get_int_unchecked(t, o + I_X0)
+        y0 = mem.get_int_unchecked(t, o + I_Y0)
+        x1 = mem.get_int_unchecked(t, o + I_X1)
+        y1 = mem.get_int_unchecked(t, o + I_Y1)
+        if x0 >= x1 || y0 >= y1 {
+            _2 = mem.set_int_unchecked(t, o + I_ORDER, floor + 1)
+            if floor + 1 > top { top = floor + 1 }
+            continue
+        }
+        cx0 = x0 >> CELL_SHIFT
+        cy0 = y0 >> CELL_SHIFT
+        cx1 = (x1 - 1) >> CELL_SHIFT
+        cy1 = (y1 - 1) >> CELL_SHIFT
+        most = floor
+        for (cy = cy0; cy <= cy1; cy++) {
+            for (cx = cx0; cx <= cx1; cx++) {
+                c = (cy * s.gw + cx) * CELL
+                v = mem.get_int_unchecked(gr, c)
+                if v > most { most = v }
+                kept = mem.get_int_unchecked(gr, c + 4)
+                for (k = 0; k < kept; k++) {
+                    jo = mem.get_int_unchecked(gr, c + 8 + k * 4) * ITEM
+                    v = mem.get_int_unchecked(t, jo + I_ORDER)
+                    if v <= most { continue }
+                    if mem.get_int_unchecked(t, jo + I_X0) < x1 && x0 < mem.get_int_unchecked(t, jo + I_X1) &&
+                       mem.get_int_unchecked(t, jo + I_Y0) < y1 && y0 < mem.get_int_unchecked(t, jo + I_Y1) { most = v }
+                }
+            }
+        }
+        most = most + 1
+        _4 = mem.set_int_unchecked(t, o + I_ORDER, most)
+        if most > top { top = most }
+        for (cy = cy0; cy <= cy1; cy++) {
+            for (cx = cx0; cx <= cx1; cx++) {
+                c = (cy * s.gw + cx) * CELL
+                kept = mem.get_int_unchecked(gr, c + 4)
+                if kept == CELL_KEEPS {
+                    // the oldest is remembered by its order alone
+                    v = mem.get_int_unchecked(t, mem.get_int_unchecked(gr, c + 8) * ITEM + I_ORDER)
+                    if v > mem.get_int_unchecked(gr, c) { _5 = mem.set_int_unchecked(gr, c, v) }
+                    for (k = 1; k < CELL_KEEPS; k++) {
+                        _6 = mem.set_int_unchecked(gr, c + 4 + k * 4, mem.get_int_unchecked(gr, c + 8 + k * 4))
+                    }
+                    kept = kept - 1
+                }
+                _7 = mem.set_int_unchecked(gr, c + 8 + kept * 4, i)
+                _8 = mem.set_int_unchecked(gr, c + 4, kept + 1)
+            }
+        }
+    }
+    s.top = top
+}
+
+// A blurred backdrop reads what is under it, as far as the blur reaches.
+// Damage that reaches into that is not something a part of the picture can
+// be drawn again for: all of it is.
+_backdrops(s: *Scene) {
+    if s.dm_all == 1 || s.dm_n == 0 { return }
+    t = s.items
+    for (i = 0; i < s.n; i++) {
+        o = i * ITEM
+        if mem.get_int_unchecked(t, o + I_KIND) != BACKDROP { continue }
+        x0 = mem.get_int_unchecked(t, o + I_X0)
+        y0 = mem.get_int_unchecked(t, o + I_Y0)
+        x1 = mem.get_int_unchecked(t, o + I_X1)
+        y1 = mem.get_int_unchecked(t, o + I_Y1)
+        for (k = 0; k < s.dm_n; k++) {
+            if mem.get_int_unchecked(s.dm, k * 16) < x1 && x0 < mem.get_int_unchecked(s.dm, k * 16 + 8) &&
+               mem.get_int_unchecked(s.dm, k * 16 + 4) < y1 && y0 < mem.get_int_unchecked(s.dm, k * 16 + 12) {
+                s.dm_all = 1
+                s.dm_n = 0
+                return
+            }
+        }
+    }
+}
+
+// ─── rebuilding ──────────────────────────────────────────────────
+
+// scene_rebuild_begin(s) — every item is about to be given again. What the
+// scene holds becomes the frame before, to be held against.
+scene_rebuild_begin(p: ptr) {
+    s = p as *Scene
+    if s.rebuilding == 1 { return }
+    _settle(s, 1)
+    if s.had_prev == 0 {
+        // not built by a rebuild: there is nothing to match the items by
+        s.prev_n = 0
+        s.dm_all = 1
+    } else {
+        ti = s.items
+        s.items = s.prev
+        s.prev = ti
+        tc = s.cap
+        s.cap = s.prev_cap
+        s.prev_cap = tc
+        s.prev_n = s.n
+        th = s.hs
+        s.hs = s.phs
+        s.phs = th
+        tk = s.ks
+        s.ks = s.pks
+        s.pks = tk
+        tn = s.hk_cap
+        s.hk_cap = s.phk_cap
+        s.phk_cap = tn
+        if s.items == null {
+            s.cap = 64
+            s.items = malloc(s.cap * ITEM)
+        }
+    }
+    _empty(s)
+    s.rebuilding = 1
+}
+
+// An item's hash: everything its pixels depend on.
+_item_hash(s: *Scene, i: int) -> long {
+    o = i * ITEM
+    t = s.items
+    kind = mem.get_int_unchecked(t, o + I_KIND)
+    long h = damage.hash_start(kind)
+    h = damage.hash_long(h, (mem.get_int_unchecked(t, o + I_FLAGS) & ~(F_DIRTY | F_NEW)) as long)
+    g = mem.get_int_unchecked(t, o + I_GEOM)
+    aux = mem.get_int_unchecked(t, o + I_AUX)
+    if kind == LAYER {
+        return damage.hash_float(h, _f(s, aux))
+    }
+    if kind == LAYER_END { return h }
+    if kind != BACKDROP && kind != BACKDROP_TAKE {
+        h = _xf_hash(s, h, mem.get_int_unchecked(t, o + I_XF))
+        h = damage.hash_long(h, _clip_hash(s, mem.get_int_unchecked(t, o + I_CLIP)))
+        h = damage.hash_long(h, _paint_hash(s, mem.get_int_unchecked(t, o + I_PAINT)))
+    }
+    res = mem.get_int_unchecked(t, o + I_RES)
+    if res >= 0 { h = damage.hash_long(h, mem.get_long_unchecked(s.rss, res * RS + 32)) }
+    if g >= 0 {
+        if kind == FILL || kind == STROKE {
+            h = _path_hash(s, h, g)
+        } else {
+            n = 4
+            if kind == RECT { n = 10 }
+            if kind == DISC { n = 7 }
+            if kind == RING { n = 8 }
+            if kind == IMAGE { n = 9 }
+            if kind == BACKDROP || kind == BACKDROP_TAKE { n = 9 }
+            if kind == GLYPHS { n = 8 + (_f(s, g + 7) as int) * 2 }
+            for (k = 0; k < n; k++) { h = damage.hash_float(h, _f(s, g + k)) }
+        }
+    }
+    if kind == STROKE {
+        h = damage.hash_float(h, _f(s, aux))
+        h = damage.hash_float(h, _f(s, aux + 1))
+    }
+    return h
+}
+
+// scene_rebuild_end(s) — the frame is given. Each item is held against the
+// one of its id and place among that id's in the frame before: the same,
+// and nothing of it is damage; different, new or gone, and its box is.
+scene_rebuild_end(p: ptr) {
+    s = p as *Scene
+    if s.rebuilding == 0 { return }
+    s.rebuilding = 0
+    while s.lay_n > 0 { _e = scene_layer_end(p, 1.0) }
+    _settle(s, 1)
+    if s.hk_cap < s.n {
+        if s.hs != null { free(s.hs) }
+        if s.ks != null { free(s.ks) }
+        s.hk_cap = s.n + s.n / 2 + 16
+        s.hs = malloc(s.hk_cap * 8)
+        s.ks = malloc(s.hk_cap * 8)
+    }
+    // hashes and keys: an id, and how many of that id came just before
+    long last = 0
+    run = 0
+    for (i = 0; i < s.n; i++) {
+        long id = mem.get_long_unchecked(s.items, i * ITEM + I_ID)
+        if i > 0 && id == last && id != 0 { run = run + 1 } else { run = 0 }
+        if id == 0 { run = i }
+        last = id
+        _1 = mem.set_long_unchecked(s.ks, i * 8, damage.hash_long(damage.hash_long(damage.hash_start(81), id), run as long))
+        _2 = mem.set_long_unchecked(s.hs, i * 8, _item_hash(s, i))
+    }
+    _res_sweep(s, 0)
+    had = s.had_prev
+    s.had_prev = 1
+    if had == 0 || s.dm_all == 1 {
+        s.dm_all = 1
+        s.dm_n = 0
+        return
+    }
+    // in step while the keys are: the usual frame, where nothing came or went
+    i = 0
+    both = s.n
+    if s.prev_n < both { both = s.prev_n }
+    while i < both && mem.get_long_unchecked(s.ks, i * 8) == mem.get_long_unchecked(s.pks, i * 8) {
+        if mem.get_long_unchecked(s.hs, i * 8) != mem.get_long_unchecked(s.phs, i * 8) {
+            _dm_item(s, i)
+            _dm_prev(s, i)
+        }
+        i = i + 1
+    }
+    if i < s.n || i < s.prev_n { _match_rest(s, i) }
+    _backdrops(s)
+}
+
+_dm_prev(s: *Scene, i: int) {
+    o = i * ITEM
+    _dm_add(s, mem.get_int_unchecked(s.prev, o + I_X0), mem.get_int_unchecked(s.prev, o + I_Y0),
+            mem.get_int_unchecked(s.prev, o + I_X1), mem.get_int_unchecked(s.prev, o + I_Y1))
+}
+
+// From `from` on the two frames are out of step: find each item of this one
+// in the frame before by its key. One found unchanged, and after the last
+// one found, is no damage; anything else is.
+_match_rest(s: *Scene, from: int) {
+    left = s.prev_n - from
+    if left < 0 { left = 0 }
+    where = intmap.new(left)
+    taken = malloc(left + 1)
+    _z = mem.set(taken, 0, left + 1)
+    for (k = s.prev_n - 1; k >= from; k--) {
+        _p = intmap.put(where, mem.get_long_unchecked(s.pks, k * 8), k as long)
+    }
+    last = from - 1
+    for (i = from; i < s.n; i++) {
+        k = intmap.get(where, mem.get_long_unchecked(s.ks, i * 8), -1) as int
+        if k >= from && k > last && mem.get_byte_unchecked(taken, k - from) == 0 &&
+           mem.get_long_unchecked(s.hs, i * 8) == mem.get_long_unchecked(s.phs, k * 8) {
+            _t = mem.set_byte_unchecked(taken, k - from, 1)
+            last = k
+            continue
+        }
+        _dm_item(s, i)
+    }
+    for (k = from; k < s.prev_n; k++) {
+        if mem.get_byte_unchecked(taken, k - from) == 0 { _dm_prev(s, k) }
+    }
+    free(taken)
+    intmap.free(where)
+}
+
+// ─── asking ──────────────────────────────────────────────────────
+
+// The topmost item at device pixel (x, y) whose shape the point is in, or
+// -1. Exact for fills, rectangles, discs, rings and strokes; by its box for
+// glyphs and pictures; by its box alone for what a clip cuts off. Layers
+// and backdrops are not things to be found.
+scene_at(p: ptr, x: int, y: int) -> int {
+    s = p as *Scene
+    _settle(s, 0)
+    t = s.items
+    px = (x * 1.0 + 0.5) / s.s
+    py = (y * 1.0 + 0.5) / s.s
+    for (i = s.n - 1; i >= 0; i--) {
+        o = i * ITEM
+        if x < mem.get_int_unchecked(t, o + I_X0) || x >= mem.get_int_unchecked(t, o + I_X1) { continue }
+        if y < mem.get_int_unchecked(t, o + I_Y0) || y >= mem.get_int_unchecked(t, o + I_Y1) { continue }
+        kind = mem.get_int_unchecked(t, o + I_KIND)
+        if kind == GONE || kind == LAYER || kind == LAYER_END || kind == BACKDROP || kind == BACKDROP_TAKE { continue }
+        if _inside(s, i, kind, px, py) == 1 { return i }
+    }
+    return -1
+}
+
+// Is the point (in the scene's units) in the item's shape?
+_inside(s: *Scene, i: int, kind: int, px: float, py: float) -> int {
+    o = i * ITEM
+    g = mem.get_int_unchecked(s.items, o + I_GEOM)
+    xf = mem.get_int_unchecked(s.items, o + I_XF)
+    // the point in the item's own units
+    lx = px
+    ly = py
+    if xf > 0 {
+        w = xf * XF + 8
+        a = floatarr.get_unchecked(s.xfs, w)
+        b = floatarr.get_unchecked(s.xfs, w + 1)
+        c = floatarr.get_unchecked(s.xfs, w + 2)
+        d = floatarr.get_unchecked(s.xfs, w + 3)
+        det = a * d - b * c
+        if det == 0.0 { return 0 }
+        ex = px - floatarr.get_unchecked(s.xfs, w + 4)
+        ey = py - floatarr.get_unchecked(s.xfs, w + 5)
+        lx = (d * ex - c * ey) / det
+        ly = (a * ey - b * ex) / det
+    }
+    if kind == RECT {
+        x0 = _f(s, g)
+        y0 = _f(s, g + 1)
+        x1 = _f(s, g + 2)
+        y1 = _f(s, g + 3)
+        if lx < x0 || lx > x1 || ly < y0 || ly > y1 { return 0 }
+        rx = _f(s, g + 8)
+        ry = _f(s, g + 9)
+        if rx <= 0.0 || ry <= 0.0 { return 1 }
+        // in a corner's square: inside its ellipse?
+        cx = lx
+        cy = ly
+        if lx < x0 + rx { cx = x0 + rx }
+        if lx > x1 - rx { cx = x1 - rx }
+        if ly < y0 + ry { cy = y0 + ry }
+        if ly > y1 - ry { cy = y1 - ry }
+        if cx == lx || cy == ly { return 1 }
+        ux = (lx - cx) / rx
+        uy = (ly - cy) / ry
+        if ux * ux + uy * uy <= 1.0 { return 1 }
+        return 0
+    }
+    if kind == DISC || kind == RING {
+        dx = lx - _f(s, g + 4)
+        dy = ly - _f(s, g + 5)
+        r = _f(s, g + 6)
+        dist = math.sqrt(dx * dx + dy * dy)
+        if kind == DISC {
+            if dist <= r { return 1 }
+            return 0
+        }
+        hw = _f(s, g + 7) / 2.0
+        if dist >= r - hw && dist <= r + hw { return 1 }
+        return 0
+    }
+    if kind == FILL {
+        return _in_path(s, g, lx, ly, mem.get_int_unchecked(s.items, o + I_FLAGS) & F_EVENODD)
+    }
+    if kind == STROKE {
+        return _on_path(s, g, lx, ly, _f(s, mem.get_int_unchecked(s.items, o + I_AUX)) / 2.0)
+    }
+    // glyphs, pictures, the caller's own kinds: the box of their numbers
+    if lx < _f(s, g) || lx > _f(s, g + 2) || ly < _f(s, g + 1) || ly > _f(s, g + 3) { return 0 }
+    return 1
+}
+
+// How many times the path winds round the point (nonzero), or whether it
+// crosses a ray from it an odd number of times (evenodd). Every subpath is
+// closed, as a fill closes it.
+_in_path(s: *Scene, g: int, x: float, y: float, evenodd: int) -> int {
+    at = _f(s, g + 7) as int
+    nsubs = _f(s, g + 6) as int
+    wind = 0
+    for (k = 0; k < nsubs; k++) {
+        start = _f(s, g + 8 + k * 3) as int
+        count = _f(s, g + 9 + k * 3) as int
+        for (i = 0; i < count; i++) {
+            j = (i + 1) % count
+            x0 = _f(s, at + (start + i) * 2)
+            y0 = _f(s, at + (start + i) * 2 + 1)
+            x1 = _f(s, at + (start + j) * 2)
+            y1 = _f(s, at + (start + j) * 2 + 1)
+            if y0 <= y {
+                if y1 > y && (x1 - x0) * (y - y0) - (x - x0) * (y1 - y0) > 0.0 { wind = wind + 1 }
+            } else {
+                if y1 <= y && (x1 - x0) * (y - y0) - (x - x0) * (y1 - y0) < 0.0 { wind = wind - 1 }
+            }
+        }
+    }
+    if evenodd != 0 {
+        if wind % 2 != 0 { return 1 }
+        return 0
+    }
+    if wind != 0 { return 1 }
+    return 0
+}
+
+// Is the point within `hw` of any segment of the path?
+_on_path(s: *Scene, g: int, x: float, y: float, hw: float) -> int {
+    at = _f(s, g + 7) as int
+    nsubs = _f(s, g + 6) as int
+    for (k = 0; k < nsubs; k++) {
+        start = _f(s, g + 8 + k * 3) as int
+        count = _f(s, g + 9 + k * 3) as int
+        segs = count - 1
+        if _f(s, g + 10 + k * 3) != 0.0 { segs = count }
+        for (i = 0; i < segs; i++) {
+            j = (i + 1) % count
+            x0 = _f(s, at + (start + i) * 2)
+            y0 = _f(s, at + (start + i) * 2 + 1)
+            dx = _f(s, at + (start + j) * 2) - x0
+            dy = _f(s, at + (start + j) * 2 + 1) - y0
+            len2 = dx * dx + dy * dy
+            u = 0.0
+            if len2 > 0.0 { u = ((x - x0) * dx + (y - y0) * dy) / len2 }
+            if u < 0.0 { u = 0.0 }
+            if u > 1.0 { u = 1.0 }
+            ex = x - (x0 + dx * u)
+            ey = y - (y0 + dy * u)
+            if ex * ex + ey * ey <= hw * hw { return 1 }
+        }
+    }
+    return 0
+}
+
+// The items whose boxes reach into the rectangle (x1, y1 one past), in the
+// order they are painted, as ints into `out`; how many there are, which may
+// be more than the `room` that were written.
+scene_in(p: ptr, x0: int, y0: int, x1: int, y1: int, out: ptr, room: int) -> int {
+    s = p as *Scene
+    _settle(s, 0)
+    t = s.items
+    n = 0
+    for (i = 0; i < s.n; i++) {
+        o = i * ITEM
+        if mem.get_int_unchecked(t, o + I_KIND) == GONE { continue }
+        bx0 = mem.get_int_unchecked(t, o + I_X0)
+        bx1 = mem.get_int_unchecked(t, o + I_X1)
+        if bx0 >= bx1 || bx0 >= x1 || bx1 <= x0 { continue }
+        if mem.get_int_unchecked(t, o + I_Y0) >= y1 || mem.get_int_unchecked(t, o + I_Y1) <= y0 { continue }
+        if n < room { _w = mem.set_int_unchecked(out, n * 4, i) }
+        n = n + 1
+    }
+    return n
+}
+
+// The first item of `id` at or after `from`, or -1.
+scene_find(p: ptr, id: long, from: int) -> int {
+    s = p as *Scene
+    if from < 0 { from = 0 }
+    for (i = from; i < s.n; i++) {
+        if mem.get_long_unchecked(s.items, i * ITEM + I_ID) == id && _ii(s, i, I_KIND) != GONE { return i }
+    }
+    return -1
+}
+
+// The box of everything of `id`, in device pixels; 0, 0, 0, 0 for nothing.
+scene_id_box(p: ptr, id: long) -> (int, int, int, int) {
+    s = p as *Scene
+    _settle(s, 0)
+    x0 = 0
+    y0 = 0
+    x1 = 0
+    y1 = 0
+    t = s.items
+    for (i = 0; i < s.n; i++) {
+        o = i * ITEM
+        if mem.get_long_unchecked(t, o + I_ID) != id || mem.get_int_unchecked(t, o + I_KIND) == GONE { continue }
+        bx0 = mem.get_int_unchecked(t, o + I_X0)
+        by0 = mem.get_int_unchecked(t, o + I_Y0)
+        bx1 = mem.get_int_unchecked(t, o + I_X1)
+        by1 = mem.get_int_unchecked(t, o + I_Y1)
+        if bx0 >= bx1 || by0 >= by1 { continue }
+        if x0 >= x1 {
+            x0 = bx0
+            y0 = by0
+            x1 = bx1
+            y1 = by1
+            continue
+        }
+        if bx0 < x0 { x0 = bx0 }
+        if by0 < y0 { y0 = by0 }
+        if bx1 > x1 { x1 = bx1 }
+        if by1 > y1 { y1 = by1 }
+    }
+    return x0, y0, x1, y1
+}
+
+// ─── what a consumer reads ───────────────────────────────────────
+
+scene_count(p: ptr) -> int { s = p as *Scene; return s.n }
+scene_kind(p: ptr, i: int) -> int { s = p as *Scene; return _ii(s, i, I_KIND) }
+scene_flags(p: ptr, i: int) -> int { s = p as *Scene; return _ii(s, i, I_FLAGS) }
+scene_item_id(p: ptr, i: int) -> long { s = p as *Scene; return mem.get_long_unchecked(s.items, i * ITEM + I_ID) }
+scene_item_xf(p: ptr, i: int) -> int { s = p as *Scene; return _ii(s, i, I_XF) }
+scene_item_clip(p: ptr, i: int) -> int { s = p as *Scene; return _ii(s, i, I_CLIP) }
+scene_item_paint(p: ptr, i: int) -> int { s = p as *Scene; return _ii(s, i, I_PAINT) }
+scene_item_geom(p: ptr, i: int) -> int { s = p as *Scene; return _ii(s, i, I_GEOM) }
+scene_item_aux(p: ptr, i: int) -> int { s = p as *Scene; return _ii(s, i, I_AUX) }
+scene_item_res(p: ptr, i: int) -> int { s = p as *Scene; return _ii(s, i, I_RES) }
+scene_item_link(p: ptr, i: int) -> int { s = p as *Scene; return _ii(s, i, I_LINK) }
+scene_order(p: ptr, i: int) -> int { s = p as *Scene; return _ii(s, i, I_ORDER) }
+// An item's box in device pixels (x1, y1 one past); empty for one that
+// draws nothing.
+scene_box(p: ptr, i: int) -> (int, int, int, int) {
+    s = p as *Scene
+    return _ii(s, i, I_X0), _ii(s, i, I_Y0), _ii(s, i, I_X1), _ii(s, i, I_Y1)
+}
+// The pool: a floatarr. An item's geometry starts at scene_item_geom with
+// its box (4 numbers), then by kind:
+//   FILL, STROKE  form, points, subpaths, where the points are; then a
+//                 subpath's start, count and closed; the points are pairs
+//   RECT          x y x2 y2 rx ry          DISC   cx cy r
+//   RING          cx cy r width            IMAGE  dx dy dw dh opacity
+//   GLYPHS        x y size count, then a glyph's id and its pen in font units
+//   BACKDROP      x y w h sigma
+// and at scene_item_aux: a STROKE's width and miter limit, a LAYER's opacity.
+scene_floats(p: ptr) -> ptr { s = p as *Scene; return s.pool }
+// The items themselves, scene_item_bytes() each, for a consumer that wants
+// them as memory (a GPU buffer, another thread).
+scene_items(p: ptr) -> ptr { s = p as *Scene; return s.items }
+scene_item_bytes() -> int { return ITEM }
+// The highest order there is.
+scene_orders(p: ptr) -> int { s = p as *Scene; _settle(s, 0); return s.top }

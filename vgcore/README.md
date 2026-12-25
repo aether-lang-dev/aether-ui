@@ -20,6 +20,68 @@ here.
 | `vgcore.damage` | Which rectangle of a picture a new frame changes: each drawing step's number (a hash of all it depends on) and box, held against the frame before. | `vg.backend.pixels`: `pixels_damage_begin` |
 | `vgcore.blur` | A Gaussian blur of an RGBA8 buffer, two passes. | shadows and filters (`vg/raster/render_as_raster.ae`) |
 | `vgcore.pixmap` | The blurred picture behind a shape, and a picture with another's alpha. | both backends: `backdrop_blur`, `image_mask` |
+| `vgcore.scene` | A picture as records: what to draw, held as flat arrays that any number of consumers read. See below. | `vg.backend.records`; the three consumers here |
+| `vgcore.draw` | A scene's records as pixels on the CPU, whole or only where the scene says it changed. | `vg.backend.records` |
+| `vgcore.batch` | A scene's items in the sequence and the runs a GPU draws them in, and rectangles and discs as instance records. | nothing yet: it is what a GPU consumer starts from |
+| `vgcore.scenedump` | A scene as text, a line an item. | tests |
+
+## The scene: one format, several consumers
+
+A proposal, built to be run and measured, not yet what vg draws with:
+`vg.backend.pixels` is untouched and is still the rasteriser.
+`vg.backend.records` is the same scenes by way of records, there to be held
+against it. Whether records become the way is Paul's and Nic's to decide.
+
+**What it is.** Items of 64 bytes in the order they are painted, each with
+its kind, the caller's id, and indexes into four side tables: transforms
+(each with a parent), paints, clips (each inside a parent clip) and
+resources (pictures and font faces, the only pointers). Geometry is numbers
+in one pool, in the item's own units. Each item's box in device pixels and
+its *order* are worked out by the scene. `vgcore/scene.ae`'s header is the
+whole description; it is meant to be read in place of a design document.
+
+**What was chosen, and what it costs.**
+
+| wanted | how | the cost |
+|---|---|---|
+| fast | Flat arrays read in sequence; a change is a number written, and `scene_settle` finds what it touched in one pass. | A settle after any change reads every item (10,000: 0.14 ms on the Mac). |
+| correct | The CPU consumer is held to `vg.backend.pixels` byte for byte on every reference scene and over generated ones, and drawing by damage or by order to drawing whole. | Geometry is 64-bit, as the rasteriser's is, so that it can be: twice the bytes of 32-bit. |
+| queryable | `scene_at` (the item under a point, by its shape), `scene_in` (a rectangle), `scene_find`, `scene_id_box`. | No index but the order grid: a lookup reads every box (10,000 items: 3 µs). |
+| low RAM | 64 bytes an item; a plain colour is 56 bytes, shared by `scene_color`; a path filled and stroked is stored once. | A rebuilt scene keeps two frames of items (not of geometry) to match them. |
+| changeable | Transforms are slots with parents: a group moves by one write. Paints, a layer's opacity, a rectangle's sides, hide and remove likewise. | An item cannot yet be put between two others of a kept scene; a rebuilt one can have anything. |
+| CPU and GPU | Items that share an order touch no pixel in common, so they can go to threads or into one draw call. Indexes, not pointers; fixed strides; `batch` gives runs and instances. | Curves are flattened by whoever makes the scene, for the size it is drawn at. |
+| several consumers | A consumer needs the accessors and nothing else. Three are here. | Each says what it could not do (`draw_skipped`); the format does not promise every consumer does everything. |
+| room to grow | Kinds from `HOST` up are the caller's, stepped over by consumers that do not know them; a path says its `form`. | None yet taken up. |
+
+**What it measures** (`benchmarks/scene_bench.sh`, fastest of many runs; the
+page scene at 1600 x 1200; "kept" is 10,000 rounded rectangles in 100 groups):
+
+| | Mac mini (arm64) | Linux N100 |
+|---|---|---|
+| page, whole: `pixels` | 12.3 ms | 40.8 ms |
+| page, whole: by records | 11.5 ms | 37.5 ms |
+| page, nothing changed: `pixels` / records | 0.11 / 0.15 ms | 0.36 / 0.54 ms |
+| page, one card changed: `pixels` / records | 1.37 / 1.13 ms | 6.1 / 4.5 ms |
+| kept: 10,000 items made | 0.10 ms | 0.31 ms |
+| kept: settled (boxes and orders) | 0.14 ms | 0.56 ms |
+| kept: drawn whole | 4.1 ms | 17.1 ms |
+| kept: one group of 100 moved, and drawn | 0.13 ms | 0.51 ms |
+| kept: one colour changed, and drawn | 0.024 ms | 0.080 ms |
+| kept: a point looked up | 3 µs | 8 µs |
+| kept: sorted into a GPU's runs, then packed | 0.13 + 0.03 ms | 0.33 + 0.13 ms |
+| kept: bytes an item (item, geometry, its own colour) | 217 | 217 |
+
+Read with care: by records the whole page is faster only because a layer
+is cleared and laid down over its own box, where `pixels` does the whole
+buffer; `pixels` could do the same. With nothing changed records are
+slower: the ops are still turned into records to find that out. The
+Windows VM passes every check; its times that day were too unsteady to
+print (fastest and median a factor of 1.5 apart).
+
+**Not here.** A GPU consumer (`batch` is its front half, and the CPU's
+`draw_items` draws `batch`'s sequence to the same bytes as a check on it).
+More than one thread. Curves as curves. Putting an item between two others
+of a kept scene. A spatial index. `vg/live.ae` does not use any of this.
 
 ## What holds it to account
 
@@ -39,6 +101,14 @@ here.
 - `vgcore/test/test_damage.ae`: frames the same, changed in one step, a
   step fewer, a step more, steps with no box, the numbers themselves.
 - `vgcore/test/test_blur.ae`: the kernel and the blur of small pictures.
+- `vgcore/test/test_scene.ae`: boxes, orders and transforms inside
+  transforms worked out by hand; the item under a point; 60 scenes from
+  seeds drawn by order against drawn as given; 480 frames of kept scenes and
+  240 of rebuilt ones drawn by their damage against drawn whole; an item
+  more in the middle of a rebuilt scene is its own box of damage.
+- `vg/test/test_records.ae` and `test_pixels_property`: every reference
+  scene, and scenes from seeds through a run of changes, by way of records
+  against `vg.backend.pixels`, to the byte.
 - Through vg: `vg/test/trace_pixels.sh` (the same bytes on arm64 and x86-64,
   clang and gcc, -O0 and -O2, with and without AVX2 and FMA, on macOS, Linux
   and Windows), `test_pixels_invariants` (drawn twice the same; moved by
@@ -66,10 +136,6 @@ rectangle, `cover` lets rows go unread, `paint` lays a part of a row, and
 
 Not here: anything that runs on more than one thread, though `cover`'s rows
 are worked out apart from each other so that they could be.
-
-Not designed: a scene record format that a CPU and a GPU consumer could both
-draw (the envy document's E-R1). That is the public face a second user would
-need, and it is not this directory's to decide alone.
 
 ## For a second user
 

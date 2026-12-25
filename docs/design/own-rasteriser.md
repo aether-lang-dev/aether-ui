@@ -80,6 +80,25 @@ What it does not do:
   last frame changed half the buffer or more is drawn in full, once, and held
   against the frame before as it goes.
 
+## A scene as records (a proposal, 2026-12-25)
+
+The envy document's E-R1, built to be judged by running it and not by
+reading about it: `vgcore/scene.ae` (its header is the description),
+`vgcore/draw.ae`, `vgcore/batch.ae`, and `vg/backend/records.ae`, which
+keeps a vg scene that way. It sits beside `vg.backend.pixels`, which is
+untouched: `vg/live.ae` and `vg/offscreen.ae` do not use it.
+
+Against the damage described above it gives the ops once a frame and not
+twice, finds a shape by what it is and not by its place, keeps several
+rectangles and not one, and lets a clip or a layer's opacity change without
+everything being drawn again. The numbers, and what was chosen at what cost,
+are in `vgcore/README.md`.
+
+What accepting it would mean: `pixels.ae` becomes the reading of ops into
+records (which `records.ae` already is) and its drawing is `vgcore.draw`'s;
+its own damage (`pixels_damage_begin`) goes. That is Paul's decision, and
+the format is what a GPU consumer in Ae3D would share, which is Nic's.
+
 ## What the measurements say to do next, in order
 
 1. **Stop sending geometry as text.** Done for paths and text: a path's

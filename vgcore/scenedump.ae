@@ -1,0 +1,89 @@
+// vgcore/scenedump.ae — a scene as text, a line an item.
+//
+// The third consumer of vgcore.scene, and the smallest: what a test holds a
+// scene against, and what a person reads to see what a frame was.
+//
+//   3 rect id=7 order=2 box=40,40,162,122 xf=1 clip=0 paint=#ff0000/1 40 40 160 120 r=8,8
+//
+// Nothing of the toolkit and nothing of vg (ci.sh keeps it so).
+
+exports ( scene_dump, kind_name )
+
+import std.string
+import std.strbuilder
+import std.floatarr
+import vgcore.scene
+
+kind_name(kind: int) -> string {
+    if kind == scene.FILL { return "fill" }
+    if kind == scene.STROKE { return "stroke" }
+    if kind == scene.RECT { return "rect" }
+    if kind == scene.DISC { return "disc" }
+    if kind == scene.RING { return "ring" }
+    if kind == scene.GLYPHS { return "glyphs" }
+    if kind == scene.IMAGE { return "image" }
+    if kind == scene.LAYER { return "layer" }
+    if kind == scene.LAYER_END { return "layer-end" }
+    if kind == scene.BACKDROP_TAKE { return "backdrop-take" }
+    if kind == scene.BACKDROP { return "backdrop" }
+    if kind == scene.GONE { return "gone" }
+    return "host-${kind}"
+}
+
+_hex2(v: int) -> string {
+    if v < 0 { v = 0 }
+    if v > 255 { v = 255 }
+    d = "0123456789abcdef"
+    return "${string.substring(d, v / 16, v / 16 + 1)}${string.substring(d, v % 16, v % 16 + 1)}"
+}
+
+_paint(s: ptr, pn: int) -> string {
+    if pn < 0 { return "-" }
+    f = scene.scene_floats(s)
+    o = scene.scene_paint_at(s, pn)
+    kind = floatarr.get_unchecked(f, o) as int
+    if kind == 0 {
+        return "#${_hex2((floatarr.get_unchecked(f, o + 3) + 0.5) as int)}${_hex2((floatarr.get_unchecked(f, o + 4) + 0.5) as int)}${_hex2((floatarr.get_unchecked(f, o + 5) + 0.5) as int)}/${floatarr.get_unchecked(f, o + 6)}"
+    }
+    n = floatarr.get_unchecked(f, o + 2) as int
+    if kind == 1 { return "linear(${n})" }
+    return "radial(${n})"
+}
+
+// The scene, settled, a line an item in the order they are painted.
+scene_dump(s: ptr) -> string {
+    scene.scene_settle(s)
+    f = scene.scene_floats(s)
+    n = scene.scene_count(s)
+    sb = strbuilder.new(n * 96 + 64)
+    for (i = 0; i < n; i++) {
+        kind = scene.scene_kind(s, i)
+        if kind == scene.GONE { continue }
+        x0, y0, x1, y1 = scene.scene_box(s, i)
+        long id = scene.scene_item_id(s, i)
+        _a = strbuilder.append(sb, "${i} ${kind_name(kind)} id=${id} order=${scene.scene_order(s, i)} box=${x0},${y0},${x1},${y1} xf=${scene.scene_item_xf(s, i)} clip=${scene.scene_item_clip(s, i)} paint=${_paint(s, scene.scene_item_paint(s, i))}")
+        g = scene.scene_item_geom(s, i)
+        aux = scene.scene_item_aux(s, i)
+        if kind == scene.FILL || kind == scene.STROKE {
+            _b = strbuilder.append(sb, " points=${floatarr.get_unchecked(f, g + 5) as int} subpaths=${floatarr.get_unchecked(f, g + 6) as int}")
+            if kind == scene.STROKE { _c = strbuilder.append(sb, " width=${floatarr.get_unchecked(f, aux)}") }
+            if (scene.scene_flags(s, i) & scene.F_EVENODD) != 0 { _d = strbuilder.append(sb, " evenodd") }
+        }
+        if kind == scene.RECT {
+            _e = strbuilder.append(sb, " ${floatarr.get_unchecked(f, g + 4)} ${floatarr.get_unchecked(f, g + 5)} ${floatarr.get_unchecked(f, g + 6)} ${floatarr.get_unchecked(f, g + 7)} r=${floatarr.get_unchecked(f, g + 8)},${floatarr.get_unchecked(f, g + 9)}")
+        }
+        if kind == scene.DISC || kind == scene.RING {
+            _g = strbuilder.append(sb, " ${floatarr.get_unchecked(f, g + 4)} ${floatarr.get_unchecked(f, g + 5)} r=${floatarr.get_unchecked(f, g + 6)}")
+        }
+        if kind == scene.GLYPHS {
+            _h = strbuilder.append(sb, " ${floatarr.get_unchecked(f, g + 4)} ${floatarr.get_unchecked(f, g + 5)} size=${floatarr.get_unchecked(f, g + 6)} glyphs=${floatarr.get_unchecked(f, g + 7) as int}")
+        }
+        if kind == scene.IMAGE {
+            _j = strbuilder.append(sb, " res=${scene.scene_item_res(s, i)} ${floatarr.get_unchecked(f, g + 4)} ${floatarr.get_unchecked(f, g + 5)} ${floatarr.get_unchecked(f, g + 6)} ${floatarr.get_unchecked(f, g + 7)}")
+        }
+        if kind == scene.LAYER { _k = strbuilder.append(sb, " alpha=${floatarr.get_unchecked(f, aux)}") }
+        if (scene.scene_flags(s, i) & scene.F_HIDDEN) != 0 { _l = strbuilder.append(sb, " hidden") }
+        _m = strbuilder.append(sb, "\n")
+    }
+    return strbuilder.finish(sb)
+}

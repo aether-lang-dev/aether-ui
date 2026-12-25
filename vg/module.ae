@@ -1986,11 +1986,15 @@ vg_flush(scene: ptr) {
         // Enter / leave group layers (g() opacity / clip_path) so this shape
         // draws inside exactly the layers of the groups it was made in.
         want = _group_chain(p.group)
+        // (whose ops these are, for a backend that keeps them: the shape's,
+        // and the layers opened on the way to it are counted its too)
+        dispatch.backend_set_owner(be, mem.ptr_to_long(item))
         _sync_layers(ctx, be, open, want)
         list.free(want)
         flush_one_tracked(ctx, be, p, es)
         i = i + 1
     }
+    dispatch.backend_set_owner(be, 0)
     empty_chain = list.new()
     _sync_layers(ctx, be, open, empty_chain)
     list.free(empty_chain)

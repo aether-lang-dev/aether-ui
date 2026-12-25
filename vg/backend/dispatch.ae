@@ -21,6 +21,7 @@
 
 exports (
     backend_make, backend_self, backend_set_image, backend_set_flat, backend_takes_flat,
+    backend_set_owner, backend_owner,
     OP_CIRCLE, OP_RECT, OP_LINE, OP_PATH, OP_TEXT, OP_RASTER, OP_TAPPABLE,
     dispatch_circle, dispatch_rectangle, dispatch_line,
     dispatch_path, dispatch_text, dispatch_raster, dispatch_tappable_raster,
@@ -51,6 +52,7 @@ struct Dispatch {
                    //   path base64-encodes; a page's 256 KB per frame cannot).
     flat: int      // 1: dispatch_path gives "flat", a *FlatPath (flatpath.ae),
                    //   in place of the "points" text
+    owner: long    // whose ops follow (backend_set_owner); 0 for no one's
 }
 
 // Construct a dispatch table. `be` is the concrete backend's handle;
@@ -61,7 +63,22 @@ backend_make(be: @keep ptr, cb: @keep fn) -> ptr {
     d.cb = cb
     d.img_cb = null
     d.flat = 0
+    d.owner = 0
     return d
+}
+
+// backend_set_owner(d, id) — the ops that follow come from the shape `id`
+// (any number that stays the shape's from frame to frame). A backend that
+// keeps what it is given (records.ae) knows an op's items by it; one that
+// draws and forgets never asks.
+backend_set_owner(p: ptr, id: long) {
+    d = p as *Dispatch
+    d.owner = id
+}
+backend_owner(p: ptr) -> long {
+    if p == null { return 0 }
+    d = p as *Dispatch
+    return d.owner
 }
 
 // backend_set_image(d, cb) — install the image blit: cb(be, opts, rgba,

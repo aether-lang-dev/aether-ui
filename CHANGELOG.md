@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A scene as records** (`vgcore/scene.ae`), a proposal built to be run:
+  what to draw held as flat arrays (items of 64 bytes, with transforms,
+  paints, clips and resources by index) that several consumers read.
+  `vgcore.draw` draws them on the CPU, whole or only where the scene says it
+  changed; `vgcore.batch` gives the sequence and the runs a GPU would draw;
+  `vgcore.scenedump` prints them. Items are found by id from frame to frame,
+  the damage is up to 8 rectangles, a group moves by one transform written,
+  and `scene_at` finds the item under a point. `vg.backend.records` is a vg
+  backend that keeps a scene this way, held byte for byte against
+  `vg.backend.pixels`, which is untouched and still what vg draws with.
+  `benchmarks/scene_bench.sh`; the trade-offs are in `vgcore/README.md`.
+
 - **A stall journal**: `ui.stall_watch(over_ms)`, or `AETHER_UI_STALLS=<ms>`
   with the driver, keeps the last 64 pieces of work that held the UI thread
   that long, with how long each took (`GET /debug/stalls?over=N`,

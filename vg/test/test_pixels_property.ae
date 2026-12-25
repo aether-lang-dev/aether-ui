@@ -26,6 +26,8 @@ import vg
 import vg (rect, rrect, circle, line, path, text_anchored, g, fill, stroke, opacity, shadow, defs, clip_rect,
            element_set_fill, element_set_opacity, element_set_text, node_element)
 import vg.backend.pixels
+import vg.backend.records
+import vgcore.draw as vgdraw
 import vg.grammar.factories
 import vg.grammar.element
 
@@ -132,9 +134,12 @@ build(_ctx: ptr, m: *Made, seed: int, set: int) {
 
 root(sc: @keep ptr) -> ptr { return vg.vg_root(sc) }
 
-made(seed: int, set: int) -> ptr {
+made(seed: int, set: int) -> ptr { return made_on(seed, set, 0) }
+
+// The same scene on the backend that keeps records (rec 1).
+made_on(seed: int, set: int, rec: int) -> ptr {
     m = malloc(sizeof(Made)) as *Made
-    m.px = pixels.pixels_backend_new(W, H)
+    if rec == 1 { m.px = records.records_backend_new(W, H) } else { m.px = pixels.pixels_backend_new(W, H) }
     m.nodes = malloc(MOST * 8)
     m.texts = malloc(MOST)
     _z = mem.set(m.texts, 0, MOST)
@@ -298,6 +303,89 @@ check_damage(seed: int) -> int {
     return 0
 }
 
+// ─── the same, as records ────────────────────────────────────────
+//
+// The run of changes check_damage makes, with the scene kept as records
+// (vg.backend.records) and each frame drawn by what the records say
+// changed, against vg.backend.pixels drawing every frame whole.
+
+var g_rec_frames = 0
+var g_rec_parts = 0
+var g_rec_nones = 0
+
+frame_rec(m: *Made) -> int {
+    records.records_begin(m.px)
+    vg.vg_flush(m.scene)
+    records.records_end(m.px)
+    kind = records.records_draw(m.px)
+    g_rec_frames = g_rec_frames + 1
+    if kind == vgdraw.PART { g_rec_parts = g_rec_parts + 1 }
+    if kind == vgdraw.NONE { g_rec_nones = g_rec_nones + 1 }
+    return kind
+}
+
+apart_rec(a: *Made, b: *Made) -> int {
+    d = 0
+    pa = records.records_pixels(a.px)
+    pb = pixels.pixels_premultiplied(b.px)
+    for (i = 0; i < W * H * 4; i++) {
+        if mem.get_byte_unchecked(pa, i) != mem.get_byte_unchecked(pb, i) { d = d + 1 }
+    }
+    return d
+}
+
+check_records(seed: int) -> int {
+    kept = made_on(seed, 0, 1) as *Made
+    full = made(seed, 0) as *Made
+    _k0 = frame_rec(kept)
+    _f0 = draw(full)
+    d = apart_rec(kept, full)
+    if d > 0 { return 1000000 + d }
+    alter(kept, seed, 1, 2, 0)
+    alter(full, seed, 1, 2, 0)
+    _k1 = frame_rec(kept)
+    _f1 = draw(full)
+    d = apart_rec(kept, full)
+    if d > 0 { return 2000000 + d }
+    alter(kept, seed, 1, 1, 0)
+    alter(full, seed, 1, 1, 0)
+    _k2 = frame_rec(kept)
+    _f2 = draw(full)
+    d = apart_rec(kept, full)
+    if d > 0 { return 3000000 + d }
+    _k3 = frame_rec(kept)
+    d = apart_rec(kept, full)
+    if d > 0 { return 4000000 + d }
+    hid = kept.n / 2
+    element.element_set_visible(node_element(mem.get_ptr_unchecked(kept.nodes, hid * 8)), 0)
+    element.element_set_visible(node_element(mem.get_ptr_unchecked(full.nodes, hid * 8)), 0)
+    _k4 = frame_rec(kept)
+    _f4 = draw(full)
+    d = apart_rec(kept, full)
+    if d > 0 { return 5000000 + d }
+    alter(kept, seed, 1, 0, 1)
+    alter(full, seed, 1, 0, 1)
+    _k5 = frame_rec(kept)
+    _f5 = draw(full)
+    d = apart_rec(kept, full)
+    if d > 0 { return 6000000 + d }
+    element.element_set_visible(node_element(mem.get_ptr_unchecked(kept.nodes, hid * 8)), 1)
+    element.element_set_visible(node_element(mem.get_ptr_unchecked(full.nodes, hid * 8)), 1)
+    _k6 = frame_rec(kept)
+    _f6 = draw(full)
+    d = apart_rec(kept, full)
+    if d > 0 { return 7000000 + d }
+    alter(kept, seed, 0, 2, 0)
+    alter(full, seed, 0, 2, 0)
+    _k7 = frame_rec(kept)
+    _f7 = draw(full)
+    d = apart_rec(kept, full)
+    records.records_free(kept.px)
+    pixels.pixels_free(full.px)
+    if d > 0 { return 8000000 + d }
+    return 0
+}
+
 main() {
     _f = vg.use_font("fonts/DejaVuSans-Bold.ttf")
     seeds = 40
@@ -351,4 +439,17 @@ main() {
     if g_small * 2 < seeds { println("  FAIL: one changed shape was a small damage in only ${g_small} of ${seeds} scenes"); exit(1) }
     if unseen * 10 > seeds * 2 { println("  FAIL: a missed change was seen in only ${seeds - unseen} of ${seeds} scenes"); exit(1) }
     println("  PASS: an unchanged frame is no damage, one changed shape is a small one")
+    bad = 0
+    for (s = 1; s <= seeds; s++) {
+        dr = check_records(s)
+        if dr > 0 {
+            println("  FAIL: seed ${s}: kept as records and drawn by their damage differs from pixels drawn in full at step ${dr / 1000000} in ${dr % 1000000} bytes")
+            bad = bad + 1
+        }
+    }
+    if bad > 0 { exit(1) }
+    println("  PASS: ${seeds} scenes: kept as records, each frame drawn by what changed, is pixels drawn in full, to the byte")
+    println("        ${g_rec_frames} frames: ${g_rec_parts} a part, ${g_rec_nones} nothing")
+    if g_rec_nones < seeds { println("  FAIL: an unchanged frame of records was found changed"); exit(1) }
+    if g_rec_parts * 2 < g_rec_frames { println("  FAIL: fewer than half the frames of records were drawn in part"); exit(1) }
 }

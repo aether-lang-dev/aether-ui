@@ -1,0 +1,247 @@
+// vgcore/batch.ae — a scene's items as the runs a GPU draws in one call each.
+//
+// A second consumer of vgcore.scene, beside vgcore.draw. It draws nothing:
+// it puts the items in the sequence a GPU wants them (by order, and within
+// an order by kind, clip and texture), says where that sequence changes
+// state, and lays the commonest kinds out as instance records to upload.
+//
+//   b = batch.batch_new()
+//   runs = batch.batch_build(b, s)
+//   for r in 0 .. runs:
+//       first, count, kind, clip, tex = batch.batch_run(b, r)
+//       // one draw call: `count` items from the `first`th of batch_list(b)
+//       n = batch.batch_pack(b, s, r, out, room)     // RECT, DISC: instances
+//
+// Why the sequence is free to choose: two items of one order touch no pixel
+// in common (vgcore.scene), so within an order any sequence paints the same
+// picture. vgcore.draw's draw_items given batch_list draws, on the CPU, the
+// bytes it draws in the scene's own sequence (vgcore/test/test_scene.ae):
+// what a GPU consumer is held against.
+//
+// An instance (INSTANCE bytes, 16 floats of 32 bits) is a rectangle with
+// rounded corners in the item's own units, the matrix that takes it to
+// device pixels, and a premultiplied colour:
+//   x y x2 y2  rx ry  a b c d e f  r g b alpha
+// A disc is the square about it with both radii its own. Items whose paint
+// is a gradient are in runs of their own (tex is the paint), and are not
+// packed here.
+//
+// Nothing of the toolkit and nothing of vg (ci.sh keeps it so).
+
+exports ( batch_new, batch_free, batch_build, batch_count, batch_list, batch_run_count, batch_run, batch_pack, INSTANCE )
+
+import std.mem
+import std.floatarr
+import vgcore.scene
+
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+
+const INSTANCE: int = 64
+const RUN: int = 20          // first, count, kind, clip, tex
+
+struct Batch {
+    keys: ptr        // a long an item
+    list: ptr        // an int an item: its number in the scene
+    keys2: ptr
+    list2: ptr
+    cap: int
+    n: int
+    runs: ptr
+    n_runs: int
+    run_cap: int
+    counts: ptr      // 2048 ints
+}
+
+batch_new() -> ptr {
+    b = malloc(sizeof(Batch)) as *Batch
+    b.cap = 0
+    b.keys = null
+    b.list = null
+    b.keys2 = null
+    b.list2 = null
+    b.n = 0
+    b.run_cap = 64
+    b.runs = malloc(b.run_cap * RUN)
+    b.n_runs = 0
+    b.counts = malloc(2048 * 4)
+    return b as ptr
+}
+
+batch_free(p: ptr) {
+    if p == null { return }
+    b = p as *Batch
+    if b.keys != null { free(b.keys); free(b.list); free(b.keys2); free(b.list2) }
+    free(b.runs)
+    free(b.counts)
+    free(p)
+}
+
+// What an item's pixels come from besides its numbers: a picture or a
+// face, or a gradient. 0 for a plain colour.
+_tex(s: ptr, i: int, kind: int) -> int {
+    res = scene.scene_item_res(s, i)
+    if res >= 0 { return res + 1 }
+    pn = scene.scene_item_paint(s, i)
+    if pn < 0 { return 0 }
+    if floatarr.get_unchecked(scene.scene_floats(s), scene.scene_paint_at(s, pn)) != 0.0 { return 8192 + pn % 8192 }
+    return 0
+}
+
+// batch_build(b, s) — the scene's drawn items sorted, and the runs marked.
+// How many runs there are.
+batch_build(p: ptr, s: ptr) -> int {
+    b = p as *Batch
+    scene.scene_settle(s)
+    total = scene.scene_count(s)
+    if total > b.cap {
+        if b.keys != null { free(b.keys); free(b.list); free(b.keys2); free(b.list2) }
+        b.cap = total + total / 2 + 16
+        b.keys = malloc(b.cap * 8)
+        b.list = malloc(b.cap * 4)
+        b.keys2 = malloc(b.cap * 8)
+        b.list2 = malloc(b.cap * 4)
+    }
+    n = 0
+    for (i = 0; i < total; i++) {
+        kind = scene.scene_kind(s, i)
+        if kind == scene.GONE { continue }
+        x0, y0, x1, y1 = scene.scene_box(s, i)
+        // (a layer and a backdrop keep their place whatever their box)
+        marks = 0
+        if kind == scene.LAYER || kind == scene.LAYER_END || kind == scene.BACKDROP_TAKE || kind == scene.BACKDROP { marks = 1 }
+        if marks == 0 && (x0 >= x1 || y0 >= y1) { continue }
+        long key = scene.scene_order(s, i) as long
+        key = ((key * 256 + (kind % 256) as long) * 16384 + (scene.scene_item_clip(s, i) % 16384) as long) * 16384 + _tex(s, i, kind) as long
+        _1 = mem.set_long_unchecked(b.keys, n * 8, key)
+        _2 = mem.set_int_unchecked(b.list, n * 4, i)
+        n = n + 1
+    }
+    b.n = n
+    _sort(b)
+    // a run: as long as the key, but for the order, is the same and nothing
+    // that must stand alone comes
+    b.n_runs = 0
+    long mask = 68719476735          // 2^36 - 1: kind, clip, tex
+    k = 0
+    while k < n {
+        long key = mem.get_long_unchecked(b.keys, k * 8) & mask
+        kind = ((key >> 28) & 255) as int
+        j = k + 1
+        if kind != scene.LAYER && kind != scene.LAYER_END && kind != scene.BACKDROP_TAKE && kind != scene.BACKDROP {
+            while j < n && (mem.get_long_unchecked(b.keys, j * 8) & mask) == key { j = j + 1 }
+        }
+        if b.n_runs >= b.run_cap {
+            nr = malloc(b.run_cap * 2 * RUN)
+            _c = mem.copy(nr, b.runs, b.n_runs * RUN)
+            free(b.runs)
+            b.runs = nr
+            b.run_cap = b.run_cap * 2
+        }
+        o = b.n_runs * RUN
+        _a = mem.set_int_unchecked(b.runs, o, k)
+        _b = mem.set_int_unchecked(b.runs, o + 4, j - k)
+        _d = mem.set_int_unchecked(b.runs, o + 8, kind)
+        _e = mem.set_int_unchecked(b.runs, o + 12, ((key >> 14) & 16383) as int)
+        _f = mem.set_int_unchecked(b.runs, o + 16, (key & 16383) as int)
+        b.n_runs = b.n_runs + 1
+        k = j
+    }
+    return b.n_runs
+}
+
+// The keys and the items with them, least key first, items of one key in
+// the scene's own sequence: six passes of eleven bits.
+_sort(b: *Batch) {
+    n = b.n
+    for (pass = 0; pass < 6; pass++) {
+        shift = pass * 11
+        _z = mem.set(b.counts, 0, 2048 * 4)
+        for (i = 0; i < n; i++) {
+            d = ((mem.get_long_unchecked(b.keys, i * 8) >> shift) & 2047) as int
+            _1 = mem.set_int_unchecked(b.counts, d * 4, mem.get_int_unchecked(b.counts, d * 4) + 1)
+        }
+        at = 0
+        for (d = 0; d < 2048; d++) {
+            c = mem.get_int_unchecked(b.counts, d * 4)
+            _2 = mem.set_int_unchecked(b.counts, d * 4, at)
+            at = at + c
+        }
+        for (i = 0; i < n; i++) {
+            long key = mem.get_long_unchecked(b.keys, i * 8)
+            d = ((key >> shift) & 2047) as int
+            to = mem.get_int_unchecked(b.counts, d * 4)
+            _3 = mem.set_int_unchecked(b.counts, d * 4, to + 1)
+            _4 = mem.set_long_unchecked(b.keys2, to * 8, key)
+            _5 = mem.set_int_unchecked(b.list2, to * 4, mem.get_int_unchecked(b.list, i * 4))
+        }
+        tk = b.keys
+        b.keys = b.keys2
+        b.keys2 = tk
+        tl = b.list
+        b.list = b.list2
+        b.list2 = tl
+    }
+}
+
+// How many items are in the sequence, and the sequence: ints, each an
+// item's number in the scene.
+batch_count(p: ptr) -> int { b = p as *Batch; return b.n }
+batch_list(p: ptr) -> ptr { b = p as *Batch; return b.list }
+batch_run_count(p: ptr) -> int { b = p as *Batch; return b.n_runs }
+
+// Run r: where it starts in batch_list, how many items, their kind, their
+// clip, and what their pixels come from (0: a plain colour).
+batch_run(p: ptr, r: int) -> (int, int, int, int, int) {
+    b = p as *Batch
+    o = r * RUN
+    return mem.get_int_unchecked(b.runs, o), mem.get_int_unchecked(b.runs, o + 4), mem.get_int_unchecked(b.runs, o + 8),
+           mem.get_int_unchecked(b.runs, o + 12), mem.get_int_unchecked(b.runs, o + 16)
+}
+
+// batch_pack(b, s, r, out, room) — run r as instances at `out`, which has
+// room for `room` of them. How many were written: 0 for a run that is not
+// of plain-coloured rectangles or discs.
+batch_pack(p: ptr, s: ptr, r: int, out: ptr, room: int) -> int {
+    b = p as *Batch
+    if r < 0 || r >= b.n_runs { return 0 }
+    first, count, kind, _clip, tex = batch_run(p, r)
+    if tex != 0 { return 0 }
+    if kind != scene.RECT && kind != scene.DISC { return 0 }
+    f = scene.scene_floats(s)
+    k = scene.scene_scale(s)
+    n = 0
+    for (q = 0; q < count && n < room; q++) {
+        i = mem.get_int_unchecked(b.list, (first + q) * 4)
+        g = scene.scene_item_geom(s, i)
+        o = n * INSTANCE
+        if kind == scene.RECT {
+            for (c = 0; c < 6; c++) { _1 = mem.set_float32(out, o + c * 4, floatarr.get_unchecked(f, g + 4 + c)) }
+        } else {
+            cx = floatarr.get_unchecked(f, g + 4)
+            cy = floatarr.get_unchecked(f, g + 5)
+            rr = floatarr.get_unchecked(f, g + 6)
+            _2 = mem.set_float32(out, o, cx - rr)
+            _3 = mem.set_float32(out, o + 4, cy - rr)
+            _4 = mem.set_float32(out, o + 8, cx + rr)
+            _5 = mem.set_float32(out, o + 12, cy + rr)
+            _6 = mem.set_float32(out, o + 16, rr)
+            _7 = mem.set_float32(out, o + 20, rr)
+        }
+        a, bb, c2, d, e, ff = scene.scene_world(s, scene.scene_item_xf(s, i))
+        _m1 = mem.set_float32(out, o + 24, a * k)
+        _m2 = mem.set_float32(out, o + 28, bb * k)
+        _m3 = mem.set_float32(out, o + 32, c2 * k)
+        _m4 = mem.set_float32(out, o + 36, d * k)
+        _m5 = mem.set_float32(out, o + 40, e * k)
+        _m6 = mem.set_float32(out, o + 44, ff * k)
+        po = scene.scene_paint_at(s, scene.scene_item_paint(s, i))
+        al = floatarr.get_unchecked(f, po + 6)
+        _c1 = mem.set_float32(out, o + 48, floatarr.get_unchecked(f, po + 3) / 255.0 * al)
+        _c2 = mem.set_float32(out, o + 52, floatarr.get_unchecked(f, po + 4) / 255.0 * al)
+        _c3 = mem.set_float32(out, o + 56, floatarr.get_unchecked(f, po + 5) / 255.0 * al)
+        _c4 = mem.set_float32(out, o + 60, al)
+        n = n + 1
+    }
+    return n
+}

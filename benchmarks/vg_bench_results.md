@@ -137,3 +137,51 @@ fastest run; under 2% on the other two).
 
 So the first thing to do for speed is not a faster fill: it is to stop
 sending geometry as text, and to keep what does not change between draws.
+
+## A scene as records (2026-12-25)
+
+`benchmarks/scene_bench.sh`, each machine alone. What the lines mean and the
+table of them are in `vgcore/README.md`. Raw, fastest and median, in
+microseconds:
+
+```
+Mac mini (arm64, Apple clang -O2)
+page pixels whole                              12286  12430
+page records whole (ops to records, then drawn) 11496  11596
+page records drawn alone (no ops given)         11309  11415
+page pixels nothing changed                       109    116
+page records nothing changed                      152    157
+page records one card changed                    1134   1152
+page pixels one card changed                     1365   1388
+kept 10000 items made                             101    108
+kept 10000 items settled (boxes, orders)          143    151
+kept drawn whole                                 4117   4246
+kept one group of 100 moved, and drawn            125    218
+kept one colour changed, and drawn                 24     26
+kept 100 points looked up                         314    353
+kept sorted into runs                             126    176
+kept packed as instances                           34     36
+
+Linux N100 (gcc -O2)
+page pixels whole                               40836  40888
+page records whole (ops to records, then drawn) 37516  37571
+page records drawn alone (no ops given)         36864  36891
+page pixels nothing changed                       360    362
+page records nothing changed                      536    540
+page records one card changed                    4547   4572
+page pixels one card changed                     6097   6115
+kept 10000 items made                             312    318
+kept 10000 items settled (boxes, orders)          563    572
+kept drawn whole                                17072  17197
+kept one group of 100 moved, and drawn            508    757
+kept one colour changed, and drawn                 80     81
+kept 100 points looked up                         775    861
+kept sorted into runs                             334    345
+kept packed as instances                          128    129
+```
+
+The page is 31 items and 28,048 bytes as records (two frames of items, for
+the matching); the kept scene is 10,000 items in 2,171,360 bytes, of 15
+orders, and one run. On the Windows VM every check passes (-O2 and -O0);
+its times were a factor of 1.5 apart between fastest and median, so are not
+given.

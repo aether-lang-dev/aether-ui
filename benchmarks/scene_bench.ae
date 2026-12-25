@@ -1,0 +1,251 @@
+// scene_bench.ae — what keeping a picture as records costs and saves.
+//
+// Two halves, each line "scenebench <what> … min_us= med_us=":
+//
+//   vg's page scene at 1600 x 1200, drawn by vg.backend.pixels (each op as
+//   it comes) and by vg.backend.records (ops into vgcore.scene records,
+//   then vgcore.draw): whole, with nothing changed, with one card changed.
+//
+//   vgcore alone, a kept scene of 10,000 rounded rectangles in 100 groups,
+//   each group under a transform: made, settled, drawn, one group moved,
+//   one colour changed, a point looked up, sorted into a GPU's runs.
+//
+// Run it alone on the machine: benchmarks/scene_bench.sh. SCENE_BENCH_MS is
+// the time each line may take (default 400).
+
+import std.string
+import std.os (os_getenv)
+import std.longarr
+import std.mem
+import vg
+import vgcore.scene
+import vgcore.draw
+import vgcore.batch
+import vg.backend.records
+import vg.test.scenes (surface, surface_draw, surface_track, surface_draw_damage, surface_poke,
+                       surface_rec, surface_rec_draw, surface_rec_backend)
+
+extern os_now_monotonic_ns_raw() -> long
+extern malloc(size: int) -> ptr
+
+var g_times: ptr = null
+var g_n: int = 0
+var g_spent: long = 0
+var g_budget: long = 0
+
+go() -> int {
+    if g_n >= 4096 { return 0 }
+    if g_n >= 5 && g_spent >= g_budget { return 0 }
+    return 1
+}
+took(dt: long) {
+    longarr_set_raw(g_times, g_n, dt)
+    g_spent = g_spent + dt
+    g_n = g_n + 1
+}
+begin() { g_n = 0; g_spent = 0 }
+report(what: string) {
+    n = g_n
+    for (a = 1; a < n; a++) {
+        v = longarr_get_raw(g_times, a)
+        b = a - 1
+        while b >= 0 && longarr_get_raw(g_times, b) > v {
+            longarr_set_raw(g_times, b + 1, longarr_get_raw(g_times, b))
+            b = b - 1
+        }
+        longarr_set_raw(g_times, b + 1, v)
+    }
+    println("scenebench ${what} runs=${n} min_us=${longarr_get_raw(g_times, 0) / 1000} med_us=${longarr_get_raw(g_times, n / 2) / 1000}")
+}
+
+page() {
+    // pixels: every op drawn as it comes
+    sf = surface(7, 4, 0, 0)
+    _w = surface_draw(sf)
+    begin()
+    while go() == 1 {
+        t0 = os_now_monotonic_ns_raw()
+        _p = surface_draw(sf)
+        took(os_now_monotonic_ns_raw() - t0)
+    }
+    report("page pixels whole")
+
+    rec = surface_rec(7, 4)
+    be = surface_rec_backend(rec)
+    sc = records.records_scene(be)
+    dr = records.records_drawer(be)
+    _w2 = surface_rec_draw(rec)
+    begin()
+    while go() == 1 {
+        scene.scene_damage_everything(sc)
+        t0 = os_now_monotonic_ns_raw()
+        _p = surface_rec_draw(rec)
+        took(os_now_monotonic_ns_raw() - t0)
+    }
+    report("page records whole (ops to records, then drawn)")
+    begin()
+    while go() == 1 {
+        t0 = os_now_monotonic_ns_raw()
+        draw.draw_scene(dr, sc)
+        took(os_now_monotonic_ns_raw() - t0)
+    }
+    report("page records drawn alone (no ops given)")
+    println("scenebench page records: ${scene.scene_count(sc)} items, ${scene.scene_bytes(sc)} bytes held (two frames of items, for the matching)")
+
+    // nothing changed
+    tr = surface(7, 4, 0, 0)
+    surface_track(tr)
+    _w3 = surface_draw(tr)
+    _w4 = surface_draw_damage(tr)
+    begin()
+    while go() == 1 {
+        t0 = os_now_monotonic_ns_raw()
+        _d = surface_draw_damage(tr)
+        took(os_now_monotonic_ns_raw() - t0)
+    }
+    report("page pixels nothing changed")
+    // (the scene built last is the one surface_poke changes)
+    rec2 = surface_rec(7, 4)
+    _w5 = surface_rec_draw(rec2)
+    begin()
+    while go() == 1 {
+        t0 = os_now_monotonic_ns_raw()
+        _q = surface_rec_draw(rec2)
+        took(os_now_monotonic_ns_raw() - t0)
+    }
+    report("page records nothing changed")
+    begin()
+    while go() == 1 {
+        _k = surface_poke(g_n + 1)
+        t0 = os_now_monotonic_ns_raw()
+        _q = surface_rec_draw(rec2)
+        took(os_now_monotonic_ns_raw() - t0)
+    }
+    report("page records one card changed")
+    tr2 = surface(7, 4, 0, 0)
+    surface_track(tr2)
+    _w6 = surface_draw(tr2)
+    _w7 = surface_draw_damage(tr2)
+    begin()
+    while go() == 1 {
+        _k = surface_poke(g_n + 1)
+        t0 = os_now_monotonic_ns_raw()
+        _d = surface_draw_damage(tr2)
+        took(os_now_monotonic_ns_raw() - t0)
+    }
+    report("page pixels one card changed")
+}
+
+const W: int = 1600
+const H: int = 1200
+
+// 100 groups of 100 rounded rectangles, each group under its own transform.
+fill_kept(s: ptr, groups: ptr, paints: ptr) {
+    for (g = 0; g < 100; g++) {
+        t = scene.scene_xf(s, 0, 1.0, 0.0, 0.0, 1.0, (g % 10) * 160.0, (g / 10) * 120.0)
+        _1 = mem.set_int_unchecked(groups, g * 4, t)
+        scene.scene_use_xf(s, t)
+        scene.scene_id(s, (g + 1) as long)
+        for (k = 0; k < 100; k++) {
+            x = (k % 10) * 15.0 + 4.0
+            y = (k / 10) * 11.0 + 4.0
+            pn = scene.scene_paint_solid(s, (g * 2 + 40) * 1.0, (k * 2 + 30) * 1.0, 160.0, 1.0)
+            if k == 0 { _2 = mem.set_int_unchecked(paints, g * 4, pn) }
+            _r = scene.scene_rect(s, x, y, x + 12.0, y + 8.0, 2.0, 2.0, pn)
+        }
+    }
+    scene.scene_use_xf(s, 0)
+}
+
+kept() {
+    groups = malloc(100 * 4)
+    paints = malloc(100 * 4)
+    s = scene.scene_new(W, H, 1.0)
+    begin()
+    while go() == 1 {
+        scene.scene_clear(s)
+        t0 = os_now_monotonic_ns_raw()
+        fill_kept(s, groups, paints)
+        took(os_now_monotonic_ns_raw() - t0)
+    }
+    report("kept 10000 items made")
+    begin()
+    while go() == 1 {
+        scene.scene_clear(s)
+        fill_kept(s, groups, paints)
+        t0 = os_now_monotonic_ns_raw()
+        scene.scene_settle(s)
+        took(os_now_monotonic_ns_raw() - t0)
+    }
+    report("kept 10000 items settled (boxes, orders)")
+    println("scenebench kept: ${scene.scene_count(s)} items, ${scene.scene_bytes(s)} bytes (${scene.scene_bytes(s) / scene.scene_count(s)} an item), highest order ${scene.scene_orders(s)}")
+    d = draw.draw_new(W, H)
+    begin()
+    while go() == 1 {
+        t0 = os_now_monotonic_ns_raw()
+        draw.draw_scene(d, s)
+        took(os_now_monotonic_ns_raw() - t0)
+    }
+    report("kept drawn whole")
+    scene.scene_damage_clear(s)
+    begin()
+    while go() == 1 {
+        g = g_n % 100
+        t0 = os_now_monotonic_ns_raw()
+        scene.scene_xf_move(s, mem.get_int_unchecked(groups, g * 4), (g % 10) * 160.0 + (g_n % 7) * 1.0, (g / 10) * 120.0)
+        _k = draw.draw_damage(d, s)
+        scene.scene_damage_clear(s)
+        took(os_now_monotonic_ns_raw() - t0)
+    }
+    report("kept one group of 100 moved, and drawn")
+    begin()
+    while go() == 1 {
+        g = g_n % 100
+        t0 = os_now_monotonic_ns_raw()
+        scene.scene_paint_set_solid(s, mem.get_int_unchecked(paints, g * 4), (g_n % 200) * 1.0, 90.0, 90.0, 1.0)
+        _k = draw.draw_damage(d, s)
+        scene.scene_damage_clear(s)
+        took(os_now_monotonic_ns_raw() - t0)
+    }
+    report("kept one colour changed, and drawn")
+    begin()
+    while go() == 1 {
+        t0 = os_now_monotonic_ns_raw()
+        hits = 0
+        for (q = 0; q < 100; q++) {
+            if scene.scene_at(s, (q * 157 + g_n * 31) % W, (q * 89 + g_n * 17) % H) >= 0 { hits = hits + 1 }
+        }
+        took(os_now_monotonic_ns_raw() - t0)
+    }
+    report("kept 100 points looked up")
+    bt = batch.batch_new()
+    runs = 0
+    begin()
+    while go() == 1 {
+        t0 = os_now_monotonic_ns_raw()
+        runs = batch.batch_build(bt, s)
+        took(os_now_monotonic_ns_raw() - t0)
+    }
+    report("kept sorted into runs")
+    println("scenebench kept: ${batch.batch_count(bt)} items in ${runs} runs")
+    inst = malloc(10000 * batch.INSTANCE)
+    begin()
+    while go() == 1 {
+        t0 = os_now_monotonic_ns_raw()
+        total = 0
+        for (r = 0; r < runs; r++) { total = total + batch.batch_pack(bt, s, r, inst, 10000) }
+        took(os_now_monotonic_ns_raw() - t0)
+    }
+    report("kept packed as instances")
+}
+
+main() {
+    _f = vg.use_font("fonts/DejaVuSans-Bold.ttf")
+    ms = 400
+    e = os_getenv("SCENE_BENCH_MS")
+    if e != null && string.length(e) > 0 { got, _b = string.to_int(e); if got > 0 { ms = got } }
+    g_budget = (ms as long) * 1000000
+    g_times, _e2 = longarr.new(4096)
+    page()
+    kept()
+}
