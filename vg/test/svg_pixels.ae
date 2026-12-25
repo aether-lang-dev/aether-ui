@@ -1,0 +1,58 @@
+// svg_pixels.ae — an SVG file drawn by vg's own rasteriser (vg.backend.pixels,
+// no toolkit), written as a text PPM over white:
+//
+//   svg_pixels in.svg out.ppm [size]
+//
+// The picture keeps the SVG's own aspect, its longer side `size` (400 by
+// default), as apps/svg_render_png does with the toolkit's canvas and as
+// rsvg-convert does: vg/test/svg-score-pixels.py scores it against that.
+
+import vg
+import vg.svg.loader
+import vg.backend.pixels
+import std.string
+import std.mem
+import std.strbuilder
+import std.os (args_count, args_get)
+import std.fs
+
+extern exit(code: int)
+
+main() {
+    if args_count() < 3 {
+        println("usage: svg_pixels <in.svg> <out.ppm> [size]")
+        exit(2)
+    }
+    size = 400
+    if args_count() >= 4 {
+        v, bad = string.to_int(args_get(3))
+        if bad == "" && v > 0 { size = v }
+    }
+    svg, err = fs.read(args_get(1))
+    if string.length(err) > 0 || string.length(svg) == 0 {
+        println("svg_pixels: cannot read ${args_get(1)}: ${err}")
+        exit(2)
+    }
+    _f = vg.use_font("fonts/DejaVuSans-Bold.ttf")
+    w = size
+    h = size
+    ar = loader.svg_aspect_ratio(svg)
+    if ar > 1.0 { h = (size as float / ar) as int }
+    if ar > 0.0 && ar <= 1.0 { w = (size as float * ar) as int }
+    if w < 1 { w = 1 }
+    if h < 1 { h = 1 }
+    be = pixels.pixels_backend_new(w, h)
+    _ctx = loader.load_svg(be, svg, w as float, h as float)
+    buf = pixels.pixels_premultiplied(be)
+    sb = strbuilder.new(w * h * 12 + 32)
+    _h = strbuilder.append(sb, "P3\n${w} ${h}\n255\n")
+    for (i = 0; i < w * h; i++) {
+        al = mem.get_byte_unchecked(buf, i * 4 + 3)
+        for (c = 0; c < 3; c++) {
+            _v = strbuilder.append_int(sb, mem.get_byte_unchecked(buf, i * 4 + c) + 255 - al)
+            _s = strbuilder.append_byte(sb, 32)
+        }
+        if i % w == w - 1 { _n = strbuilder.append_byte(sb, 10) }
+    }
+    _w = fs.write(args_get(2), strbuilder.finish(sb))
+}

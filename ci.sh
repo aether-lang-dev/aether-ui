@@ -490,6 +490,12 @@ done
 for flags in "-O2" "-O0"; do
     if ! CC="$HOST_CC" TRACE_CFLAGS="$flags" sh vg/test/trace_pixels.sh; then FAIL=$((FAIL + 1)); fi
 done
+# And its drawing of the vendored SVGs is scored against librsvg's, each file
+# held to its line in svg-scores-pixels.csv. Skipped (77) without
+# rsvg-convert and Pillow, which the GitHub runners lack and the lab's Linux
+# machine has.
+python3 vg/test/svg-score-pixels.py; score_rc=$?
+if [ "$score_rc" != 0 ] && [ "$score_rc" != 77 ]; then FAIL=$((FAIL + 1)); fi
 
 # GTK-backend-linked unit tests: those exercising the real cairo text
 # metrics (aether_ui_text_measure etc.) need the GTK4 backend + gtk4 libs

@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   -O0 and -O2, with and without AVX2 and FMA. `test_pixels_invariants` checks
   that a scene drawn twice is the same bytes and that one moved by whole
   pixels moves. `ci.sh` runs the trace at -O2 and -O0, and the invariants.
+- **vg's own rasteriser is scored against librsvg**, apart from the toolkit's
+  canvas: `vg/test/svg-score-pixels.py` (`svg_pixels.ae` draws an SVG with no
+  toolkit). The vendored files are held to `svg-scores-pixels.csv` in `ci.sh`
+  where librsvg and Pillow are; the 208-file corpus scores 193 good, 8 ok and
+  7 diff, mean 5.21 (`svg-scores-pixels.md` has the files it draws worse).
 - **`clipboard_cut_files(paths)` and `clipboard_files_cut()`**: files cut, not
   copied, in this app, in Explorer, or in a Linux file manager. A paste can then
   move them. In a spec, `/clipboard/files?paths=…&cut=1` and `/clipboard/files/cut`.
