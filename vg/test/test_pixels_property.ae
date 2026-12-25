@@ -1,0 +1,186 @@
+// test_pixels_property.ae — a scene that is kept, changed and drawn again
+// gives the bytes of a scene made anew in the changed state.
+//
+// A kept scene carries what earlier draws worked out: flattened paths, a
+// shadow's blurred mask, whatever a later cache adds. A scene made anew has
+// none of it. For many scenes made from a seed (rectangles, discs, curved
+// outlines, lines, text, shadows, groups), each is built with one set of
+// colours and words, drawn, given a second set through element_set_fill,
+// element_set_opacity and element_set_text, and drawn twice more; a second scene is built with
+// the second set from the start and drawn once. The two buffers must be the
+// same bytes. This is the test a cache has to pass before it is trusted.
+//
+//   PROPERTY_SEEDS=200 build/test_pixels_property     more scenes (default 40)
+//   PROPERTY_SEED=17 ...                              that one alone
+
+import std.string
+import std.mem
+import std.os (os_getenv)
+import vg
+import vg (rect, rrect, circle, line, path, text_anchored, g, fill, stroke, opacity, shadow,
+           element_set_fill, element_set_opacity, element_set_text, node_element)
+import vg.backend.pixels
+import vg.grammar.factories
+
+extern exit(code: int)
+extern malloc(size: int) -> ptr
+extern memcpy(dst: ptr, src: ptr, n: int) -> ptr
+
+const W = 240
+const H = 180
+const MOST = 24
+
+struct Made {
+    px: ptr
+    scene: ptr
+    nodes: ptr      // the shapes' nodes, MOST pointers
+    texts: ptr      // a byte each: 1 for a text
+    n: int
+}
+
+next(v: int) -> int { return (v * 421 + 54773) % 259200 }
+
+hex2(v: int) -> string {
+    d = "0123456789abcdef"
+    return "${string.substring(d, v / 16, v / 16 + 1)}${string.substring(d, v % 16, v % 16 + 1)}"
+}
+colour(v: int) -> string { return "#${hex2(v % 256)}${hex2((v / 7) % 256)}${hex2((v / 53) % 256)}" }
+
+// The i-th shape's colour and opacity in colour set `set`.
+shade(seed: int, set: int, i: int) -> string { return colour(next(seed * 31 + set * 977 + i * 131)) }
+faint(seed: int, set: int, i: int) -> float {
+    v = next(seed * 17 + set * 613 + i * 71)
+    if v % 3 == 0 { return 0.3 + (v % 60) as float / 100.0 }
+    return 1.0
+}
+
+// A text's words in colour set `set`: other words, of another length.
+label(seed: int, set: int, i: int) -> string {
+    if set == 0 { return "Aether ${i}" }
+    return "vg ${seed + i} drawn"
+}
+
+keep(m: *Made, node: ptr) {
+    _s = mem.set_ptr_unchecked(m.nodes, m.n * 8, node)
+    m.n = m.n + 1
+}
+
+blob(cx: int, cy: int, r: int) -> string {
+    k = r * 55 / 100
+    return "M ${cx - r} ${cy} C ${cx - r} ${cy - k} ${cx - k} ${cy - r} ${cx} ${cy - r} C ${cx + k} ${cy - r} ${cx + r} ${cy - k} ${cx + r} ${cy} C ${cx + r} ${cy + k} ${cx + k} ${cy + r} ${cx} ${cy + r} C ${cx - k} ${cy + r} ${cx - r} ${cy + k} ${cx - r} ${cy} Z"
+}
+
+// The scene of a seed, its shapes in colour set `set`.
+build(_ctx: ptr, m: *Made, seed: int, set: int) {
+    rect(0, 0, W, H) { fill("#ffffff") }
+    v = seed
+    v = next(v)
+    count = 6 + v % (MOST - 6)
+    for (i = 0; i < count; i++) {
+        v = next(v); kind = v % 7
+        v = next(v); x = (v % (W * 10 - 400)) as float / 10.0
+        v = next(v); y = (v % (H * 10 - 300)) as float / 10.0
+        v = next(v); a = 6.0 + (v % 500) as float / 10.0
+        v = next(v); b = 6.0 + (v % 300) as float / 10.0
+        c = shade(seed, set, i)
+        o = faint(seed, set, i)
+        if kind == 0 { keep(m, rect(x, y, a, b) { fill(c); opacity(o) }) }
+        if kind == 1 { keep(m, rrect(x, y, a, b, 5.0) { fill(c); opacity(o); shadow(0, 2, 3, "#00000050") }) }
+        if kind == 2 { keep(m, circle(x + 20.0, y + 20.0, b / 2.0 + 3.0) { fill(c); opacity(o) }) }
+        if kind == 3 { keep(m, path(blob((x + 30.0) as int, (y + 25.0) as int, (b / 2.0 + 6.0) as int)) { fill(c); opacity(o) }) }
+        if kind == 4 { keep(m, path(blob((x + 30.0) as int, (y + 25.0) as int, (b / 2.0 + 6.0) as int)) { fill(c); stroke("#102030", 1.5); opacity(o) }) }
+        if kind == 5 {
+            _t = mem.set_byte_unchecked(m.texts, m.n, 1)
+            keep(m, text_anchored(x, y + 20.0, 9.0 + b / 4.0, "", label(seed, set, i)) { fill(c); opacity(o) })
+        }
+        if kind == 6 {
+            line(x, y, x + a, y + b) { stroke("#405060", 1.0 + b / 20.0) }
+            keep(m, rect(x + 4.0, y + 4.0, a / 2.0, b / 2.0) { fill(c); opacity(o) })
+        }
+    }
+}
+
+root(sc: @keep ptr) -> ptr { return vg.vg_root(sc) }
+
+made(seed: int, set: int) -> ptr {
+    m = malloc(sizeof(Made)) as *Made
+    m.px = pixels.pixels_backend_new(W, H)
+    m.nodes = malloc(MOST * 8)
+    m.texts = malloc(MOST)
+    _z = mem.set(m.texts, 0, MOST)
+    m.n = 0
+    fopts = factories.opts_new()
+    factories.opts_set_view_box(fopts, "0 0 ${W} ${H}")
+    factories.opts_set_width(fopts, W * 1.0)
+    factories.opts_set_height(fopts, H * 1.0)
+    m.scene = vg.scene_new(factories.create_aevg_context(fopts), m.px)
+    vg.scene_set_deferred(m.scene, 1)
+    root(m.scene) { build(m, seed, set) }
+    return m
+}
+
+draw(m: *Made) -> ptr {
+    pixels.pixels_clear(m.px)
+    vg.vg_flush(m.scene)
+    return pixels.pixels_premultiplied(m.px)
+}
+
+// 0 when the seed holds; else how many bytes differ. With `stale` 1 the
+// first shape is left as it was, as a cache that missed a change would
+// leave it: the answer must then be more than 0.
+check(seed: int, stale: int) -> int {
+    kept = made(seed, 0) as *Made
+    _first = draw(kept)
+    for (i = stale; i < kept.n; i++) {
+        el = node_element(mem.get_ptr_unchecked(kept.nodes, i * 8))
+        element_set_fill(el, shade(seed, 1, i))
+        element_set_opacity(el, faint(seed, 1, i))
+        if mem.get_byte_unchecked(kept.texts, i) == 1 { element_set_text(el, label(seed, 1, i)) }
+    }
+    _second = draw(kept)
+    a = draw(kept)
+    anew = made(seed, 1) as *Made
+    b = draw(anew)
+    d = 0
+    for (i = 0; i < W * H * 4; i++) {
+        if mem.get_byte_unchecked(a, i) != mem.get_byte_unchecked(b, i) { d = d + 1 }
+    }
+    pixels.pixels_free(kept.px)
+    pixels.pixels_free(anew.px)
+    return d
+}
+
+main() {
+    _f = vg.use_font("fonts/DejaVuSans-Bold.ttf")
+    seeds = 40
+    e = os_getenv("PROPERTY_SEEDS")
+    if e != null && string.length(e) > 0 { got, _b = string.to_int(e); if got > 0 { seeds = got } }
+    only = os_getenv("PROPERTY_SEED")
+    bad = 0
+    if only != null && string.length(only) > 0 {
+        s1, _b2 = string.to_int(only)
+        d = check(s1, 0)
+        println("seed ${s1}: ${d} bytes differ")
+        if d > 0 { exit(1) }
+        return
+    }
+    caught = 0
+    for (s = 1; s <= seeds; s++) {
+        if check(s, 1) > 0 { caught = caught + 1 }
+        d = check(s, 0)
+        if d > 0 {
+            println("  FAIL: seed ${s}: kept, changed and drawn again differs from made anew in ${d} bytes (PROPERTY_SEED=${s} to see it alone)")
+            bad = bad + 1
+        }
+    }
+    // The comparison has to be one that would see a stale shape: with the
+    // first shape left unchanged, nearly every scene must differ (a shape
+    // can be hidden under later ones, or be given the colour it had).
+    if caught * 10 < seeds * 8 {
+        println("  FAIL: a shape left stale was seen in only ${caught} of ${seeds} scenes")
+        exit(1)
+    }
+    println("  PASS: a shape left stale is seen (${caught} of ${seeds} scenes)")
+    if bad > 0 { exit(1) }
+    println("  PASS: ${seeds} scenes: kept, changed and drawn again is made anew, to the byte")
+}

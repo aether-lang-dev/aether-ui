@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`test_pixels_property`: a kept scene, changed and drawn again, is the
+  scene made anew.** Forty scenes from seeds (more with `PROPERTY_SEEDS`), each
+  given new colours, opacities and words after a first draw, against the same
+  scene built in that state from the start: the same bytes. It also checks that
+  it would see a shape left stale. For any cache to pass before it is trusted.
 - **A live scene drawn by vg's own rasteriser is cut at its viewBox**, as the
   canvas cuts it, when the viewBox does not fill the canvas; and the buffers
   of a canvas that was resized are freed (`pixels_free`).
