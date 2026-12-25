@@ -17,7 +17,7 @@
 // whole-pixel move moves the pixels. scene_build(i) is the same scene for a
 // vg() or frame(off) block.
 
-exports ( scene_count, scene_name, scene_build, surface, surface_of_scale, surface_draw, surface_width, surface_height, SCENE_W, SCENE_H )
+exports ( scene_count, scene_name, scene_build, surface, surface_of_scale, surface_draw, surface_work, surface_width, surface_height, SCENE_W, SCENE_H )
 
 import vg
 import vg (rect, rrect, circle, line, path, text_anchored, g, defs, fill, stroke, opacity,
@@ -132,6 +132,12 @@ surface_draw(p: ptr) -> ptr {
     pixels.pixels_clear(sf.px)
     vg.vg_flush(sf.scene)
     return pixels.pixels_premultiplied(sf.px)
+}
+// What the last surface_draw asked of the backend (pixels.pixels_work).
+surface_work(p: ptr) -> (int, int, int, int) {
+    sf = p as *Surface
+    f, e, r, n = pixels.pixels_work(sf.px)
+    return f, e, r, n
 }
 surface_width(p: ptr) -> int  { sf = p as *Surface; return sf.w }
 surface_height(p: ptr) -> int { sf = p as *Surface; return sf.h }

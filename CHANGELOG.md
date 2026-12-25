@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A budget for vg's own rasteriser**: `vg/test/budget_pixels.sh` holds each
+  reference scene to the shapes it fills, the edges they are made of, the rows
+  composited and the pixels looked at (`pixels_work`), in
+  `budget_pixels.golden`. Exact and the same on every machine, so `ci.sh` can
+  fail on a scene that came to cost more, which it cannot do on a time.
 - **vg's own rasteriser works a gradient's colours out once a fill**, at 1024
   steps along it, and each pixel looks its colour up; a linear gradient steps
   along a row in place of a projection a pixel, and stores what it covers

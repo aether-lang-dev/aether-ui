@@ -1,0 +1,16 @@
+rects 400x300 fills=151 edges=1104 rows=4675 pixels=299595
+rects 800x600 fills=151 edges=1504 rows=9125 pixels=1167025
+curves 400x300 fills=61 edges=4162 rows=3743 pixels=409320
+curves 800x600 fills=61 edges=5754 rows=7486 pixels=1620331
+evenodd 400x300 fills=61 edges=4162 rows=3743 pixels=474497
+evenodd 800x600 fills=61 edges=5754 rows=7486 pixels=1891102
+strokes 400x300 fills=61 edges=6099 rows=7879 pixels=403142
+strokes 800x600 fills=61 edges=8051 rows=15698 pixels=1559434
+gradients 400x300 fills=13 edges=407 rows=1690 pixels=194690
+gradients 800x600 fills=13 edges=559 rows=3380 pixels=774440
+blur 400x300 fills=31 edges=1058 rows=1700 pixels=224928
+blur 800x600 fills=31 edges=1654 rows=3400 pixels=894200
+text 400x300 fills=3 edges=1705 rows=5185 pixels=173901
+text 800x600 fills=3 edges=2191 rows=9914 pixels=677463
+page 400x300 fills=17 edges=515 rows=1376 pixels=271689
+page 800x600 fills=17 edges=639 rows=2712 pixels=1075950

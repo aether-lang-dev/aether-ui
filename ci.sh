@@ -512,6 +512,9 @@ done
 for flags in "-O2" "-O0"; do
     if ! CC="$HOST_CC" TRACE_CFLAGS="$flags" sh vg/test/trace_pixels.sh; then FAIL=$((FAIL + 1)); fi
 done
+# What each of those scenes asks of it (fills, edges, rows, pixels) is held
+# to budget_pixels.golden: exact on every machine, where a time is not.
+if ! CC="$HOST_CC" sh vg/test/budget_pixels.sh; then FAIL=$((FAIL + 1)); fi
 # And its drawing of the vendored SVGs is scored against librsvg's, each file
 # held to its line in svg-scores-pixels.csv. Skipped (77) without
 # rsvg-convert and Pillow, which the GitHub runners lack and the lab's Linux

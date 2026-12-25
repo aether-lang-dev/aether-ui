@@ -41,7 +41,7 @@
 
 exports (
     pixels_backend_new, pixels_clear, pixels_width, pixels_height,
-    pixels_premultiplied, pixels_straight, pixels_at, pixels_set_scale, pixels_scale, pixels_free
+    pixels_premultiplied, pixels_straight, pixels_at, pixels_set_scale, pixels_scale, pixels_free, pixels_work
 )
 
 import std.string
@@ -109,6 +109,10 @@ struct PxBackend {
     font_ctx: ptr    // identity context, for flattening glyph outlines
     s: float         // buffer pixels to one unit of the ops (pixels_set_scale); 1.0
     cv: ptr          // vgcore.cover: the patch nonzero fills are worked out in
+    n_fills: int     // since pixels_clear: shapes filled,
+    n_edges_all: int //   the edges they were made of,
+    n_rows: int      //   rows composited,
+    n_px: int        //   and pixels those rows looked at (pixels_work)
     ramp: ptr        // floatarr, GRAD_RAMP x 4: the gradient at hand's colours along
                      //   it (r, g, b 0..255, a 0..1), worked out once a fill
     glyphs: ptr      // vgcore.masks: glyphs kept between texts and draws
@@ -243,6 +247,19 @@ pixels_clear(d: ptr) {
     }
     b.target = b.base
     _z = mem.set(b.base, 0, b.w * b.h * 4)
+    b.n_fills = 0
+    b.n_edges_all = 0
+    b.n_rows = 0
+    b.n_px = 0
+}
+
+// pixels_work(d) — what the frame since pixels_clear asked of the backend:
+// shapes filled, the edges they were made of, rows composited and the pixels
+// those rows looked at. Exact and the same on every machine, where a time is
+// neither: vg/test/budget_pixels.sh holds the reference scenes to them.
+pixels_work(d: ptr) -> (int, int, int, int) {
+    b = _px(d)
+    return b.n_fills, b.n_edges_all, b.n_rows, b.n_px
 }
 
 // The frame as drawn: premultiplied RGBA8, w*h*4 bytes, rows top down.
@@ -978,6 +995,8 @@ _join(b: *PxBackend, ax: float, ay: float, x: float, y: float, cx: float, cy: fl
 _fill(b: *PxBackend, evenodd: int) {
     ne = b.n_edges
     if ne == 0 { return }
+    b.n_fills = b.n_fills + 1
+    b.n_edges_all = b.n_edges_all + ne
     e = b.edges
     ymin = floatarr.get_unchecked(e, 1)
     ymax = ymin
@@ -1102,6 +1121,8 @@ _span(cov: ptr, xa: float, xb: float, wgt: float, fw: float) {
 _composite_row(b: *PxBackend, y: int, x0: int, x1: int) {
     cov = b.cov
     row = y * b.w
+    b.n_rows = b.n_rows + 1
+    b.n_px = b.n_px + x1 - x0 + 1
     if b.paint == 0 && b.clip == null && b.mask_mode == 0 {
         // One colour, nothing to clip by: the common case, with the colour's
         // bytes worked out once for the pixels it covers whole.
