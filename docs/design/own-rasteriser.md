@@ -28,8 +28,10 @@ Status 2026-12-25: tier 2 exists behind a flag; native stays the default.
 - `vg/test/svg-score-pixels.py`: the own rasteriser against librsvg
   (`vg/test/svg-scores-pixels.md`).
 - `tests/vgpaint_demo`: the same live scenes and the same pixels asked for,
-  once drawn natively and once by the own rasteriser. Run on macOS, Linux and
-  Windows; not yet on iOS or Android.
+  once drawn natively and once by the own rasteriser. `ci.sh` runs both on
+  macOS and Linux; run by hand on Windows and on the iPhone simulator
+  (2026-12-25, 13 of 13 both ways); not yet on Android, which cannot be built
+  on the lab machines.
 - `benchmarks/vg_bench.sh`: what it costs (`benchmarks/vg_bench_results.md`).
 
 ## What own does not do as native does
