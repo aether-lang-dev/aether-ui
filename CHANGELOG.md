@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **vg's own rasteriser keeps glyphs.** A filled text of ordinary size is put
+  down glyph by glyph from masks made once for a face, a size and each quarter
+  of a pixel its pen can sit at (`vgcore.masks`: found by a number, kept in two
+  generations within 4 MB), in place of outlining and filling every glyph at
+  every draw. A page of text at 400x300 is 2.4 times faster on a Mac mini. Its
+  baseline now sits on a whole pixel row and each glyph on a quarter of a pixel
+  across. Stroked text, text in a colour that is not whole and text above 64
+  pixels are drawn from outlines as before.
 - **`test_pixels_property`: a kept scene, changed and drawn again, is the
   scene made anew.** Forty scenes from seeds (more with `PROPERTY_SEEDS`), each
   given new colours, opacities and words after a first draw, against the same

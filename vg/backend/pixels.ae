@@ -62,6 +62,8 @@ import vg.geom.polypath
 import vg.grammar.flatpath
 import vgcore.cover
 import vgcore.flatten
+import vgcore.masks
+import vg.font
 
 extern malloc(size: int) -> ptr
 extern free(p: ptr)
@@ -107,6 +109,9 @@ struct PxBackend {
     font_ctx: ptr    // identity context, for flattening glyph outlines
     s: float         // buffer pixels to one unit of the ops (pixels_set_scale); 1.0
     cv: ptr          // vgcore.cover: the patch nonzero fills are worked out in
+    glyphs: ptr      // vgcore.masks: glyphs kept between texts and draws
+    faces: ptr       // the font handles those are of, GLYPH_FACES pointers
+    n_faces: int
 }
 
 struct PxLayer {
@@ -152,6 +157,9 @@ pixels_backend_new(w: int, h: int) -> ptr {
     b.garea = null
     b.s = 1.0
     b.cv = cover.cover_new()
+    b.glyphs = masks.masks_new(4194304)
+    b.faces = malloc(GLYPH_FACES * 8)
+    b.n_faces = 0
     id = transform.affine_identity()
     fw = w * 1.0
     fh = h * 1.0
@@ -209,6 +217,8 @@ pixels_free(d: ptr) {
     floatarr.floatarr_free(b.subs)
     floatarr.floatarr_free(b.stops)
     cover.cover_free(b.cv)
+    masks.masks_free(b.glyphs)
+    free(b.faces)
     b.base = null
     b.out = null
 }
@@ -559,6 +569,136 @@ _parse_points(b: *PxBackend, s: string) {
     }
     if cur_open == 1 { _sub_end(b, cur_start, 0) }
     string_array_free(toks)
+}
+
+// A filled text put down glyph by glyph from kept masks (vgcore.masks): each
+// glyph of a face at a size is worked out once for each quarter of a pixel
+// its pen can sit at, and put down wherever it comes again. The baseline
+// sits on a whole pixel row. 1 when it drew the text; 0 for one this is not
+// for (a colour that is not whole, text larger than GLYPH_MOST_EM pixels, a
+// buffer too narrow, more faces than there is room to tell apart), which the
+// caller draws from its outlines as before.
+const GLYPH_MOST_EM: float = 64.0
+const GLYPH_FACES: int = 16
+
+_text_by_masks(b: *PxBackend, face: ptr, txt: string, x: float, y: float, size: float, css: string) -> int {
+    em = size * b.s
+    if em > GLYPH_MOST_EM || em <= 0.0 || b.w < 200 || b.mask_mode == 1 { return 0 }
+    if string.length(css) == 0 { css = "black" }
+    if _set_solid(b, css) == 0 { return 1 }          // nothing to draw: drawn
+    if b.ca < 0.999 { return 0 }
+    fh = face
+    if fh == null { fh = vg.outline_font() }
+    if fh == null { return 1 }
+    fi = -1
+    for (i = 0; i < b.n_faces; i++) {
+        if mem.get_ptr_unchecked(b.faces, i * 8) == fh { fi = i }
+    }
+    if fi < 0 {
+        if b.n_faces >= GLYPH_FACES { return 0 }
+        fi = b.n_faces
+        _f = mem.set_ptr_unchecked(b.faces, fi * 8, fh)
+        b.n_faces = b.n_faces + 1
+    }
+    upem = font.font_upem(fh) * 1.0
+    k = em / upem                         // buffer pixels to a font unit
+    emq = (em * 16.0 + 0.5) as int        // the size, to a sixteenth of a pixel
+    lay, count = font.font_text_layout(fh, txt)
+    iy = math.floor(y * b.s + 0.5) as int
+    for (g = 0; g < count; g++) {
+        gid = floatarr.get_unchecked(lay, g * 2) as int
+        px = (x + floatarr.get_unchecked(lay, g * 2 + 1) * size / upem) * b.s
+        ix = math.floor(px) as int
+        sub = ((px - ix * 1.0) * 4.0) as int
+        if sub > 3 { sub = 3 }
+        long key = fi as long
+        key = ((key * 65536 + gid as long) * 65536 + emq as long) * 4 + sub as long
+        m = masks.masks_get(b.glyphs, key)
+        if m == null { m = _glyph_mask(b, fh, gid, k, em, sub, key) }
+        mw = masks.mask_w(m)
+        if mw == 0 { continue }
+        mh = masks.mask_h(m)
+        data = masks.mask_data(m)
+        left = ix + masks.mask_left(m)
+        top = iy - masks.mask_top(m)
+        x0 = left
+        if x0 < 0 { x0 = 0 }
+        x1 = left + mw - 1
+        if x1 > b.w - 1 { x1 = b.w - 1 }
+        if x0 > x1 { continue }
+        for (r = 0; r < mh; r++) {
+            ty = top + r
+            if ty < 0 || ty >= b.h { continue }
+            any = 0
+            for (tx = x0; tx <= x1; tx++) {
+                c = mem.get_byte_unchecked(data, r * mw + tx - left)
+                if c != 0 {
+                    floatarr.set_unchecked(b.cov, tx, c / 255.0)
+                    any = 1
+                }
+            }
+            if any == 1 { _composite_row(b, ty, x0, x1) }
+        }
+    }
+    floatarr.floatarr_free(lay)
+    return 1
+}
+
+// One glyph's mask at k buffer pixels to a font unit, its pen `sub` quarters
+// of a pixel into its pixel, made and kept under `key`.
+_glyph_mask(b: *PxBackend, fh: ptr, gid: int, k: float, em: float, sub: int, key: long) -> ptr {
+    chords = flatten.quad_chords(0.0, 0.0, em * 0.15, 0.0, em * 0.15, em * 0.15, flatten.TOLERANCE * 2.0)
+    if chords < 3 { chords = 3 }
+    o = font.font_glyph_outlines(fh, gid, chords)
+    n = font.outl_npts(o)
+    if n == 0 {
+        font.outl_free(o)
+        return masks.masks_put(b.glyphs, key, 0, 0, 0, 0)
+    }
+    off = sub / 4.0
+    mnx = font.outl_px(o, 0); mxx = mnx
+    mny = font.outl_py(o, 0); mxy = mny
+    for (i = 1; i < n; i++) {
+        vx = font.outl_px(o, i)
+        vy = font.outl_py(o, i)
+        if vx < mnx { mnx = vx }
+        if vx > mxx { mxx = vx }
+        if vy < mny { mny = vy }
+        if vy > mxy { mxy = vy }
+    }
+    left = math.floor(mnx * k + off) as int
+    right = math.ceil(mxx * k + off) as int
+    top = math.ceil(mxy * k) as int             // rows above the baseline
+    bottom = math.floor(mny * k) as int
+    w = right - left
+    h = top - bottom
+    if w <= 0 || h <= 0 || w + 2 > b.w {
+        font.outl_free(o)
+        return masks.masks_put(b.glyphs, key, 0, 0, 0, 0)
+    }
+    cover.cover_begin(b.cv, w, h)
+    start = 0
+    for (ci = 0; ci < font.outl_nctrs(o); ci++) {
+        last = font.outl_ctr_end(o, ci)
+        for (i = start; i <= last; i++) {
+            j = i + 1
+            if j > last { j = start }
+            cover.cover_line(b.cv, font.outl_px(o, i) * k + off - left * 1.0, top * 1.0 - font.outl_py(o, i) * k,
+                             font.outl_px(o, j) * k + off - left * 1.0, top * 1.0 - font.outl_py(o, j) * k)
+        }
+        start = last + 1
+    }
+    font.outl_free(o)
+    m = masks.masks_put(b.glyphs, key, w, h, left, top)
+    data = masks.mask_data(m)
+    for (r = 0; r < h; r++) {
+        if cover.cover_row(b.cv, r, b.cov, 0) == 0 { continue }
+        for (cx = cover.cover_row_first(b.cv); cx <= cover.cover_row_last(b.cv); cx++) {
+            _s = mem.set_byte_unchecked(data, r * w + cx, (floatarr.get_unchecked(b.cov, cx) * 255.0 + 0.5) as int)
+            floatarr.set_unchecked(b.cov, cx, 0.0)
+        }
+    }
+    return m
 }
 
 // A FlatPath's pairs (flatpath.ae: a point, or a mark where a subpath
@@ -1154,6 +1294,8 @@ px_text(p: ptr, opts: ptr) -> ptr {
         if face != null { own = vg.text_paths_width_in(face, txt, size) } else { own = vg.text_paths_width(txt, size) }
         x = x + adv * k - own * k
     }
+    sw0 = _of(opts, "strokeWidth", 0.0)
+    if sw0 <= 0.0 && _text_by_masks(b, face, txt, x, y, size, _os(opts, "color")) == 1 { return _fresh() }
     // The glyphs' outlines as the numbers they are. They used to go by way
     // of a path string (to a tenth of a unit), its parse, a points string
     // and its parse, which was most of the time a page of text took.

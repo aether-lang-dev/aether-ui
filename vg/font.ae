@@ -32,7 +32,7 @@ exports (
     font_load, font_ok, font_last_error, font_upem, font_nglyphs, font_ascender, font_descender, font_name,
     font_is_monospace, font_is_serif,
     font_glyph_index, font_covered, font_own_sample, font_glyph_advance, font_kern, font_text_width,
-    font_glyph_outlines, font_text_outlines, font_text_outlines_norm,
+    font_glyph_outlines, font_text_outlines, font_text_outlines_norm, font_text_layout,
     outl_ok, outl_npts, outl_nctrs, outl_px, outl_py, outl_ctr_end,
     outl_adv, outl_free
 )
@@ -440,6 +440,31 @@ font_text_outlines(fp: ptr, text: string, steps: int) -> ptr {
     }
     o.adv = penx
     return o as ptr
+}
+
+// Where each glyph of a UTF-8 run goes, kerned as font_text_outlines lays
+// them: a floatarr of pairs (glyph id, pen x in font units), the caller's to
+// free, and how many pairs. For a caller that draws glyph by glyph.
+font_text_layout(fp: ptr, text: string) -> (ptr, int) {
+    n = string.length(text)
+    out, _e = floatarr.new(n * 2 + 2)
+    if fp == null { return out, 0 }
+    penx = 0.0
+    prev = -1
+    count = 0
+    i = 0
+    while i < n {
+        cp, ni = utf8_at(text, n, i)
+        i = ni
+        gid = font_glyph_index(fp, cp)
+        if prev >= 0 { penx = penx + font_kern(fp, prev, gid) * 1.0 }
+        floatarr.set_unchecked(out, count * 2, gid * 1.0)
+        floatarr.set_unchecked(out, count * 2 + 1, penx)
+        count = count + 1
+        penx = penx + font_glyph_advance(fp, gid) * 1.0
+        prev = gid
+    }
+    return out, count
 }
 
 // Text run normalized for surface placement: bbox-centred on the origin,

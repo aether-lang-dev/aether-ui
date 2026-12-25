@@ -62,7 +62,9 @@ Status 2026-12-25: tier 2 exists behind a flag; native stays the default.
    `vgcore.cover` works each shape out in a patch of its own, from its own
    corner, and a scene moved by whole pixels moves to the byte. Even-odd is
    still by sub-scanlines.
-4. A cache of glyph masks, then damage rectangles, then blending a span at
+4. A cache of glyph masks is done (`vgcore.masks`; `test_pixels_property`
+   holds it and whatever cache comes next to made-anew, to the byte). Then
+   damage rectangles, then blending a span at
    a time (large solid areas are now the blend's time, a pixel at a time).
 
 Whether own becomes the default anywhere is not decided here.

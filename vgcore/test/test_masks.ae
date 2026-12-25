@@ -1,0 +1,41 @@
+// test_masks.ae — vgcore.masks: kept, found, and let go within the budget.
+
+import std.mem
+import vgcore.masks
+
+extern exit(code: int)
+
+ok(label: string, cond: int) {
+    if cond == 1 { println("  PASS: ${label}") }
+    else { println("  FAIL: ${label}"); exit(1) }
+}
+
+main() {
+    s = masks.masks_new(4000)
+    ok("nothing kept at first", masks.masks_get(s, 7) == null && masks.masks_count(s) == 0)
+    m = masks.masks_put(s, 7, 10, 10, -1, 8)
+    ok("a new mask is its size, where it was put", masks.mask_w(m) == 10 && masks.mask_h(m) == 10 && masks.mask_left(m) == -1 && masks.mask_top(m) == 8)
+    ok("and every byte nothing", mem.get_byte_unchecked(masks.mask_data(m), 0) == 0 && mem.get_byte_unchecked(masks.mask_data(m), 99) == 0)
+    _w = mem.set_byte_unchecked(masks.mask_data(m), 42, 200)
+    again = masks.masks_get(s, 7)
+    ok("found again with what was written", again != null && mem.get_byte_unchecked(masks.mask_data(again), 42) == 200)
+    e = masks.masks_put(s, 8, 0, 5, 0, 0)
+    ok("an empty one has no data", masks.mask_w(e) == 0 && masks.mask_data(e) == null && masks.masks_get(s, 8) != null)
+
+    // 100 bytes each and a 4000 byte budget: a generation turns at 2000.
+    for (k = 100; k < 140; k++) { _m = masks.masks_put(s, k as long, 10, 10, 0, 0) }
+    ok("within the budget whatever was put", masks.masks_bytes(s) <= 4000 + 200)
+    ok("the newest is kept", masks.masks_get(s, 139) != null)
+    // one that is asked for again and again outlives the turns
+    for (k = 200; k < 400; k++) {
+        _m2 = masks.masks_put(s, k as long, 10, 10, 0, 0)
+        _still = masks.masks_get(s, 139)
+    }
+    ok("one still asked for outlives the turns", masks.masks_get(s, 139) != null)
+    ok("one not asked for is let go", masks.masks_get(s, 7) == null && masks.masks_get(s, 100) == null)
+    ok("still within the budget", masks.masks_bytes(s) <= 4000 + 200)
+    r = masks.masks_put(s, 139, 4, 4, 1, 1)
+    ok("put again under a key, it replaces", masks.mask_w(masks.masks_get(s, 139)) == 4 && masks.mask_w(r) == 4)
+    masks.masks_free(s)
+    println("masks: all passed")
+}

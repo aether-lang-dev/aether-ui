@@ -1,0 +1,135 @@
+// vgcore/masks.ae — coverage masks kept by a number, within a budget.
+//
+// A mask is a small picture of coverage, a byte a pixel (0 none, 255 whole),
+// with where it sits from the point it was made for: what a glyph is at one
+// size and one sub-pixel offset, made once and put down many times. The
+// store knows nothing of fonts: a mask is found by a number the caller makes
+// up (a face, a glyph, a size and an offset packed into a long).
+//
+//   s = masks.masks_new(4194304)                  // about 4 MB
+//   m = masks.masks_get(s, key)                   // null when it is not kept
+//   if m == null {
+//       m = masks.masks_put(s, key, w, h, left, top)   // zeroed, to be filled
+//       … write masks.mask_data(m), w * h bytes, rows top down …
+//   }
+//
+// Two generations, as vg's kept paths have: a mask found in the old one moves
+// to the young; when the young one passes half the budget the old one is
+// freed and the young becomes the old. So what a scene still draws stays, and
+// what it has stopped drawing goes, with no list of ages kept. A mask handed
+// out is good until the next masks_put.
+
+exports ( masks_new, masks_free, masks_get, masks_put, masks_count, masks_bytes,
+          mask_w, mask_h, mask_left, mask_top, mask_data )
+
+import std.intmap
+import std.mem
+
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+
+struct Mask {
+    w: int
+    h: int
+    left: int      // the mask's first column, from the point's pixel
+    top: int       // rows of it above the point's row
+    data: ptr      // w * h bytes, or null for an empty one
+}
+
+struct Masks {
+    young: ptr     // intmap key -> *Mask
+    old: ptr
+    young_bytes: int
+    old_bytes: int
+    budget: int
+}
+
+masks_new(budget_bytes: int) -> ptr {
+    s = malloc(sizeof(Masks)) as *Masks
+    s.young = intmap.new(0)
+    s.old = intmap.new(0)
+    s.young_bytes = 0
+    s.old_bytes = 0
+    s.budget = budget_bytes
+    return s
+}
+
+_generation_free(m: ptr) {
+    slot = intmap.next(m, 0)
+    while slot >= 0 {
+        k = mem.long_to_ptr(intmap.value_at(m, slot)) as *Mask
+        if k.data != null { free(k.data) }
+        free(k)
+        slot = intmap.next(m, slot + 1)
+    }
+    intmap.free(m)
+}
+
+masks_free(p: ptr) {
+    s = p as *Masks
+    _generation_free(s.young)
+    _generation_free(s.old)
+    free(p)
+}
+
+_cost(k: *Mask) -> int { return k.w * k.h + 64 }
+
+masks_get(p: ptr, key: long) -> ptr {
+    s = p as *Masks
+    v = intmap.get(s.young, key, 0)
+    if v != 0 { return mem.long_to_ptr(v) }
+    v = intmap.get(s.old, key, 0)
+    if v == 0 { return null }
+    // still wanted: to the young generation
+    k = mem.long_to_ptr(v) as *Mask
+    _r = intmap.remove(s.old, key)
+    s.old_bytes = s.old_bytes - _cost(k)
+    _p = intmap.put(s.young, key, v)
+    s.young_bytes = s.young_bytes + _cost(k)
+    return k
+}
+
+// A new w x h mask under `key`, every byte 0 (w or h of 0: an empty one,
+// with no data). Whatever was under the key is replaced.
+masks_put(p: ptr, key: long, w: int, h: int, left: int, top: int) -> ptr {
+    s = p as *Masks
+    if s.young_bytes > s.budget / 2 {
+        _generation_free(s.old)
+        s.old = s.young
+        s.old_bytes = s.young_bytes
+        s.young = intmap.new(0)
+        s.young_bytes = 0
+    }
+    was = intmap.get(s.young, key, 0)
+    if was != 0 {
+        o = mem.long_to_ptr(was) as *Mask
+        s.young_bytes = s.young_bytes - _cost(o)
+        if o.data != null { free(o.data) }
+        free(o)
+    }
+    k = malloc(sizeof(Mask)) as *Mask
+    k.w = w
+    k.h = h
+    k.left = left
+    k.top = top
+    k.data = null
+    if w > 0 && h > 0 {
+        k.data = malloc(w * h)
+        _z = mem.set(k.data, 0, w * h)
+    } else {
+        k.w = 0
+        k.h = 0
+    }
+    _p = intmap.put(s.young, key, mem.ptr_to_long(k))
+    s.young_bytes = s.young_bytes + _cost(k)
+    return k
+}
+
+masks_count(p: ptr) -> int { s = p as *Masks; return intmap.size(s.young) + intmap.size(s.old) }
+masks_bytes(p: ptr) -> int { s = p as *Masks; return s.young_bytes + s.old_bytes }
+
+mask_w(m: ptr) -> int    { k = m as *Mask; return k.w }
+mask_h(m: ptr) -> int    { k = m as *Mask; return k.h }
+mask_left(m: ptr) -> int { k = m as *Mask; return k.left }
+mask_top(m: ptr) -> int  { k = m as *Mask; return k.top }
+mask_data(m: ptr) -> ptr { k = m as *Mask; return k.data }
