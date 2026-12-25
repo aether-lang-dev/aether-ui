@@ -225,6 +225,13 @@ map_stroke_width(ctx: ptr, raw: float) -> ptr {
     mapping = context.ctx_mapping(ctx)
     ct = current_transform(ctx)
     w = raw * context.mapping_scale(mapping) * transform.affine_average_scale_p(ct)
-    if w < 1.0 { return mk_stroke_map(1.0, w) }
+    // The thinnest stroke is a pixel of what it is drawn in: a backend that
+    // draws at a scale (ctx_set_drawn_scale: 2 on a screen of two pixels to
+    // a point) has pixels half as wide. Without this a half-point line there
+    // was two pixels at half strength where it should be one at full.
+    least = 1.0
+    ds = context.ctx_drawn_scale(ctx)
+    if ds > 0.0 { least = 1.0 / ds }
+    if w < least { return mk_stroke_map(least, w / least) }
     return mk_stroke_map(w, 1.0)
 }

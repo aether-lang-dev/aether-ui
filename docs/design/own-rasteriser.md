@@ -93,8 +93,10 @@ What it does not do:
    curve needs within a tenth of a pixel, for paths (both backends) and for
    glyphs in the own rasteriser, and a context carries the scale a backend
    draws at. A scene drawn at scale 2 by the backend is now the scene laid
-   out at 2 to the byte, but for strokes (8 hundredths of a level, cause not
-   found) and shadows.
+   out at 2 to the byte, but for shadows. (Strokes were 8 hundredths of a
+   level off until the rule that holds a stroke to at least a pixel was told
+   which pixel: it held a half-point line to a point, two buffer pixels at
+   half strength.)
 3. **Crossings in fixed point.** No longer needed for nonzero fills:
    `vgcore.cover` works each shape out in a patch of its own, from its own
    corner, and a scene moved by whole pixels moves to the byte. Even-odd

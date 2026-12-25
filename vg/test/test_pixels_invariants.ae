@@ -81,8 +81,10 @@ main() {
     // A scene laid out at its own size and drawn twice as large by the
     // backend (pixels_set_scale) is the picture of the scene laid out twice
     // as large: the same shapes at the same sharpness, curves cut into the
-    // chords the buffer's pixels ask for. Shadows differ a little (their
-    // blur is made at the scene's size and scaled up).
+    // chords the buffer's pixels ask for, a stroke thinner than a pixel
+    // held to a pixel of the buffer (it was held to a pixel of the scene,
+    // and thin lines came out twice as wide and half as strong). Shadows
+    // differ a little (their blur is made at the scene's size and scaled up).
     for (i = 0; i < scene_count(); i++) {
         name = scene_name(i)
         a = surface(i, 2, 0, 0)
@@ -98,21 +100,23 @@ main() {
             if e < 0 { e = -e }
             sum = sum + e as long
         }
-        // hundredths of a level, mean over every channel
+        // To the byte, but for the two scenes with shadows: those within a
+        // fifth of a level, mean over every channel.
         off = (sum * 100 / (n as long)) as int
-        most = 5
-        if string.equals(name, "blur") == 1 || string.equals(name, "page") == 1 { most = 20 }
-        // Strokes come out 8 hundredths of a level apart, and why is not
-        // found yet: not the sides of caps and joins nor the chords of
-        // curves, which are cut for the buffer's pixels either way. A
-        // stroke's width and a line's ends do reach the backend as text of
-        // six digits, which may be it.
-        if string.equals(name, "strokes") == 1 { most = 12 }
-        if off <= most {
-            println("  PASS: ${name}: drawn at scale 2 by the backend as laid out at 2 (off by ${off} hundredths of a level)")
+        if string.equals(name, "blur") == 1 || string.equals(name, "page") == 1 {
+            if off <= 20 {
+                println("  PASS: ${name}: drawn at scale 2 by the backend as laid out at 2 (off by ${off} hundredths of a level)")
+            } else {
+                println("  FAIL: ${name}: drawn at scale 2 by the backend is ${off} hundredths of a level from laid out at 2 (at most 20)")
+                bad = bad + 1
+            }
         } else {
-            println("  FAIL: ${name}: drawn at scale 2 by the backend is ${off} hundredths of a level from laid out at 2 (at most ${most})")
-            bad = bad + 1
+            if sum == 0 {
+                println("  PASS: ${name}: drawn at scale 2 by the backend is laid out at 2, to the byte")
+            } else {
+                println("  FAIL: ${name}: drawn at scale 2 by the backend differs from laid out at 2 (levels summed over every channel: ${sum})")
+                bad = bad + 1
+            }
         }
     }
     if bad > 0 { exit(1) }
