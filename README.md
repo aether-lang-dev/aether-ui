@@ -961,6 +961,53 @@ command's own `command(label, accel)` key stops firing on its own, and a
 `menu_item_command` item shows the key the keymap binds **now**, relabelled
 when a bind, unbind or register changes it.
 
+### Key contexts, and keys in sequence
+
+One key can mean different things in different places, and a binding can be
+several keys one after another:
+
+```aether
+key_context(editor, "Editor mode=insert")        // what this panel is
+key_context(sidebar, "Sidebar")
+
+keymap_bind_when(km, "Ctrl+D", "editor.dup",  "Editor")
+keymap_bind_when(km, "Ctrl+D", "tree.delete", "Sidebar && !renaming")
+keymap_bind_when(km, "Escape", "editor.normal", "Editor && mode == insert")
+keymap_bind_when(km, "Ctrl+K Ctrl+S", "file.save_all", "")     // everywhere
+keymap_bind_when(km, "g g", "list.top", "Sidebar")
+```
+
+The contexts from the window down to the focused widget are a path
+(`key_context_path()`: `gtk4 linux os=linux > Sidebar`), and a binding's
+`when` is a predicate over it: words, `==`, `!=`, `!`, `&&`, `||`, brackets,
+and `A > B` for a B somewhere inside an A. The window's own context names the
+backend and the system, so one keymap can part on the platform.
+
+Which binding, when several apply: the one whose predicate holds deepest in
+the path (one with no predicate counts as deepest), then the nearest keymap
+in the chain, then the one bound last. A binding to `""` is a stop: the key
+does nothing there. A name with no command registered is passed over.
+
+A sequence's first key is held (`keymap_pending`, `keymap_on_pending` for a
+panel that shows what may follow). If the next key is not part of any
+binding, or none comes within a second (`keymap_chord_ms`; `keymap_hold`
+waits as long as it takes), the held keys are **replayed**: they run their
+own binding if they have one (`Ctrl+K` bound alone beside `Ctrl+K Ctrl+S`),
+and otherwise go to `window_on_key`'s handlers as the keys they were. So a
+sequence can start with a key that is also bound alone, and a prefix is
+never swallowed. Escape gives held keys up. A focused text field keeps the
+keys that type, whatever is bound to them.
+
+An app that takes its keys itself (a canvas drawing its own controls) says
+where its focus is with `key_context_pin("Workspace > Canvas tool=pen")` and
+gives its keys to `keymap_feed(km, key)`. `keymap_resolve(km, keys)` and
+`keymap_keys_for(km, name)` answer "what would this run here" and "which keys
+run this here". The wait is on ui's clock, so a test moves it
+(`AETHER_UI_CLOCK=manual`). [`examples/keycontext_demo`](examples/keycontext_demo).
+
+`shortcut_chord` is the older two-key form: timed inside each backend, with
+no replay.
+
 ## Examples
 
 To find the example that already does what you are writing, start from
@@ -992,6 +1039,7 @@ To find the example that already does what you are writing, start from
 | [`examples/barfill_demo`](examples/barfill_demo) | a pinned toolbar with a body that takes the slack |
 | [`examples/frametick_demo`](examples/frametick_demo) | on_frame (the display-synced frame clock), frame_source, timer_once |
 | [`examples/clock_demo`](examples/clock_demo) | `AETHER_UI_CLOCK=manual`: timers, frames and vg animations on a clock a test advances |
+| [`examples/keycontext_demo`](examples/keycontext_demo) | `key_context`, `keymap_bind_when`: one key by where the focus is, keys in sequence held and replayed |
 
 ## AetherUIDriver — automated UI testing, baked in
 

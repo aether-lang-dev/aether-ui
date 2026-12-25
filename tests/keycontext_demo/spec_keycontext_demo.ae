@@ -1,0 +1,138 @@
+// spec_keycontext_demo.ae — key contexts and keys in sequence in a real
+// window: the contexts are the focused widget's own, the keys come through
+// the window (POST /window/key), and the wait for a sequence's next key is
+// on ui's clock, which this spec moves (AETHER_UI_CLOCK=manual).
+//
+//   AETHER_UI_CLOCK=manual AETHER_UI_TEST_PORT=9222 ./build/keycontext_demo &
+//   AETHER_UI_CLOCK=manual UI_SPEC=keycontext_demo/spec_keycontext_demo tests/run_spec.sh
+import std.spec
+import uidriver
+import std.string
+
+// The value of the "name: value" label, "" if there is none.
+label(name: string) -> string {
+    b = uidriver.get_body("/widgets")
+    key = "\"text\":\"${name}: "
+    i = string.string_index_of(b, key)
+    if i < 0 { return "?" }
+    rest = string.string_substring(b, i + string.length(key), string.length(b))
+    j = string.string_index_of(rest, "\"")
+    if j < 0 { return "?" }
+    return string.string_substring(rest, 0, j)
+}
+
+key(combo: string) -> int { return uidriver.window_key(combo) }
+
+focus(wtype: string, text: string) {
+    id = uidriver.widget_id_of(wtype, text)
+    uidriver.focus_widget(id)
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "one key, by where the focus is") {
+        spec.it("in the sidebar Ctrl+D deletes") callback {
+            focus("button", "first row")
+            _k = key("Ctrl+D")
+            spec.assert_str_eq(label("ran"), "tree.delete", "the sidebar's binding")
+            spec.assert_contains(label("where"), "> Sidebar", "its context is in the path")
+            spec.assert_contains(label("where"), "os=", "under the window's, which names the system")
+        }
+        spec.it("in the editor it duplicates the line") callback {
+            focus("button", "a button in the editor")
+            _k = key("Ctrl+D")
+            spec.assert_str_eq(label("ran"), "editor.dup", "the editor's binding")
+            spec.assert_contains(label("where"), "> Editor mode=insert", "the editor's context, with its mode")
+        }
+        spec.it("elsewhere it is nobody's") callback {
+            focus("button", "elsewhere")
+            _k = key("Ctrl+K")
+            _k2 = key("Ctrl+S")
+            spec.assert_str_eq(label("ran"), "file.save_all", "(a binding that applies everywhere still runs there)")
+            _k3 = key("Ctrl+D")
+            spec.assert_str_eq(label("ran"), "file.save_all", "Ctrl+D ran nothing")
+        }
+        spec.it("a context changed while the app runs changes what a key does") callback {
+            focus("button", "a button in the editor")
+            _k = key("Escape")
+            spec.assert_str_eq(label("ran"), "editor.normal", "Escape leaves insert mode")
+            spec.assert_contains(label("where"), "mode=normal", "the mode is normal now")
+            _d = key("Ctrl+D")
+            spec.assert_str_eq(label("ran"), "editor.dup", "(another key in between)")
+            _k2 = key("Escape")
+            spec.assert_str_eq(label("ran"), "editor.dup", "in normal mode Escape is not bound")
+        }
+        spec.it("and changed back, the key is bound again") callback {
+            uidriver.click_widget(uidriver.widget_id_of("button", "insert mode"))
+            focus("button", "a button in the editor")
+            _k = key("Escape")
+            spec.assert_str_eq(label("ran"), "editor.normal", "Escape leaves insert mode again")
+        }
+    }
+
+    spec.describe(fw, "keys in sequence") {
+        spec.it("the first is held and the second completes it") callback {
+            focus("button", "elsewhere")
+            before = label("ran")
+            _k = key("Ctrl+K")
+            spec.assert_str_eq(label("held"), "ctrl+k", "held, and the app is told")
+            spec.assert_str_eq(label("ran"), before, "nothing has run")
+            _k2 = key("Ctrl+S")
+            spec.assert_str_eq(label("ran"), "file.save_all", "the sequence ran")
+            spec.assert_str_eq(label("held"), "", "nothing held")
+        }
+        spec.it("the app can say which keys run a command") callback {
+            spec.assert_contains(uidriver.get_body("/widgets"), "save all is: Ctrl+K Ctrl+S", "keymap_keys_for")
+        }
+        spec.it("held keys that are a binding in themselves run when no key follows") callback {
+            _k = key("Ctrl+K")
+            _a = uidriver.post_body("/clock/advance?ms=999")
+            spec.assert_str_eq(label("held"), "ctrl+k", "still held a tick short of a second")
+            _b = uidriver.post_body("/clock/advance?ms=1")
+            spec.assert_str_eq(label("ran"), "editor.kill", "at a second Ctrl+K ran as itself")
+            spec.assert_str_eq(label("held"), "", "and is held no longer")
+        }
+        spec.it("or when a key that is not the next one comes") callback {
+            focus("button", "first row")
+            _d = key("Ctrl+D")
+            _k = key("Ctrl+K")
+            spec.assert_str_eq(label("held"), "ctrl+k", "held")
+            _x = key("x")
+            spec.assert_str_eq(label("ran"), "editor.kill", "replayed as itself")
+            spec.assert_contains(label("typed"), "x", "and the key that came went on to the window")
+        }
+        spec.it("Escape gives held keys up") callback {
+            _d = key("Ctrl+D")
+            _k = key("Ctrl+K")
+            _e = key("Escape")
+            spec.assert_str_eq(label("held"), "", "let go")
+            spec.assert_str_eq(label("ran"), "tree.delete", "and not run")
+        }
+    }
+
+    spec.describe(fw, "keys that type") {
+        spec.it("in the sidebar g g goes to the top") callback {
+            focus("button", "first row")
+            _g = key("g")
+            spec.assert_str_eq(label("held"), "g", "the first g is held")
+            _g2 = key("g")
+            spec.assert_str_eq(label("ran"), "list.top", "the second runs it")
+        }
+        spec.it("a held g that nothing follows is given to the window's key handler") callback {
+            before = label("typed")
+            _g = key("g")
+            _a = uidriver.post_body("/clock/advance?ms=1000")
+            spec.assert_str_eq(label("typed"), "${before}g", "as the key it was")
+        }
+        spec.it("in a text field g is the field's") callback {
+            focus("textfield", "")
+            _d = key("Ctrl+D")
+            spec.assert_str_eq(label("ran"), "editor.dup", "(the field is in the editor)")
+            _g = key("g")
+            spec.assert_str_eq(label("held"), "", "not held")
+        }
+    }
+    return spec.run_summary(fw)
+}

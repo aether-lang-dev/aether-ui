@@ -1,0 +1,94 @@
+// Aether UI key contexts and keys in sequence: key_context(),
+// keymap_bind_when(), keymap_pending().
+//
+// One key, three meanings: Ctrl+D duplicates a line in the editor, deletes
+// in the sidebar, and is nobody's elsewhere, because each binding says where
+// it applies and each panel says what it is. Ctrl+K Ctrl+S is two keys in
+// sequence; Ctrl+K alone is bound too, and runs when the second key does not
+// come (a second later, or when another key does). "g g" goes to the top of
+// the sidebar, and in the editor's field g is just the letter.
+// tests/keycontext_demo/spec_keycontext_demo.ae drives it.
+//
+// Every label is "name: value", so the spec reads them back from /widgets.
+//
+//   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server (9222).
+
+import ui
+import ui (NO_WIDGET, window, vstack, hstack, text, btn, textfield, command, window_on_key, bind_text,
+    ui_state_s, ui_set_s, ui_get_s,
+    keymap, keymap_register, keymap_attach, keymap_bind, keymap_bind_when, keymap_pending, keymap_on_pending,
+    keymap_keys_for, key_context, key_context_set, key_context_path, enable_test_server)
+import std.os (os_getenv)
+
+main() {
+    // Each is its whole label, "name: value".
+    ran = ui_state_s("ran: ")
+    held = ui_state_s("held: ")
+    where = ui_state_s("where: ")
+    typed = ui_state_s("typed: ")
+    editor = NO_WIDGET
+    km = keymap(null)
+
+    // A command says its name and where the focus was when it ran.
+    say = |name: string| {
+        ui_set_s(ran, "ran: ${name}")
+        ui_set_s(where, "where: ${key_context_path()}")
+    }
+
+    keymap_register(km, "editor.dup", command("Duplicate line", "", || { say("editor.dup") }))
+    keymap_register(km, "tree.delete", command("Delete", "", || { say("tree.delete") }))
+    keymap_register(km, "file.save_all", command("Save all", "", || { say("file.save_all") }))
+    keymap_register(km, "editor.kill", command("Kill line", "", || { say("editor.kill") }))
+    keymap_register(km, "list.top", command("Top", "", || { say("list.top") }))
+
+    _1 = keymap_bind_when(km, "Ctrl+D", "editor.dup", "Editor")
+    _2 = keymap_bind_when(km, "Ctrl+D", "tree.delete", "Sidebar")
+    _3 = keymap_bind_when(km, "Ctrl+K Ctrl+S", "file.save_all", "")
+    keymap_bind(km, "Ctrl+K", "editor.kill")
+    _4 = keymap_bind_when(km, "g g", "list.top", "Sidebar")
+    _5 = keymap_bind_when(km, "Escape", "editor.normal", "Editor && mode == insert")
+    keymap_on_pending(km) callback |keys: string| { ui_set_s(held, "held: ${keys}") }
+
+    window("Key contexts", 520, 320) {
+        vstack(6) {
+            bind_text(text("ran: "), ran)
+            bind_text(text("held: "), held)
+            bind_text(text("where: "), where)
+            bind_text(text("typed: "), typed)
+            text("save all is: ${keymap_keys_for(km, "file.save_all")}")
+            hstack(12) {
+                side = vstack(4) {
+                    text("Sidebar")
+                    btn("first row") callback { }
+                    btn("second row") callback { }
+                }
+                key_context(side, "Sidebar")
+                ed = vstack(4) {
+                    text("Editor")
+                    textfield("a line of text") callback |_v: string| { }
+                    btn("a button in the editor") callback { }
+                }
+                editor = ed
+                key_context(ed, "Editor mode=insert")
+            }
+            btn("elsewhere") callback { }
+            btn("insert mode") callback {
+                key_context_set(editor, "mode", "insert")
+                ui_set_s(where, "where: ${key_context_path()}")
+            }
+        }
+        // (made here, once the editor is: a closure has the value a local
+        // had when the closure was made)
+        keymap_register(km, "editor.normal", command("Normal mode", "", || {
+            key_context_set(editor, "mode", "normal")
+            say("editor.normal")
+        }))
+        // Keys nobody took, and keys a keymap held and gave up.
+        window_on_key(|k: string, m: int| {
+            _m = m
+            ui_set_s(typed, "${ui_get_s(typed)}${k}")
+        })
+        keymap_attach(km)
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}

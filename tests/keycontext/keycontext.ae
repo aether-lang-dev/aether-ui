@@ -1,0 +1,300 @@
+// Key contexts, and keys in sequence (GPUI envy E-I1, E-I2), without a
+// window: where the focus is said outright (key_context_pin), keys are given
+// to the keymap (keymap_feed), and time is moved (AETHER_UI_CLOCK=manual,
+// clock_advance). What a real window adds (the focused widget's own
+// contexts, a key arriving from the keyboard) is tests/keycontext_demo's.
+
+import ui
+import ui (root_vstack, command, command_set_enabled, window_on_key, clock_mode, clock_advance,
+    keymap, keymap_bind, keymap_register, keymap_free,
+    key_context, key_context_of, key_context_set, key_context_unset, key_context_pin, key_context_path,
+    keymap_bind_when, keymap_unbind_when, keymap_bind_error, keymap_resolve, keymap_keys_for,
+    keymap_feed, keymap_pending, keymap_on_pending, keymap_cancel, keymap_chord_ms, keymap_hold,
+    keymap_rule_count, keymap_rule_keys_at, keymap_rule_name_at, keymap_rule_when_at)
+import std.string
+import std.os
+
+extern exit(code: int)
+
+var ran = ""           // the commands that ran, a letter each
+var told = ""          // what keymap_on_pending was told, "|" between
+var typed = ""         // the keys window_on_key's handler was given
+var bad = 0
+var good = 0
+
+check(label: string, got: int, want: int) {
+    if got != want { println("  MISMATCH: ${label} got=${got} want=${want}")  bad = bad + 1 } else { good = good + 1 }
+}
+check_s(label: string, got: string, want: string) {
+    if got != want { println("  MISMATCH: ${label} got='${got}' want='${want}'")  bad = bad + 1 } else { good = good + 1 }
+}
+
+// What ran since the last call.
+took() -> string {
+    r = ran
+    ran = ""
+    return r
+}
+
+main() {
+    // Before the clock is first read: time is the test's.
+    _e = os.setenv("AETHER_UI_CLOCK", "manual")
+    host = root_vstack(4) {
+    }
+    check_s("the clock is the test's", clock_mode(), "manual")
+
+    save = command("Save", "", || { ran = "${ran}s" })
+    save_all = command("Save all", "", || { ran = "${ran}A" })
+    dup = command("Duplicate line", "", || { ran = "${ran}d" })
+    del = command("Delete", "", || { ran = "${ran}x" })
+    ws = command("Workspace thing", "", || { ran = "${ran}w" })
+    kill = command("Kill line", "", || { ran = "${ran}k" })
+    top = command("Top", "", || { ran = "${ran}t" })
+    open = command("Open", "", || { ran = "${ran}o" })
+    tab = command("Third tab", "", || { ran = "${ran}3" })
+
+    km = keymap(null)
+    keymap_register(km, "file.save", save)
+    keymap_register(km, "file.save_all", save_all)
+    keymap_register(km, "editor.dup", dup)
+    keymap_register(km, "tree.delete", del)
+    keymap_register(km, "ws.thing", ws)
+    keymap_register(km, "editor.kill", kill)
+    keymap_register(km, "list.top", top)
+    keymap_register(km, "file.open", open)
+    keymap_register(km, "tabs.third", tab)
+
+    window_on_key(|k: string, m: int| { typed = "${typed}[${k}:${m}]" })
+    keymap_on_pending(km) callback |held: string| { told = "${told}${held}|" }
+
+    // ── a plain binding is as it was ──
+    keymap_bind(km, "Ctrl+S", "file.save")
+    check("a plain binding runs", keymap_feed(km, "Ctrl+S"), 1)
+    check_s("its command", took(), "s")
+    check("however the key is spelt", keymap_feed(km, "ctrl+s"), 1)
+    check_s("the same command", took(), "s")
+    check("an unbound key is not the keymap's", keymap_feed(km, "Ctrl+P"), 0)
+
+    // ── where ──
+    check("bound where a context is", keymap_bind_when(km, "Ctrl+D", "editor.dup", "Editor"), 1)
+    check("and where another is", keymap_bind_when(km, "Ctrl+D", "tree.delete", "Sidebar && !renaming"), 1)
+    key_context_pin("Workspace > Editor mode=normal")
+    check("in the editor", keymap_feed(km, "Ctrl+D"), 1)
+    check_s("the editor's", took(), "d")
+    check_s("resolve says so", keymap_resolve(km, "Ctrl+D"), "editor.dup")
+    key_context_pin("Workspace > Sidebar")
+    check("in the sidebar", keymap_feed(km, "Ctrl+D"), 1)
+    check_s("the sidebar's", took(), "x")
+    key_context_pin("Workspace > Sidebar renaming")
+    check("not while renaming", keymap_feed(km, "Ctrl+D"), 0)
+    check_s("nothing ran", took(), "")
+    key_context_pin("Workspace")
+    check("in neither", keymap_feed(km, "Ctrl+D"), 0)
+    check_s("resolve says none", keymap_resolve(km, "Ctrl+D"), "")
+
+    // ── which: the deepest ──
+    _b1 = keymap_bind_when(km, "Ctrl+D", "ws.thing", "Workspace")      // bound last, and shallower
+    key_context_pin("Workspace > Editor")
+    _f1 = keymap_feed(km, "Ctrl+D")
+    check_s("the deeper context's binding, though bound first", took(), "d")
+    key_context_pin("Workspace > Outline")
+    _f2 = keymap_feed(km, "Ctrl+D")
+    check_s("the workspace's where nothing deeper applies", took(), "w")
+
+    // ── which: no predicate counts as deepest, so the later wins ──
+    keymap_bind(km, "Ctrl+E", "file.save")
+    _b2 = keymap_bind_when(km, "Ctrl+E", "editor.dup", "Editor")
+    key_context_pin("Workspace > Editor")
+    _f3 = keymap_feed(km, "Ctrl+E")
+    check_s("the deepest context's, bound after the plain one", took(), "d")
+    keymap_bind(km, "Ctrl+E", "file.save")       // bound again: now the later of the two
+    _f3b = keymap_feed(km, "Ctrl+E")
+    check_s("a plain binding rebound is still in its place: the first", took(), "d")
+    _b2b = keymap_bind_when(km, "Ctrl+R", "editor.dup", "Editor")
+    _b2c = keymap_bind_when(km, "Ctrl+R", "file.save", "")
+    _f3c = keymap_feed(km, "Ctrl+R")
+    check_s("one with no predicate, bound later, wins the tie", took(), "s")
+    key_context_pin("Workspace > Editor > Popup")
+    _f3d = keymap_feed(km, "Ctrl+R")
+    check_s("and beats a predicate that holds less deep", took(), "s")
+
+    // ── a stop ──
+    _b3 = keymap_bind_when(km, "Ctrl+D", "", "Editor && mode == insert")
+    key_context_pin("Workspace > Editor mode=insert")
+    check("stopped there: the key is no one's", keymap_feed(km, "Ctrl+D"), 0)
+    check_s("and nothing weaker ran", took(), "")
+    key_context_pin("Workspace > Editor mode=normal")
+    _f4 = keymap_feed(km, "Ctrl+D")
+    check_s("not stopped in another mode", took(), "d")
+    check("the stop taken away", keymap_unbind_when(km, "Ctrl+D", "Editor && mode == insert"), 1)
+    check("only once", keymap_unbind_when(km, "Ctrl+D", "Editor && mode == insert"), 0)
+
+    // ── a name with no command is passed over ──
+    _b4 = keymap_bind_when(km, "Ctrl+G", "file.save", "")
+    _b5 = keymap_bind_when(km, "Ctrl+G", "nobody.home", "Workspace || Editor || Outline || List")
+    _f5 = keymap_feed(km, "Ctrl+G")
+    check_s("the next candidate runs", took(), "s")
+
+    // ── a disabled command takes its key ──
+    command_set_enabled(save, 0)
+    check("taken", keymap_feed(km, "Ctrl+S"), 1)
+    check_s("and nothing done", took(), "")
+    command_set_enabled(save, 1)
+
+    // ── the chain ──
+    user = keymap(km)
+    _b6 = keymap_bind_when(user, "Ctrl+D", "file.save", "Editor")
+    key_context_pin("Workspace > Editor")
+    _f6 = keymap_feed(user, "Ctrl+D")
+    check_s("a child's binding at the same depth wins", took(), "s")
+    _f7 = keymap_feed(km, "Ctrl+D")
+    check_s("the parent is as it was", took(), "d")
+    _b7 = keymap_bind_when(user, "Ctrl+D", "tree.delete", "Workspace")
+    _f8 = keymap_feed(user, "Ctrl+D")
+    check_s("depth before the chain", took(), "s")
+
+    // ── in sequence ──
+    key_context_pin("Workspace > Outline")
+    told = ""
+    check("a sequence bound", keymap_bind_when(km, "Ctrl+K Ctrl+S", "file.save_all", ""), 1)
+    check("its first key is held", keymap_feed(km, "Ctrl+K"), 2)
+    check_s("pending says which", keymap_pending(km), "ctrl+k")
+    check_s("nothing ran yet", took(), "")
+    check("its second completes it", keymap_feed(km, "Ctrl+S"), 1)
+    check_s("the sequence's command, not Ctrl+S's own", took(), "A")
+    check_s("nothing held now", keymap_pending(km), "")
+    check_s("the listener was told both", told, "ctrl+k||")
+    check_s("the keys to tell a person", keymap_keys_for(km, "file.save_all"), "Ctrl+K Ctrl+S")
+    check_s("resolve takes a sequence", keymap_resolve(km, "ctrl+k ctrl+s"), "file.save_all")
+
+    // ── replay: the held keys are a binding in themselves ──
+    keymap_bind(km, "Ctrl+K", "editor.kill")
+    check("held, though bound alone: a longer one may follow", keymap_feed(km, "Ctrl+K"), 2)
+    check_s("not run yet", took(), "")
+    check("a key that is not the next", keymap_feed(km, "Ctrl+P"), 0)
+    check_s("the held key ran as itself", took(), "k")
+    check_s("nothing held", keymap_pending(km), "")
+
+    // ── replay: then a key with its own binding ──
+    _f9 = keymap_feed(km, "Ctrl+K")
+    check("a bound key that is not the next", keymap_feed(km, "Ctrl+G"), 1)
+    check_s("the held key, then that one", took(), "ks")
+
+    // ── replay: the held keys go to the window's key handlers ──
+    _b8 = keymap_bind_when(km, "g g", "list.top", "List")
+    key_context_pin("Workspace > List")
+    typed = ""
+    check("g is held", keymap_feed(km, "g"), 2)
+    check_s("no handler has it yet", typed, "")
+    check("j is not the next", keymap_feed(km, "j"), 0)
+    check_s("g was given to the handlers as the key it was", typed, "[g:0]")
+    check("g g", keymap_feed(km, "g") + keymap_feed(km, "g"), 3)
+    check_s("runs", took(), "t")
+    key_context_pin("Workspace > Outline")
+    check("where the sequence does not apply, g is not held", keymap_feed(km, "g"), 0)
+
+    // ── three keys ──
+    _b9 = keymap_bind_when(km, "g t 3", "tabs.third", "List")
+    key_context_pin("Workspace > List")
+    check("g", keymap_feed(km, "g"), 2)
+    check("t", keymap_feed(km, "t"), 2)
+    check_s("two held", keymap_pending(km), "g t")
+    check("3", keymap_feed(km, "3"), 1)
+    check_s("ran", took(), "3")
+
+    // ── a text field keeps the keys that type ──
+    key_context_pin("Workspace > List > Rename text_input")
+    check("g types: not held", keymap_feed(km, "g"), 0)
+    check("with Ctrl it is a key of the keymap's", keymap_feed(km, "Ctrl+K"), 2)
+    typed = ""
+    check("not the next: given up", keymap_feed(km, "Ctrl+P"), 0)
+    check_s("replayed as its binding", took(), "k")
+    check_s("and not to the handlers", typed, "")
+
+    // ── time ──
+    key_context_pin("Workspace > Outline")
+    _fa = keymap_feed(km, "Ctrl+K")
+    check("a tick short of a second", clock_advance(999), 0)
+    check_s("still held", keymap_pending(km), "ctrl+k")
+    check_s("not run", took(), "")
+    _c1 = clock_advance(1)
+    check_s("at a second it is given up", keymap_pending(km), "")
+    check_s("and replayed", took(), "k")
+    keymap_chord_ms(km, 250)
+    _fb = keymap_feed(km, "Ctrl+K")
+    _c2 = clock_advance(250)
+    check_s("the wait can be set", took(), "k")
+    keymap_chord_ms(km, 1000)
+
+    // ── held for as long as it takes ──
+    keymap_hold(km, 1)
+    _fc = keymap_feed(km, "Ctrl+K")
+    _c3 = clock_advance(60000)
+    check_s("held a minute", keymap_pending(km), "ctrl+k")
+    keymap_hold(km, 0)
+    _c4 = clock_advance(999)
+    check_s("the wait starts again from there", keymap_pending(km), "ctrl+k")
+    _c5 = clock_advance(1)
+    check_s("and ends", took(), "k")
+
+    // ── given up ──
+    _fd = keymap_feed(km, "Ctrl+K")
+    check("Escape is not the keymap's", keymap_feed(km, "Escape"), 0)
+    check_s("it lets the held keys go", keymap_pending(km), "")
+    check_s("without replaying them", took(), "")
+    _fe = keymap_feed(km, "Ctrl+K")
+    keymap_cancel(km)
+    check_s("cancel does the same", "${keymap_pending(km)}${took()}", "")
+    _c6 = clock_advance(5000)
+    check_s("and no timer is left to replay them", took(), "")
+
+    // ── what cannot be read ──
+    check("keys that are not keys", keymap_bind_when(km, "Hyperdrive+K", "file.save", ""), 0)
+    check("say so", string.contains(keymap_bind_error(), "Hyperdrive+K"), 1)
+    check("a predicate that does not end", keymap_bind_when(km, "Ctrl+Y", "file.save", "Editor &&"), 0)
+    check("says why", string.length(keymap_bind_error()) > 0, 1)
+    check("a good one clears it", keymap_bind_when(km, "Ctrl+Y", "file.save", "Editor") + string.length(keymap_bind_error()), 1)
+
+    // ── the bindings listed ──
+    n = keymap_rule_count(km)
+    found = 0
+    for (i = 0; i < n; i++) {
+        if keymap_rule_keys_at(km, i) == "Ctrl+K Ctrl+S" {
+            found = 1
+            check_s("with its name", keymap_rule_name_at(km, i), "file.save_all")
+            check_s("and where", keymap_rule_when_at(km, i), "")
+        }
+    }
+    check("a sequence is listed as it was written", found, 1)
+    check_s("past the end", keymap_rule_keys_at(km, n), "")
+
+    // ── a widget's context ──
+    key_context_pin("")
+    key_context(host, "Editor   mode = insert")
+    check_s("kept in one form", key_context_of(host), "Editor mode=insert")
+    key_context_set(host, "mode", "normal")
+    check_s("one pair changed", key_context_of(host), "Editor mode=normal")
+    key_context_set(host, "lang", "ae")
+    check_s("one added", key_context_of(host), "Editor mode=normal lang=ae")
+    key_context_unset(host, "mode")
+    check_s("one taken away", key_context_of(host), "Editor lang=ae")
+    key_context_unset(host, "Editor")
+    check_s("a word taken away", key_context_of(host), "lang=ae")
+    key_context(host, "")
+    check_s("all of it", key_context_of(host), "")
+    path = key_context_path()
+    check("with no focus the path is the window's alone", string.contains(path, ">"), 0)
+    check("which names the system", string.contains(path, "os="), 1)
+    key_context_pin("Workspace > Editor")
+    check("a pinned path is under the window's", string.contains(key_context_path(), " > Workspace > Editor"), 1)
+    check("the system is a word of the window's context", keymap_bind_when(km, "Ctrl+J", "file.open", "os == nowhere"), 1)
+    check("so a binding for another system is not this one's", keymap_feed(km, "Ctrl+J"), 0)
+
+    _fr = keymap_free(user)
+    _fr2 = keymap_free(km)
+    if bad > 0 {
+        println("keycontext: ${bad} mismatches, ${good} held")
+        exit(1)
+    }
+    println("keycontext: ${good} checks held")
+}

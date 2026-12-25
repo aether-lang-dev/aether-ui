@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Key contexts, and keys in sequence.** `key_context(widget, "Editor
+  mode=insert")` says what a panel is; `keymap_bind_when(km, keys, name,
+  when)` binds one key or several in sequence where a predicate over the
+  contexts from the window to the focus holds (`Editor && mode == insert`,
+  `Workspace > Editor`, `!renaming`). The deepest match wins, then the
+  nearest keymap, then the latest binding; `""` is a stop. A sequence's first
+  key is held (`keymap_pending`, `keymap_on_pending`), and held keys that are
+  not completed are replayed: as their own binding if they have one, else to
+  `window_on_key`'s handlers, after a second on ui's clock or when another
+  key comes. A text field keeps the keys that type. `key_context_pin` and
+  `keymap_feed` are for an app whose focus and keys are its own.
+  `ui/keys.ae` (pure) has the grammar; `tests/keycontext` (102 checks, no
+  window) and `examples/keycontext_demo` (a window, the driver's keys).
 - **A clock a test advances** (`AETHER_UI_CLOCK=manual`): `timer`,
   `timer_once`, `on_frame` and a vg scene's animations read one clock, which
   then stands still until the driver's `POST /clock/advance?ms=N` or

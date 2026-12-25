@@ -1,0 +1,133 @@
+// tests/pure_helpers/test_keys.ae — ui.keys: key spellings, key contexts and
+// the predicates put to them.
+//
+// Pure Aether: links libaether only.
+
+import ui.keys
+
+extern exit(code: int)
+
+var failed: int = 0
+var passed: int = 0
+
+eq_s(label: string, got: string, want: string) {
+    if got == want { passed++ } else {
+        failed++
+        println("  FAIL: ${label}: got '${got}' want '${want}'")
+    }
+}
+
+eq_int(label: string, got: int, want: int) {
+    if got == want { passed++ } else {
+        failed++
+        println("  FAIL: ${label}: got ${got} want ${want}")
+    }
+}
+
+// How deep `pred` holds in `path`.
+at(pred: string, path: string) -> int { return keys.predicate_depth_of(pred, path) }
+
+main() {
+    // ── keys ──
+    eq_s("modifiers in one order, lower case", keys.key_canon("Shift+Ctrl+S", 0), "ctrl+shift+s")
+    eq_s("a letter is lower case", keys.key_canon("Ctrl+s", 0), "ctrl+s")
+    eq_s("Control is Ctrl", keys.key_canon("control+K", 0), "ctrl+k")
+    eq_s("Primary is Ctrl here", keys.key_canon("Primary+K", 0), "ctrl+k")
+    eq_s("and Command on a Mac", keys.key_canon("Primary+K", 1), "cmd+k")
+    eq_s("Meta, Super, Cmd: one modifier", keys.key_canon("Super+Meta+Cmd+a", 0), "cmd+a")
+    eq_s("Option is Alt", keys.key_canon("Option+F4", 0), "alt+f4")
+    eq_s("a named key is lower case", keys.key_canon("Ctrl+PageUp", 0), "ctrl+pageup")
+    eq_s("a key alone", keys.key_canon("g", 0), "g")
+    eq_s("a capital alone is the letter", keys.key_canon("G", 0), "g")
+    eq_s("plus as the key", keys.key_canon("Ctrl++", 0), "ctrl+plus")
+    eq_s("what is no modifier is refused", keys.key_canon("Hyperdrive+K", 0), "")
+    eq_s("nothing is refused", keys.key_canon("  ", 0), "")
+    eq_s("a run of keys", keys.keys_canon("Ctrl+K  Ctrl+S", 0), "ctrl+k ctrl+s")
+    eq_s("three", keys.keys_canon("g g Shift+G", 0), "g g shift+g")
+    eq_s("a run with one bad key is refused", keys.keys_canon("Ctrl+K Bogus+S", 0), "")
+    eq_s("the key of it", keys.key_name("ctrl+shift+s"), "s")
+    eq_s("of a key alone", keys.key_name("escape"), "escape")
+    eq_int("its modifiers, as window_on_key counts them", keys.key_mods("ctrl+alt+shift+cmd+x"), 15)
+    eq_int("ctrl alone", keys.key_mods("ctrl+k"), 2)
+    eq_int("none", keys.key_mods("k"), 0)
+    eq_int("a letter types", keys.key_is_plain("g"), 1)
+    eq_int("a shifted letter types", keys.key_is_plain("shift+g"), 1)
+    eq_int("space types", keys.key_is_plain("space"), 1)
+    eq_int("with Ctrl it does not", keys.key_is_plain("ctrl+g"), 0)
+    eq_int("an arrow does not", keys.key_is_plain("left"), 0)
+    eq_int("Escape does not", keys.key_is_plain("escape"), 0)
+    eq_s("as a key event names it: a letter", keys.key_event_name("g"), "g")
+    eq_s("capital with Shift", keys.key_event_name("shift+g"), "G")
+    eq_s("an arrow", keys.key_event_name("ctrl+left"), "Left")
+    eq_s("Page Up", keys.key_event_name("pageup"), "Page_Up")
+    eq_s("Backspace", keys.key_event_name("backspace"), "BackSpace")
+    eq_s("Enter is Return", keys.key_event_name("enter"), "Return")
+    eq_s("a function key", keys.key_event_name("f11"), "F11")
+    eq_s("space", keys.key_event_name("space"), "space")
+    eq_int("a modifier by itself", keys.key_is_modifier_name("Shift_L"), 1)
+    eq_int("Control_R", keys.key_is_modifier_name("Control_R"), 1)
+    eq_int("Meta_L", keys.key_is_modifier_name("Meta_L"), 1)
+    eq_int("a letter is not one", keys.key_is_modifier_name("a"), 0)
+    eq_int("nor Escape", keys.key_is_modifier_name("Escape"), 0)
+
+    // ── contexts ──
+    eq_s("a context's words, spaced", keys.context_canon("Editor   mode=insert"), " Editor mode=insert ")
+    eq_s("spaces about the = are nothing", keys.context_canon("mode = insert  x= 1 y =2"), " mode=insert x=1 y=2 ")
+    eq_int("a path's contexts", keys.path_depth(keys.path_canon("os=macos > Workspace > Editor mode=insert")), 3)
+    eq_int("an empty path has none", keys.path_depth(keys.path_canon("")), 0)
+
+    // ── predicates ──
+    p = "os=linux linux > Workspace > Sidebar > Tree renaming"
+    q = "os=linux linux > Workspace > Editor mode=insert lang=ae"
+    eq_int("a word, in the context that names it", at("Workspace", p), 2)
+    eq_int("the deepest of them", at("Tree", p), 4)
+    eq_int("a word no context names", at("Editor", p), 0)
+    eq_int("a word that is a key with a value", at("mode", q), 3)
+    eq_int("the path's first context has the OS", at("linux", p), 1)
+    eq_int("and as a value", at("os == linux", p), 1)
+    eq_int("not that one", at("os == macos", p), 0)
+    eq_int("==", at("mode == insert", q), 3)
+    eq_int("== another value", at("mode == normal", q), 0)
+    eq_int("!= holds where the value differs: the deepest such", at("mode != normal", q), 3)
+    eq_int("!= holds where the key is not there at all", at("mode != insert", q), 2)
+    eq_int("&&: both of one context", at("Editor && mode == insert", q), 3)
+    eq_int("&& of two contexts is of none", at("Workspace && Editor", q), 0)
+    eq_int("||", at("Sidebar || Editor", q), 3)
+    eq_int("|| the other way", at("Sidebar || Editor", p), 3)
+    eq_int("!", at("!Editor", q), 2)
+    eq_int("! of what is nowhere holds of the deepest", at("!Nowhere", q), 3)
+    eq_int("&& binds tighter than ||", at("Nowhere && Editor || Workspace", q), 2)
+    eq_int("brackets", at("Nowhere && (Editor || Workspace)", q), 0)
+    eq_int("! binds tighter than &&", at("!renaming && Tree", p), 0)
+    eq_int("and holds where it should", at("!renaming && Sidebar", p), 3)
+    eq_int(">: inside", at("Workspace > Editor", q), 3)
+    eq_int(">: not inside that", at("Sidebar > Editor", q), 0)
+    eq_int(">: not inside itself", at("Editor > Editor", q), 0)
+    eq_int(">: any depth apart", at("Workspace > Tree", p), 4)
+    eq_int("> >", at("Workspace > Sidebar > Tree", p), 4)
+    eq_int("> > out of order", at("Sidebar > Workspace > Tree", p), 0)
+    eq_int("> binds loosest", at("Workspace > Editor && mode == insert", q), 3)
+    eq_int("> with || on its right", at("Workspace > Sidebar || Editor", q), 3)
+    eq_int("a quoted value", at("lang == 'ae'", q), 3)
+    eq_int("a value with a dot", keys.predicate_depth_of("file == a.txt", "Editor file=a.txt"), 1)
+    eq_int("an empty predicate holds of nothing: it is no condition", at("", q), 0)
+    eq_int("on an empty path nothing holds", at("Editor", ""), 0)
+
+    // ── what cannot be read ──
+    eq_int("&& with nothing after it", at("Editor &&", q), -1)
+    eq_int("its reason is given", keys.predicate_error() != "", 1)
+    eq_int("an open bracket", at("(Editor || Sidebar", q), -1)
+    eq_int("== with no value", at("mode ==", q), -1)
+    eq_int("two words with nothing between", at("Editor Sidebar", q), -1)
+    eq_int("an open quote", at("lang == 'ae", q), -1)
+    eq_int("one =", at("mode = insert", q), -1)
+    t = keys.predicate_parse("Editor")
+    eq_int("a good one after a bad one leaves no reason", keys.predicate_error() == "", 1)
+    keys.predicate_free(t)
+
+    if failed > 0 {
+        println("test_keys: ${failed} failed, ${passed} passed")
+        exit(1)
+    }
+    println("keys: ${passed} passed, ${failed} failed")
+}

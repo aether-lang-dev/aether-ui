@@ -1,0 +1,488 @@
+// ui/keys.ae — what a key binding's "when" says, and where the focus is.
+//
+// A widget may declare a key context: a few identifiers and key=value pairs
+// ("Editor mode=insert"). The contexts from the window down to the focused
+// widget are a path. A binding's predicate is put to that path, and says how
+// deep in it the binding applies:
+//
+//   Editor                      a context naming Editor
+//   Editor && mode == insert    ... which also has mode=insert
+//   !Editor                     a context that does not name it
+//   mode != insert              (a context with no mode at all counts)
+//   Sidebar || Outline
+//   Workspace > Editor          an Editor somewhere inside a Workspace
+//   (Sidebar || Outline) && !renaming
+//
+// `>` binds loosest, then ||, then &&, then !, then == and !=. An identifier
+// is true of a context that names it or that has a value under it.
+//
+// Pure: no widget and no backend. ui/module.ae builds the path from the
+// focus and keeps the bindings; this says how they compare.
+//
+// The rules are GPUI's key contexts as the envy list describes them (E-I1);
+// nothing of GPUI's code is here.
+
+exports ( key_canon, keys_canon, key_is_plain, key_name, key_mods, key_is_modifier_name, key_event_name,
+          context_canon, path_canon, path_depth,
+          predicate_parse, predicate_error, predicate_free, predicate_depth, predicate_depth_of )
+
+import std.string
+import std.list
+
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+
+// ─── keys ────────────────────────────────────────────────────────
+
+// One key as every spelling of it comes out: modifiers in a fixed order and
+// lower case, then the key ("ctrl+shift+s", "alt+f4", "g", "shift+g",
+// "ctrl+plus"). "Primary" is Command where primary_is_cmd is 1 (macOS, iOS)
+// and Ctrl elsewhere; "Meta", "Super", "Command" and "Cmd" are one modifier.
+// A letter key is lower case: "Ctrl+S" and "Ctrl+s" are one key. "" for
+// what cannot be read.
+key_canon(key: string, primary_is_cmd: int) -> string {
+    k = string.trim(key)
+    n = string.length(k)
+    if n == 0 { return "" }
+    ctrl = 0
+    shift = 0
+    alt = 0
+    cmd = 0
+    name = ""
+    start = 0
+    for (i = 0; i <= n; i++) {
+        at_end = 0
+        if i == n { at_end = 1 }
+        // "+" parts the pieces, except a "+" that is itself the key ("Ctrl++")
+        sep = 0
+        if at_end == 0 && string.char_at(k, i) == 43 && i > start { sep = 1 }
+        if sep == 1 || at_end == 1 {
+            piece = string.substring(k, start, i)
+            start = i + 1
+            if at_end == 1 { name = piece; continue }
+            m = string.to_lower(piece)
+            if m == "ctrl" || m == "control" { ctrl = 1; continue }
+            if m == "shift" { shift = 1; continue }
+            if m == "alt" || m == "option" || m == "opt" { alt = 1; continue }
+            if m == "cmd" || m == "command" || m == "meta" || m == "super" || m == "win" { cmd = 1; continue }
+            if m == "primary" {
+                if primary_is_cmd == 1 { cmd = 1 } else { ctrl = 1 }
+                continue
+            }
+            return ""       // a piece before the key that is no modifier
+        }
+    }
+    if string.length(name) == 0 { return "" }
+    if string.length(name) == 1 {
+        c = string.char_at(name, 0)
+        if c >= 65 && c <= 90 { name = string.to_lower(name) }
+        if c == 43 { name = "plus" }
+        if c == 32 { name = "space" }
+    } else {
+        name = string.to_lower(name)
+    }
+    out = ""
+    if ctrl == 1 { out = "${out}ctrl+" }
+    if alt == 1 { out = "${out}alt+" }
+    if shift == 1 { out = "${out}shift+" }
+    if cmd == 1 { out = "${out}cmd+" }
+    return "${out}${name}"
+}
+
+// A run of keys ("Ctrl+K Ctrl+S"), each as key_canon has it, one space
+// between. "" if any of them cannot be read.
+keys_canon(keys: string, primary_is_cmd: int) -> string {
+    parts = string_split(string.trim(keys), " ")
+    out = ""
+    bad = 0
+    for (i = 0; i < string_array_size(parts); i++) {
+        p = string_array_get(parts, i)
+        if string.length(p) == 0 { continue }
+        c = key_canon(p, primary_is_cmd)
+        if string.length(c) == 0 { bad = 1 }
+        if string.length(out) > 0 { out = "${out} " }
+        out = "${out}${c}"
+    }
+    string_array_free(parts)
+    if bad == 1 { return "" }
+    return out
+}
+
+// The key of a canonical key, without its modifiers: "s" of "ctrl+shift+s".
+key_name(canon: string) -> string {
+    n = string.length(canon)
+    at = 0
+    for (i = 0; i < n; i++) {
+        if string.char_at(canon, i) == 43 { at = i + 1 }
+    }
+    return string.substring(canon, at, n)
+}
+
+// Its modifiers as window_on_key reports them: 1 shift, 2 ctrl, 4 alt,
+// 8 command.
+key_mods(canon: string) -> int {
+    m = 0
+    if string.contains(canon, "shift+") == 1 { m = m + 1 }
+    if string.contains(canon, "ctrl+") == 1 { m = m + 2 }
+    if string.contains(canon, "alt+") == 1 { m = m + 4 }
+    if string.contains(canon, "cmd+") == 1 { m = m + 8 }
+    return m
+}
+
+// 1 for a key that types a character and has no modifier but Shift: the
+// keys a text field must keep for itself.
+key_is_plain(canon: string) -> int {
+    m = key_mods(canon)
+    if m != 0 && m != 1 { return 0 }
+    nm = key_name(canon)
+    if string.length(nm) == 1 { return 1 }
+    if nm == "space" || nm == "comma" || nm == "period" || nm == "minus" || nm == "plus" || nm == "slash" { return 1 }
+    if nm == "semicolon" || nm == "apostrophe" || nm == "equal" || nm == "backslash" || nm == "grave" { return 1 }
+    if nm == "bracketleft" || nm == "bracketright" { return 1 }
+    return 0
+}
+
+// The name window_on_key gives a canonical key (GDK's, on every backend):
+// "Left", "BackSpace", "Page_Up", "F5", "space", and a letter as it is typed,
+// capital with Shift.
+key_event_name(canon: string) -> string {
+    nm = key_name(canon)
+    if string.length(nm) == 1 {
+        c = string.char_at(nm, 0)
+        if c >= 97 && c <= 122 && key_mods(canon) % 2 == 1 { return string.to_upper(nm) }
+        return nm
+    }
+    if nm == "left" { return "Left" }
+    if nm == "right" { return "Right" }
+    if nm == "up" { return "Up" }
+    if nm == "down" { return "Down" }
+    if nm == "home" { return "Home" }
+    if nm == "end" { return "End" }
+    if nm == "pageup" || nm == "page_up" || nm == "prior" { return "Page_Up" }
+    if nm == "pagedown" || nm == "page_down" || nm == "next" { return "Page_Down" }
+    if nm == "backspace" { return "BackSpace" }
+    if nm == "delete" || nm == "del" { return "Delete" }
+    if nm == "insert" { return "Insert" }
+    if nm == "return" || nm == "enter" { return "Return" }
+    if nm == "tab" { return "Tab" }
+    if nm == "escape" || nm == "esc" { return "Escape" }
+    if string.length(nm) >= 2 && string.char_at(nm, 0) == 102 {
+        d = string.char_at(nm, 1)
+        if d >= 49 && d <= 57 { return "F${string.substring(nm, 1, string.length(nm))}" }
+    }
+    return nm
+}
+
+// 1 for the name window_on_key gives a modifier pressed by itself
+// ("Shift_L", "Control_R", "Meta_L"): no key of a sequence, and no reason
+// to give one up.
+key_is_modifier_name(name: string) -> int {
+    n = string.to_lower(name)
+    if string.contains(n, "shift") == 1 || string.contains(n, "control") == 1 || string.contains(n, "ctrl") == 1 { return 1 }
+    if string.contains(n, "alt") == 1 || string.contains(n, "meta") == 1 || string.contains(n, "super") == 1 { return 1 }
+    if string.contains(n, "hyper") == 1 || string.contains(n, "caps_lock") == 1 || string.contains(n, "iso_level") == 1 { return 1 }
+    if n == "option" || n == "command" || n == "cmd" || n == "fn" || n == "num_lock" { return 1 }
+    return 0
+}
+
+// ─── contexts ────────────────────────────────────────────────────
+
+// A context as it is kept: its words, one space between and one at each
+// end (" Editor mode=insert "), so that a word is found by looking for it
+// with its spaces. "key = value" and "key=value" are one thing.
+context_canon(spec: string) -> string {
+    s = string.string_replace_all(spec, " = ", "=")
+    s = string.string_replace_all(s, "= ", "=")
+    s = string.string_replace_all(s, " =", "=")
+    parts = string_split(s, " ")
+    out = " "
+    for (i = 0; i < string_array_size(parts); i++) {
+        p = string_array_get(parts, i)
+        if string.length(p) == 0 { continue }
+        out = "${out}${p} "
+    }
+    string_array_free(parts)
+    return out
+}
+
+// A path written out, outermost first with " > " between ("os=macos macos >
+// Workspace > Editor mode=insert"), as the newline-parted form the
+// predicate_depth functions read.
+path_canon(path: string) -> string {
+    parts = string_split(path, ">")
+    out = ""
+    for (i = 0; i < string_array_size(parts); i++) {
+        c = context_canon(string_array_get(parts, i))
+        if c == " " { continue }
+        if string.length(out) > 0 { out = "${out}\n" }
+        out = "${out}${c}"
+    }
+    string_array_free(parts)
+    return out
+}
+
+// How many contexts a canonical path has.
+path_depth(canon_path: string) -> int {
+    if string.length(canon_path) == 0 { return 0 }
+    n = 1
+    for (i = 0; i < string.length(canon_path); i++) {
+        if string.char_at(canon_path, i) == 10 { n = n + 1 }
+    }
+    return n
+}
+
+_has_word(ctx: string, word: string) -> int {
+    if string.contains(ctx, " ${word} ") == 1 { return 1 }
+    if string.contains(ctx, " ${word}=") == 1 { return 1 }
+    return 0
+}
+
+_has_pair(ctx: string, key: string, value: string) -> int {
+    return string.contains(ctx, " ${key}=${value} ")
+}
+
+// ─── predicates ──────────────────────────────────────────────────
+
+const P_WORD: int = 1
+const P_EQ: int = 2
+const P_NE: int = 3
+const P_NOT: int = 4
+const P_AND: int = 5
+const P_OR: int = 6
+const P_IN: int = 7      // a > b: b here, a in a context outside this one
+
+struct PNode {
+    op: int
+    a: ptr
+    b: ptr
+    k: string
+    v: string
+}
+
+struct PParse {
+    src: string
+    pos: int
+    err: string
+}
+
+_node(op: int, a: @keep ptr, b: @keep ptr, k: string, v: string) -> ptr {
+    n = malloc(sizeof(PNode)) as *PNode
+    n.op = op
+    n.a = a
+    n.b = b
+    n.k = string.copy(k)
+    n.v = string.copy(v)
+    return n as ptr
+}
+
+_skip(p: *PParse) {
+    n = string.length(p.src)
+    while p.pos < n && string.char_at(p.src, p.pos) == 32 { p.pos = p.pos + 1 }
+}
+
+// The next two characters, or one, as a number: 0 at the end.
+_peek(p: *PParse) -> int {
+    _skip(p)
+    if p.pos >= string.length(p.src) { return 0 }
+    return string.char_at(p.src, p.pos)
+}
+
+_peek2(p: *PParse) -> int {
+    if p.pos + 1 >= string.length(p.src) { return 0 }
+    return string.char_at(p.src, p.pos + 1)
+}
+
+_is_word_char(c: int) -> int {
+    if c >= 48 && c <= 57 { return 1 }
+    if c >= 65 && c <= 90 { return 1 }
+    if c >= 97 && c <= 122 { return 1 }
+    if c == 95 || c == 45 || c == 46 || c == 58 || c == 47 { return 1 }   // _ - . : /
+    return 0
+}
+
+// A word, or a value in single quotes. "" when there is none here.
+_word(p: *PParse) -> string {
+    _skip(p)
+    n = string.length(p.src)
+    if p.pos < n && string.char_at(p.src, p.pos) == 39 {
+        start = p.pos + 1
+        i = start
+        while i < n && string.char_at(p.src, i) != 39 { i = i + 1 }
+        if i >= n { p.err = "a quote that is not closed"; return "" }
+        p.pos = i + 1
+        return string.substring(p.src, start, i)
+    }
+    start = p.pos
+    while p.pos < n && _is_word_char(string.char_at(p.src, p.pos)) == 1 { p.pos = p.pos + 1 }
+    return string.substring(p.src, start, p.pos)
+}
+
+_p_primary(p: *PParse) -> ptr {
+    c = _peek(p)
+    if c == 40 {                                    // (
+        p.pos = p.pos + 1
+        inner = _p_in(p)
+        if _peek(p) != 41 {
+            if string.length(p.err) == 0 { p.err = "a ( that is not closed" }
+            return inner
+        }
+        p.pos = p.pos + 1
+        return inner
+    }
+    w = _word(p)
+    if string.length(w) == 0 {
+        if string.length(p.err) == 0 {
+            if c == 0 { p.err = "it ends where a name was expected" } else { p.err = "a name was expected at ${p.pos + 1}" }
+        }
+        return null
+    }
+    c2 = _peek(p)
+    if c2 == 61 && _peek2(p) == 61 {                // ==
+        p.pos = p.pos + 2
+        v = _word(p)
+        if string.length(v) == 0 && string.length(p.err) == 0 { p.err = "== with no value after it" }
+        return _node(P_EQ, null, null, w, v)
+    }
+    if c2 == 33 && _peek2(p) == 61 {                // !=
+        p.pos = p.pos + 2
+        v = _word(p)
+        if string.length(v) == 0 && string.length(p.err) == 0 { p.err = "!= with no value after it" }
+        return _node(P_NE, null, null, w, v)
+    }
+    return _node(P_WORD, null, null, w, "")
+}
+
+_p_not(p: *PParse) -> ptr {
+    if _peek(p) == 33 && _peek2(p) != 61 {          // ! but not !=
+        p.pos = p.pos + 1
+        return _node(P_NOT, _p_not(p), null, "", "")
+    }
+    return _p_primary(p)
+}
+
+_p_and(p: *PParse) -> ptr {
+    left = _p_not(p)
+    while _peek(p) == 38 && _peek2(p) == 38 && string.length(p.err) == 0 {
+        p.pos = p.pos + 2
+        left = _node(P_AND, left, _p_not(p), "", "")
+    }
+    return left
+}
+
+_p_or(p: *PParse) -> ptr {
+    left = _p_and(p)
+    while _peek(p) == 124 && _peek2(p) == 124 && string.length(p.err) == 0 {
+        p.pos = p.pos + 2
+        left = _node(P_OR, left, _p_and(p), "", "")
+    }
+    return left
+}
+
+_p_in(p: *PParse) -> ptr {
+    left = _p_or(p)
+    while _peek(p) == 62 && string.length(p.err) == 0 {
+        p.pos = p.pos + 1
+        left = _node(P_IN, left, _p_or(p), "", "")
+    }
+    return left
+}
+
+var g_pred_err = ""
+
+// A predicate read into a tree, to be put to paths with predicate_depth and
+// let go with predicate_free. null for one that cannot be read:
+// predicate_error() then says why. An empty predicate is null too, with no
+// error: it is no condition.
+predicate_parse(pred: string) -> ptr {
+    g_pred_err = ""
+    if string.length(string.trim(pred)) == 0 { return null }
+    p = malloc(sizeof(PParse)) as *PParse
+    p.src = pred
+    p.pos = 0
+    p.err = ""
+    tree = _p_in(p)
+    if string.length(p.err) == 0 && _peek(p) != 0 { p.err = "it goes on past its end at ${p.pos + 1}" }
+    err = p.err
+    free(p)
+    if string.length(err) > 0 {
+        g_pred_err = "${pred}: ${err}"
+        predicate_free(tree)
+        return null
+    }
+    return tree
+}
+
+// Why the last predicate_parse gave null: "" if it did not, or if what it
+// was given was empty.
+predicate_error() -> string { return g_pred_err }
+
+predicate_free(tree: ptr) {
+    if tree == null { return }
+    n = tree as *PNode
+    predicate_free(n.a)
+    predicate_free(n.b)
+    free(tree)
+}
+
+// Does the tree hold of context `d` (0 the outermost) of the path's
+// contexts?
+_holds(tree: ptr, ctxs: ptr, d: int) -> int {
+    if tree == null { return 0 }
+    n = tree as *PNode
+    ctx = string_array_get(ctxs, d)
+    if n.op == P_WORD { return _has_word(ctx, n.k) }
+    if n.op == P_EQ { return _has_pair(ctx, n.k, n.v) }
+    if n.op == P_NE {
+        if _has_pair(ctx, n.k, n.v) == 1 { return 0 }
+        return 1
+    }
+    if n.op == P_NOT {
+        if _holds(n.a, ctxs, d) == 1 { return 0 }
+        return 1
+    }
+    if n.op == P_AND {
+        if _holds(n.a, ctxs, d) == 0 { return 0 }
+        return _holds(n.b, ctxs, d)
+    }
+    if n.op == P_OR {
+        if _holds(n.a, ctxs, d) == 1 { return 1 }
+        return _holds(n.b, ctxs, d)
+    }
+    if n.op == P_IN {
+        if _holds(n.b, ctxs, d) == 0 { return 0 }
+        for (j = 0; j < d; j++) {
+            if _holds(n.a, ctxs, j) == 1 { return 1 }
+        }
+        return 0
+    }
+    return 0
+}
+
+// How deep in a canonical path (path_canon) the predicate holds: the number
+// of the deepest context it is true of, the outermost being 1. 0 when it is
+// true of none.
+predicate_depth(tree: ptr, canon_path: string) -> int {
+    if tree == null { return 0 }
+    if string.length(canon_path) == 0 { return 0 }
+    ctxs = string_split(canon_path, "\n")
+    n = string_array_size(ctxs)
+    found = 0
+    for (d = n - 1; d >= 0; d--) {
+        if _holds(tree, ctxs, d) == 1 { found = d + 1; break }
+    }
+    string_array_free(ctxs)
+    return found
+}
+
+// The same from the predicate's text and a path as it is written: for a
+// test, and for asking once. -1 when the predicate cannot be read.
+predicate_depth_of(pred: string, path: string) -> int {
+    tree = predicate_parse(pred)
+    if tree == null {
+        if string.length(g_pred_err) > 0 { return -1 }
+        return 0
+    }
+    d = predicate_depth(tree, path_canon(path))
+    predicate_free(tree)
+    return d
+}

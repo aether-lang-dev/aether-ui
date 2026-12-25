@@ -15,6 +15,8 @@ import ui (root_vstack, text, btn, listbox, listbox_update, listbox_selected,
     command, command_set_enabled, command_attach,
     undoable, undo, redo, undo_depth, undo_label, undo_group,
     keymap, keymap_register, keymap_bind, keymap_attach, keymap_unbind,
+    key_context, key_context_pin, key_context_path, keymap_bind_when, keymap_feed, keymap_pending,
+    keymap_resolve, keymap_keys_for, keymap_cancel,
     ui_state_s, ui_get_s, ui_set_s, computed_s, ui_batch,
     set_text, get_text, set_toggle, get_toggle, set_slider, get_slider,
     set_width, set_height, set_min_width, set_min_height,
@@ -161,6 +163,38 @@ main() {
     // not a layout pass has run, and that get_width may be 0 until one has.
     if pm != 280 { println("  FAIL: get_min_width does not answer the floor")  bad = bad + 1 }
     if pw < 0 { println("  FAIL: get_width answered nonsense")  bad = bad + 1 }
+
+    // --- README: Key contexts, and keys in sequence ---------------------
+    editor = vstack(root as int, 0) {
+        text("editor")
+    }
+    sidebar = vstack(root as int, 0) {
+        text("sidebar")
+    }
+    key_context(editor, "Editor mode=insert")        // what this panel is
+    key_context(sidebar, "Sidebar")
+
+    _kb1 = keymap_bind_when(km, "Ctrl+D", "editor.dup",  "Editor")
+    _kb2 = keymap_bind_when(km, "Ctrl+D", "tree.delete", "Sidebar && !renaming")
+    _kb3 = keymap_bind_when(km, "Escape", "editor.normal", "Editor && mode == insert")
+    _kb4 = keymap_bind_when(km, "Ctrl+K Ctrl+S", "file.save_all", "")     // everywhere
+    _kb5 = keymap_bind_when(km, "g g", "list.top", "Sidebar")
+
+    // The README claims: every one of those can be read; a sequence's first
+    // key is held; where the app says its focus is decides what a key does.
+    if _kb1 + _kb2 + _kb3 + _kb4 + _kb5 != 5 { println("  FAIL: a keymap_bind_when snippet was refused")  bad = bad + 1 }
+    keymap_register(km, "tree.delete", save)
+    keymap_register(km, "file.save_all", save)
+    key_context_pin("Workspace > Canvas tool=pen")
+    if string.contains(key_context_path(), "> Workspace > Canvas tool=pen") == 0 { println("  FAIL: key_context_pin is not in the path")  bad = bad + 1 }
+    if keymap_resolve(km, "Ctrl+D") != "" { println("  FAIL: Ctrl+D resolved outside the editor and the sidebar")  bad = bad + 1 }
+    key_context_pin("Sidebar")
+    if keymap_resolve(km, "Ctrl+D") != "tree.delete" { println("  FAIL: Ctrl+D in the sidebar")  bad = bad + 1 }
+    if keymap_keys_for(km, "file.save_all") != "Ctrl+K Ctrl+S" { println("  FAIL: keymap_keys_for")  bad = bad + 1 }
+    if keymap_feed(km, "Ctrl+K") != 2 { println("  FAIL: a sequence's first key is not held")  bad = bad + 1 }
+    if keymap_pending(km) != "ctrl+k" { println("  FAIL: keymap_pending")  bad = bad + 1 }
+    keymap_cancel(km)
+    key_context_pin("")
 
     if bad > 0 { println("docs_snippets: ${bad} snippet(s) do not hold")  exit(1) }
     println("docs_snippets: every README snippet compiles and runs")

@@ -105,6 +105,10 @@ exports (
     keymap, keymap_bind, keymap_unbind, keymap_lookup, keymap_register,
     keymap_named, keymap_command, keymap_fire, keymap_attach, keymap_free,
     keymap_count, keymap_key_at, keymap_name_at,
+    key_context, key_context_of, key_context_set, key_context_unset, key_context_pin, key_context_path,
+    keymap_bind_when, keymap_unbind_when, keymap_bind_error, keymap_resolve, keymap_keys_for,
+    keymap_feed, keymap_pending, keymap_on_pending, keymap_cancel, keymap_chord_ms, keymap_hold,
+    keymap_rule_count, keymap_rule_keys_at, keymap_rule_name_at, keymap_rule_when_at,
     enable_undo_shortcuts,
     style_font_weight, style_font_family,
     a11y_role, a11y_next_role, a11y_grid, a11y_grid_row, a11y_grid_cell, a11y_grid_header, a11y_label, a11y_description, a11y_announce,
@@ -288,6 +292,9 @@ import std.worker  // background(): work off the UI thread, completion back on i
 import std.mem
 import std.encoding (base64_decode)   // datagrid_cell_picture's pictures
 import ui.contrast (contrast_ratio)    // scheme_contrast_issues
+import ui.keys (key_canon, keys_canon, key_is_plain, key_mods, key_is_modifier_name, key_event_name,
+                context_canon, path_canon, path_depth, predicate_parse, predicate_error, predicate_free, predicate_depth)
+import std.os
 
 extern aether_mem_ptr_to_long(p: ptr) -> long   // ambient grid verbs tell a grid _ctx from a widget handle
 extern malloc(size: int) -> ptr   // EachGroup allocation (house pattern, vg/module.ae:84)
@@ -3151,7 +3158,24 @@ modifiers() -> int {
 // was typed. Real keyboard on all three backends.
 //   window_on_key(|k: string, m: int| { if k == "BackSpace" { go_up() } })
 window_on_key(cb: fn) {
-    aether_ui_window_on_key_impl(box_closure(cb))
+    boxed = box_closure(cb)
+    // (noted, for keys a keymap held and then gave up: see _keys_replay. The
+    // backend keeps the box for the life of the app; this is a second
+    // pointer to it, in a plain array.)
+    if _wok_n < WOK_MOST {
+        if _wok == null { _wok = malloc(WOK_MOST * 8) }
+        _k = mem.set_ptr_unchecked(_wok, _wok_n * 8, boxed)
+        _wok_n = _wok_n + 1
+    }
+    aether_ui_window_on_key_impl(boxed)
+}
+
+const WOK_MOST: int = 256
+var _wok: ptr = null
+var _wok_n = 0
+
+_wok_call(cb: fn, k: string, m: int) {
+    cb(k, m)
 }
 
 // on_file_drop(cb): cb(paths) when files are dropped ON THE WINDOW, the
@@ -4969,9 +4993,19 @@ command_fire(cp: ptr) {
 //
 // Everything here is ordinary Aether over std.list: no backend surface, so it
 // behaves identically on all four and needs no window to exercise.
-struct KeyBind { key: string, name: string }
+struct KeyBind { key: string, name: string, order: int }
 struct NameCmd { name: string, cmd: ptr }
-struct Keymap  { parent: ptr, binds: ptr, names: ptr, attached: int }
+struct Keymap  {
+    parent: ptr, binds: ptr, names: ptr, attached: int,
+    // keys in sequence and by context (keymap_bind_when, below)
+    rules: ptr,       // std.list of *KeyRule
+    regs: ptr,        // std.list of *KeyReg: the keys registered with the backend
+    pending: string,  // the keys held, canonical, "" for none
+    timer: int,       // the timer that gives them up
+    chord_ms: int,
+    paused: int,
+    on_pending: ptr   // boxed |held: string|, or null
+}
 
 // keymap(parent) — a new keymap, chained to `parent` (null for a root).
 keymap(parent: @keep ptr) -> ptr {
@@ -4980,6 +5014,13 @@ keymap(parent: @keep ptr) -> ptr {
     k.binds = list.new()
     k.names = list.new()
     k.attached = 0
+    k.rules = list.new()
+    k.regs = list.new()
+    k.pending = ""
+    k.timer = 0
+    k.chord_ms = 1000
+    k.paused = 0
+    k.on_pending = null
     return k as ptr
 }
 
@@ -5068,12 +5109,28 @@ _command_own_key_live(cp: ptr) -> int {
 // Register the real accelerator for `key` on an attached keymap. Conditional,
 // so a key the keymap no longer resolves propagates to any other binding of
 // it instead of being swallowed by an inert registration.
+//
+// One registration a key and keymap, whatever binds it: a plain binding, a
+// binding with a `when`, a place in a sequence. What the key does is worked
+// out when it is pressed (_keys_feed), from the keys held and where the
+// focus is.
 _keymap_register_key(km: ptr, key: string) {
+    canon = key_canon(key, _primary_is_cmd())
+    if string.length(canon) == 0 { return }
+    k = km as *Keymap
+    for (i = 0; i < list.size(k.regs); i++) {
+        rp, _e = list.get(k.regs, i)
+        if (rp as *KeyReg).key == canon { return }
+    }
+    r = malloc(sizeof(KeyReg)) as *KeyReg
+    r.key = string.copy(canon)
+    _a = list.add(k.regs, r as ptr)
+    _keys_hook()
     shortcut_when(key, || {
-        if keymap_command(km, key) == null { return 0 }
+        if _keys_feed(km, canon, 1) == 0 { return 0 }
         return 1
     }, || {
-        _k = keymap_fire(km, key)
+        _f = _keys_feed(km, canon, 0)
     })
 }
 
@@ -5109,6 +5166,8 @@ keymap_bind(km: ptr, key: string, name: string) {
     b = malloc(sizeof(KeyBind)) as *KeyBind
     b.key = key
     b.name = name
+    _key_order = _key_order + 1
+    b.order = _key_order
     _ = list.add(k.binds, b as ptr)
     if k.attached == 1 { _keymap_register_key(km, key) }
     _keymap_refresh(km, name)
@@ -5274,6 +5333,12 @@ keymap_attach(km: @keep ptr) {
         _keymap_register_key(km, keymap_key_at(km, i))
         i = i + 1
     }
+    for (ri = 0; ri < list.size(k.rules); ri++) {
+        rp, _re = list.get(k.rules, ri)
+        _keys_register_all(km, (rp as *KeyRule).shown)
+    }
+    if _keymaps == null { _keymaps = list.new() }
+    _lk = list.add(_keymaps, km)
     // Adopt every command reachable by name through the chain, unless a
     // nearer keymap re-registered that name to something else.
     cur = km
@@ -5312,6 +5377,26 @@ keymap_free(km: ptr) -> int {
         i = i + 1
     }
     list.free(k.binds)
+    _keys_drop(km)
+    for (ri = 0; ri < list.size(k.rules); ri++) {
+        rp, _re = list.get(k.rules, ri)
+        if rp != null {
+            predicate_free((rp as *KeyRule).tree)
+            free(rp)
+        }
+    }
+    list.free(k.rules)
+    for (gi = 0; gi < list.size(k.regs); gi++) {
+        gp, _ge = list.get(k.regs, gi)
+        if gp != null { free(gp) }
+    }
+    list.free(k.regs)
+    if _keymaps != null {
+        for (li = 0; li < list.size(_keymaps); li++) {
+            lp, _le = list.get(_keymaps, li)
+            if lp == km { list.remove(_keymaps, li); break }
+        }
+    }
     m = list.size(k.names)
     j = 0
     while j < m {
@@ -5333,6 +5418,681 @@ keymap_free(km: ptr) -> int {
     list.free(k.names)
     free(km)
     return 1
+}
+
+
+// ── Key contexts, and keys in sequence (GPUI envy E-I1, E-I2) ────────
+//
+// A plain binding means one thing everywhere. Two more things a keyboard-
+// first app needs:
+//
+// WHERE. A widget declares a context, a few words and key=value pairs:
+//
+//   key_context(editor, "Editor mode=insert")
+//   key_context(sidebar, "Sidebar")
+//
+// and a binding says where it applies, as a predicate over the contexts from
+// the window down to the focused widget (ui/keys.ae has the grammar):
+//
+//   keymap_bind_when(km, "Ctrl+D", "editor.duplicate_line", "Editor")
+//   keymap_bind_when(km, "Ctrl+D", "tree.delete", "Sidebar && !renaming")
+//   keymap_bind_when(km, "Escape", "editor.normal_mode", "Editor && mode == insert")
+//
+// The outermost context is the window's: the backend's name, the system's
+// name, and os=<that name> ("gtk4 linux os=linux"), so one keymap can part
+// on the platform.
+//
+// IN SEQUENCE. A binding's keys may be several, one after another:
+//
+//   keymap_bind_when(km, "Ctrl+K Ctrl+S", "file.save_all", "")
+//   keymap_bind_when(km, "g g", "list.top", "List")
+//
+// The first key is held: the keymap's pending keys (keymap_pending, and
+// keymap_on_pending for a panel that shows what may come next). The next key
+// completes a binding, or lengthens the wait, or is not part of any: then
+// the held keys are REPLAYED. If they are a binding in themselves ("Ctrl+K"
+// bound alone, beside "Ctrl+K Ctrl+S"), that runs; if they are not, and the
+// focus is not a text field, window_on_key's handlers are given them as the
+// keys they were. Held keys are replayed the same way a second after the
+// last one (keymap_chord_ms), on ui's clock, so a test moves it; keymap_hold
+// stops that clock for a panel that wants the person to read. Escape gives
+// the held keys up without replaying them.
+//
+// A text field keeps the keys that type: with nothing held, a key with no
+// modifier but Shift goes to a focused text field (and to a context that
+// names text_input), whatever is bound to it.
+//
+// WHICH, when several apply: the binding whose predicate holds deepest in
+// the path, a binding with no predicate counting as deepest; then the
+// nearest keymap in the chain; then the one bound last, which is how a
+// user's keymap, made last, overrides the app's. A binding to "" is a stop:
+// the key does nothing there and nothing weaker is tried. A binding to a
+// name no command is registered under is passed over for the next. A
+// disabled command takes its key and does nothing, as its menu item would.
+//
+// An app that takes its keys itself (a canvas that draws its own controls)
+// says where its focus is with key_context_pin, and gives its keys to
+// keymap_feed.
+//
+// shortcut_chord is the older two-key form, timed inside each backend, with
+// no replay: its first key is swallowed when the second does not follow.
+struct KeyRule {
+    keys: string,     // canonical: "ctrl+k ctrl+s"
+    shown: string,    // as it was written
+    name: string,
+    cond: string,
+    tree: ptr,        // the predicate, or null for none
+    order: int
+}
+struct KeyReg { key: string }
+struct KeyCtx { h: int, spec: string }
+
+var _key_order = 0
+var _key_ctxs: ptr = null        // std.list of *KeyCtx
+var _key_pin = ""
+var _key_bind_err = ""
+var _keymaps: ptr = null         // the attached keymaps
+var _keys_hooked = 0
+
+_primary_is_cmd() -> int {
+    b = backend_name()
+    if b == "macos" || b == "uikit" { return 1 }
+    return 0
+}
+
+_key_ctx_find(h: int) -> int {
+    if _key_ctxs == null { return -1 }
+    for (i = 0; i < list.size(_key_ctxs); i++) {
+        cp, _e = list.get(_key_ctxs, i)
+        if (cp as *KeyCtx).h == h { return i }
+    }
+    return -1
+}
+
+// key_context(widget, "Editor mode=insert") — the widget's context: words
+// and key=value pairs, a space between. Replaces what it had; "" takes it
+// away.
+key_context(widget: Widget, spec: string) {
+    h = widget as int
+    at = _key_ctx_find(h)
+    canon = context_canon(spec)
+    if canon == " " {
+        if at >= 0 {
+            cp, _e = list.get(_key_ctxs, at)
+            free(cp)
+            list.remove(_key_ctxs, at)
+        }
+        return
+    }
+    if at >= 0 {
+        cp, _e2 = list.get(_key_ctxs, at)
+        (cp as *KeyCtx).spec = string.copy(canon)
+        return
+    }
+    if _key_ctxs == null { _key_ctxs = list.new() }
+    c = malloc(sizeof(KeyCtx)) as *KeyCtx
+    c.h = h
+    c.spec = string.copy(canon)
+    _a = list.add(_key_ctxs, c as ptr)
+}
+
+// The widget's context as it is kept ("Editor mode=insert"), "" for none.
+key_context_of(widget: Widget) -> string {
+    at = _key_ctx_find(widget as int)
+    if at < 0 { return "" }
+    cp, _e = list.get(_key_ctxs, at)
+    return string.trim((cp as *KeyCtx).spec)
+}
+
+// key_context_set(widget, "mode", "normal") — one pair of the widget's
+// context changed or added, the rest as it was.
+key_context_set(widget: Widget, key: string, value: string) {
+    key_context_unset(widget, key)
+    was = key_context_of(widget)
+    key_context(widget, "${was} ${key}=${value}")
+}
+
+// One word or pair of the widget's context taken away.
+key_context_unset(widget: Widget, key: string) {
+    was = key_context_of(widget)
+    if string.length(was) == 0 { return }
+    parts = string_split(was, " ")
+    out = ""
+    for (i = 0; i < string_array_size(parts); i++) {
+        p = string_array_get(parts, i)
+        if p == key { continue }
+        if string.length(p) > string.length(key) && string.substring(p, 0, string.length(key) + 1) == "${key}=" { continue }
+        out = "${out} ${p}"
+    }
+    string_array_free(parts)
+    key_context(widget, out)
+}
+
+// key_context_pin("Workspace > Canvas tool=pen") — the contexts under the
+// window's, said outright, in place of the ones the focused widget gives:
+// for an app whose focus is its own (a drawn UI), and for a test. "" goes
+// back to the focus.
+key_context_pin(path: string) {
+    _key_pin = string.copy(path)
+}
+
+// The window's own context.
+_key_root() -> string {
+    b = backend_name()
+    sys = os.platform()
+    if sys == "darwin" {
+        sys = "macos"
+        if b == "uikit" { sys = "ios" }
+    }
+    if b == "android" { sys = "android" }
+    return " ${b} ${sys} os=${sys} "
+}
+
+// The contexts from the window to the focus, as ui/keys.ae reads them.
+_key_path() -> string {
+    out = _key_root()
+    if string.length(_key_pin) > 0 {
+        return "${out}\n${path_canon(_key_pin)}"
+    }
+    if _key_ctxs == null { return out }
+    if list.size(_key_ctxs) == 0 { return out }
+    // deepest first, as the walk up finds them
+    under = ""
+    w = focused_widget()
+    steps = 0
+    while (w as int) != 0 && steps < 256 {
+        at = _key_ctx_find(w as int)
+        if at >= 0 {
+            cp, _e = list.get(_key_ctxs, at)
+            if string.length(under) == 0 { under = (cp as *KeyCtx).spec } else { under = "${(cp as *KeyCtx).spec}\n${under}" }
+        }
+        w = aether_ui_widget_parent_impl(w)
+        steps = steps + 1
+    }
+    if string.length(under) == 0 { return out }
+    return "${out}\n${under}"
+}
+
+// key_context_path() — the contexts from the window to the focus now,
+// outermost first: "gtk4 linux os=linux > Workspace > Editor mode=insert".
+// What a binding's `when` is put to; for a panel that explains why a key
+// did what it did.
+key_context_path() -> string {
+    p = _key_path()
+    parts = string_split(p, "\n")
+    out = ""
+    for (i = 0; i < string_array_size(parts); i++) {
+        if i > 0 { out = "${out} > " }
+        out = "${out}${string.trim(string_array_get(parts, i))}"
+    }
+    string_array_free(parts)
+    return out
+}
+
+// 1 when the focus is where typing goes: a text field, or a context that
+// names text_input.
+_key_focus_types(path: string) -> int {
+    if string.length(_key_pin) == 0 {
+        f = focused_widget()
+        if (f as int) != 0 {
+            kind = aether_ui_widget_kind_impl(f)
+            if kind == "textfield" || kind == "textarea" || kind == "securefield" || kind == "numberfield" { return 1 }
+        }
+    }
+    // the deepest context
+    last = path
+    at = -1
+    for (i = 0; i < string.length(path); i++) {
+        if string.char_at(path, i) == 10 { at = i }
+    }
+    if at >= 0 { last = string.substring(path, at + 1, string.length(path)) }
+    return string.contains(last, " text_input ")
+}
+
+_key_rule_find(km: ptr, canon: string, cond: string) -> int {
+    k = km as *Keymap
+    for (i = 0; i < list.size(k.rules); i++) {
+        rp, _e = list.get(k.rules, i)
+        r = rp as *KeyRule
+        if r.keys == canon && r.cond == cond { return i }
+    }
+    return -1
+}
+
+_keys_register_all(km: ptr, shown: string) {
+    parts = string_split(string.trim(shown), " ")
+    for (i = 0; i < string_array_size(parts); i++) {
+        p = string_array_get(parts, i)
+        if string.length(p) > 0 { _keymap_register_key(km, string.copy(p)) }
+    }
+    string_array_free(parts)
+}
+
+// keymap_bind_when(km, keys, name, when) — bind one key or several in
+// sequence ("Ctrl+K Ctrl+S") to a command NAME in this keymap, where `when`
+// holds ("" for everywhere). Binding the same keys with the same `when`
+// again replaces the name; a name of "" is a stop (see above). 1 when it is
+// bound; 0 when the keys or the predicate cannot be read, and
+// keymap_bind_error() says which and why.
+keymap_bind_when(km: ptr, key_seq: string, name: string, where: string) -> int {
+    _key_bind_err = ""
+    if km == null { return 0 }
+    k = km as *Keymap
+    canon = keys_canon(key_seq, _primary_is_cmd())
+    if string.length(canon) == 0 {
+        _key_bind_err = "${key_seq}: not keys this can read"
+        return 0
+    }
+    cond = string.trim(where)
+    tree = predicate_parse(cond)
+    if tree == null && string.length(predicate_error()) > 0 {
+        _key_bind_err = predicate_error()
+        return 0
+    }
+    at = _key_rule_find(km, canon, cond)
+    if at >= 0 {
+        rp, _e = list.get(k.rules, at)
+        (rp as *KeyRule).name = string.copy(name)
+        _key_order = _key_order + 1
+        (rp as *KeyRule).order = _key_order
+        predicate_free(tree)
+        return 1
+    }
+    r = malloc(sizeof(KeyRule)) as *KeyRule
+    r.keys = string.copy(canon)
+    r.shown = string.copy(key_seq)
+    r.name = string.copy(name)
+    r.cond = string.copy(cond)
+    r.tree = tree
+    _key_order = _key_order + 1
+    r.order = _key_order
+    _a = list.add(k.rules, r as ptr)
+    if k.attached == 1 { _keys_register_all(km, r.shown) }
+    return 1
+}
+
+// Why the last keymap_bind_when gave 0.
+keymap_bind_error() -> string { return _key_bind_err }
+
+// keymap_unbind_when(km, keys, when) — take away a binding made here with
+// just those keys and that `when`. 1 if there was one.
+keymap_unbind_when(km: ptr, key_seq: string, where: string) -> int {
+    if km == null { return 0 }
+    k = km as *Keymap
+    at = _key_rule_find(km, keys_canon(key_seq, _primary_is_cmd()), string.trim(where))
+    if at < 0 { return 0 }
+    rp, _e = list.get(k.rules, at)
+    predicate_free((rp as *KeyRule).tree)
+    free(rp)
+    list.remove(k.rules, at)
+    return 1
+}
+
+// The bindings made here with keymap_bind_when, for a panel that lists them.
+keymap_rule_count(km: ptr) -> int {
+    if km == null { return 0 }
+    return list.size((km as *Keymap).rules)
+}
+_keymap_rule(km: ptr, i: int) -> *KeyRule {
+    k = km as *Keymap
+    rp, _e = list.get(k.rules, i)
+    return rp as *KeyRule
+}
+keymap_rule_keys_at(km: ptr, i: int) -> string {
+    if km == null || i < 0 || i >= keymap_rule_count(km) { return "" }
+    return _keymap_rule(km, i).shown
+}
+keymap_rule_name_at(km: ptr, i: int) -> string {
+    if km == null || i < 0 || i >= keymap_rule_count(km) { return "" }
+    return _keymap_rule(km, i).name
+}
+keymap_rule_when_at(km: ptr, i: int) -> string {
+    if km == null || i < 0 || i >= keymap_rule_count(km) { return "" }
+    return _keymap_rule(km, i).cond
+}
+
+// The best binding of exactly `seq` (canonical) in `path` that has not been
+// tried: the one deepest in the path, then nearest in the chain, then bound
+// last, among those that come after (depth, chain, order) = the last tried.
+// Its name through *out; 1 found.
+struct KeyPick { depth: int, chain: int, order: int, name: string, found: int }
+
+_keys_better(d: int, c: int, o: int, pd: int, pc: int, po: int) -> int {
+    if d != pd { if d > pd { return 1 } return 0 }
+    if c != pc { if c < pc { return 1 } return 0 }
+    if o > po { return 1 }
+    return 0
+}
+
+_keys_consider(pick: *KeyPick, lim: *KeyPick, d: int, c: int, o: int, name: string) {
+    // only what ranks below the one last tried
+    if lim.found == 1 {
+        if _keys_better(lim.depth, lim.chain, lim.order, d, c, o) == 0 { return }
+    }
+    if pick.found == 1 {
+        if _keys_better(d, c, o, pick.depth, pick.chain, pick.order) == 0 { return }
+    }
+    pick.found = 1
+    pick.depth = d
+    pick.chain = c
+    pick.order = o
+    pick.name = name
+}
+
+_keys_next(km: ptr, seq: string, path: string, lim: *KeyPick, pick: *KeyPick) {
+    pick.found = 0
+    deepest = path_depth(path)
+    one = 1
+    if string.contains(seq, " ") == 1 { one = 0 }
+    cur = km
+    chain = 0
+    while cur != null {
+        k = cur as *Keymap
+        for (i = 0; i < list.size(k.rules); i++) {
+            rp, _e = list.get(k.rules, i)
+            r = rp as *KeyRule
+            if r.keys != seq { continue }
+            d = deepest
+            if r.tree != null {
+                d = predicate_depth(r.tree, path)
+                if d == 0 { continue }
+            }
+            _keys_consider(pick, lim, d, chain, r.order, r.name)
+        }
+        if one == 1 {
+            for (i = 0; i < list.size(k.binds); i++) {
+                bp, _e2 = list.get(k.binds, i)
+                b = bp as *KeyBind
+                if key_canon(b.key, _primary_is_cmd()) != seq { continue }
+                _keys_consider(pick, lim, deepest, chain, b.order, b.name)
+            }
+        }
+        cur = k.parent
+        chain = chain + 1
+    }
+}
+
+// What exactly `seq` does in `path`: the command to run, or null. *stopped
+// is 1 when a binding to "" was the answer.
+_keys_resolve(km: ptr, seq: string, path: string) -> ptr {
+    lim = malloc(sizeof(KeyPick)) as *KeyPick
+    pick = malloc(sizeof(KeyPick)) as *KeyPick
+    lim.found = 0
+    ptr cmd = null
+    for (tries = 0; tries < 64; tries++) {
+        _keys_next(km, seq, path, lim, pick)
+        if pick.found == 0 { break }
+        if string.length(pick.name) == 0 { break }          // a stop
+        c = keymap_named(km, pick.name)
+        if c != null { cmd = c; break }
+        lim.found = 1
+        lim.depth = pick.depth
+        lim.chain = pick.chain
+        lim.order = pick.order
+    }
+    free(lim)
+    free(pick)
+    return cmd
+}
+
+// Is `seq` the start of a longer binding that applies in `path`?
+_keys_longer(km: ptr, seq: string, path: string) -> int {
+    lead = "${seq} "
+    n = string.length(lead)
+    cur = km
+    while cur != null {
+        k = cur as *Keymap
+        for (i = 0; i < list.size(k.rules); i++) {
+            rp, _e = list.get(k.rules, i)
+            r = rp as *KeyRule
+            if string.length(r.keys) <= n { continue }
+            if string.substring(r.keys, 0, n) != lead { continue }
+            if string.length(r.name) == 0 { continue }
+            if r.tree != null {
+                if predicate_depth(r.tree, path) == 0 { continue }
+            }
+            return 1
+        }
+        cur = k.parent
+    }
+    return 0
+}
+
+_keys_tell(km: ptr) {
+    k = km as *Keymap
+    if k.on_pending == null { return }
+    _keys_tell_call(unbox_closure(k.on_pending), k.pending)
+}
+_keys_tell_call(cb: fn, held: string) {
+    cb(held)
+}
+
+_keys_hold(km: ptr, seq: string) {
+    k = km as *Keymap
+    if k.timer != 0 { timer_cancel(k.timer); k.timer = 0 }
+    k.pending = string.copy(seq)
+    if k.paused == 0 {
+        k.timer = timer_once(k.chord_ms) callback {
+            (km as *Keymap).timer = 0
+            _keys_replay(km)
+        }
+    }
+    _keys_tell(km)
+}
+
+// The held keys let go, and nothing done with them.
+_keys_drop(km: ptr) {
+    k = km as *Keymap
+    if k.timer != 0 { timer_cancel(k.timer); k.timer = 0 }
+    if string.length(k.pending) == 0 { return }
+    k.pending = ""
+    _keys_tell(km)
+}
+
+// The held keys given up as a sequence: what they are in themselves runs,
+// or they go to window_on_key's handlers as the keys they were.
+_keys_replay(km: ptr) {
+    k = km as *Keymap
+    held = k.pending
+    if string.length(held) == 0 { return }
+    _keys_drop(km)
+    path = _key_path()
+    cmd = _keys_resolve(km, held, path)
+    if cmd != null {
+        command_fire(cmd)
+        return
+    }
+    if _key_focus_types(path) == 1 { return }
+    if _wok == null { return }
+    parts = string_split(held, " ")
+    for (i = 0; i < string_array_size(parts); i++) {
+        p = string.copy(string_array_get(parts, i))
+        for (j = 0; j < _wok_n; j++) {
+            _wok_call(unbox_closure(mem.get_ptr_unchecked(_wok, j * 8)), key_event_name(p), key_mods(p))
+        }
+    }
+    string_array_free(parts)
+}
+
+// What `key` (canonical) does now: 0 nothing of this keymap's, 1 it runs a
+// command, 2 it is held as the start of a sequence. With dry 1 nothing
+// happens: it is only asked.
+_keys_feed(km: ptr, key: string, dry: int) -> int {
+    k = km as *Keymap
+    path = _key_path()
+    if string.length(k.pending) == 0 {
+        // typing is the text field's
+        if key_is_plain(key) == 1 && _key_focus_types(path) == 1 { return 0 }
+    }
+    seq = key
+    if string.length(k.pending) > 0 { seq = "${k.pending} ${key}" }
+    if _keys_longer(km, seq, path) == 1 {
+        if dry == 0 { _keys_hold(km, seq) }
+        return 2
+    }
+    cmd = _keys_resolve(km, seq, path)
+    if cmd != null {
+        if dry == 0 {
+            _keys_drop(km)
+            command_fire(cmd)
+        }
+        return 1
+    }
+    if string.length(k.pending) > 0 {
+        // Not what the held keys were waiting for. As a key of its own?
+        if _keys_longer(km, key, path) == 1 {
+            if dry == 0 {
+                _keys_replay(km)
+                _keys_hold(km, key)
+            }
+            return 2
+        }
+        own = _keys_resolve(km, key, path)
+        if own != null {
+            if dry == 0 {
+                _keys_replay(km)
+                command_fire(own)
+            }
+            return 1
+        }
+    }
+    return 0
+}
+
+// A key no shortcut took, while keys are held: they are given up. (The key
+// itself goes on to whoever it was for.) A modifier going down by itself is
+// no key; Escape gives the held keys up without replaying them.
+_keys_unclaimed(name: string) {
+    if _keymaps == null { return }
+    if key_is_modifier_name(name) == 1 { return }
+    for (i = 0; i < list.size(_keymaps); i++) {
+        km, _e = list.get(_keymaps, i)
+        if string.length((km as *Keymap).pending) == 0 { continue }
+        if name == "Escape" {
+            _keys_drop(km)
+            key_claim()
+            continue
+        }
+        _keys_replay(km)
+    }
+}
+
+_keys_hook() {
+    if _keys_hooked == 1 { return }
+    _keys_hooked = 1
+    // (through the backend, not window_on_key: this one is not replayed to)
+    aether_ui_window_on_key_impl(box_closure(|kn: string, km: int| {
+        _m = km
+        _keys_unclaimed(kn)
+    }))
+}
+
+// keymap_feed(km, key) — a key pressed, given to the keymap by the app: for
+// one that takes its keys itself (a canvas), and for a test. 0 it is none of
+// the keymap's, 1 it ran a command, 2 it is held as the start of a sequence.
+// A key an attached keymap got from the window has been through this
+// already.
+keymap_feed(km: ptr, key: string) -> int {
+    if km == null { return 0 }
+    canon = key_canon(key, _primary_is_cmd())
+    if string.length(canon) == 0 { return 0 }
+    r = _keys_feed(km, canon, 0)
+    if r == 0 && string.length((km as *Keymap).pending) > 0 {
+        // as a key the window gave to no one
+        if canon == "escape" { _keys_drop(km) } else { _keys_replay(km) }
+    }
+    return r
+}
+
+// keymap_resolve(km, keys) — the command NAME these keys run where the focus
+// is now: "" if none, or if they are stopped there.
+keymap_resolve(km: ptr, key_seq: string) -> string {
+    if km == null { return "" }
+    canon = keys_canon(key_seq, _primary_is_cmd())
+    if string.length(canon) == 0 { return "" }
+    path = _key_path()
+    lim = malloc(sizeof(KeyPick)) as *KeyPick
+    pick = malloc(sizeof(KeyPick)) as *KeyPick
+    lim.found = 0
+    out = ""
+    for (tries = 0; tries < 64; tries++) {
+        _keys_next(km, canon, path, lim, pick)
+        if pick.found == 0 { break }
+        if string.length(pick.name) == 0 { break }
+        if keymap_named(km, pick.name) != null { out = string.copy(pick.name); break }
+        lim.found = 1
+        lim.depth = pick.depth
+        lim.chain = pick.chain
+        lim.order = pick.order
+    }
+    free(lim)
+    free(pick)
+    return out
+}
+
+// keymap_keys_for(km, name) — the keys a person should be told run command
+// `name` where the focus is now, as they were written ("Ctrl+K Ctrl+S"): the
+// first binding in the chain that resolves to it here. "" if none does.
+keymap_keys_for(km: ptr, name: string) -> string {
+    if km == null || string.length(name) == 0 { return "" }
+    cur = km
+    while cur != null {
+        k = cur as *Keymap
+        for (i = 0; i < list.size(k.rules); i++) {
+            rp, _e = list.get(k.rules, i)
+            r = rp as *KeyRule
+            if r.name == name && keymap_resolve(km, r.shown) == name { return r.shown }
+        }
+        for (i = 0; i < list.size(k.binds); i++) {
+            bp, _e2 = list.get(k.binds, i)
+            b = bp as *KeyBind
+            if b.name == name && keymap_resolve(km, b.key) == name { return b.key }
+        }
+        cur = k.parent
+    }
+    return ""
+}
+
+// The keys held, canonical ("ctrl+k"), "" for none.
+keymap_pending(km: ptr) -> string {
+    if km == null { return "" }
+    return (km as *Keymap).pending
+}
+
+// keymap_on_pending(km) callback |held: string| { … } — told each time the
+// held keys change: what is held now, "" when they are let go.
+keymap_on_pending(km: ptr, cb: @keep fn) {
+    if km == null { return }
+    (km as *Keymap).on_pending = box_closure(cb)
+}
+
+// The held keys let go, with nothing done: not replayed.
+keymap_cancel(km: ptr) {
+    if km == null { return }
+    _keys_drop(km)
+}
+
+// How long held keys wait for the next (1000 ms).
+keymap_chord_ms(km: ptr, ms: int) {
+    if km == null { return }
+    if ms < 1 { ms = 1 }
+    (km as *Keymap).chord_ms = ms
+}
+
+// keymap_hold(km, 1) — held keys wait until a key comes, however long: for
+// a panel showing what may follow. keymap_hold(km, 0) starts the wait again
+// from now.
+keymap_hold(km: ptr, on: int) {
+    if km == null { return }
+    k = km as *Keymap
+    k.paused = on
+    if k.timer != 0 { timer_cancel(k.timer); k.timer = 0 }
+    if on == 0 && string.length(k.pending) > 0 {
+        k.timer = timer_once(k.chord_ms) callback {
+            (km as *Keymap).timer = 0
+            _keys_replay(km)
+        }
+    }
 }
 
 // command(label, accel, cb) — accel may be "" for no keystroke.
