@@ -66,7 +66,7 @@ recolor_on_double(_ctx: ptr, color: string) {
 }
 
 main() {
-    window("vg paint", 240, 710) {
+    window("vg paint", 240, 770) {
         vstack(4) {
             said = text("vg paint")
             first = vg(view_box(0, 0, 200, 100), 200, 100) {
@@ -124,6 +124,12 @@ main() {
                     fill("#000000")
                     transform("translate(100 0)")
                 }
+            }
+            // A viewBox that does not fill its canvas (2:1 in a 200 x 50 one
+            // would; this is 200 x 100 in it, so it sits in the middle half):
+            // a shape wider than the viewBox is cut at the viewBox's edge.
+            vg(view_box(0, 0, 200, 100), 200, 50) {
+                rect(-200, 0, 600, 100) { fill("#0000ff") }
             }
         }
         if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }

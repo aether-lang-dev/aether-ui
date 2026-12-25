@@ -49,6 +49,8 @@ import vg.grammar.factories
 import vg.backend.gtk
 import vg.backend.pixels
 import std.intmap
+import std.map
+import vg.backend.dispatch
 import std.mem
 import vg.grammar.events
 import vg.grammar.context
@@ -76,7 +78,6 @@ extern malloc(size: int) -> ptr
 //   - text is in a face of the machine's for its weight and slant (DejaVu,
 //     Arial), or the one the program chose: not the platform's own UI face;
 //   - a radial gradient's focal point and elliptical radii are not drawn;
-//   - shapes that overflow a letterboxed viewBox are not cut at its edge;
 //   - a video_region's frames are drawn over the scene, whatever their z.
 //
 // vg_renderer_effective(node) says which one a scene is drawn by: ask it,
@@ -129,8 +130,9 @@ _own_size(op: ptr, scene: ptr, canvas_id: int, w: int, h: int) {
     bw = (w * s + 0.5) as int
     bh = (h * s + 0.5) as int
     if o.px != null && bw == o.bw && bh == o.bh && s == o.s { return }
-    // (The backend's buffers go with the process: a canvas is resized by a
-    // person, not every frame. To free with the kernel's buffer type.)
+    // The old buffers go: the canvas borrowed a picture of them, and every
+    // caller clears the canvas before it is painted again.
+    if o.px != null { pixels.pixels_free(o.px) }
     o.px = pixels.pixels_backend_new(bw, bh)
     pixels.pixels_set_scale(o.px, s)
     o.w = w
@@ -413,6 +415,23 @@ _flush_live(scene: ptr, canvas_id: int, t: float) {
     _render_live_z_ordered(scene, canvas_id, t)
 }
 
+// Shapes that overflow the viewBox are cut at its edge, as _flush_clipped
+// has the canvas do: only when the viewBox does not fill the canvas (it is
+// letterboxed), since a clip costs every pixel a look at its mask.
+_own_clip_to_viewbox(scene: ptr, o: *OwnScene) {
+    ctx = vg.scene_ctx(scene)
+    m = context.ctx_mapping(ctx)
+    vx = context.mapping_vb_min_x(m)
+    vy = context.mapping_vb_min_y(m)
+    x0, y0 = rendering.map_xy(ctx, vx, vy)
+    x1, y1 = rendering.map_xy(ctx, vx + context.mapping_vb_width(m), vy + context.mapping_vb_height(m))
+    if x0 <= 0.01 && y0 <= 0.01 && x1 >= o.w * 1.0 - 0.01 && y1 >= o.h * 1.0 - 0.01 { return }
+    opts = map.new()
+    _p = map.put(opts, "points", " M ${x0},${y0} ${x1},${y0} ${x1},${y1} ${x0},${y1} Z")
+    _c = dispatch.dispatch_clip(o.px, opts)
+    map.free(opts)
+}
+
 // The same frame by vg's own rasteriser: the shapes and the drawn regions
 // into the buffer, the buffer onto the canvas as one picture, and any video
 // frames over it. The callers cleared the canvas first, so the picture the
@@ -421,6 +440,7 @@ _flush_own(scene: ptr, canvas_id: int, o: *OwnScene, t: float) {
     // A window moved to a screen of another scale wants another buffer.
     _own_size(o, scene, canvas_id, o.w, o.h)
     pixels.pixels_clear(o.px)
+    _own_clip_to_viewbox(scene, o)
     vg.vg_flush(scene)
     regions = vg.scene_live_regions(scene)
     n = 0

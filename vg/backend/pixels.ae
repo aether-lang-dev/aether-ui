@@ -41,7 +41,7 @@
 
 exports (
     pixels_backend_new, pixels_clear, pixels_width, pixels_height,
-    pixels_premultiplied, pixels_straight, pixels_at, pixels_set_scale, pixels_scale
+    pixels_premultiplied, pixels_straight, pixels_at, pixels_set_scale, pixels_scale, pixels_free
 )
 
 import std.string
@@ -191,6 +191,27 @@ pixels_set_scale(d: ptr, s: float) {
     if s > 0.0 { b.s = s }
 }
 pixels_scale(d: ptr) -> float { b = _px(d); return b.s }
+
+// pixels_free(d) — the backend's buffers given back. The frame it handed out
+// (pixels_premultiplied, pixels_straight) goes with them, and d is not to be
+// drawn with again.
+pixels_free(d: ptr) {
+    b = _px(d)
+    pixels_clear(d)
+    free(b.base)
+    if b.out != null { free(b.out) }
+    _glass_drop(b)
+    floatarr.floatarr_free(b.cov)
+    floatarr.floatarr_free(b.cross)
+    floatarr.floatarr_free(b.edges)
+    floatarr.floatarr_free(b.poly)
+    floatarr.floatarr_free(b.pts)
+    floatarr.floatarr_free(b.subs)
+    floatarr.floatarr_free(b.stops)
+    cover.cover_free(b.cv)
+    b.base = null
+    b.out = null
+}
 
 pixels_width(d: ptr) -> int  { b = _px(d); return b.w }
 pixels_height(d: ptr) -> int { b = _px(d); return b.h }

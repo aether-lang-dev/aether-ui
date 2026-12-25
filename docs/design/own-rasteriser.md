@@ -40,9 +40,7 @@ Status 2026-12-25: tier 2 exists behind a flag; native stays the default.
   same bytes from one OS to the next unless the program chooses its font
   (`use_font`), as the reference scenes do.
 - A radial gradient's focal point and elliptical radii are not drawn.
-- Shapes that overflow a letterboxed viewBox are not cut at its edge.
 - A `video_region`'s frames are drawn over the scene, whatever their z.
-- A buffer made for one size is not freed when the canvas is resized.
 - Each frame is the whole scene drawn again and the whole buffer blitted.
 
 ## What the measurements say to do next, in order

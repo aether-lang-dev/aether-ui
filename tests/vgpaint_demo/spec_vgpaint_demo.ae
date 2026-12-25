@@ -202,6 +202,18 @@ main() {
         }
     }
 
+    spec.describe(fw, "a viewBox smaller than its canvas") {
+        spec.it("cuts a shape that overflows it at its edge") callback {
+            assert_px(7, 100.0, 50.0, 0x0000ff, "inside the viewBox")
+            assert_px(7, 4.0, 50.0, 0x0000ff, "just inside its left edge")
+            // 40 viewBox units left of its edge is still on the canvas
+            out = pixel_at(7, -40.0, 50.0)
+            spec.assert_true(blue(out) < 128 || red(out) > 128, "left of the viewBox the shape is cut: ${hex(out)}")
+            out = pixel_at(7, 240.0, 50.0)
+            spec.assert_true(blue(out) < 128 || red(out) > 128, "and right of it: ${hex(out)}")
+        }
+    }
+
     spec.describe(fw, "group opacity on the live vg path") {
         spec.it("a g() at opacity 0.5 composites once: the overlap is no darker") callback {
             l = pixel_at(5, 50.0, 50.0)

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A live scene drawn by vg's own rasteriser is cut at its viewBox**, as the
+  canvas cuts it, when the viewBox does not fill the canvas; and the buffers
+  of a canvas that was resized are freed (`pixels_free`).
 - **vg's own rasteriser draws text in the weight, slant and pitch asked for**:
   regular, bold, italic and monospace faces of the machine's own (DejaVu on
   Linux and FreeBSD, Arial and Courier New on macOS and Windows) through
