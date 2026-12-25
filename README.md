@@ -804,7 +804,9 @@ curl 'http://127.0.0.1:9222/debug/stalls?over=100'
 A `timer_once` block, a frame's `on_frame` blocks and a driver request are
 timed exactly and named. Everything else (a person's click, a layout, a
 draw) is seen from outside, as a 20 ms beat on the UI thread coming late, and
-is `"ui thread"`: how long, not what. A late beat is also what the system
+is `"ui thread"`: how long, not what. (Where the toolkit runs such work while
+a driver request is still being answered, as AppKit does a timer's tick, it
+is under that request.) A late beat is also what the system
 holding the app back looks like (App Nap, a hidden window), so an unnamed
 stall in an app nobody is looking at may be that. `ui.stall_count()` and
 `ui.stalls_json(over_ms)` read it from inside the app.
