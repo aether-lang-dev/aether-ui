@@ -28,7 +28,7 @@
 
 exports (
     // Construction
-    new_context, mapping_new, ctx_adopt_defs, ctx_swap_nodes, ctx_path_store, ctx_set_path_store,
+    new_context, mapping_new, ctx_adopt_defs, ctx_swap_nodes, ctx_path_store, ctx_set_path_store, ctx_drawn_scale, ctx_set_drawn_scale,
 
     // Mapping accessors
     mapping_canvas_width, mapping_canvas_height,
@@ -143,6 +143,8 @@ struct AevgContext {
     path_store: ptr         // paths kept between paints (flatpath.ae), or null
     defined: int            // 1: its definitions are all registered; pass by them
     one_colour: string      // what every paint but "none" is drawn in, "" for its own
+    drawn_scale: float      // how many pixels a backend draws to one canvas unit (1.0):
+                            //   curves are cut into chords for those, not for the units
 }
 
 // Construct a context with empty registries and a single identity
@@ -163,6 +165,7 @@ new_context(mapping_handle: @keep ptr) -> ptr {
     c.path_store = null
     c.one_colour = ""
     c.defined = 0
+    c.drawn_scale = 1.0
 
     // Seed the transform stack with identity (matches TS:
     // transformStack: Transform2D[] = [AffineMatrix.identity()]).
@@ -180,6 +183,10 @@ new_context(mapping_handle: @keep ptr) -> ptr {
     return c
 }
 
+// The scale a backend draws this context's canvas units at (a screen of
+// scale 2 with vg's own rasteriser: 2.0). Curves are flattened for it.
+ctx_drawn_scale(c: ptr) -> float { x = c as *AevgContext; return x.drawn_scale }
+ctx_set_drawn_scale(c: ptr, s: float) { x = c as *AevgContext; if s > 0.0 { x.drawn_scale = s } }
 ctx_path_store(c: ptr) -> ptr { x = c as *AevgContext; return x.path_store }
 ctx_set_path_store(c: ptr, s: @keep ptr) { x = c as *AevgContext; x.path_store = s }
 

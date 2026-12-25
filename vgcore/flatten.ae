@@ -1,0 +1,50 @@
+// vgcore/flatten.ae — how many chords a curve needs at the size it is drawn.
+//
+// A curve is drawn as straight chords. Too few and its corners show; too many
+// and every one of them is an edge to fill. How many is enough depends on how
+// much the curve bends over its length, in the pixels it is drawn in: an
+// icon's stroke needs two or three, a curve across a window needs dozens.
+//
+// The counts here are the least that keep every chord within `tol` of the
+// curve when the curve is cut at equal steps of its parameter (the bound is
+// Wang's: the curve's second difference is how far it can leave its chord).
+// The caller cuts it: t = i / n for i in 1 .. n.
+//
+//   n = flatten.cubic_chords(x0, y0, x1, y1, x2, y2, x3, y3, flatten.TOLERANCE)
+//
+// Give the points in the units the result is drawn in (after any transform),
+// and a tolerance in those units.
+
+exports ( cubic_chords, quad_chords, TOLERANCE, MOST_CHORDS )
+
+import std.math
+
+// A tenth of a unit. Give the points in pixels, or divide this by the pixels
+// to a unit, and no chord is more than a tenth of a pixel from its curve.
+const TOLERANCE: float = 0.1
+
+// What a count is held to, however large the curve.
+const MOST_CHORDS: int = 256
+
+_count(bend: float, k: float, tol: float) -> int {
+    if tol <= 0.0 { return MOST_CHORDS }
+    n = math.math_ceil(math.sqrt(k * bend / tol)) as int
+    if n < 1 { n = 1 }
+    if n > MOST_CHORDS { n = MOST_CHORDS }
+    return n
+}
+
+_len(x: float, y: float) -> float { return math.sqrt(x * x + y * y) }
+
+// A cubic from (x0, y0) by controls (x1, y1) and (x2, y2) to (x3, y3).
+cubic_chords(x0: float, y0: float, x1: float, y1: float, x2: float, y2: float, x3: float, y3: float, tol: float) -> int {
+    a = _len(x0 - 2.0 * x1 + x2, y0 - 2.0 * y1 + y2)
+    b = _len(x1 - 2.0 * x2 + x3, y1 - 2.0 * y2 + y3)
+    if b > a { a = b }
+    return _count(a, 0.75, tol)
+}
+
+// A quadratic from (x0, y0) by control (cx, cy) to (x1, y1).
+quad_chords(x0: float, y0: float, cx: float, cy: float, x1: float, y1: float, tol: float) -> int {
+    return _count(_len(x0 - 2.0 * cx + x1, y0 - 2.0 * cy + y1), 0.25, tol)
+}

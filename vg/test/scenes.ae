@@ -25,6 +25,7 @@ import vg (rect, rrect, circle, line, path, text_anchored, g, defs, fill, stroke
 import std.string
 import vg.backend.pixels
 import vg.grammar.factories
+import vg.grammar.context
 
 extern malloc(size: int) -> ptr
 
@@ -100,7 +101,9 @@ _surface(i: int, scale: int, dx: int, dy: int, be_scale: int) -> ptr {
     factories.opts_set_view_box(fopts, "${_frac(-dx, scale)} ${_frac(-dy, scale)} ${SCENE_W} ${SCENE_H}")
     factories.opts_set_width(fopts, (SCENE_W * scale) * 1.0)
     factories.opts_set_height(fopts, (SCENE_H * scale) * 1.0)
-    sc = vg.scene_new(factories.create_aevg_context(fopts), sf.px)
+    cx = factories.create_aevg_context(fopts)
+    context.ctx_set_drawn_scale(cx, be_scale * 1.0)
+    sc = vg.scene_new(cx, sf.px)
     vg.scene_set_deferred(sc, 1)
     sf.scene = sc
     _root(sc) { scene_build(i) }

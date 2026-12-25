@@ -51,9 +51,12 @@ Status 2026-12-25: tier 2 exists behind a flag; native stays the default.
    shadow's blurred mask (base64, decoded on every draw), every colour and
    number in an op's options. And nothing is kept between two draws: a glyph
    is outlined and filled again each time.
-2. **Flatten for the size drawn.** Curves are cut into a fixed number of
-   chords, chosen for the size a scene is laid out at; with a backend scale
-   they are a little coarse (the invariants test allows for it and says so).
+2. **Flatten for the size drawn.** Done: `vgcore.flatten` gives the chords a
+   curve needs within a tenth of a pixel, for paths (both backends) and for
+   glyphs in the own rasteriser, and a context carries the scale a backend
+   draws at. A scene drawn at scale 2 by the backend is now the scene laid
+   out at 2 to the byte, but for strokes (8 hundredths of a level, cause not
+   found) and shadows.
 3. **Crossings in fixed point.** No longer needed for nonzero fills:
    `vgcore.cover` works each shape out in a patch of its own, from its own
    corner, and a scene moved by whole pixels moves to the byte. Even-odd is

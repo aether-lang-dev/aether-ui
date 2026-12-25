@@ -48,7 +48,7 @@ exports (
     image_set_pixels, image_set_bytes, image_set_fit, image_pixel_w, image_pixel_h, image_box,
     use_font, typeface, outline_font, text_paths, text_paths_width, text_paths_ascent, text_paths_descent,
     font_open, text_paths_in, text_path_in, text_paths_width_in, text_paths_ascent_in, text_paths_descent_in, text_path, text_path_anchored,
-    text_polypath, text_polypath_in,
+    text_polypath, text_polypath_in, text_polypath_chords,
     fill, stroke, opacity, transform, linecap, linejoin,
     // Definitions and CSS for the scene; a shape's clip path, class and id.
     defs, css, clip_path, clip_rect, css_class, css_id,
@@ -1184,10 +1184,22 @@ text_polypath(txt: string, x: float, y: float, size: float) -> ptr {
 }
 
 text_polypath_in(fh: ptr, txt: string, x: float, y: float, size: float) -> ptr {
+    return _text_polypath(fh, txt, x, y, size, 4)
+}
+
+// The same in the process's outline font with each glyph curve cut into
+// `chords` (text_polypath's 4 suit text of ordinary sizes; a backend that
+// knows the pixels it draws in asks for what those need).
+text_polypath_chords(txt: string, x: float, y: float, size: float, chords: int) -> ptr {
+    if chords < 1 { chords = 1 }
+    return _text_polypath(_tp_font(), txt, x, y, size, chords)
+}
+
+_text_polypath(fh: ptr, txt: string, x: float, y: float, size: float, chords: int) -> ptr {
     pp = polypath.pp_new()
     if fh == null { return pp }
     sc = size / (font.font_upem(fh) * 1.0)
-    ow = font.font_text_outlines(fh, txt, 4)
+    ow = font.font_text_outlines(fh, txt, chords)
     start = 0
     ci = 0
     while ci < font.outl_nctrs(ow) {

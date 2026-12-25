@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A curve is cut into the chords its size asks for** (`vgcore.flatten`),
+  on the toolkit's canvas and in vg's own rasteriser alike: a handful for an
+  icon, dozens for a curve across a window, none further than a tenth of a
+  pixel from the curve. It was 16 for every cubic and 4 for every curve of a
+  glyph, too many for small shapes and visibly few for large ones. A context
+  can say how many pixels a backend draws to a unit (`ctx_set_drawn_scale`),
+  which the own rasteriser's live scenes do, so a screen of scale 2 gets the
+  chords of its pixels.
 - **`vgcore/`: the part of vg that stands by itself**, with nothing of the
   toolkit or of vg's scene in it (`ci.sh` keeps it so). Its first module,
   `vgcore.cover`, gives each pixel's exact covered area under the nonzero

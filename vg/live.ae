@@ -138,6 +138,7 @@ _own_size(op: ptr, scene: ptr, canvas_id: int, w: int, h: int) {
     o.bh = bh
     o.s = s
     vg.scene_set_backend(scene, o.px)
+    context.ctx_set_drawn_scale(vg.scene_ctx(scene), s)
 }
 
 // vg(view_box, w, h) { … } — open a live vector-graphics scene inside the
@@ -264,7 +265,10 @@ _vg_open(_ctx: ptr, vb: string, w: int, h: int, px: int) -> ptr {
         if px == 1 { nvb = "0 0 ${rw as int} ${rh as int}" }
         new_ctx = _build_ctx(nvb, rw as int, rh as int)
         vg.scene_set_ctx(scene, new_ctx)
-        if own != null { _own_size(own, scene, canvas_id, rw as int, rh as int) }
+        if own != null {
+            _own_size(own, scene, canvas_id, rw as int, rh as int)
+            context.ctx_set_drawn_scale(new_ctx, (own as *OwnScene).s)
+        }
         ui.canvas_clear(canvas_id)
         _flush_live(scene, canvas_id, ms_to_secs(now_monotonic_ms()))
     }

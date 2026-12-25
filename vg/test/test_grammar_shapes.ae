@@ -13,6 +13,7 @@ import vg.geom.transform
 import std.string
 import std.map
 import std.math
+import vgcore.flatten
 
 extern exit(code: int)
 extern malloc(size: int) -> ptr
@@ -231,19 +232,25 @@ main() {
 
     record.backend_clear(bk)
 
-    // ─── Cubic path flattens to 16 segments ─────────────────────
+    // ─── Cubic path flattens to what its size asks for ──────────
     // A single cubic from (0,0) to (30,0). The flattener emits an M
-    // for the leading move + 16 sampled line points for the C. So the
-    // points token stream has: empty, "M", "0,0", then 16 coords.
+    // for the leading move + as many sampled line points as
+    // vgcore.flatten says this curve needs at this size (it was 16
+    // whatever the size). So the points token stream has: empty, "M",
+    // "0,0", then that many coords.
     a_cubic = map.new()
     _ = map.put(a_cubic, "d", "M 0 0 C 10 20 20 20 30 0")
     _ = map.put(a_cubic, "stroke", "black")
     _ = shapes.shape_path(ctx, bk, a_cubic)
     cubic_pts = record.backend_opt_get(bk, 0, "points")
-    // Count coordinate tokens (those containing a comma): expect
-    // 1 (move) + 16 (cubic samples) = 17.
+    // Count coordinate tokens (those containing a comma): the move, and
+    // the cubic's chords.
     n_coords = count_coord_tokens(cubic_pts)
-    assert_eq_int("cubic flattened to 1 move + 16 segs", n_coords, 17)
+    want = flatten.cubic_chords(0.0, 0.0, 10.0, 20.0, 20.0, 20.0, 30.0, 0.0, flatten.TOLERANCE)
+    assert_eq_int("cubic flattened to 1 move + its chords", n_coords, 1 + want)
+    k = 0
+    if want > 8 && want < 16 { k = 1 }
+    assert_eq_int("more than 8 and fewer than 16 for a curve 30 across", k, 1)
 
     record.backend_clear(bk)
 

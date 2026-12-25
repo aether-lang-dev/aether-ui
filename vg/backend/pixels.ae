@@ -61,6 +61,7 @@ import vg.geom.transform
 import vg.geom.polypath
 import vg.grammar.flatpath
 import vgcore.cover
+import vgcore.flatten
 
 extern malloc(size: int) -> ptr
 extern free(p: ptr)
@@ -485,7 +486,8 @@ _poly_edges(b: *PxBackend, n: int, orient: int) {
 // quarter pixel.
 _disc(b: *PxBackend, cx: float, cy: float, r: float, orient: int) {
     if r <= 0.0 { return }
-    n = (r * 1.5) as int + 12
+    // as many sides as the pixels it is drawn in ask for
+    n = (r * b.s * 1.5) as int + 12
     if n > 256 { n = 256 }
     step = math.tau() / (n * 1.0)
     for (i = 0; i < n; i++) {
@@ -1030,7 +1032,13 @@ px_line(p: ptr, opts: ptr) -> ptr {
         y1 = _of(opts, "y1", 0.0)
         x2 = _of(opts, "x2", 0.0)
         y2 = _of(opts, "y2", 0.0)
-        _parse_points(b, "M ${x1},${y1} ${x2},${y2}")
+        b.n_pts = 2
+        b.n_subs = 0
+        floatarr.set_unchecked(b.pts, 0, x1)
+        floatarr.set_unchecked(b.pts, 1, y1)
+        floatarr.set_unchecked(b.pts, 2, x2)
+        floatarr.set_unchecked(b.pts, 3, y2)
+        _sub_end(b, 0, 0)
         _stroke_edges_from_pts(b, sw, _cap_code(opts), _join_code(opts))
         _fill(b, 0)
     }
@@ -1096,7 +1104,12 @@ px_text(p: ptr, opts: ptr) -> ptr {
     // The glyphs' outlines as the numbers they are. They used to go by way
     // of a path string (to a tenth of a unit), its parse, a points string
     // and its parse, which was most of the time a page of text took.
-    pp = vg.text_polypath(txt, x, y, size)
+    // A glyph's curves bend by about a third of the em: cut for the pixels
+    // this draws them in, 3 chords for small text and more as it grows.
+    em = size * b.s
+    chords = flatten.quad_chords(0.0, 0.0, em * 0.15, 0.0, em * 0.15, em * 0.15, flatten.TOLERANCE * 2.0)
+    if chords < 3 { chords = 3 }
+    pp = vg.text_polypath_chords(txt, x, y, size, chords)
     _pts_from_polypath(b, pp)
     polypath.pp_free(pp)
     if b.n_pts == 0 { return _fresh() }

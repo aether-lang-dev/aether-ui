@@ -29,6 +29,8 @@ import std.string
 import std.map
 import std.list
 import std.floatarr
+import std.intarr
+import vgcore.flatten
 import std.strbuilder
 import vg.grammar.context
 import vg.grammar.rendering
@@ -50,12 +52,12 @@ const KEEP_BYTES: int = 8388608
 // not keep every angle it was drawn at.
 const KEEP_TRANSFORMS: int = 16
 
-// Number of line segments per cubic Bézier. 16 is plenty for typical
-// on-screen paths; matches the density most SVG renderers use at moderate
-// zoom. The sampling divides by this same number: t must reach exactly 1.0
-// at the last step, or the curve is extrapolated past its end and a
-// gradient-filled path floods the canvas (vg/test/svg/gradient_flood_repro.svg).
-const PATH_CUBIC_STEPS: int = 16
+// A cubic is cut into as many chords as its size on the canvas asks for
+// (vgcore.flatten): a few for an icon's stroke, dozens for a curve across a
+// window. It was 16 whatever the size. The sampling divides by the same
+// number: t must reach exactly 1.0 at the last step, or the curve is
+// extrapolated past its end and a gradient-filled path floods the canvas
+// (vg/test/svg/gradient_flood_repro.svg).
 
 struct FlatPath {
     data: ptr       // floatarr
@@ -121,7 +123,8 @@ paths_kept_bytes(ctx: ptr) -> int {
 path_flat(ctx: ptr, d: string) -> ptr {
     ma, mb, mc, md, me, mf = _mapping(ctx)
     h = context.ctx_path_store(ctx)
-    if h == null { return _work_out(d, ma, mb, mc, md, me, mf) }
+    drawn = context.ctx_drawn_scale(ctx)
+    if h == null { return _work_out(d, ma, mb, mc, md, me, mf, drawn) }
     s = h as *PathStore
     if s.young_bytes > KEEP_BYTES {
         _generation_free(s.old)
@@ -168,7 +171,9 @@ path_flat(ctx: ptr, d: string) -> ptr {
         at = p.next
     }
 
-    made = _work_out(d, ma, mb, mc, md, me, mf)
+    // (A kept path is found by its transform alone: one cut for another
+    // drawn scale, after a window changed screens, is used as it is.)
+    made = _work_out(d, ma, mb, mc, md, me, mf, drawn)
     add = _flat_bytes(made)
     if head == null { add = add + string.length(d) }
     if add > KEEP_BYTES / 4 { return made }      // too big to be worth keeping
@@ -247,16 +252,35 @@ _cubic_at(p0: float, p1: float, p2: float, p3: float, t: float) -> float {
     return uu * u * p0 + 3.0 * uu * t * p1 + 3.0 * u * tt * p2 + tt * t * p3
 }
 
-_work_out(d: string, ma: float, mb: float, mc: float, md: float, me: float, mf: float) -> ptr {
+_work_out(d: string, ma: float, mb: float, mc: float, md: float, me: float, mf: float, drawn: float) -> ptr {
     cmds = normalizer.normalize_path_to_list(d)      // only M, L, C and Z
     n_cmds = list.size(cmds)
+    // How many chords each cubic takes at the size it is drawn at (mapped),
+    // which is also how much room the whole path needs.
+    chords, _ce = intarr.new(n_cmds + 1)
+    tol = flatten.TOLERANCE / drawn
     pairs = 0
+    pen_x = 0.0; pen_y = 0.0
     for (i = 0; i < n_cmds; i++) {
         item, _ = list.get(cmds, i)
         cty = normalizer.cmd_type(item)
-        if cty == 67 { pairs = pairs + PATH_CUBIC_STEPS }
-        else if cty == 77 { pairs = pairs + 2 }
-        else { pairs = pairs + 1 }
+        if cty == 90 { pairs = pairs + 1; continue }
+        ca = normalizer.cmd_args(item)
+        if cty == 67 {
+            c1x = floatarr.get_unchecked(ca, 0); c1y = floatarr.get_unchecked(ca, 1)
+            c2x = floatarr.get_unchecked(ca, 2); c2y = floatarr.get_unchecked(ca, 3)
+            c3x = floatarr.get_unchecked(ca, 4); c3y = floatarr.get_unchecked(ca, 5)
+            nc = flatten.cubic_chords(ma * pen_x + mc * pen_y, mb * pen_x + md * pen_y,
+                                      ma * c1x + mc * c1y, mb * c1x + md * c1y,
+                                      ma * c2x + mc * c2y, mb * c2x + md * c2y,
+                                      ma * c3x + mc * c3y, mb * c3x + md * c3y, tol)
+            intarr.set_unchecked(chords, i, nc)
+            pairs = pairs + nc
+            pen_x = c3x; pen_y = c3y
+        } else {
+            pen_x = floatarr.get_unchecked(ca, 0); pen_y = floatarr.get_unchecked(ca, 1)
+            if cty == 77 { pairs = pairs + 2 } else { pairs = pairs + 1 }
+        }
     }
     room = pairs * 2
     if room == 0 { room = 2 }
@@ -289,7 +313,7 @@ _work_out(d: string, ma: float, mb: float, mc: float, md: float, me: float, mf: 
         x1 = 0.0; y1 = 0.0; x2 = 0.0; y2 = 0.0
         ex = 0.0; ey = 0.0
         if cty == 67 {
-            steps = PATH_CUBIC_STEPS
+            steps = intarr.get_unchecked(chords, k)
             x1 = floatarr.get_unchecked(args, 0); y1 = floatarr.get_unchecked(args, 1)
             x2 = floatarr.get_unchecked(args, 2); y2 = floatarr.get_unchecked(args, 3)
             ex = floatarr.get_unchecked(args, 4); ey = floatarr.get_unchecked(args, 5)
@@ -326,6 +350,7 @@ _work_out(d: string, ma: float, mb: float, mc: float, md: float, me: float, mf: 
         cur_x = ex; cur_y = ey
     }
     normalizer.commands_free(cmds)
+    intarr.intarr_free(chords)
     v.has_pt = has_pt
     v.mnx = mnx; v.mny = mny; v.mxx = mxx; v.mxy = mxy
     return v
