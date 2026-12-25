@@ -44,11 +44,13 @@ Status 2026-12-25: tier 2 exists behind a flag; native stays the default.
 
 ## What the measurements say to do next, in order
 
-1. **Stop sending geometry as text.** A path goes from the scene to a
-   backend as a string of points, parsed (with a regular expression) on every
-   draw. For a page of text that is most of the 25 ms. A backend should be
-   handed arrays of numbers, and the flattened outline of a shape that has
-   not changed should be kept.
+1. **Stop sending geometry as text.** Done for paths and text: a path's
+   points reach the backend as the floats `shape_path` made, and glyph
+   outlines as a polypath. The text page went from 25 ms to 2.4 on the Mac,
+   and a profile of it is now the fill. Still text: a clip's outline, a
+   shadow's blurred mask (base64, decoded on every draw), every colour and
+   number in an op's options. And nothing is kept between two draws: a glyph
+   is outlined and filled again each time.
 2. **Flatten for the size drawn.** Curves are cut into a fixed number of
    chords, chosen for the size a scene is laid out at; with a backend scale
    they are a little coarse (the invariants test allows for it and says so).

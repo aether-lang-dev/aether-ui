@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **vg's own rasteriser is handed geometry as numbers.** A path's flattened
+  points reach `vg.backend.pixels` as the floats `shape_path` made, as the
+  canvas backend already had them, and a text's glyph outlines as the polypath
+  they are. Both went as text, parsed again on every draw: a page of drawn
+  text took 25 ms on a Mac mini and takes 2.4. Glyph outlines are no longer
+  rounded to a tenth of a unit on the way, and a path's points no longer to
+  six digits, so its pixels differ from before by a level here and there
+  (`trace_pixels.golden` is new; the SVG scores are the same).
 - **A live `vg()` scene can be drawn by vg's own rasteriser**: `AETHER_UI_VG=own`
   in the environment, or `vg_renderer("own")` from `vg.live`, has
   `vg.backend.pixels` draw it at the screen's pixel scale and gives the canvas
