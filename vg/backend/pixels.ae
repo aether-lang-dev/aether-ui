@@ -109,6 +109,8 @@ struct PxBackend {
     font_ctx: ptr    // identity context, for flattening glyph outlines
     s: float         // buffer pixels to one unit of the ops (pixels_set_scale); 1.0
     cv: ptr          // vgcore.cover: the patch nonzero fills are worked out in
+    ramp: ptr        // floatarr, GRAD_RAMP x 4: the gradient at hand's colours along
+                     //   it (r, g, b 0..255, a 0..1), worked out once a fill
     glyphs: ptr      // vgcore.masks: glyphs kept between texts and draws
     faces: ptr       // the font handles those are of, GLYPH_FACES pointers
     n_faces: int
@@ -157,6 +159,7 @@ pixels_backend_new(w: int, h: int) -> ptr {
     b.garea = null
     b.s = 1.0
     b.cv = cover.cover_new()
+    b.ramp, _e8 = floatarr.new(GRAD_RAMP * 4)
     b.glyphs = masks.masks_new(4194304)
     b.faces = malloc(GLYPH_FACES * 8)
     b.n_faces = 0
@@ -218,6 +221,7 @@ pixels_free(d: ptr) {
     floatarr.floatarr_free(b.stops)
     cover.cover_free(b.cv)
     masks.masks_free(b.glyphs)
+    floatarr.floatarr_free(b.ramp)
     free(b.faces)
     b.base = null
     b.out = null
@@ -393,6 +397,13 @@ _set_gradient(b: *PxBackend, opts: ptr, prefix: string, grad_type: string) -> in
         b.gx2 = _of(opts, string.concat(prefix, "X2"), 0.0)
         b.gy2 = _of(opts, string.concat(prefix, "Y2"), 0.0)
     }
+    for (i = 0; i < GRAD_RAMP; i++) {
+        _stops_at(b, i * 1.0 / (GRAD_RAMP - 1.0))
+        floatarr.set_unchecked(b.ramp, i * 4, b.cr)
+        floatarr.set_unchecked(b.ramp, i * 4 + 1, b.cg)
+        floatarr.set_unchecked(b.ramp, i * 4 + 2, b.cb)
+        floatarr.set_unchecked(b.ramp, i * 4 + 3, b.ca)
+    }
     return 1
 }
 
@@ -412,6 +423,12 @@ _grad_at(b: *PxBackend, x: float, y: float) {
             t = math.sqrt(ex * ex + ey * ey) / b.gx2
         }
     }
+    _ramp_at(b, t)
+}
+
+// The colour at t along the gradient (before its spread is applied) from
+// the ramp, into b.cr..b.ca.
+_ramp_at(b: *PxBackend, t: float) {
     if b.spread == 2 {
         t = t - math.floor(t)
     } else {
@@ -423,6 +440,15 @@ _grad_at(b: *PxBackend, x: float, y: float) {
     }
     if t < 0.0 { t = 0.0 }
     if t > 1.0 { t = 1.0 }
+    i = (t * (GRAD_RAMP - 1.0) + 0.5) as int * 4
+    b.cr = floatarr.get_unchecked(b.ramp, i)
+    b.cg = floatarr.get_unchecked(b.ramp, i + 1)
+    b.cb = floatarr.get_unchecked(b.ramp, i + 2)
+    b.ca = floatarr.get_unchecked(b.ramp, i + 3)
+}
+
+// The colour at t in 0..1 from the stops themselves, into b.cr..b.ca.
+_stops_at(b: *PxBackend, t: float) {
     s = b.stops
     n = b.n_stops
     // before the first stop / after the last: that stop's colour
@@ -436,7 +462,6 @@ _grad_at(b: *PxBackend, x: float, y: float) {
     if o1 > o0 { f = (t - o0) / (o1 - o0) }
     _stop_into(b, k - 1, k, f)
 }
-
 _stop_into(b: *PxBackend, i: int, j: int, f: float) {
     s = b.stops
     g = 1.0 - f
@@ -578,6 +603,11 @@ _parse_points(b: *PxBackend, s: string) {
 // for (a colour that is not whole, text larger than GLYPH_MOST_EM pixels, a
 // buffer too narrow, more faces than there is room to tell apart), which the
 // caller draws from its outlines as before.
+// How many steps a gradient's colours are worked out at, once a fill: each
+// pixel then looks its colour up. 1024 is finer than a byte's 256 levels
+// along any ramp a screen is wide enough to show.
+const GRAD_RAMP: int = 1024
+
 const GLYPH_MOST_EM: float = 64.0
 const GLYPH_FACES: int = 16
 
@@ -1095,6 +1125,40 @@ _composite_row(b: *PxBackend, y: int, x0: int, x1: int) {
             }
             if c > 1.0 { c = 1.0 }
             _blend(buf, o, b.cr, b.cg, b.cb, b.ca * c)
+        }
+        floatarr.set_unchecked(cov, x1 + 1, 0.0)
+        return
+    }
+    if b.paint == 1 && b.clip == null && b.mask_mode == 0 {
+        // A linear gradient with nothing to clip by: how far along it a
+        // pixel is grows by the same step from one pixel to the next.
+        buf = b.target
+        gdx = b.gx2 - b.gx1
+        gdy = b.gy2 - b.gy1
+        l2 = gdx * gdx + gdy * gdy
+        step = 0.0
+        t = 0.0
+        if l2 > 0.0 {
+            step = gdx / l2 / b.s
+            t = (((x0 + 0.5) / b.s - b.gx1) * gdx + ((y + 0.5) / b.s - b.gy1) * gdy) / l2
+        }
+        for (x = x0; x <= x1; x++) {
+            c = floatarr.get_unchecked(cov, x)
+            if c > 0.0 {
+                floatarr.set_unchecked(cov, x, 0.0)
+                _ramp_at(b, t)
+                o = (row + x) * 4
+                if c >= 0.999 && b.ca >= 0.999 {
+                    _1 = mem.set_byte_unchecked(buf, o, (b.cr + 0.5) as int)
+                    _2 = mem.set_byte_unchecked(buf, o + 1, (b.cg + 0.5) as int)
+                    _3 = mem.set_byte_unchecked(buf, o + 2, (b.cb + 0.5) as int)
+                    _4 = mem.set_byte_unchecked(buf, o + 3, 255)
+                } else {
+                    if c > 1.0 { c = 1.0 }
+                    _blend(buf, o, b.cr, b.cg, b.cb, b.ca * c)
+                }
+            }
+            t = t + step
         }
         floatarr.set_unchecked(cov, x1 + 1, 0.0)
         return

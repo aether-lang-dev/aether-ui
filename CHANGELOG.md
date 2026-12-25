@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **vg's own rasteriser works a gradient's colours out once a fill**, at 1024
+  steps along it, and each pixel looks its colour up; a linear gradient steps
+  along a row in place of a projection a pixel, and stores what it covers
+  whole without a blend. A quarter off the gradient scene on a Mac mini, a
+  level's difference in a pixel here and there (`trace_pixels.golden` is new).
 - **`state_observe(a, b) callback { … }` and `state_unobserve(token)`**: an
   observer of one or two state cells that has an end. A `computed_s` lives as
   long as the program; a panel that follows a cell while it is open can now
