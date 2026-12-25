@@ -760,6 +760,32 @@ frames resume, so `on_frame` throttles but never silently stops.
 [`examples/frametick_demo`](examples/frametick_demo) and its spec count frames
 over half a second and check their timestamps against wall time.
 
+### A clock a test advances
+
+`timer`, `timer_once`, `on_frame` and a vg scene's animations read one clock.
+It is the machine's monotonic clock unless the app is started with
+`AETHER_UI_CLOCK=manual`, when it stands still until it is advanced:
+
+```sh
+AETHER_UI_CLOCK=manual AETHER_UI_TEST_PORT=9222 ./build/clock_demo &
+curl -X POST 'http://127.0.0.1:9222/clock/advance?ms=250'   # {"ran":17,"now_ms":250.000}
+curl 'http://127.0.0.1:9222/clock'                          # {"mode":"manual","now_ms":250.000,"pending":6}
+```
+
+Every timer that falls due in the time given, and a frame each 60th of a
+second, has run when the call answers, in the order of their times, each
+seeing the clock at its own time. A spec then asserts "three ticks, the third
+at 300" and waits for nothing. `ui.clock_mode()` says which clock it is
+(`"manual"` or `"real"`), `ui.clock_now_ms()` the time on it, and
+`ui.clock_advance(ms)` moves it from inside the app. On the machine's clock an
+advance is refused (409, or -1).
+
+Not on this clock, so not held by it: the toolkits' own transitions (remove
+those with `AETHER_UI_NO_ANIMATION`), the window in which a
+`shortcut_chord`'s second key counts, and what a backend times for itself (a
+tooltip's delay). [`examples/clock_demo`](examples/clock_demo) and its spec
+run both ways.
+
 ## Widget accessors
 
 A widget handle is a `ui.Widget` (`type Widget = distinct int`), not a plain
@@ -965,6 +991,7 @@ To find the example that already does what you are writing, start from
 | [`examples/cssbatch_demo`](examples/cssbatch_demo) | 500 labels restyled from one handler: one load per sheet touched, not one per rule (GTK4, counted by `GET /style_loads`) |
 | [`examples/barfill_demo`](examples/barfill_demo) | a pinned toolbar with a body that takes the slack |
 | [`examples/frametick_demo`](examples/frametick_demo) | on_frame (the display-synced frame clock), frame_source, timer_once |
+| [`examples/clock_demo`](examples/clock_demo) | `AETHER_UI_CLOCK=manual`: timers, frames and vg animations on a clock a test advances |
 
 ## AetherUIDriver — automated UI testing, baked in
 

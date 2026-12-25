@@ -2289,6 +2289,38 @@ static void handle_request_inner(AeuiReply* out,
                  aether_ui_frame_subscribers_impl(), aether_ui_frame_running_impl());
         send_http(out, 200, "OK", "application/json", body);
 
+    // --- /clock ---
+    // GET /clock -> {"mode":"manual"|"real","now_ms":N,"pending":K}: which
+    // clock timers and frames read, the time on it, and (manual) how many
+    // timers and frame subscribers it holds.
+    // POST /clock/advance?ms=N -> {"ran":R,"now_ms":N}: move the manual clock
+    // on by N ms, running every timer that falls due and a frame each 60th of
+    // a second on the way, before answering. 409 when the clock is the
+    // machine's (start the app with AETHER_UI_CLOCK=manual).
+    } else if (method == 0 && strcmp(path, "/clock") == 0) {
+        char body[160];
+        snprintf(body, sizeof(body), "{\"mode\":\"%s\",\"now_ms\":%.3f,\"pending\":%d}",
+                 aether_ui_clock_is_manual() ? "manual" : "real",
+                 aether_ui_clock_now_ms(), aether_ui_clock_pending());
+        send_http(out, 200, "OK", "application/json", body);
+    } else if (method == 1 && strncmp(path, "/clock/advance", 14) == 0) {
+        if (!aether_ui_clock_is_manual()) {
+            send_http(out, 409, "Conflict", "application/json",
+                      "{\"error\":\"the clock is the machine's: start the app with AETHER_UI_CLOCK=manual\"}");
+        } else {
+            const char* v = extract_query_param(path, "ms");
+            int ms = v ? atoi(v) : 0;
+            if (ms < 0 || ms > 86400000) {
+                send_http(out, 400, "Bad Request", "application/json",
+                          "{\"error\":\"ms: 0 to 86400000\"}");
+            } else {
+                int ran = aether_ui_clock_advance(ms);
+                char body[128];
+                snprintf(body, sizeof(body), "{\"ran\":%d,\"now_ms\":%.3f}", ran, aether_ui_clock_now_ms());
+                send_http(out, 200, "OK", "application/json", body);
+            }
+        }
+
     // --- /style_loads ---
     // GET /style_loads -> {"loads":N}: how many times the sheets holding the
     // widgets' style rules have been loaded (aether_ui_style_loads_impl; 0

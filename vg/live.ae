@@ -59,11 +59,15 @@ import vg.geom.transform
 import vg.region
 import std.list
 import std.os
-import std.os (now_monotonic_ms)
 import std.string
 
 extern malloc(size: int) -> ptr
 extern aether_ui_string_ptr(s: string) -> ptr
+
+// The time a live scene's animations and draw callbacks are given: the
+// toolkit's clock (ui.clock_now_ms), which is the machine's monotonic one
+// unless a test holds it (AETHER_UI_CLOCK=manual) and says how much passes.
+_now_ms() -> long { return ui.clock_now_ms() as long }
 
 // ─── which rasteriser draws a live scene ─────────────────────────
 //
@@ -226,7 +230,7 @@ _vg_open(_ctx: ptr, vb: string, w: int, h: int, px: int) -> ptr {
         // resize hook): a canvas_region scene that never turns refreshing —
         // a static preview repainted only via scene_refresh — must still
         // paint its first frame, and there is no timer to do it anymore.
-        _flush_live(scene, canvas_id, ms_to_secs(now_monotonic_ms()))
+        _flush_live(scene, canvas_id, ms_to_secs(_now_ms()))
         ui.canvas_redraw(canvas_id)
     }
     // Click: hit-test the tracked shapes and fire the topmost handler, then
@@ -247,7 +251,7 @@ _vg_open(_ctx: ptr, vb: string, w: int, h: int, px: int) -> ptr {
         // this hook paints LAST and its half-frame used to win the screen.
         // The driver's /canvas/{id}/click invokes only the app's closure,
         // which is why no synthesized spec ever reproduced it.
-        _flush_live(scene, canvas_id, ms_to_secs(now_monotonic_ms()))
+        _flush_live(scene, canvas_id, ms_to_secs(_now_ms()))
         ui.canvas_redraw(canvas_id)
     }
     // Right click and double click: the same hit-test, dispatched to the
@@ -256,13 +260,13 @@ _vg_open(_ctx: ptr, vb: string, w: int, h: int, px: int) -> ptr {
     ui.canvas_on_right_click(canvas_id) callback |rx: float, ry: float| {
         events.dispatch_right_click(es, vg.scene_ctx(scene), rx, ry)
         ui.canvas_clear(canvas_id)
-        _flush_live(scene, canvas_id, ms_to_secs(now_monotonic_ms()))
+        _flush_live(scene, canvas_id, ms_to_secs(_now_ms()))
         ui.canvas_redraw(canvas_id)
     }
     ui.canvas_on_double_click(canvas_id) callback |dx: float, dy: float| {
         events.dispatch_double_click(es, vg.scene_ctx(scene), dx, dy)
         ui.canvas_clear(canvas_id)
-        _flush_live(scene, canvas_id, ms_to_secs(now_monotonic_ms()))
+        _flush_live(scene, canvas_id, ms_to_secs(_now_ms()))
         ui.canvas_redraw(canvas_id)
     }
     // Hover: on the drawn-tooltip path (sommelier, or $AETHER_UI_TOOLTIP=drawn),
@@ -301,7 +305,7 @@ _vg_open(_ctx: ptr, vb: string, w: int, h: int, px: int) -> ptr {
             context.ctx_set_drawn_scale(new_ctx, (own as *OwnScene).s)
         }
         ui.canvas_clear(canvas_id)
-        _flush_live(scene, canvas_id, ms_to_secs(now_monotonic_ms()))
+        _flush_live(scene, canvas_id, ms_to_secs(_now_ms()))
     }
     // Frames on demand. No timer is installed here — a static scene must
     // cost nothing at idle, and MOST scenes are static (every icon is a
@@ -332,7 +336,7 @@ _vg_open(_ctx: ptr, vb: string, w: int, h: int, px: int) -> ptr {
                 }
                 return
             }
-            now = now_monotonic_ms()
+            now = _now_ms()
             ran = vg.scene_advance(scene, now)
             // Refreshing scenes (bind_pos/when-driven, e.g. a clock) re-evaluate
             // their bindings each frame — the live analogue of CVG's poll().
@@ -351,7 +355,7 @@ _vg_open(_ctx: ptr, vb: string, w: int, h: int, px: int) -> ptr {
     // put its result on screen without a timer's help.
     vg.scene_set_present_hook(scene) callback {
         ui.canvas_clear(canvas_id)
-        _flush_live(scene, canvas_id, ms_to_secs(now_monotonic_ms()))
+        _flush_live(scene, canvas_id, ms_to_secs(_now_ms()))
         ui.canvas_redraw(canvas_id)
     }
     return vg.vg_root(scene)

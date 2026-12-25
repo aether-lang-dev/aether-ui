@@ -14,7 +14,7 @@
 // platform path separator) — tests/run_spec.sh wires it.
 
 exports(
-    url_of, get_body, get_status, post_ok, post_status, post_body,
+    url_of, get_body, get_status, post_ok, post_status, post_body, post_answer,
     text_width, font_ascent,
     click, click_widget, click_widget_mods, toggle_widget, key, move_to, right_press, right_release, pointer_delta, canvas_key_down, canvas_key_up, pointer_captured, native_view_pixel, native_view_size, resize_window, drag_window, wait_int_field_change,
     hover_widget, unhover, press_widget, release_widget,

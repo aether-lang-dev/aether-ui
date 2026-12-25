@@ -9,6 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A clock a test advances** (`AETHER_UI_CLOCK=manual`): `timer`,
+  `timer_once`, `on_frame` and a vg scene's animations read one clock, which
+  then stands still until the driver's `POST /clock/advance?ms=N` or
+  `ui.clock_advance(ms)` moves it. Every timer due in the time given and a
+  frame each 60th of a second have run when the call answers, in the order of
+  their times. `GET /clock`, `ui.clock_mode()` and `ui.clock_now_ms()` say
+  which clock it is and the time on it. Not held by it: the toolkits' own
+  transitions, a `shortcut_chord`'s window, and what a backend times for
+  itself. `examples/clock_demo` and its spec run both ways.
+- **A live scene drawn by vg's own rasteriser redraws only what a frame
+  changes.** Each drawing op's hash and pixel box are held against the frame
+  before (`vgcore.damage`, `pixels_damage_begin`); the rectangle that differs
+  is cleared and the ops reaching into it drawn again, to the byte what a
+  full draw leaves (`test_pixels_property`). `vg_damage_frames(node)` counts
+  a scene's frames that changed nothing, a part, everything. The page at
+  1600x1200 on the Mac: 12.3 ms in full, 0.11 ms for a frame that changes
+  nothing, 1.35 ms with one card recoloured. Scenes with live regions, and
+  every scene by the toolkit's canvas, are drawn in full as before.
+- **`vgcore` holds the whole of filling a shape**: `outline` (a polyline's
+  fill and stroke, caps and joints), `paint` (one colour, linear and radial
+  gradients, a row at a time), `surface` (premultiplied buffers, layers,
+  pictures), `blur`, `pixmap` and `damage` beside `cover`, `flatten` and
+  `masks`, each with its own test and none naming the toolkit or vg. No byte
+  of the reference scenes changed in the move.
 - **A live scene drawn by vg's own rasteriser keeps its regions' z order**: a
   `video_region`'s frame goes into the same buffer as the shapes, between the
   drawn regions below and above it, where it was put on the canvas over all
@@ -879,6 +903,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gone and `asks/aether-closure-drain-through-fn-store.md` is RESOLVED.
 
 ### Fixed
+
+- **A stroke thinner than a pixel is held to a pixel of the buffer it is
+  drawn in.** `map_stroke_width` widened it to one canvas unit and faded it;
+  drawn at a scale (the own rasteriser on a screen of two pixels to a point)
+  a half-point line came out two pixels wide at half strength. The least
+  width is now `1 / ctx_drawn_scale`; at scale 1 nothing changes.
 
 - **vg's own rasteriser: a bevel or miter join no longer cuts a hole in its
   stroke.** The pieces of a stroke were to be turned one way round before

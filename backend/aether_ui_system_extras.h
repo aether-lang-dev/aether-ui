@@ -283,6 +283,17 @@ void aeui_drop_note(int x, int y);
  * for it, which canvas_on_scroll's delta is not. */
 void aeui_scroll_note(int points, int natural);
 
+/* The clock timers and frames read (aether_ui_system_extras.c, "The clock"):
+ * the machine's, or with AETHER_UI_CLOCK=manual one that only an advance
+ * moves. A timer made through these is the backend's own when the clock is
+ * real. */
+int    aether_ui_clock_is_manual(void);
+double aether_ui_clock_now_ms(void);
+int    aether_ui_clock_advance(int ms);     /* ticks and frames run; -1: real */
+int    aether_ui_clock_pending(void);       /* manual: live timers + frame subscribers */
+int    aether_ui_clock_timer_create(int interval_ms, void* boxed_closure);
+void   aether_ui_clock_timer_cancel(int timer_id);
+
 // key_claim: a handler that used a key says so; the backend consumes the
 // event (see aether_ui_system_extras.c). take returns the claim and resets it.
 void aether_ui_key_claim_impl(void);

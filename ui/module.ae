@@ -115,7 +115,7 @@ exports (
     open_file_types, open_files, save_file_types,
     pick_folder,
     is_dark_mode, set_appearance, chosen_appearance, reduced_motion, os_reduced_motion,
-    timer, timer_cancel, backend_name,
+    timer, timer_cancel, backend_name, clock_mode, clock_now_ms, clock_advance,
     timer_once, on_frame, frame_cancel, frame_source, frame_count,
     window_create, window_set_body, window_show, window_close, app_quit,
     window_on_close, window_may_close, window_on_nav, window_on_resize, window_is_open, window_min_size,
@@ -626,6 +626,11 @@ extern aether_ui_backend_name_impl() -> string
 extern aether_ui_timer_create_impl(interval_ms: int, boxed_closure: ptr) -> int
 extern aether_ui_timer_cancel_impl(timer_id: int)
 extern aether_ui_timer_once_impl(delay_ms: int, boxed_closure: ptr) -> int
+extern aether_ui_clock_timer_create(interval_ms: int, boxed_closure: ptr) -> int
+extern aether_ui_clock_timer_cancel(timer_id: int)
+extern aether_ui_clock_is_manual() -> int
+extern aether_ui_clock_now_ms() -> float
+extern aether_ui_clock_advance(ms: int) -> int
 extern aether_ui_frame_add_impl(boxed_closure: ptr) -> int
 extern aether_ui_frame_cancel_impl(frame_id: int)
 extern aether_ui_frame_source_impl() -> string
@@ -6347,11 +6352,38 @@ backend_name() -> string {
 
 timer(interval_ms: int, on_tick: fn) {
     boxed = box_closure(on_tick)
-    return aether_ui_timer_create_impl(interval_ms, boxed)
+    return aether_ui_clock_timer_create(interval_ms, boxed)
 }
 
 timer_cancel(timer_id: int) {
-    aether_ui_timer_cancel_impl(timer_id)
+    aether_ui_clock_timer_cancel(timer_id)
+}
+
+// The clock timer, timer_once and on_frame read: "real", the machine's
+// monotonic clock, or "manual" (AETHER_UI_CLOCK=manual in the environment),
+// which stands still until clock_advance or the driver's
+// POST /clock/advance?ms=N moves it. Manual, a test waits for nothing: it
+// says how much time passes, and every timer that falls due in it and a
+// frame each 60th of a second have run when the call returns.
+//
+// Not on this clock: the toolkit's own transitions (AETHER_UI_NO_ANIMATION
+// removes those), the window in which a shortcut_chord's second key counts,
+// and what a backend times for itself (a tooltip's delay).
+clock_mode() -> string {
+    if aether_ui_clock_is_manual() == 1 { return "manual" }
+    return "real"
+}
+
+// Milliseconds on that clock: the time now, or the time the manual clock
+// has been advanced to (0 at the start).
+clock_now_ms() -> float {
+    return aether_ui_clock_now_ms()
+}
+
+// clock_advance(ms) — move the manual clock on. The number of timer ticks
+// and frames it ran; -1 when the clock is real, which nothing advances.
+clock_advance(ms: int) -> int {
+    return aether_ui_clock_advance(ms)
 }
 
 // timer_once(delay_ms) callback { ... }: run the block ONCE, delay_ms from now

@@ -1,0 +1,146 @@
+// spec_clock_demo.ae — the clock timers, frames and vg animations read,
+// driven over the AetherUIDriver.
+//
+// Run twice by ci.sh. With AETHER_UI_CLOCK=manual the app's clock stands
+// still: the spec says how much time passes (POST /clock/advance?ms=N) and
+// asserts exact counts and exact times, with no sleep that the outcome
+// depends on. Without it the clock is the machine's: the same window counts
+// by itself, and an advance is refused.
+//
+//   AETHER_UI_CLOCK=manual AETHER_UI_TEST_PORT=9222 ./build/clock_demo &
+//   AETHER_UI_CLOCK=manual UI_SPEC=clock_demo/spec_clock_demo tests/run_spec.sh
+import std.spec
+import uidriver
+import std.string
+import std.os
+
+// The value of the "name: value" label, "" if there is none.
+label(name: string) -> string {
+    b = uidriver.get_body("/widgets")
+    key = "\"text\":\"${name}: "
+    i = string.string_index_of(b, key)
+    if i < 0 { return "" }
+    rest = string.string_substring(b, i + string.length(key), string.length(b))
+    j = string.string_index_of(rest, "\"")
+    if j < 0 { return "" }
+    return string.string_substring(rest, 0, j)
+}
+
+label_int(name: string) -> int {
+    v, err = string.to_int(label(name))
+    if err != "" { return -1 }
+    return v
+}
+
+// POST /clock/advance?ms=N, its answer.
+advance(ms: int) -> string { return uidriver.post_body("/clock/advance?ms=${ms}") }
+
+manual() -> int {
+    e = os.os_getenv("AETHER_UI_CLOCK")
+    if e != null && string.equals(e, "manual") == 1 { return 1 }
+    return 0
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    if manual() == 0 {
+        spec.describe(fw, "the machine's clock") {
+            spec.it("says it is real") callback {
+                spec.assert_str_eq(label("mode"), "real", "clock_mode()")
+                spec.assert_contains(uidriver.get_body("/clock"), "\"mode\":\"real\"", "GET /clock")
+            }
+            spec.it("runs timers, frames and an animation by itself") callback {
+                spec.assert_true(uidriver.wait_body_contains("/widgets", "once: 1 at ", 60), "the one-shot fired")
+                spec.assert_true(label_int("ticks") >= 5, "the timer ticked (${label("ticks")})")
+                spec.assert_true(label_int("frames") > 5, "frames came (${label("frames")})")
+                spec.assert_true(label_int("anim") > 0, "the animation moved (${label("anim")})")
+                spec.assert_str_eq(label("order"), "abc", "one-shots in the order of their times")
+            }
+            spec.it("refuses to be advanced, and says why") callback {
+                st, body = uidriver.post_answer("/clock/advance?ms=100")
+                spec.assert_eq(st, 409, "409")
+                spec.assert_contains(body, "AETHER_UI_CLOCK=manual", "names the switch")
+            }
+        }
+        return spec.run_summary(fw)
+    }
+
+    spec.describe(fw, "a clock the test advances") {
+        spec.it("says it is manual, and is at 0") callback {
+            spec.assert_str_eq(label("mode"), "manual", "clock_mode()")
+            body = uidriver.get_body("/clock")
+            spec.assert_contains(body, "\"mode\":\"manual\"", "GET /clock")
+            spec.assert_contains(body, "\"now_ms\":0.000", "at 0")
+        }
+        spec.it("stands still however long the test takes") callback {
+            sleep(400)
+            spec.assert_eq(label_int("ticks"), 0, "no tick")
+            spec.assert_eq(label_int("frames"), 0, "no frame")
+            spec.assert_str_eq(label("once"), "0", "no one-shot")
+            spec.assert_contains(uidriver.get_body("/clock"), "\"now_ms\":0.000", "still at 0")
+        }
+        spec.it("runs what falls due in the time it is given, and no more") callback {
+            spec.assert_contains(advance(250), "\"now_ms\":250.000", "to 250")
+            spec.assert_eq(label_int("ticks"), 2, "ticks at 100 and 200")
+            spec.assert_str_eq(label("now"), "200", "the second saw the clock at its own time, not at 250")
+            _a = advance(49)
+            spec.assert_eq(label_int("ticks"), 2, "299: not the third yet")
+            _b = advance(1)
+            spec.assert_eq(label_int("ticks"), 3, "300: the third")
+        }
+        spec.it("a frame each 60th of a second") callback {
+            // 300 ms in: frames at 16.67, 33.33, … 300.0
+            spec.assert_eq(label_int("frames"), 18, "18 frames in 300 ms")
+            spec.assert_eq(label_int("span"), 283, "17 frame times from the first to the last")
+        }
+        spec.it("a one-shot made by a tick fires at its own time") callback {
+            _a = advance(249)
+            spec.assert_str_eq(label("late"), "0", "549: not yet")
+            _b = advance(1)
+            spec.assert_str_eq(label("late"), "1 at 550", "550: made at 300, 250 later")
+        }
+        spec.it("timers due in one advance run in the order of their times") callback {
+            _a = advance(200)
+            spec.assert_str_eq(label("order"), "abc", "710, 720, 730: not the order they were made in")
+        }
+        spec.it("a one-shot fires once, at its time") callback {
+            _a = advance(249)
+            spec.assert_str_eq(label("once"), "0", "999: not yet")
+            answer = advance(1)
+            spec.assert_str_eq(label("once"), "1 at 1000", "1000")
+            spec.assert_contains(answer, "\"now_ms\":1000.000", "the answer says where the clock is")
+            _b = advance(3000)
+            spec.assert_str_eq(label("once"), "1 at 1000", "and never again")
+            spec.assert_eq(label_int("ticks"), 40, "40 ticks in 4 s")
+            spec.assert_eq(label_int("frames"), 240, "240 frames in 4 s")
+        }
+        spec.it("a vg scene's animation is stepped by it") callback {
+            // two seconds long, begun at the scene's first tick: over by now
+            spec.assert_eq(label_int("anim"), 100, "ended at 100")
+        }
+        spec.it("a cancelled timer is not run") callback {
+            uidriver.click_widget(uidriver.widget_id_of("button", "stop ticks"))
+            _a = advance(1000)
+            spec.assert_eq(label_int("ticks"), 40, "no more ticks")
+            spec.assert_eq(label_int("frames"), 300, "frames go on")
+        }
+        spec.it("the answer counts what ran") callback {
+            // one second: 60 frames, and the scene's own timer if it still runs
+            answer = advance(1000)
+            spec.assert_contains(answer, "\"ran\":", "ran")
+            spec.assert_eq(label_int("frames"), 360, "60 more frames")
+        }
+        spec.it("the app can advance it too") callback {
+            before = label_int("frames")
+            uidriver.click_widget(uidriver.widget_id_of("button", "advance 1 s"))
+            spec.assert_eq(label_int("frames"), before + 60, "clock_advance(1000) ran 60 frames")
+        }
+        spec.it("a bad advance is refused") callback {
+            st, _body = uidriver.post_answer("/clock/advance?ms=-5")
+            spec.assert_eq(st, 400, "400")
+        }
+    }
+    return spec.run_summary(fw)
+}

@@ -1,0 +1,94 @@
+// Aether UI clock example: clock_mode(), clock_now_ms(), clock_advance().
+//
+// timer(), timer_once(), on_frame() and a vg scene's animations all read one
+// clock. Started plainly it is the machine's, and this window counts by
+// itself. Started with AETHER_UI_CLOCK=manual it stands still until it is
+// advanced: by the "advance 1 s" button here, or by a test over the driver
+// (POST /clock/advance?ms=N), which then waits for nothing.
+// tests/clock_demo/spec_clock_demo.ae drives it both ways.
+//
+// Every label is "name: value", so the spec reads them back from /widgets.
+//
+//   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server (9222).
+
+import ui
+import ui (NO_WIDGET, window, vstack, text, btn, timer, timer_cancel, timer_once, on_frame,
+    clock_mode, clock_now_ms, clock_advance, enable_test_server)
+import vg
+import vg (view_box, rect, circle, fill, animate)
+import vg.live (vg)
+import std.os (os_getenv)
+
+main() {
+    ticks = 0
+    once_n = 0
+    late_n = 0
+    frames = 0
+    first_frame = 0.0
+    last_frame = 0.0
+    order = ""
+    tick_id = 0
+    window("Clock demo", 320, 420) {
+        vstack(6) {
+            text("mode: ${clock_mode()}")
+            now_label = text("now: 0")
+            ticks_label = text("ticks: 0")
+            once_label = text("once: 0")
+            late_label = text("late: 0")
+            frames_label = text("frames: 0")
+            span_label = text("span: 0")
+            order_label = text("order: ")
+            anim_label = text("anim: 0")
+
+            // Every 100 ms.
+            tick_id = timer(100) callback {
+                ticks = ticks + 1
+                ui.set_text(ticks_label, "ticks: ${ticks}")
+                ui.set_text(now_label, "now: ${clock_now_ms() as int}")
+                // The third tick starts a one-shot of its own: 250 ms after
+                // the 300 ms it runs at.
+                if ticks == 3 {
+                    _l = timer_once(250) callback {
+                        late_n = late_n + 1
+                        ui.set_text(late_label, "late: ${late_n} at ${clock_now_ms() as int}")
+                    }
+                }
+            }
+            // Once, a second in.
+            _o = timer_once(1000) callback {
+                once_n = once_n + 1
+                ui.set_text(once_label, "once: ${once_n} at ${clock_now_ms() as int}")
+            }
+            // Three one-shots made out of order: they run in the order of
+            // their times, not of their making.
+            _c = timer_once(730) callback { order = "${order}c"; ui.set_text(order_label, "order: ${order}") }
+            _a = timer_once(710) callback { order = "${order}a"; ui.set_text(order_label, "order: ${order}") }
+            _b = timer_once(720) callback { order = "${order}b"; ui.set_text(order_label, "order: ${order}") }
+
+            // Frames: how many, and the time from the first to the last.
+            _f = on_frame() callback |t: float| {
+                frames = frames + 1
+                if frames == 1 { first_frame = t }
+                last_frame = t
+                ui.set_text(frames_label, "frames: ${frames}")
+                ui.set_text(span_label, "span: ${(last_frame - first_frame + 0.5) as int}")
+            }
+
+            // A vg scene's animation: two seconds from 0 to 100.
+            vg(view_box(0, 0, 200, 40), 200, 40) {
+                rect(0, 0, 200, 40) { fill("#ffffff") }
+                circle(20, 20, 10) {
+                    fill("#2060c0")
+                    animate(2000, 0, 0) callback |el, t| {
+                        _e = el
+                        ui.set_text(anim_label, "anim: ${(t * 100.0 + 0.5) as int}")
+                    }
+                }
+            }
+
+            btn("stop ticks") callback { timer_cancel(tick_id) }
+            btn("advance 1 s") callback { _n = clock_advance(1000) }
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}

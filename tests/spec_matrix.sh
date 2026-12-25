@@ -127,6 +127,7 @@ SUITES=(
   "timer|examples/timer_demo|timer_demo/spec_timer_demo|"
   "settle|examples/settle_demo|settle_demo/spec_settle_demo|"
   "frametick|examples/frametick_demo|frametick_demo/spec_frametick_demo|"
+  "clock|examples/clock_demo|clock_demo/spec_clock_demo|"
   "background|examples/background_demo|background_demo/spec_background_demo|"
   "canvasscroll|examples/canvasscroll_demo|canvasscroll_demo/spec_canvasscroll_demo|"
   "canvasinput|examples/canvasinput_demo|canvasinput_demo/spec_canvasinput_demo|"

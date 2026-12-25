@@ -1669,6 +1669,144 @@ static double aeui_mono_ms(void) {
 #endif
 }
 
+// ─── The clock ───────────────────────────────────────────────────────────
+// Timers (timer, timer_once) and frames (on_frame) read one clock. It is the
+// machine's monotonic clock, or, with AETHER_UI_CLOCK=manual in the
+// environment, one that stands still until it is advanced
+// (aether_ui_clock_advance; the driver's POST /clock/advance?ms=N). Advanced,
+// it runs every timer that falls due and a frame each 60th of a second, in
+// the order of their times, the clock reading each one's own time as it runs.
+// So a spec waits for nothing: it says how much time passes.
+//
+// Manual, no native timer and no display clock is started at all: what a
+// timer does is decided by the advance alone.
+//
+// What does not read this clock, and so is not held by it: the toolkits' own
+// transitions (AETHER_UI_NO_ANIMATION removes those), the two-key chord's
+// window (kept by each backend), and anything a backend times for itself
+// (a tooltip's delay, a caret's blink).
+static int g_clock_mode = -1;             // -1 not read yet, 0 real, 1 manual
+static double g_clock_ms = 0.0;           // manual: the time it is
+typedef struct { int id; int interval; double due; void* box; int alive; int firing; } AeuiVTimer;
+static AeuiVTimer* g_vt = NULL;
+static int g_vt_n = 0, g_vt_cap = 0, g_vt_next_id = 1;
+static int g_clock_advancing = 0;
+// Manual: the frames since a first subscriber came, 60 to the second. Each
+// one's time is worked out from its number, not added up frame on frame: 300
+// of them are five seconds exactly, where a sum of 300 sixtieths is not.
+static double g_vframe_base = 0.0;
+static long long g_vframe_k = 1;
+static double aeui_vframe_next(void) { return g_vframe_base + ((double)g_vframe_k * 1000.0) / 60.0; }
+
+int aether_ui_clock_is_manual(void) {
+    if (g_clock_mode < 0) {
+        const char* e = getenv("AETHER_UI_CLOCK");
+        g_clock_mode = (e && strcmp(e, "manual") == 0) ? 1 : 0;
+    }
+    return g_clock_mode;
+}
+
+double aether_ui_clock_now_ms(void) {
+    return aether_ui_clock_is_manual() ? g_clock_ms : aeui_mono_ms();
+}
+
+static int aeui_vt_find(int id) {
+    for (int i = 0; i < g_vt_n; i++) if (g_vt[i].id == id) return i;
+    return -1;
+}
+
+static void aeui_vt_drop(int i) {
+    aeui_box_release(g_vt[i].box);
+    g_vt[i] = g_vt[--g_vt_n];
+}
+
+// A repeating timer on the clock: the backend's own when the clock is real.
+int aether_ui_clock_timer_create(int interval_ms, void* boxed_closure) {
+    if (!aether_ui_clock_is_manual()) return aether_ui_timer_create_impl(interval_ms, boxed_closure);
+    if (!boxed_closure) return 0;
+    if (interval_ms < 1) interval_ms = 1;
+    if (g_vt_n >= g_vt_cap) {
+        int cap = g_vt_cap ? g_vt_cap * 2 : 16;
+        AeuiVTimer* nt = (AeuiVTimer*)realloc(g_vt, sizeof(AeuiVTimer) * (size_t)cap);
+        if (!nt) { aeui_box_release(boxed_closure); return 0; }
+        g_vt = nt;
+        g_vt_cap = cap;
+    }
+    AeuiVTimer* t = &g_vt[g_vt_n++];
+    t->id = g_vt_next_id++;
+    t->interval = interval_ms;
+    t->due = g_clock_ms + (double)interval_ms;
+    t->box = boxed_closure;
+    t->alive = 1;
+    t->firing = 0;
+    return t->id;
+}
+
+// Cancelled from inside its own tick, a timer's box is released only after
+// that tick has returned, as every backend does it.
+void aether_ui_clock_timer_cancel(int timer_id) {
+    if (!aether_ui_clock_is_manual()) { aether_ui_timer_cancel_impl(timer_id); return; }
+    int i = aeui_vt_find(timer_id);
+    if (i < 0 || !g_vt[i].alive) return;
+    g_vt[i].alive = 0;
+    if (!g_vt[i].firing) aeui_vt_drop(i);
+}
+
+// Timers and frame subscribers the manual clock holds (0 when it is real).
+int aether_ui_clock_pending(void);
+
+static void aeui_frame_deliver(double ts, const char* source);
+static int aeui_frame_live(void);
+
+// Move the manual clock on by ms, running what falls due on the way. The
+// number of timer ticks and frames run; -1 when the clock is the machine's,
+// which nothing advances. Called from inside a tick or a frame it runs
+// nothing and answers 0: time does not pass twice at once.
+int aether_ui_clock_advance(int ms) {
+    if (!aether_ui_clock_is_manual()) return -1;
+    if (g_clock_advancing) return 0;
+    if (ms < 0) ms = 0;
+    double target = g_clock_ms + (double)ms;
+    int ran = 0;
+    g_clock_advancing = 1;
+    while (ran < 1000000) {
+        int best = -1;
+        for (int i = 0; i < g_vt_n; i++) {
+            if (!g_vt[i].alive || g_vt[i].due > target) continue;
+            // the earliest; of two due together, the one made first
+            if (best < 0 || g_vt[i].due < g_vt[best].due
+                || (g_vt[i].due == g_vt[best].due && g_vt[i].id < g_vt[best].id)) best = i;
+        }
+        double fnext = aeui_vframe_next();
+        int frame = aeui_frame_live() > 0 && fnext <= target
+                    && (best < 0 || fnext <= g_vt[best].due);
+        if (frame) {
+            g_clock_ms = fnext;
+            g_vframe_k++;
+            aeui_frame_deliver(g_clock_ms, "manual");
+            ran++;
+            continue;
+        }
+        if (best < 0) break;
+        int id = g_vt[best].id;
+        void* box = g_vt[best].box;
+        g_clock_ms = g_vt[best].due;
+        g_vt[best].due += (double)g_vt[best].interval;
+        g_vt[best].firing = 1;
+        invoke_closure(box);
+        // (the tick may have made timers, which moves the table)
+        int at = aeui_vt_find(id);
+        if (at >= 0) {
+            g_vt[at].firing = 0;
+            if (!g_vt[at].alive) aeui_vt_drop(at);
+        }
+        ran++;
+    }
+    g_clock_ms = target;
+    g_clock_advancing = 0;
+    return ran;
+}
+
 // timer_once(ms, fn). The env owns the caller's box; the backend releases the
 // wrapper box (and so, through the destructor, the env and the caller's box)
 // when the timer is cancelled -- which the first tick does, before it calls
@@ -1692,7 +1830,7 @@ static void aeui_after_tick(void* env) {
     AeuiAfterEnv* a = (AeuiAfterEnv*)env;
     if (!a || a->fired) return;
     a->fired = 1;
-    aether_ui_timer_cancel_impl(a->timer_id);   // before fn: exactly once
+    aether_ui_clock_timer_cancel(a->timer_id);  // before fn: exactly once
     invoke_closure(a->user_box);
 }
 
@@ -1705,7 +1843,7 @@ int aether_ui_timer_once_impl(int delay_ms, void* boxed_closure) {
     a->user_box = boxed_closure;
     void* box = aeui_c_box((void*)aeui_after_tick, a);
     if (!box) { aeui_after_env_free(a); return 0; }
-    int id = aether_ui_timer_create_impl(delay_ms, box);
+    int id = aether_ui_clock_timer_create(delay_ms, box);
     if (id <= 0) { aeui_box_release(box); return 0; }
     a->timer_id = id;
     return id;
@@ -1767,7 +1905,17 @@ static void aeui_frame_deliver(double ts, const char* source) {
     }
 }
 
+static int aeui_frame_live(void) { return g_frame_live; }
+
+int aether_ui_clock_pending(void) {
+    if (!aether_ui_clock_is_manual()) return 0;
+    int n = g_frame_live;
+    for (int i = 0; i < g_vt_n; i++) if (g_vt[i].alive) n++;
+    return n;
+}
+
 void aether_ui_frame_dispatch(double native_ts_ms, double native_now_ms) {
+    if (aether_ui_clock_is_manual()) return;   // frames are the advance's
     double now = aeui_mono_ms();
     g_frame_native_seen = now;
     if (g_frame_live == 0) return;
@@ -1841,6 +1989,12 @@ int aether_ui_frame_add_impl(void* boxed_closure) {
     g_frame_subs[g_frame_n].alive = 1;
     g_frame_n++;
     g_frame_live++;
+    if (aether_ui_clock_is_manual()) {
+        // No display clock and no fallback timer: the advance delivers. The
+        // first frame is a frame's time after the first subscriber came.
+        if (g_frame_live == 1) { g_vframe_base = g_clock_ms; g_vframe_k = 1; }
+        return id;
+    }
     if (g_frame_live == 1 && !g_frame_dispatching) {
         g_frame_native = aether_ui_frame_clock_start_impl();
         g_frame_native_seen = aeui_mono_ms();   // give it one stall window
@@ -1870,7 +2024,10 @@ void aether_ui_frame_cancel_impl(int frame_id) {
 const char* aether_ui_frame_source_impl(void) { return g_frame_source; }
 int aether_ui_frame_count_impl(void) { return g_frame_count; }
 int aether_ui_frame_subscribers_impl(void) { return g_frame_live; }
-int aether_ui_frame_running_impl(void) { return (g_frame_native || g_frame_timer) ? 1 : 0; }
+int aether_ui_frame_running_impl(void) {
+    if (aether_ui_clock_is_manual()) return g_frame_live > 0 ? 1 : 0;
+    return (g_frame_native || g_frame_timer) ? 1 : 0;
+}
 
 // ---------------------------------------------------------------------------
 // Readback of italic, text decoration and cell decorations, for the driver.
