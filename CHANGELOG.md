@@ -944,6 +944,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   asked after was the main window's too. The sheet is now where the keyboard
   is, shown or not. Found by Grove (a grid's cursor moved under its own
   dialog). `sheet_demo`'s spec has the case. UIKit and Android not looked at.
+- **Win32: a sheet that is dismissed gives the focus back** to what had it
+  when the sheet went up. A sheet there is a window of its own, and Windows
+  left the focus on the window behind as a whole, so the next key reached no
+  widget (AppKit and GTK4 put it back themselves). Seen by Grove headless;
+  it happens with the window shown too.
 
 - **A stroke thinner than a pixel is held to a pixel of the buffer it is
   drawn in.** `map_stroke_width` widened it to one canvas unit and faded it;

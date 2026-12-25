@@ -11648,16 +11648,48 @@ void aether_ui_sheet_set_body_impl(int handle, int root_handle) {
 // window behind it must not hear a key meant for it.
 static HWND w32_sheet_headless = NULL;
 
+// What had the focus when a sheet went up, and which sheet: it has it again
+// when that sheet goes. A sheet here is a window of its own, so Windows
+// gives the focus to nothing when it is destroyed, and the next key a person
+// types goes nowhere (AppKit and GTK put it back themselves).
+static HWND w32_sheet_was_focus = NULL;
+static HWND w32_sheet_of_focus = NULL;
+
 void aether_ui_sheet_present_impl(int handle) {
     Widget* w = widget_at(handle);
     if (w && aeui_is_headless()) w32_sheet_headless = w->hwnd;
+    if (w) {
+        HWND f = GetFocus();
+        if (f && f != w->hwnd && !IsChild(w->hwnd, f)) {
+            w32_sheet_was_focus = f;
+            w32_sheet_of_focus = w->hwnd;
+        }
+    }
     aether_ui_window_show_impl(handle);
 }
 
 void aether_ui_sheet_dismiss_impl(int handle) {
     Widget* w = widget_at(handle);
     if (w && w->hwnd == w32_sheet_headless) w32_sheet_headless = NULL;
+    HWND back = NULL;
+    if (w && w->hwnd == w32_sheet_of_focus) {
+        back = w32_sheet_was_focus;
+        w32_sheet_was_focus = NULL;
+        w32_sheet_of_focus = NULL;
+    }
     aether_ui_window_close_impl(handle);
+    // (only where the sheet's going left the focus on nothing, or on
+    // something that went with it: a focus moved elsewhere since stays)
+    if (back && IsWindow(back)) {
+        // (Windows makes the window behind active as the sheet goes, and
+        // an active window with nothing said has the focus itself)
+        HWND now = GetFocus();
+        HWND top = GetAncestor(back, GA_ROOT);
+        if (!now || !IsWindow(now) || now == top) {
+            if (!aeui_is_headless() && GetActiveWindow() != top) SetActiveWindow(top);
+            SetFocus(back);
+        }
+    }
 }
 
 // GDI+ flat-API image loaders — used to pick up PNG/JPEG/GIF/BMP/TIFF at

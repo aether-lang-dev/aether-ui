@@ -51,13 +51,16 @@ main() {
             uidriver.post_ok("/window/key?combo=Down&real=1", "and again")
             sleep(300)
             spec.assert_true(string.contains(uidriver.get_body("/widgets"), "behind: 1 Down"), "the canvas behind heard neither")
-            c = uidriver.widget_id_by_text("close sheet")
-            uidriver.post_ok("/widget/${c}/click", "dismiss it")
+            // Dismissed from inside itself, the focus is back where it was:
+            // nothing here focuses the canvas again. (Win32 left it on
+            // nothing, and the next key went nowhere.)
+            c = uidriver.widget_id_by_text("sheet done")
+            uidriver.post_ok("/widget/${c}/click", "dismiss it from inside")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "status: dismissed", 20), "the sheet is gone")
             sleep(300)
-            uidriver.focus_widget(mc)
-            sleep(200)
+            spec.assert_eq(uidriver.focused_widget(), mc, "the focus is the canvas's again")
             uidriver.post_ok("/window/key?combo=Down&real=1", "Down, sheet gone")
-            spec.assert_true(uidriver.wait_body_contains("/widgets", "behind: 2 Down", 30), "and hears the next")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "behind: 2 Down", 30), "and it hears the next")
         }
 
         spec.it("starts with no sheet body registered") callback {

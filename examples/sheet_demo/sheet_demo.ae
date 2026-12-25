@@ -55,6 +55,15 @@ main() {
             body = root_vstack(8) {
                 text("Inside the sheet")
                 _ok = btn("sheet ok") callback { }
+                // The sheet's own way out: the focus then goes back to
+                // whatever had it in the window behind.
+                _done = btn("sheet done") callback {
+                    if sheet > 0 {
+                        sheet_dismiss(sheet)
+                        sheet = 0
+                        ui.set_text(status, "status: dismissed")
+                    }
+                }
                 // Clicked or tabbed to, it hears the arrows itself.
                 cv = ui.canvas_create(120, 30)
                 ui.canvas_on_key(cv, |k: string| { ui.set_text(drawn, "canvas: ${k}") })
