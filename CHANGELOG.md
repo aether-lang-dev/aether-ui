@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`scene_refresh` draws a scene on screen once, not three times.** It
+  flushed the scene before and after evaluating the bindings and then
+  presented it, which flushes again; the first two were only to track shapes
+  not yet drawn, and are skipped when every shape has been.
 - **vg's own rasteriser keeps glyphs.** A filled text of ordinary size is put
   down glyph by glyph from masks made once for a face, a size and each quarter
   of a pixel its pen can sit at (`vgcore.masks`: found by a number, kept in two

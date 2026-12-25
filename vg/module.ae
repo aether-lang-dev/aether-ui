@@ -187,6 +187,9 @@ struct VgScene {
                     //   the last scene_clear, which frees them. Null when
                     //   `nodes` has them.
     groups: ptr     // std.list of *VgGroup, freed with the recording
+    flushed_n: int  // how many shapes the last flush drew (and so tracked): -1
+                    //   before any, so scene_refresh knows whether a flush is
+                    //   owed before it can evaluate bindings
 }
 
 // One deferred shape: enough to dispatch it after its style is known.
@@ -353,6 +356,7 @@ scene_new(ctx: @keep ptr, backend: @keep ptr) -> ptr {
     s.anim_mgr = null
     s.live_regions = null
     s.refreshing = 0
+    s.flushed_n = -1
     s.nodes = null
     s.root = null
     s.recorded = null
@@ -1957,6 +1961,7 @@ vg_flush(scene: ptr) {
     be = s.backend
     es = s.event_state
     n = list.size(s.pending)
+    s.flushed_n = n
     open = list.new()
     i = 0
     while i < n {
@@ -2243,9 +2248,15 @@ scene_refresh(scene: ptr) -> int {
     // per-element bindings → flush so the changes take effect on the buffer.
     // Order mirrors refresh.ae: regions first (they add/remove elements), then
     // the per-element pass walks the updated tracked list.
-    vg_flush(scene)
+    //
+    // A scene on screen (it has a present hook) whose shapes have all been
+    // flushed before owes neither of those flushes: its elements are tracked
+    // already, and presenting draws it. It was drawn three times a refresh.
+    drawn_before = 0
+    if s.present_cb != null && s.pending != null && s.flushed_n == list.size(s.pending) { drawn_before = 1 }
+    if drawn_before == 0 { vg_flush(scene) }
     n = scene_eval_bindings(scene)
-    vg_flush(scene)
+    if drawn_before == 0 { vg_flush(scene) }
     // Present: without this, the re-evaluated buffer sat unshown until the
     // next damage event — scene_refresh is the state-changed → REPAINT
     // entry point, so it finishes the job.
@@ -2415,6 +2426,7 @@ scene_free_recording(scene: ptr) {
         }
         list.free(s.pending)
         s.pending = null
+        s.flushed_n = -1
     }
     if s.nodes != null {
         n2 = list.size(s.nodes)
