@@ -4,50 +4,50 @@
 with `vg.backend.pixels`, the pure-Aether rasteriser, on one thread, and gives
 the fastest of its runs. Milliseconds a frame; 16.7 is 60 a second.
 
-## 2026-12-25, aether-ui 2a21ab39
+## 2026-12-25, aether-ui 514f7562
 
 Before → now, the same machines and build flags. Before is the first table
 below (aether-ui f37794e4). Since then: paths and glyph outlines handed over
-as numbers; nonzero fills by `vgcore.cover`; curves cut into the chords their
-size asks for; a shadow's mask handed over as bytes; one colour stored
-without a blend where it covers a pixel whole.
+as numbers; every fill by `vgcore.cover`, even-odd too; curves cut into the
+chords their size asks for; a shadow's mask handed over as bytes; one colour
+stored without a blend where it covers a pixel whole; glyphs kept as masks; a
+gradient's colours worked out once a fill.
 
 | scene | size | Mac mini | Linux N100 | Windows 11 VM |
 |---|---|---|---|---|
-| rects | 400x300 | 3.0 → 1.3 | 10.2 → 4.5 | 27.3 → 8.1 |
-| rects | 800x600 | 5.3 → 2.8 | 18.7 → 9.5 | 42.9 → 14.8 |
-| rects | 1600x1200 | 13.9 → 8.5 | 51.1 → 28.1 | 93.3 → 39.5 |
-| curves | 400x300 | 4.9 → 1.3 | 16.2 → 4.8 | 49.6 → 6.1 |
-| curves | 800x600 | 9.0 → 4.5 | 30.7 → 16.8 | 64.5 → 19.2 |
-| curves | 1600x1200 | 22.9 → 16.6 | 85.1 → 57.8 | 113.1 → 71.3 |
-| evenodd | 400x300 | 4.9 → 2.0 | 16.2 → 6.7 | 45.1 → 8.1 |
-| evenodd | 800x600 | 9.0 → 6.2 | 30.6 → 20.6 | 59.7 → 22.9 |
-| evenodd | 1600x1200 | 22.7 → 20.5 | 83.5 → 70.2 | 141.7 → 78.8 |
-| strokes | 400x300 | 3.3 → 0.9 | 9.6 → 3.2 | 13.3 → 4.4 |
-| strokes | 800x600 | 8.2 → 2.5 | 23.2 → 8.5 | 29.2 → 12.6 |
-| strokes | 1600x1200 | 23.2 → 8.5 | 68.1 → 26.4 | 75.7 → 41.5 |
-| gradients | 400x300 | 1.4 → 1.0 | 6.2 → 5.4 | 9.9 → 6.0 |
-| gradients | 800x600 | 4.2 → 3.7 | 19.7 → 20.8 | 26.8 → 21.0 |
-| gradients | 1600x1200 | 14.8 → 14.7 | 72.6 → 81.5 | 89.5 → 82.0 |
-| blur | 400x300 | 3.2 → 1.5 | 11.7 → 6.4 | 16.8 → 8.6 |
-| blur | 800x600 | 11.2 → 5.2 | 41.4 → 22.6 | 49.8 → 33.7 |
-| blur | 1600x1200 | 42.7 → 19.7 | 157.4 → 85.8 | 197.9 → 126.6 |
-| text | 400x300 | 25.4 → 1.0 | 79.0 → 3.7 | 286.0 → 4.8 |
-| text | 800x600 | 28.3 → 2.1 | 87.7 → 7.0 | 280.3 → 9.3 |
-| text | 1600x1200 | 36.1 → 5.8 | 111.4 → 16.9 | 307.4 → 23.4 |
-| page | 400x300 | 4.1 → 1.0 | 13.9 → 4.0 | 27.4 → 4.8 |
-| page | 800x600 | 11.9 → 3.3 | 39.9 → 13.5 | 61.9 → 17.8 |
-| page | 1600x1200 | 42.4 → 12.7 | 142.5 → 50.9 | 186.5 → 68.4 |
+| rects | 400x300 | 3.0 → 1.3 | 10.2 → 4.7 | 27.3 → 8.5 |
+| rects | 800x600 | 5.3 → 2.9 | 18.7 → 10.5 | 42.9 → 14.6 |
+| rects | 1600x1200 | 13.9 → 8.7 | 51.1 → 31.7 | 93.3 → 40.1 |
+| curves | 400x300 | 4.9 → 1.4 | 16.2 → 5.1 | 49.6 → 5.8 |
+| curves | 800x600 | 9.0 → 4.6 | 30.7 → 18.1 | 64.5 → 18.5 |
+| curves | 1600x1200 | 22.9 → 17.3 | 85.1 → 62.7 | 113.1 → 81.5 |
+| evenodd | 400x300 | 4.9 → 1.4 | 16.2 → 5.9 | 45.1 → 8.7 |
+| evenodd | 800x600 | 9.0 → 4.7 | 30.6 → 20.6 | 59.7 → 27.5 |
+| evenodd | 1600x1200 | 22.7 → 17.6 | 83.5 → 71.9 | 141.7 → 82.7 |
+| strokes | 400x300 | 3.3 → 0.9 | 9.6 → 3.4 | 13.3 → 5.2 |
+| strokes | 800x600 | 8.2 → 2.5 | 23.2 → 9.2 | 29.2 → 11.5 |
+| strokes | 1600x1200 | 23.2 → 8.5 | 68.1 → 29.8 | 75.7 → 39.4 |
+| gradients | 400x300 | 1.4 → 0.9 | 6.2 → 3.6 | 9.9 → 4.0 |
+| gradients | 800x600 | 4.2 → 3.0 | 19.7 → 12.9 | 26.8 → 13.9 |
+| gradients | 1600x1200 | 14.8 → 11.5 | 72.6 → 49.8 | 89.5 → 53.4 |
+| blur | 400x300 | 3.2 → 1.5 | 11.7 → 6.6 | 16.8 → 8.0 |
+| blur | 800x600 | 11.2 → 5.3 | 41.4 → 23.4 | 49.8 → 27.4 |
+| blur | 1600x1200 | 42.7 → 20.1 | 157.4 → 88.5 | 197.9 → 106.0 |
+| text | 400x300 | 25.4 → 0.4 | 79.0 → 1.6 | 286.0 → 2.1 |
+| text | 800x600 | 28.3 → 1.1 | 87.7 → 4.3 | 280.3 → 5.2 |
+| text | 1600x1200 | 36.1 → 5.0 | 111.4 → 17.1 | 307.4 → 22.7 |
+| page | 400x300 | 4.1 → 0.9 | 13.9 → 3.7 | 27.4 → 4.2 |
+| page | 800x600 | 11.9 → 3.2 | 39.9 → 13.0 | 61.9 → 16.4 |
+| page | 1600x1200 | 42.4 → 12.5 | 142.5 → 50.2 | 186.5 → 70.6 |
 
-- The page an app draws is three to four times faster everywhere: at
-  1600x1200, 12.7 ms on the Mac (inside a 60 a second frame), 51 on the N100
-  and 68 on the Windows VM (not inside one).
-- Drawn text is 6 to 60 times faster; at 400x300 on Windows, 286 ms to 5.
-- Gradients are as they were: each pixel's colour is still looked up among
-  the stops, one pixel at a time. They are the slowest thing left for their
-  area, with the blur.
-- Even-odd fills are still by sub-scanlines; they gained from the numbers
-  and the stored spans alone.
+- The page an app draws is three to four times faster everywhere, and at
+  1600x1200 is inside a 60 a second frame on the Mac only.
+- Drawn text of ordinary size is put down from kept masks: at 400x300 it is
+  60 times faster on the Mac than at the start, and more on Windows. At
+  1600x1200 most of that scene's text is over the 64 pixels a mask is kept
+  up to, and is still outlined and filled.
+- What is left, for its area, is the blur and the blending of anything that
+  is not whole: translucent shapes, gradients with alpha, a shadow's mask.
 
 ## 2026-12-24, aether-ui f37794e4, Aether 0.1027.0 (0.1020.0 on Windows), -O2
 
