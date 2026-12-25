@@ -1,0 +1,351 @@
+// vgcore/gpusoft.ae — vgcore.gpu's device, in plain memory.
+//
+// The nine operations a GPU device answers (vgcore/gpu.ae), done by loops
+// over bytes. Two uses: vgcore.gpu can be held to vgcore.draw's pixels on a
+// machine with no GPU at all (vgcore/test/test_gpu.ae), and _pixel below is
+// the statement, in forty lines, of what a device's fragment shader must
+// work out. vgcore.gl's shader is those lines again in GLSL.
+//
+//   g = gpu.gpu_new(800, 600)
+//   sd = gpusoft.soft_attach(g)
+//   gpu.gpu_scene(g, s)
+//   buf = gpusoft.soft_pixels(sd)         // w * h * 4 bytes, rows top down
+//
+// Nothing of the toolkit and nothing of vg (ci.sh keeps it so).
+
+exports ( soft_attach, soft_free, soft_pixels, soft_at )
+
+import std.mem
+import std.math
+import vgcore.gpu
+
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+
+const DEEPEST: int = 32
+
+struct Soft {
+    w: int
+    h: int
+    side: int
+    targets: ptr     // DEEPEST pointers: w * h * 4 each, made when first drawn into
+    cover: ptr       // side * side
+    colour: ptr      // side * side * 4
+    cur: int
+    sx0: int
+    sy0: int
+    sx1: int
+    sy1: int
+}
+
+// soft_attach(g) — g draws into memory from now on.
+soft_attach(g: ptr) -> ptr {
+    d = malloc(sizeof(Soft)) as *Soft
+    d.w = gpu.gpu_width(g)
+    d.h = gpu.gpu_height(g)
+    d.side = 0
+    d.targets = malloc(DEEPEST * 8)
+    _z = mem.set(d.targets, 0, DEEPEST * 8)
+    first = malloc(d.w * d.h * 4)
+    _y = mem.set(first, 0, d.w * d.h * 4)
+    _1 = mem.set_ptr_unchecked(d.targets, 0, first)
+    d.cover = null
+    d.colour = null
+    d.cur = 0
+    d.sx0 = 0
+    d.sy0 = 0
+    d.sx1 = d.w
+    d.sy1 = d.h
+    gpu.gpu_device(g, d as ptr) callback |own: ptr, op: int, a: int, b: int, c: int, e: int, p: ptr| {
+        _op(own, op, a, b, c, e, p)
+    }
+    return d as ptr
+}
+
+soft_free(p: ptr) {
+    if p == null { return }
+    d = p as *Soft
+    for (k = 0; k < DEEPEST; k++) {
+        t = mem.get_ptr_unchecked(d.targets, k * 8)
+        if t != null { free(t) }
+    }
+    free(d.targets)
+    if d.cover != null { free(d.cover); free(d.colour) }
+    free(p)
+}
+
+// The picture: premultiplied RGBA8, rows top down.
+soft_pixels(p: ptr) -> ptr { d = p as *Soft; return mem.get_ptr_unchecked(d.targets, 0) }
+
+soft_at(p: ptr, x: int, y: int) -> (int, int, int, int) {
+    d = p as *Soft
+    t = mem.get_ptr_unchecked(d.targets, 0)
+    o = (y * d.w + x) * 4
+    return mem.get_byte_unchecked(t, o), mem.get_byte_unchecked(t, o + 1), mem.get_byte_unchecked(t, o + 2), mem.get_byte_unchecked(t, o + 3)
+}
+
+_target(d: *Soft, k: int) -> ptr {
+    t = mem.get_ptr_unchecked(d.targets, k * 8)
+    if t == null {
+        t = malloc(d.w * d.h * 4)
+        _z = mem.set(t, 0, d.w * d.h * 4)
+        _1 = mem.set_ptr_unchecked(d.targets, k * 8, t)
+    }
+    return t
+}
+
+_op(own: ptr, op: int, a: int, b: int, c: int, e: int, p: ptr) {
+    d = own as *Soft
+    if op == gpu.DEV_BEGIN {
+        if d.side != c {
+            if d.cover != null { free(d.cover); free(d.colour) }
+            d.side = c
+            d.cover = malloc(c * c)
+            d.colour = malloc(c * c * 4)
+        }
+        return
+    }
+    if op == gpu.DEV_TARGET {
+        if a >= DEEPEST { a = DEEPEST - 1 }
+        d.cur = a
+        return
+    }
+    if op == gpu.DEV_SCISSOR {
+        d.sx0 = a
+        d.sy0 = b
+        d.sx1 = c
+        d.sy1 = e
+        return
+    }
+    if op == gpu.DEV_CLEAR {
+        if a >= c { return }
+        t = _target(d, d.cur)
+        for (y = b; y < e; y++) {
+            _f = mem.fill_at(t, ((y * d.w + a) * 4) as long, 0, ((c - a) * 4) as long)
+        }
+        return
+    }
+    if op == gpu.DEV_COVER {
+        for (y = 0; y < e; y++) {
+            _c1 = mem.copy_at(d.cover, ((b + y) * d.side + a) as long, p, (y * c) as long, c as long)
+        }
+        return
+    }
+    if op == gpu.DEV_COLOUR {
+        for (y = 0; y < e; y++) {
+            _c2 = mem.copy_at(d.colour, (((b + y) * d.side + a) * 4) as long, p, (y * c * 4) as long, (c * 4) as long)
+        }
+        return
+    }
+    if op == gpu.DEV_READ {
+        t = _target(d, d.cur)
+        for (y = 0; y < e; y++) {
+            _c3 = mem.copy_at(p, (y * c * 4) as long, t, (((b + y) * d.w + a) * 4) as long, (c * 4) as long)
+        }
+        return
+    }
+    if op == gpu.DEV_DRAW {
+        t = _target(d, d.cur)
+        ptr layer = null
+        if b >= 0 { layer = _target(d, b) }
+        for (k = 0; k < a; k++) { _instance(d, t, layer, p, k * gpu.INSTANCE) }
+    }
+}
+
+_in(p: ptr, o: int, k: int) -> float { return mem.get_float32(p, o + k * 4) }
+
+_clamp01(v: float) -> float {
+    if v < 0.0 { return 0.0 }
+    if v > 1.0 { return 1.0 }
+    return v
+}
+
+_abs(v: float) -> float {
+    if v < 0.0 { return -v }
+    return v
+}
+
+// One instance: every pixel of its box, inside the scissor, source over.
+_instance(d: *Soft, t: ptr, layer: ptr, p: ptr, o: int) {
+    x0 = _in(p, o, 0) as int
+    y0 = _in(p, o, 1) as int
+    x1 = _in(p, o, 2) as int
+    y1 = _in(p, o, 3) as int
+    if x0 < d.sx0 { x0 = d.sx0 }
+    if y0 < d.sy0 { y0 = d.sy0 }
+    if x1 > d.sx1 { x1 = d.sx1 }
+    if y1 > d.sy1 { y1 = d.sy1 }
+    for (y = y0; y < y1; y++) {
+        for (x = x0; x < x1; x++) {
+            r, g, bl, al = _pixel(d, layer, p, o, x, y)
+            if al <= 0.0 && r <= 0.0 && g <= 0.0 && bl <= 0.0 { continue }
+            q = (y * d.w + x) * 4
+            keep = 1.0 - al
+            _1 = mem.set_byte_unchecked(t, q, _byte(r + mem.get_byte_unchecked(t, q) / 255.0 * keep))
+            _2 = mem.set_byte_unchecked(t, q + 1, _byte(g + mem.get_byte_unchecked(t, q + 1) / 255.0 * keep))
+            _3 = mem.set_byte_unchecked(t, q + 2, _byte(bl + mem.get_byte_unchecked(t, q + 2) / 255.0 * keep))
+            _4 = mem.set_byte_unchecked(t, q + 3, _byte(al + mem.get_byte_unchecked(t, q + 3) / 255.0 * keep))
+        }
+    }
+}
+
+_byte(v: float) -> int {
+    n = (v * 255.0 + 0.5) as int
+    if n < 0 { return 0 }
+    if n > 255 { return 255 }
+    return n
+}
+
+// How finely the pixel whose centre is (lx, ly), in the shape's units, is
+// cut up: 1 where its coverage is a matter of straight sides or is all or
+// nothing, CUTS where a curved edge passes within a pixel and a half of it.
+// A straight side's coverage is exact from one sample (_sides); a curve's
+// is not.
+const CUTS: int = 4
+
+_cuts(p: ptr, o: int, mode: int, lx: float, ly: float) -> int {
+    k = _in(p, o, 18)
+    if mode == gpu.MODE_RECT {
+        rx = _in(p, o, 8)
+        if rx <= 0.0 { return 1 }
+        ry = _in(p, o, 9)
+        qx = math.max_float(_in(p, o, 4) + rx - lx, lx - (_in(p, o, 6) - rx))
+        qy = math.max_float(_in(p, o, 5) + ry - ly, ly - (_in(p, o, 7) - ry))
+        if qx * k <= -1.0 || qy * k <= -1.0 { return 1 }
+        // in reach of a corner's square: only within a pixel and a half of
+        // its curve
+        ux = math.max_float(qx, 0.0) / rx
+        uy = math.max_float(qy, 0.0) / ry
+        slope = math.sqrt(ux * ux / (rx * rx) + uy * uy / (ry * ry))
+        if slope <= 0.0 { return 1 }
+        dist = (ux * ux + uy * uy - 1.0) / (2.0 * slope) * k
+        if dist < -1.5 || dist > 1.5 { return 1 }
+        return CUTS
+    }
+    dx = lx - _in(p, o, 4)
+    dy = ly - _in(p, o, 5)
+    far = math.sqrt(dx * dx + dy * dy)
+    rad = _in(p, o, 6)
+    hw = 0.0
+    if mode == gpu.MODE_RING { hw = _in(p, o, 7) }
+    if _abs(far - rad - hw) * k < 1.0 { return CUTS }
+    if mode == gpu.MODE_RING && _abs(far - rad + hw) * k < 1.0 { return CUTS }
+    return 1
+}
+
+// How much of a square of side 1 is on the inside of a straight line: the
+// centre is `t` inside it (less than 0: outside), and the way the line
+// faces is (a, b), both 0 or more, of length 1. Exact.
+_half(t: float, a: float, b: float) -> float {
+    if b > a { w = a; a = b; b = w }
+    reach = (a + b) / 2.0
+    if t >= reach { return 1.0 }
+    if t <= -reach { return 0.0 }
+    if _abs(t) <= (a - b) / 2.0 { return 0.5 + t / a }
+    u = reach - _abs(t)
+    small = u * u / (2.0 * a * b)
+    if t > 0.0 { return 1.0 - small }
+    return small
+}
+
+// A rectangle's straight sides: how much of the pixel whose centre is
+// (lx, ly), in the shape's units, is between each pair, exactly.
+_sides(p: ptr, o: int, lx: float, ly: float) -> float {
+    ia = _in(p, o, 12)
+    ib = _in(p, o, 13)
+    ic = _in(p, o, 14)
+    id = _in(p, o, 15)
+    gx = math.sqrt(ia * ia + ic * ic)
+    gy = math.sqrt(ib * ib + id * id)
+    cov = (_half((lx - _in(p, o, 4)) / gx, _abs(ia) / gx, _abs(ic) / gx) + _half((_in(p, o, 6) - lx) / gx, _abs(ia) / gx, _abs(ic) / gx) - 1.0) *
+          (_half((ly - _in(p, o, 5)) / gy, _abs(ib) / gy, _abs(id) / gy) + _half((_in(p, o, 7) - ly) / gy, _abs(ib) / gy, _abs(id) / gy) - 1.0)
+    if cov < 0.0 { return 0.0 }
+    return cov
+}
+
+// The coverage of a square a `fine`th of a pixel a side, centre (lx, ly),
+// by a curve, from the distance to it: a rectangle's rounded corners (1
+// outside the corners' squares, where there is no curve), a disc, a ring.
+_curve(p: ptr, o: int, mode: int, lx: float, ly: float, fine: float) -> float {
+    k = _in(p, o, 18) * fine
+    if mode == gpu.MODE_RECT {
+        rx = _in(p, o, 8)
+        if rx <= 0.0 { return 1.0 }
+        ry = _in(p, o, 9)
+        qx = math.max_float(_in(p, o, 4) + rx - lx, lx - (_in(p, o, 6) - rx))
+        qy = math.max_float(_in(p, o, 5) + ry - ly, ly - (_in(p, o, 7) - ry))
+        if qx <= 0.0 || qy <= 0.0 { return 1.0 }
+        u = qx / rx
+        v = qy / ry
+        slope = math.sqrt(u * u / (rx * rx) + v * v / (ry * ry))
+        return _clamp01(0.5 - (u * u + v * v - 1.0) / (2.0 * slope) * k)
+    }
+    dx = lx - _in(p, o, 4)
+    dy = ly - _in(p, o, 5)
+    far = math.sqrt(dx * dx + dy * dy)
+    rad = _in(p, o, 6)
+    if mode == gpu.MODE_DISC { return _clamp01(0.5 - (far - rad) * k) }
+    hw = _in(p, o, 7)
+    return _clamp01(0.5 - (far - rad - hw) * k) - _clamp01(0.5 - (far - rad + hw) * k)
+}
+
+// THE SHADER. What the instance at `o` of `p` gives the pixel (x, y):
+// premultiplied r g b a, 0..1. vgcore.gl's fragment shader is this.
+_pixel(d: *Soft, layer: ptr, p: ptr, o: int, x: int, y: int) -> (float, float, float, float) {
+    mode = _in(p, o, 10) as int
+    opacity = _in(p, o, 11)
+    r = _in(p, o, 20)
+    g = _in(p, o, 21)
+    bl = _in(p, o, 22)
+    al = _in(p, o, 23)
+    cov = 1.0
+    if mode <= gpu.MODE_RING {
+        // the pixel's centre, in the shape's own units
+        px = x + 0.5
+        py = y + 0.5
+        lx = _in(p, o, 12) * px + _in(p, o, 14) * py + _in(p, o, 16)
+        ly = _in(p, o, 13) * px + _in(p, o, 15) * py + _in(p, o, 17)
+        // a curve's part: from one sample, or near the curve from the
+        // pixel as CUTS x CUTS smaller ones
+        cuts = _cuts(p, o, mode, lx, ly)
+        if cuts == 1 {
+            cov = _curve(p, o, mode, lx, ly, 1.0)
+        } else {
+            cov = 0.0
+            for (j = 0; j < cuts; j++) {
+                for (i = 0; i < cuts; i++) {
+                    ox = (i + 0.5) / cuts - 0.5
+                    oy = (j + 0.5) / cuts - 0.5
+                    cov = cov + _curve(p, o, mode, lx + _in(p, o, 12) * ox + _in(p, o, 14) * oy,
+                                       ly + _in(p, o, 13) * ox + _in(p, o, 15) * oy, cuts * 1.0)
+                }
+            }
+            cov = cov / (cuts * cuts)
+        }
+        // a rectangle is also inside its straight sides
+        if mode == gpu.MODE_RECT { cov = math.min_float(cov, _sides(p, o, lx, ly)) }
+    }
+    if mode == gpu.MODE_COVER {
+        cov = mem.get_byte_unchecked(d.cover, (y + (_in(p, o, 25) as int)) * d.side + x + (_in(p, o, 24) as int)) / 255.0
+    }
+    if mode == gpu.MODE_COLOUR {
+        q = ((y + (_in(p, o, 25) as int)) * d.side + x + (_in(p, o, 24) as int)) * 4
+        r = mem.get_byte_unchecked(d.colour, q) / 255.0
+        g = mem.get_byte_unchecked(d.colour, q + 1) / 255.0
+        bl = mem.get_byte_unchecked(d.colour, q + 2) / 255.0
+        al = mem.get_byte_unchecked(d.colour, q + 3) / 255.0
+        cov = opacity
+    }
+    if mode == gpu.MODE_LAYER {
+        q = (y * d.w + x) * 4
+        r = mem.get_byte_unchecked(layer, q) / 255.0
+        g = mem.get_byte_unchecked(layer, q + 1) / 255.0
+        bl = mem.get_byte_unchecked(layer, q + 2) / 255.0
+        al = mem.get_byte_unchecked(layer, q + 3) / 255.0
+        cov = opacity
+    }
+    if _in(p, o, 19) > 0.5 {
+        cov = cov * mem.get_byte_unchecked(d.cover, (y + (_in(p, o, 27) as int)) * d.side + x + (_in(p, o, 26) as int)) / 255.0
+    }
+    return r * cov, g * cov, bl * cov, al * cov
+}

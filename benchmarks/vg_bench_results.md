@@ -185,3 +185,57 @@ the matching); the kept scene is 10,000 items in 2,171,360 bytes, of 15
 orders, and one run. On the Windows VM every check passes (-O2 and -O0);
 its times were a factor of 1.5 apart between fastest and median, so are not
 given.
+
+## The GPU consumer (2026-12-25)
+
+`benchmarks/gpu_bench.sh`, each machine alone: the same records drawn by
+`vgcore.draw` and by `vgcore.gpu` on that machine's OpenGL, a context with
+no window. Microseconds, fastest then median; each GPU line ends with
+`glFinish`.
+
+```
+Mac mini (Apple M6, OpenGL 4.1 Metal, Apple clang -O2)
+page CPU whole                                  11128  11180
+page GPU whole, every tile made                 10620  10976
+page GPU whole, tiles kept                        494    524
+page CPU one card changed                         970    976
+page GPU one card changed                         195    213
+page GPU nothing changed                            0      0
+kept 10000 CPU whole                             4061   4171
+kept 10000 GPU whole                              713    730
+kept CPU one group of 100 moved                   127    208
+kept GPU one group of 100 moved                   354    374
+kept GPU one colour changed                       148    199
+
+Linux N100 (Mesa 26.3 on Intel UHD, ADL-N, gcc -O2)
+page CPU whole                                  47076  47090
+page GPU whole, every tile made                 48672  48828
+page GPU whole, tiles kept                       3586   3783
+page CPU one card changed                        4633   4652
+page GPU one card changed                         317    432
+page GPU nothing changed                            0      0
+kept 10000 CPU whole                            17151  17229
+kept 10000 GPU whole                            12618  13267
+kept CPU one group of 100 moved                   508    748
+kept GPU one group of 100 moved                   974   1187
+kept GPU one colour changed                       223    295
+```
+
+The page is 31 items: 29 quads (5 worked out in the shader), 23 tiles,
+11,130,714 bytes uploaded on a first frame and none after; 6 draw calls.
+The kept scene is 10,000 quads, all from the shader, in one call.
+
+What they say. The first frame is the CPU's work and an upload; every frame
+after is 23 times cheaper on the Mac and 13 on the N100. A small change to
+many small rectangles is cheaper on the CPU on both machines: a GPU frame
+costs 0.15 to 0.3 ms before it draws. On the N100 the 10,000 rounded
+rectangles were 20.6 ms with every corner pixel costing sixteen whole
+evaluations, and 12.6 once only the curve is sampled sixteen times and
+the straight sides once; with no sampling at all they are 5.5, which is
+what a cheaper estimate of a curved edge would be worth there.
+
+One number does not agree with the section above: the page drawn whole by
+`vgcore.draw` on the N100 is 47.1 ms in this program and 36.9 in
+`scene_bench`, on the same day, repeatably. It is the same call on the same
+records; the cause was not looked for. On the Mac the two agree (11.1 and
+11.3).

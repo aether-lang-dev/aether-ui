@@ -9,6 +9,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A GPU consumer of the scene records** (`vgcore/gpu.ae`), built to be
+  run like the format it reads. It turns a scene into instances, one quad
+  each, and asks nine operations of a device: `vgcore.gl` is that device on
+  OpenGL 3.3 core or ES 3.0, in a context the host has current, and
+  `vgcore.gpusoft` is it in plain memory, for a machine with no GPU and as
+  the statement of what the shader works out. Rectangles (rounded or not),
+  discs and rings are worked out in the shader, so one that moves, turns or
+  changes colour costs its 112 bytes; paths, strokes, glyphs, gradients and
+  pictures are tiles drawn by `vgcore.draw` and kept by what they are a
+  picture of, so a frame after the first uploads nothing for what did not
+  change shape. One program draws every kind: a run of items is one draw
+  call. The device's picture is kept, so a frame is drawn by the scene's
+  damage as on the CPU. An instance's fields are declared once
+  (`gpu_layout`) and the OpenGL program is made from that declaration.
+  `examples/gpuscene_demo` is a vg picture drawn this way in a `gpuview`.
+  On the device in memory it is within 2 in 255 of the CPU's picture where
+  tiles are used and within 17 on the curved edges the shader works out;
+  `vgcore/README.md` has the bounds, the numbers (the page at 1600 x 1200
+  with its tiles kept: 0.49 ms against the CPU's 11.1 on the Mac, 3.6
+  against 47.1 on an N100) and what is not written: a backdrop's blur is
+  still read back and done on the CPU, and no device but OpenGL exists.
+  `vgcore.scene` gains `scene_shape_hash`, `scene_path_hash` and
+  `scene_paint_hash`; `vgcore.draw` gains `draw_tile` and `draw_clip_tile`;
+  `vg.backend.records` gains `records_glyphs`. vg's canvases are drawn as
+  they were.
 - **A scene as records** (`vgcore/scene.ae`), a proposal built to be run:
   what to draw held as flat arrays (items of 64 bytes, with transforms,
   paints, clips and resources by index) that several consumers read.

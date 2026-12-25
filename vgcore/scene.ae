@@ -99,7 +99,7 @@ exports (
     scene_at, scene_in, scene_find, scene_id_box,
     scene_count, scene_kind, scene_flags, scene_item_id, scene_item_xf, scene_item_clip, scene_item_paint,
     scene_item_geom, scene_item_aux, scene_item_res, scene_item_link, scene_order, scene_box, scene_floats,
-    scene_items, scene_item_bytes, scene_orders,
+    scene_items, scene_item_bytes, scene_orders, scene_shape_hash, scene_path_hash, scene_paint_hash,
     GONE, FILL, STROKE, RECT, DISC, RING, GLYPHS, IMAGE, LAYER, LAYER_END, BACKDROP_TAKE, BACKDROP, HOST,
     F_EVENODD, F_HIDDEN, F_PIXELATED, F_RASTER, CAP_SHIFT, JOIN_SHIFT, FORM_POLY, MOST_DAMAGE, CELL_SHIFT
 )
@@ -1831,6 +1831,60 @@ _item_hash(s: *Scene, i: int) -> long {
         h = damage.hash_float(h, _f(s, aux))
         h = damage.hash_float(h, _f(s, aux + 1))
     }
+    return h
+}
+
+// scene_shape_hash(s, i) — a number for what item i is apart from where it
+// is put, what it is painted with and what clips it: its kind, its flags,
+// its geometry, a stroke's width and miter, its picture or face. A consumer
+// that keeps what it worked out for a shape (vgcore.gpu's tiles) keys it by
+// this and by whatever else it used.
+scene_shape_hash(p: ptr, i: int) -> long {
+    s = p as *Scene
+    o = i * ITEM
+    t = s.items
+    kind = mem.get_int_unchecked(t, o + I_KIND)
+    long h = damage.hash_start(kind)
+    h = damage.hash_long(h, (mem.get_int_unchecked(t, o + I_FLAGS) & ~(F_DIRTY | F_NEW | F_HIDDEN)) as long)
+    g = mem.get_int_unchecked(t, o + I_GEOM)
+    aux = mem.get_int_unchecked(t, o + I_AUX)
+    res = mem.get_int_unchecked(t, o + I_RES)
+    if res >= 0 { h = damage.hash_long(h, mem.get_long_unchecked(s.rss, res * RS + 32)) }
+    if g >= 0 {
+        if kind == FILL || kind == STROKE {
+            h = _path_hash(s, h, g)
+        } else {
+            n = 4
+            if kind == RECT { n = 10 }
+            if kind == DISC { n = 7 }
+            if kind == RING { n = 8 }
+            if kind == IMAGE { n = 9 }
+            if kind == BACKDROP || kind == BACKDROP_TAKE { n = 9 }
+            if kind == GLYPHS { n = 8 + (_f(s, g + 7) as int) * 2 }
+            for (k = 4; k < n; k++) { h = damage.hash_float(h, _f(s, g + k)) }
+        }
+    }
+    if kind == STROKE && aux >= 0 {
+        h = damage.hash_float(h, _f(s, aux))
+        h = damage.hash_float(h, _f(s, aux + 1))
+    }
+    return h
+}
+
+// The same for a path by itself (a clip's outline), and for a paint.
+scene_path_hash(p: ptr, g: int) -> long {
+    s = p as *Scene
+    if g < 0 { return 0 }
+    return _path_hash(s, damage.hash_start(82), g)
+}
+scene_paint_hash(p: ptr, paint: int) -> long {
+    s = p as *Scene
+    if paint < 0 { return 0 }
+    o = mem.get_int_unchecked(s.pns, paint * PN)
+    n = 7
+    if _f(s, o) != 0.0 { n = PAINT_HEAD + (_f(s, o + 2) as int) * 5 }
+    long h = damage.hash_start(77)
+    for (i = 0; i < n; i++) { h = damage.hash_float(h, _f(s, o + i)) }
     return h
 }
 

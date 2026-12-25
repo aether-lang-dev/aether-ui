@@ -36,7 +36,7 @@
 
 exports (
     draw_new, draw_free, draw_width, draw_height, draw_pixels, draw_at,
-    draw_scene, draw_damage, draw_items, draw_rect,
+    draw_scene, draw_damage, draw_items, draw_rect, draw_tile, draw_clip_tile,
     draw_glyph_source, draw_glyph_point, draw_glyph_contour,
     draw_work, draw_skipped, draw_drawn,
     NONE, PART, ALL
@@ -103,6 +103,8 @@ struct Draw {
     n_rows: int      //   rows composited,
     n_px: int        //   and the pixels those rows looked at
     skipped: int     // items not drawn as asked
+    white: int       // 1: a plain colour is painted as opaque white (draw_tile)
+    real_a: float    //   and this is the alpha it had
     drawn: int       // items drawn in the last draw
 }
 
@@ -148,6 +150,8 @@ draw_new(w: int, h: int) -> ptr {
     d.n_px = 0
     d.skipped = 0
     d.drawn = 0
+    d.white = 0
+    d.real_a = 1.0
     return d as ptr
 }
 
@@ -287,6 +291,92 @@ draw_items(p: ptr, s: ptr, list: ptr, n: int) {
     scene.scene_settle(s)
     _counts(d)
     _pass(d, s, 0, 0, d.w, d.h, 0, list, n)
+}
+
+// ─── one item, for a consumer that composites ────────────────────
+
+// draw_tile(d, s, i, white) — item i by itself on this picture, within its
+// box and nowhere else: not clipped, and what was in the box is gone. With
+// `white` 1 an item of one colour is painted opaque white, so the alpha of
+// each pixel is its coverage and the colour is the reader's to apply. 1
+// when it was drawn as asked, 0 when it could not be (draw_skipped's
+// cases) or is not a kind that paints. What vgcore.gpu makes its tiles of:
+// the same coverage, to the byte, as the item has in draw_scene.
+draw_tile(p: ptr, s: ptr, i: int, white: int) -> int {
+    d = p as *Draw
+    kind = scene.scene_kind(s, i)
+    x0, y0, x1, y1 = scene.scene_box(s, i)
+    if x0 < 0 { x0 = 0 }
+    if y0 < 0 { y0 = 0 }
+    if x1 > d.w { x1 = d.w }
+    if y1 > d.h { y1 = d.h }
+    if x0 >= x1 || y0 >= y1 { return 0 }
+    d.s = scene.scene_scale(s)
+    outline.outline_set_scale(d.ol, d.s)
+    paint.paint_set_scale(d.pt, d.s)
+    d.part = 1
+    d.rx0 = x0
+    d.ry0 = y0
+    d.rx1 = x1
+    d.ry1 = y1
+    d.target = d.base
+    d.clip = null
+    d.lay_n = 0
+    surface.surface_clear_in(d.base, d.w, x0, y0, x1, y1)
+    d.white = white
+    was = d.skipped
+    ok = 0
+    if kind == scene.FILL { _do_fill(d, s, i); ok = 1 }
+    if kind == scene.STROKE { _do_stroke(d, s, i); ok = 1 }
+    if kind == scene.RECT { _do_rect(d, s, i); ok = 1 }
+    if kind == scene.DISC { _do_disc(d, s, i, 0); ok = 1 }
+    if kind == scene.RING { _do_disc(d, s, i, 1); ok = 1 }
+    if kind == scene.GLYPHS { _do_glyphs(d, s, i); ok = 1 }
+    if kind == scene.IMAGE { _do_image(d, s, i); ok = 1 }
+    if d.skipped != was { ok = 0 }
+    d.white = 0
+    d.part = 0
+    d.rx0 = 0
+    d.ry0 = 0
+    d.rx1 = d.w
+    d.ry1 = d.h
+    return ok
+}
+
+// draw_clip_tile(d, s, c, out, x0, y0, x1, y1) — clip c of the scene (and
+// every clip it is inside) as coverage, a byte a pixel, for the rectangle
+// given of the picture: (x1 - x0) * (y1 - y0) bytes at `out`, rows top
+// down. The mask draw_scene clips that clip's items with.
+draw_clip_tile(p: ptr, s: ptr, c: int, out: ptr, x0: int, y0: int, x1: int, y1: int) {
+    d = p as *Draw
+    if x0 < 0 || y0 < 0 || x1 > d.w || y1 > d.h || x0 >= x1 || y0 >= y1 { return }
+    d.s = scene.scene_scale(s)
+    outline.outline_set_scale(d.ol, d.s)
+    d.part = 0
+    d.rx0 = x0
+    d.ry0 = y0
+    d.rx1 = x1
+    d.ry1 = y1
+    d.clip = null
+    d.n_clips = scene.scene_clip_count(s)
+    d.clips = malloc(d.n_clips * 8 + 8)
+    _c = mem.set(d.clips, 0, d.n_clips * 8 + 8)
+    m = _clip_mask(d, s, c)
+    bw = x1 - x0
+    for (y = y0; y < y1; y++) {
+        _r = mem.copy_at(out, ((y - y0) * bw) as long, m, (y * d.w + x0) as long, bw as long)
+    }
+    for (k = 0; k < d.n_clips; k++) {
+        q = mem.get_ptr_unchecked(d.clips, k * 8)
+        if q != null { free(q) }
+    }
+    free(d.clips)
+    d.clips = null
+    d.clip = null
+    d.rx0 = 0
+    d.ry0 = 0
+    d.rx1 = d.w
+    d.ry1 = d.h
 }
 
 _counts(d: *Draw) {
@@ -468,7 +558,12 @@ _set_paint(d: *Draw, s: ptr, pn: int, xf: int) -> int {
     kind = floatarr.get_unchecked(f, o) as int
     if kind == 0 {
         a = floatarr.get_unchecked(f, o + 6)
-        paint.paint_solid(d.pt, floatarr.get_unchecked(f, o + 3), floatarr.get_unchecked(f, o + 4), floatarr.get_unchecked(f, o + 5), a)
+        d.real_a = a
+        if d.white == 1 {
+            paint.paint_solid(d.pt, 255.0, 255.0, 255.0, 1.0)
+        } else {
+            paint.paint_solid(d.pt, floatarr.get_unchecked(f, o + 3), floatarr.get_unchecked(f, o + 4), floatarr.get_unchecked(f, o + 5), a)
+        }
         if a <= 0.0 { return 0 }
         return 1
     }
@@ -722,6 +817,8 @@ _do_glyphs(d: *Draw, s: ptr, i: int) {
     if xf <= 0 { em = size * d.s }
     solid = 0
     if paint.paint_kind(d.pt) == paint.SOLID && paint.paint_a(d.pt) >= 0.999 { solid = 1 }
+    // (as white for a tile, it is the colour it stands for that decides)
+    if d.white == 1 && d.real_a < 0.999 { solid = 0 }
     if upright == 1 && solid == 1 && em <= GLYPH_MOST_EM && em > 0.0 && d.w >= 200 && d.mask_mode == 0 {
         fi = -1
         for (k = 0; k < d.n_faces; k++) {

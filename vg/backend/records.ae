@@ -32,7 +32,7 @@
 
 exports (
     records_backend_new, records_free, records_scene, records_drawer, records_set_scale, records_scale,
-    records_begin, records_end, records_draw, records_pixels, records_width, records_height
+    records_begin, records_end, records_draw, records_pixels, records_width, records_height, records_glyphs
 )
 
 import std.string
@@ -62,6 +62,24 @@ extern aether_ui_text_measure(size: float, text: string) -> float
 const MITER_LIMIT: float = 4.0
 const GLYPH_MOST_EM: float = 64.0
 const GLYPH_FACES: int = 16
+
+// records_glyphs(drawer) — a vgcore.draw gets its glyph outlines from vg's
+// font module from now on: this backend's own drawer, and any other
+// consumer's that draws this backend's scene (vgcore.gpu's, which makes its
+// tiles with one: records_glyphs(gpu.gpu_drawer(g))).
+records_glyphs(drawer: ptr) {
+    draw.draw_glyph_source(drawer) callback |sink: ptr, face: ptr, gid: int, chords: int| {
+        o = font.font_glyph_outlines(face, gid, chords)
+        start = 0
+        for (ci = 0; ci < font.outl_nctrs(o); ci++) {
+            last = font.outl_ctr_end(o, ci)
+            for (i = start; i <= last; i++) { draw.draw_glyph_point(sink, font.outl_px(o, i), font.outl_py(o, i)) }
+            draw.draw_glyph_contour(sink)
+            start = last + 1
+        }
+        font.outl_free(o)
+    }
+}
 
 struct RecBackend {
     w: int
@@ -97,17 +115,7 @@ records_backend_new(w: int, h: int) -> ptr {
     b.n_groups = 0
     b.faces = malloc(GLYPH_FACES * 8)
     b.n_faces = 0
-    draw.draw_glyph_source(b.dr) callback |sink: ptr, face: ptr, gid: int, chords: int| {
-        o = font.font_glyph_outlines(face, gid, chords)
-        start = 0
-        for (ci = 0; ci < font.outl_nctrs(o); ci++) {
-            last = font.outl_ctr_end(o, ci)
-            for (i = start; i <= last; i++) { draw.draw_glyph_point(sink, font.outl_px(o, i), font.outl_py(o, i)) }
-            draw.draw_glyph_contour(sink)
-            start = last + 1
-        }
-        font.outl_free(o)
-    }
+    records_glyphs(b.dr)
     d = dispatch.backend_make(b) callback |be: ptr, op: int, opts: ptr| {
         return _op(be, op, opts)
     }

@@ -1,0 +1,119 @@
+// test_gpu_scenes.ae — vg's reference scenes on the GPU consumer.
+//
+// vg.backend.records turns a vg scene into vgcore.scene records. Here the
+// same records are drawn twice: by vgcore.draw (which test_records.ae
+// holds to vg.backend.pixels byte for byte) and by vgcore.gpu on the
+// device that is plain memory. Real text, shadows, gradients, clips and
+// frosted glass, at one and two pixels to a unit.
+
+import std.mem
+import std.string
+import vg
+import vgcore.scene
+import vgcore.draw
+import vgcore.gpu
+import vgcore.gpusoft
+import vg.backend.records
+import vg.test.scenes (scene_count, scene_name, surface_poke,
+                       surface_rec, surface_rec_of_scale, surface_rec_draw, surface_rec_give, surface_rec_kind, surface_rec_backend)
+
+extern exit(code: int)
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+
+var g_fail: int = 0
+
+ok(label: string, cond: int) {
+    if cond == 1 { println("  PASS: ${label}") }
+    else { println("  FAIL: ${label}"); g_fail = g_fail + 1 }
+}
+
+var g_worst: int = 0
+var g_over: int = 0
+apart(a: ptr, b: ptr, n: int, near: int) {
+    g_worst = 0
+    g_over = 0
+    for (p = 0; p < n; p++) {
+        far = 0
+        for (c = 0; c < 4; c++) {
+            d = mem.get_byte_unchecked(a, p * 4 + c) - mem.get_byte_unchecked(b, p * 4 + c)
+            if d < 0 { d = -d }
+            if d > far { far = d }
+        }
+        if far > near { g_over = g_over + 1 }
+        if far > g_worst { g_worst = far }
+    }
+}
+
+// One surface's records on the GPU consumer: how far from the CPU's.
+held(rec: ptr, curves: int) {
+    want = surface_rec_draw(rec)
+    be = surface_rec_backend(rec)
+    w = records.records_width(be)
+    h = records.records_height(be)
+    g = gpu.gpu_new(w, h)
+    sd = gpusoft.soft_attach(g)
+    records.records_glyphs(gpu.gpu_drawer(g))
+    gpu.gpu_set_curves(g, curves)
+    sc = records.records_scene(be)
+    gpu.gpu_scene(g, sc)
+    apart(want, gpusoft.soft_pixels(sd), w * h, 2)
+    if gpu.gpu_skipped(g) != draw.draw_skipped(records.records_drawer(be)) { g_worst = 999 }
+    gpu.gpu_free(g)
+    gpusoft.soft_free(sd)
+}
+
+main() {
+    _f = vg.use_font("fonts/DejaVuSans-Bold.ttf")
+    println("-- every reference scene, the GPU consumer against the CPU's --")
+    for (i = 0; i < scene_count(); i++) {
+        for (scale = 1; scale <= 2; scale++) {
+            held(surface_rec(i, scale), 0)
+            ok("${scene_name(i)} x${scale}, curves as tiles: within 2 of 255 (furthest ${g_worst})", g_worst <= 2)
+            held(surface_rec(i, scale), 1)
+            ok("${scene_name(i)} x${scale}, curves in the shader: within 24 (furthest ${g_worst}, ${g_over} pixels over 2)", g_worst <= 24)
+        }
+        held(surface_rec_of_scale(i, 2), 1)
+        ok("${scene_name(i)} at a backend scale of 2: within 24 (furthest ${g_worst})", g_worst <= 24)
+    }
+
+    println("-- frames of the page, by what they change --")
+    rec = surface_rec(7, 2)
+    be = surface_rec_backend(rec)
+    w = records.records_width(be)
+    h = records.records_height(be)
+    g = gpu.gpu_new(w, h)
+    sd = gpusoft.soft_attach(g)
+    records.records_glyphs(gpu.gpu_drawer(g))
+    sc = records.records_scene(be)
+    // (records_draw clears the scene's damage: the GPU consumer reads it
+    // between the frame being given and that)
+    surface_rec_give(rec)
+    ok("the first frame is drawn whole", gpu.gpu_damage(g, sc) == gpu.ALL)
+    _k0 = records.records_draw(be)
+    first_up = gpu.gpu_uploaded(g)
+    surface_rec_give(rec)
+    ok("the same frame again: the device is not spoken to", gpu.gpu_damage(g, sc) == gpu.NONE)
+    _k1 = records.records_draw(be)
+    far = 0
+    parts = 0
+    most_up = 0
+    for (n = 1; n <= 4; n++) {
+        _p = surface_poke(n)
+        surface_rec_give(rec)
+        if gpu.gpu_damage(g, sc) == gpu.PART { parts = parts + 1 }
+        if gpu.gpu_uploaded(g) > most_up { most_up = gpu.gpu_uploaded(g) }
+        _k2 = records.records_draw(be)
+        apart(records.records_pixels(be), gpusoft.soft_pixels(sd), w * h, 2)
+        if g_worst > far { far = g_worst }
+    }
+    ok("a card changes colour, four times: each drawn in part", parts == 4)
+    ok("and the picture is the CPU's but for curves (furthest ${far})", far <= 24)
+    println("    bytes uploaded: first frame ${first_up}, most in a frame after ${most_up}")
+    ok("a frame that changes a colour uploads nothing", most_up == 0)
+    gpu.gpu_free(g)
+    gpusoft.soft_free(sd)
+
+    if g_fail > 0 { println("${g_fail} failed"); exit(1) }
+    println("all passed")
+}

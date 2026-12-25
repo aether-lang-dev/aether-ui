@@ -1,0 +1,638 @@
+// vgcore/gl.ae — vgcore.gpu's device, on OpenGL.
+//
+// The nine operations of vgcore/gpu.ae on OpenGL 3.3 core or OpenGL ES
+// 3.0. It makes no context and opens no window: the host has one current
+// when it calls here (aether-ui's gpuview, GLFW, EGL, CGL), and this draws
+// into textures of its own. gl_present copies the picture to the host's
+// framebuffer.
+//
+//   g = gpu.gpu_new(800, 600)
+//   d = gl.gl_attach(g)                   // a context is current
+//   if gl.gl_ok(d) == 0 { … gl.gl_why(d) … }
+//   gpu.gpu_scene(g, s)
+//   gl.gl_present(d, 0, 0, 0, 800, 600)   // onto framebuffer 0
+//
+// The whole of it is one program, drawn as instanced quads; what a pixel
+// of a quad gets is vgcore/gpusoft.ae's _pixel, line for line. The program
+// is described where it is made (_pipeline, below): its inputs are
+// gpu_layout's fields, so this file and vgcore.gpu cannot disagree about
+// what an instance is.
+//
+// The picture has its rows top down, as everything in vgcore has: device
+// y = 0 is the texture's row 0, so a pixel is its texel with no flipping
+// anywhere, and gl_present turns it over once for a window, whose rows
+// OpenGL counts from the bottom.
+//
+// What it links is named below, a platform at a time, for `ae build` and
+// aeb; a program built by hand gives the same flags. Windows has no OpenGL
+// past 1.1 to link to: there the newer functions are asked for by name at
+// run time, which vgcore/gl_win32.c does.
+//
+// Nothing of the toolkit and nothing of vg (ci.sh keeps it so).
+
+exports ( gl_attach, gl_free, gl_ok, gl_why, gl_present, gl_read, gl_texture, sampler, inputs, over )
+
+import std.mem
+import std.string
+import vgcore.gpu
+
+when target.platform == "macos" {
+    @link("-framework OpenGL")
+} else when target.platform == "ios" {
+    @link("-framework OpenGLES")
+} else when target.platform == "android" {
+    @link("-lGLESv3")
+} else when target.platform == "windows" {
+    @source("gl_win32.c")
+    @link("-lopengl32")
+} else {
+    @link("-lGL")
+}
+
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+extern strdup(s: string) -> ptr
+extern strstr(hay: ptr, needle: string) -> ptr
+extern puts(s: ptr) -> int
+
+extern glGetString(name: int) -> ptr
+extern glGetError() -> int
+extern glGetIntegerv(name: int, out: ptr)
+extern glEnable(cap: int)
+extern glDisable(cap: int)
+extern glViewport(x: int, y: int, w: int, h: int)
+extern glScissor(x: int, y: int, w: int, h: int)
+extern glClearColor(r: f32, g: f32, b: f32, a: f32)
+extern glClear(mask: int)
+extern glBlendFunc(src: int, dst: int)
+extern glPixelStorei(name: int, v: int)
+extern glGenTextures(n: int, out: ptr)
+extern glDeleteTextures(n: int, ids: ptr)
+extern glBindTexture(target: int, id: int)
+extern glActiveTexture(unit: int)
+extern glTexParameteri(target: int, name: int, v: int)
+extern glTexImage2D(target: int, level: int, inner: int, w: int, h: int, border: int, format: int, kind: int, data: ptr)
+extern glTexSubImage2D(target: int, level: int, x: int, y: int, w: int, h: int, format: int, kind: int, data: ptr)
+extern glReadPixels(x: int, y: int, w: int, h: int, format: int, kind: int, out: ptr)
+extern glGenFramebuffers(n: int, out: ptr)
+extern glDeleteFramebuffers(n: int, ids: ptr)
+extern glBindFramebuffer(target: int, id: int)
+extern glFramebufferTexture2D(target: int, attach: int, textarget: int, tex: int, level: int)
+extern glCheckFramebufferStatus(target: int) -> int
+extern glBlitFramebuffer(sx0: int, sy0: int, sx1: int, sy1: int, dx0: int, dy0: int, dx1: int, dy1: int, mask: int, filter: int)
+extern glCreateShader(kind: int) -> int
+extern glShaderSource(shader: int, count: int, strings: ptr, lengths: ptr)
+extern glCompileShader(shader: int)
+extern glGetShaderiv(shader: int, name: int, out: ptr)
+extern glGetShaderInfoLog(shader: int, room: int, len: ptr, out: ptr)
+extern glDeleteShader(shader: int)
+extern glCreateProgram() -> int
+extern glAttachShader(prog: int, shader: int)
+extern glBindAttribLocation(prog: int, index: int, name: string)
+extern glLinkProgram(prog: int)
+extern glGetProgramiv(prog: int, name: int, out: ptr)
+extern glGetProgramInfoLog(prog: int, room: int, len: ptr, out: ptr)
+extern glUseProgram(prog: int)
+extern glDeleteProgram(prog: int)
+extern glGetUniformLocation(prog: int, name: string) -> int
+extern glUniform1i(loc: int, v: int)
+extern glUniform2f(loc: int, x: f32, y: f32)
+extern glGenVertexArrays(n: int, out: ptr)
+extern glDeleteVertexArrays(n: int, ids: ptr)
+extern glBindVertexArray(id: int)
+extern glGenBuffers(n: int, out: ptr)
+extern glDeleteBuffers(n: int, ids: ptr)
+extern glBindBuffer(target: int, id: int)
+extern glBufferData(target: int, size: long, data: ptr, usage: int)
+extern glEnableVertexAttribArray(index: int)
+extern glVertexAttribPointer(index: int, size: int, kind: int, normalized: int, stride: int, at: ptr)
+extern glVertexAttribDivisor(index: int, divisor: int)
+extern glDrawArraysInstanced(mode: int, first: int, count: int, instances: int)
+
+const GL_TEXTURE_2D: int = 3553
+const GL_RED: int = 6403
+const GL_R8: int = 33321
+const GL_RGBA: int = 6408
+const GL_RGBA8: int = 32856
+const GL_UNSIGNED_BYTE: int = 5121
+const GL_FLOAT: int = 5126
+const GL_NEAREST: int = 9728
+const GL_TEXTURE_MAG_FILTER: int = 10240
+const GL_TEXTURE_MIN_FILTER: int = 10241
+const GL_TEXTURE_WRAP_S: int = 10242
+const GL_TEXTURE_WRAP_T: int = 10243
+const GL_CLAMP_TO_EDGE: int = 33071
+const GL_FRAMEBUFFER: int = 36160
+const GL_READ_FRAMEBUFFER: int = 36008
+const GL_DRAW_FRAMEBUFFER: int = 36009
+const GL_COLOR_ATTACHMENT0: int = 36064
+const GL_FRAMEBUFFER_COMPLETE: int = 36053
+const GL_FRAMEBUFFER_BINDING: int = 36006
+const GL_BLEND: int = 3042
+const GL_SCISSOR_TEST: int = 3089
+const GL_DEPTH_TEST: int = 2929
+const GL_STENCIL_TEST: int = 2960
+const GL_CULL_FACE: int = 2884
+const GL_DITHER: int = 3024
+const GL_ONE: int = 1
+const GL_ONE_MINUS_SRC_ALPHA: int = 771
+const GL_COLOR_BUFFER_BIT: int = 16384
+const GL_VERTEX_SHADER: int = 35633
+const GL_FRAGMENT_SHADER: int = 35632
+const GL_COMPILE_STATUS: int = 35713
+const GL_LINK_STATUS: int = 35714
+const GL_ARRAY_BUFFER: int = 34962
+const GL_STREAM_DRAW: int = 35040
+const GL_TRIANGLE_STRIP: int = 5
+const GL_TEXTURE0: int = 33984
+const GL_UNPACK_ALIGNMENT: int = 3317
+const GL_PACK_ALIGNMENT: int = 3333
+const GL_VERSION: int = 7938
+
+const DEEPEST: int = 32
+
+struct Gl {
+    w: int
+    h: int
+    side: int
+    ok: int
+    why: string
+    es: int
+    prog: int
+    vao: int
+    vbo: int
+    u_size: int
+    fbos: ptr        // DEEPEST ints: a framebuffer a target, 0 until first drawn into
+    texs: ptr        //   and its texture
+    cover: int       // the atlases
+    colour: int
+    cur: int
+    sx0: int
+    sy0: int
+    sx1: int
+    sy1: int
+    host: int        // the framebuffer that was bound when the frame began
+    one: ptr         // 8 bytes: where GL writes a number
+    // while the program is being described
+    n_in: int
+    vs_in: string
+    vs_out: string
+    fs_in: string
+    n_tex: int
+    fs_tex: string
+}
+
+// gl_attach(g) — g draws with OpenGL from now on. A context is current,
+// here and whenever g draws. Ask gl_ok: 0 when the program could not be
+// made (gl_why says what the compiler said), and then g draws nothing.
+gl_attach(g: ptr) -> ptr {
+    d = malloc(sizeof(Gl)) as *Gl
+    d.w = gpu.gpu_width(g)
+    d.h = gpu.gpu_height(g)
+    d.side = 0
+    d.ok = 0
+    d.why = ""
+    d.es = 0
+    d.prog = 0
+    d.vao = 0
+    d.vbo = 0
+    d.u_size = -1
+    d.fbos = malloc(DEEPEST * 4)
+    d.texs = malloc(DEEPEST * 4)
+    _z1 = mem.set(d.fbos, 0, DEEPEST * 4)
+    _z2 = mem.set(d.texs, 0, DEEPEST * 4)
+    d.cover = 0
+    d.colour = 0
+    d.cur = 0
+    d.sx0 = 0
+    d.sy0 = 0
+    d.sx1 = d.w
+    d.sy1 = d.h
+    d.host = 0
+    d.one = malloc(16)
+    d.n_in = 0
+    d.vs_in = ""
+    d.vs_out = ""
+    d.fs_in = ""
+    d.n_tex = 0
+    d.fs_tex = ""
+    version = glGetString(GL_VERSION)
+    if version == null {
+        d.why = "no OpenGL context is current"
+    } else {
+        if strstr(version, "OpenGL ES") != null { d.es = 1 }
+        _pipeline(d)
+    }
+    gpu.gpu_device(g, d as ptr) callback |own: ptr, op: int, a: int, b: int, c: int, e: int, p: ptr| {
+        _op(own, op, a, b, c, e, p)
+    }
+    return d as ptr
+}
+
+gl_ok(p: ptr) -> int { d = p as *Gl; return d.ok }
+gl_why(p: ptr) -> string { d = p as *Gl; return d.why }
+
+// The texture the picture is in (RGBA8, premultiplied, row 0 the top), for
+// a host that would sooner draw it itself than have it copied.
+gl_texture(p: ptr) -> int { d = p as *Gl; return mem.get_int_unchecked(d.texs, 0) }
+
+gl_free(p: ptr) {
+    if p == null { return }
+    d = p as *Gl
+    for (k = 0; k < DEEPEST; k++) {
+        if mem.get_int_unchecked(d.fbos, k * 4) != 0 {
+            glDeleteFramebuffers(1, d.fbos + k * 4)
+            glDeleteTextures(1, d.texs + k * 4)
+        }
+    }
+    if d.cover != 0 {
+        _1 = mem.set_int_unchecked(d.one, 0, d.cover)
+        _2 = mem.set_int_unchecked(d.one, 4, d.colour)
+        glDeleteTextures(2, d.one)
+    }
+    if d.prog != 0 { glDeleteProgram(d.prog) }
+    if d.vbo != 0 {
+        _3 = mem.set_int_unchecked(d.one, 0, d.vbo)
+        glDeleteBuffers(1, d.one)
+        _4 = mem.set_int_unchecked(d.one, 0, d.vao)
+        glDeleteVertexArrays(1, d.one)
+    }
+    free(d.fbos)
+    free(d.texs)
+    free(d.one)
+    free(p)
+}
+
+// ─── the program, described ──────────────────────────────────────
+
+_describe(d: @into ptr) -> ptr { return d }
+
+// inputs() — an attribute a field of an instance, as vgcore.gpu lays it
+// out, each handed on to the fragment shader as it is.
+inputs(_ctx: ptr) {
+    d = _ctx as *Gl
+    gpu.gpu_layout() callback |name: string, floats: int, at: int| {
+        d.vs_in = "${d.vs_in}in vec${floats} ${name};\nflat out vec${floats} f_${name};\n"
+        d.vs_out = "${d.vs_out}    f_${name} = ${name};\n"
+        d.fs_in = "${d.fs_in}flat in vec${floats} f_${name};\n"
+        d.n_in = d.n_in + 1
+    }
+}
+
+// sampler(name) — the next texture unit, read texel for texel.
+sampler(_ctx: ptr, name: string) {
+    d = _ctx as *Gl
+    d.fs_tex = "${d.fs_tex}uniform sampler2D ${name};\n"
+    d.n_tex = d.n_tex + 1
+}
+
+// over() — what a fragment gives lands over what is there: both
+// premultiplied.
+over(_ctx: ptr) {
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
+}
+
+_pipeline(d: *Gl) {
+    _describe(d as ptr) {
+        inputs()              // box shape how back back2 colour from
+        sampler("cover")      // unit 0: the coverage atlas
+        sampler("colour")     // unit 1: the colour atlas
+        sampler("layer")      // unit 2: the layer being put down
+        over()
+    }
+    head = "#version 150\n"
+    if d.es == 1 { head = "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n" }
+    vs = "${head}uniform vec2 size;\n${d.vs_in}void main() {\n${d.vs_out}${_vertex()}"
+    fs = "${head}${d.fs_in}${d.fs_tex}out vec4 o;\n${_fragment()}"
+    v = _shader(d, GL_VERTEX_SHADER, vs)
+    f = _shader(d, GL_FRAGMENT_SHADER, fs)
+    if v == 0 || f == 0 { return }
+    d.prog = glCreateProgram()
+    glAttachShader(d.prog, v)
+    glAttachShader(d.prog, f)
+    index = 0
+    gpu.gpu_layout() callback |name: string, floats: int, at: int| {
+        glBindAttribLocation(d.prog, index, name)
+        index = index + 1
+    }
+    glLinkProgram(d.prog)
+    glDeleteShader(v)
+    glDeleteShader(f)
+    glGetProgramiv(d.prog, GL_LINK_STATUS, d.one)
+    if mem.get_int_unchecked(d.one, 0) == 0 {
+        log = malloc(2048)
+        _z = mem.set(log, 0, 2048)
+        glGetProgramInfoLog(d.prog, 2047, null, log)
+        d.why = "the program did not link: ${string.from_cstr(log)}"
+        free(log)
+        return
+    }
+    glUseProgram(d.prog)
+    d.u_size = glGetUniformLocation(d.prog, "size")
+    glUniform1i(glGetUniformLocation(d.prog, "cover"), 0)
+    glUniform1i(glGetUniformLocation(d.prog, "colour"), 1)
+    glUniform1i(glGetUniformLocation(d.prog, "layer"), 2)
+    glUseProgram(0)
+    // one buffer of instances, an attribute a field
+    glGenVertexArrays(1, d.one)
+    d.vao = mem.get_int_unchecked(d.one, 0)
+    glGenBuffers(1, d.one)
+    d.vbo = mem.get_int_unchecked(d.one, 0)
+    glBindVertexArray(d.vao)
+    glBindBuffer(GL_ARRAY_BUFFER, d.vbo)
+    slot = 0
+    gpu.gpu_layout() callback |name: string, floats: int, at: int| {
+        glEnableVertexAttribArray(slot)
+        glVertexAttribPointer(slot, floats, GL_FLOAT, 0, gpu.INSTANCE, mem.long_to_ptr((at * 4) as long))
+        glVertexAttribDivisor(slot, 1)
+        slot = slot + 1
+    }
+    glBindVertexArray(0)
+    glBindBuffer(GL_ARRAY_BUFFER, 0)
+    d.ok = 1
+}
+
+_shader(d: *Gl, kind: int, src: string) -> int {
+    sh = glCreateShader(kind)
+    text = strdup(src)
+    _1 = mem.set_ptr_unchecked(d.one, 0, text)
+    glShaderSource(sh, 1, d.one, null)
+    free(text)
+    glCompileShader(sh)
+    glGetShaderiv(sh, GL_COMPILE_STATUS, d.one)
+    if mem.get_int_unchecked(d.one, 0) != 0 { return sh }
+    log = malloc(2048)
+    _z = mem.set(log, 0, 2048)
+    glGetShaderInfoLog(sh, 2047, null, log)
+    which = "vertex"
+    if kind == GL_FRAGMENT_SHADER { which = "fragment" }
+    d.why = "the ${which} shader did not compile: ${string.from_cstr(log)}"
+    free(log)
+    return 0
+}
+
+// The quad: the four corners of the instance's box, device pixels to the
+// picture with no turning over.
+_vertex() -> string {
+    return "    vec2 c = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1));\n    gl_Position = vec4(mix(box.xy, box.zw, c) / size * 2.0 - 1.0, 0.0, 1.0);\n}\n"
+}
+
+// What a pixel of the quad gets: vgcore/gpusoft.ae's _half, _cuts, _sides,
+// _curve and _pixel, in GLSL.
+_fragment() -> string {
+    s = "float half_(float t, float a, float b) {\n"
+    s = "${s}    if (b > a) { float w = a; a = b; b = w; }\n"
+    s = "${s}    float reach = (a + b) / 2.0;\n"
+    s = "${s}    if (t >= reach) return 1.0;\n"
+    s = "${s}    if (t <= -reach) return 0.0;\n"
+    s = "${s}    if (abs(t) <= (a - b) / 2.0) return 0.5 + t / a;\n"
+    s = "${s}    float u = reach - abs(t);\n"
+    s = "${s}    float small = u * u / (2.0 * a * b);\n"
+    s = "${s}    return t > 0.0 ? 1.0 - small : small;\n"
+    s = "${s}}\n"
+    s = "${s}int cuts(int mode, vec2 l) {\n"
+    s = "${s}    float k = f_back2.z;\n"
+    s = "${s}    if (mode == 0) {\n"
+    s = "${s}        vec2 r = f_how.xy;\n"
+    s = "${s}        if (r.x <= 0.0) return 1;\n"
+    s = "${s}        vec2 q = max(f_shape.xy + r - l, l - (f_shape.zw - r));\n"
+    s = "${s}        if (q.x * k <= -1.0 || q.y * k <= -1.0) return 1;\n"
+    s = "${s}        vec2 u = max(q, 0.0) / r;\n"
+    s = "${s}        float slope = length(u / r);\n"
+    s = "${s}        if (slope <= 0.0) return 1;\n"
+    s = "${s}        float dist = (dot(u, u) - 1.0) / (2.0 * slope) * k;\n"
+    s = "${s}        return (dist < -1.5 || dist > 1.5) ? 1 : 4;\n"
+    s = "${s}    }\n"
+    s = "${s}    float far = length(l - f_shape.xy);\n"
+    s = "${s}    float hw = mode == 2 ? f_shape.w : 0.0;\n"
+    s = "${s}    if (abs(far - f_shape.z - hw) * k < 1.0) return 4;\n"
+    s = "${s}    if (mode == 2 && abs(far - f_shape.z + hw) * k < 1.0) return 4;\n"
+    s = "${s}    return 1;\n"
+    s = "${s}}\n"
+    s = "${s}float sides(vec2 l) {\n"
+    s = "${s}    vec2 wx = vec2(f_back.x, f_back.z);\n"
+    s = "${s}    vec2 wy = vec2(f_back.y, f_back.w);\n"
+    s = "${s}    float gx = length(wx);\n"
+    s = "${s}    float gy = length(wy);\n"
+    s = "${s}    vec2 nx = abs(wx) / gx;\n"
+    s = "${s}    vec2 ny = abs(wy) / gy;\n"
+    s = "${s}    float cov = (half_((l.x - f_shape.x) / gx, nx.x, nx.y) + half_((f_shape.z - l.x) / gx, nx.x, nx.y) - 1.0)\n"
+    s = "${s}              * (half_((l.y - f_shape.y) / gy, ny.x, ny.y) + half_((f_shape.w - l.y) / gy, ny.x, ny.y) - 1.0);\n"
+    s = "${s}    return max(cov, 0.0);\n"
+    s = "${s}}\n"
+    s = "${s}float curve(int mode, vec2 l, float fine) {\n"
+    s = "${s}    float k = f_back2.z * fine;\n"
+    s = "${s}    if (mode == 0) {\n"
+    s = "${s}        vec2 r = f_how.xy;\n"
+    s = "${s}        if (r.x <= 0.0) return 1.0;\n"
+    s = "${s}        vec2 q = max(f_shape.xy + r - l, l - (f_shape.zw - r));\n"
+    s = "${s}        if (q.x <= 0.0 || q.y <= 0.0) return 1.0;\n"
+    s = "${s}        vec2 u = q / r;\n"
+    s = "${s}        return clamp(0.5 - (dot(u, u) - 1.0) / (2.0 * length(u / r)) * k, 0.0, 1.0);\n"
+    s = "${s}    }\n"
+    s = "${s}    float far = length(l - f_shape.xy);\n"
+    s = "${s}    float rad = f_shape.z;\n"
+    s = "${s}    if (mode == 1) return clamp(0.5 - (far - rad) * k, 0.0, 1.0);\n"
+    s = "${s}    float hw = f_shape.w;\n"
+    s = "${s}    return clamp(0.5 - (far - rad - hw) * k, 0.0, 1.0) - clamp(0.5 - (far - rad + hw) * k, 0.0, 1.0);\n"
+    s = "${s}}\n"
+    s = "${s}void main() {\n"
+    s = "${s}    int mode = int(f_how.z + 0.5);\n"
+    s = "${s}    ivec2 px = ivec2(gl_FragCoord.xy);\n"
+    s = "${s}    vec4 c = f_colour;\n"
+    s = "${s}    float cov = 1.0;\n"
+    s = "${s}    if (mode <= 2) {\n"
+    s = "${s}        vec2 p = gl_FragCoord.xy;\n"
+    s = "${s}        vec2 l = vec2(f_back.x * p.x + f_back.z * p.y + f_back2.x, f_back.y * p.x + f_back.w * p.y + f_back2.y);\n"
+    s = "${s}        if (cuts(mode, l) == 1) {\n"
+    s = "${s}            cov = curve(mode, l, 1.0);\n"
+    s = "${s}        } else {\n"
+    s = "${s}            cov = 0.0;\n"
+    s = "${s}            for (int j = 0; j < 4; j++) {\n"
+    s = "${s}                for (int i = 0; i < 4; i++) {\n"
+    s = "${s}                    vec2 off = (vec2(float(i), float(j)) + 0.5) / 4.0 - 0.5;\n"
+    s = "${s}                    cov += curve(mode, l + vec2(f_back.x * off.x + f_back.z * off.y, f_back.y * off.x + f_back.w * off.y), 4.0);\n"
+    s = "${s}                }\n"
+    s = "${s}            }\n"
+    s = "${s}            cov /= 16.0;\n"
+    s = "${s}        }\n"
+    s = "${s}        if (mode == 0) cov = min(cov, sides(l));\n"
+    s = "${s}    } else if (mode == 3) {\n"
+    s = "${s}        cov = texelFetch(cover, px + ivec2(f_from.xy), 0).r;\n"
+    s = "${s}    } else if (mode == 4) {\n"
+    s = "${s}        c = texelFetch(colour, px + ivec2(f_from.xy), 0);\n"
+    s = "${s}        cov = f_how.w;\n"
+    s = "${s}    } else {\n"
+    s = "${s}        c = texelFetch(layer, px, 0);\n"
+    s = "${s}        cov = f_how.w;\n"
+    s = "${s}    }\n"
+    s = "${s}    if (f_back2.w > 0.5) cov *= texelFetch(cover, px + ivec2(f_from.zw), 0).r;\n"
+    s = "${s}    o = c * cov;\n"
+    s = "${s}}\n"
+    return s
+}
+
+// ─── the nine operations ─────────────────────────────────────────
+
+_texture(d: *Gl, inner: int, format: int, w: int, h: int) -> int {
+    glGenTextures(1, d.one)
+    t = mem.get_int_unchecked(d.one, 0)
+    glBindTexture(GL_TEXTURE_2D, t)
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST)
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST)
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
+    glTexImage2D(GL_TEXTURE_2D, 0, inner, w, h, 0, format, GL_UNSIGNED_BYTE, null)
+    return t
+}
+
+// Target k's framebuffer, made and cleared the first time it is asked for.
+_target(d: *Gl, k: int) -> int {
+    f = mem.get_int_unchecked(d.fbos, k * 4)
+    if f != 0 { return f }
+    glActiveTexture(GL_TEXTURE0 + 2)
+    t = _texture(d, GL_RGBA8, GL_RGBA, d.w, d.h)
+    glBindTexture(GL_TEXTURE_2D, d.colour)
+    glGenFramebuffers(1, d.one)
+    f = mem.get_int_unchecked(d.one, 0)
+    glBindFramebuffer(GL_FRAMEBUFFER, f)
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t, 0)
+    glDisable(GL_SCISSOR_TEST)
+    glClearColor(0.0, 0.0, 0.0, 0.0)
+    glClear(GL_COLOR_BUFFER_BIT)
+    glEnable(GL_SCISSOR_TEST)
+    _1 = mem.set_int_unchecked(d.fbos, k * 4, f)
+    _2 = mem.set_int_unchecked(d.texs, k * 4, t)
+    return f
+}
+
+_op(own: ptr, op: int, a: int, b: int, c: int, e: int, p: ptr) {
+    d = own as *Gl
+    if d.ok == 0 { return }
+    if op == gpu.DEV_BEGIN {
+        glGetIntegerv(GL_FRAMEBUFFER_BINDING, d.one)
+        d.host = mem.get_int_unchecked(d.one, 0)
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1)
+        glPixelStorei(GL_PACK_ALIGNMENT, 1)
+        if d.side != c {
+            if d.cover != 0 {
+                _1 = mem.set_int_unchecked(d.one, 0, d.cover)
+                _2 = mem.set_int_unchecked(d.one, 4, d.colour)
+                glDeleteTextures(2, d.one)
+            }
+            d.side = c
+            glActiveTexture(GL_TEXTURE0)
+            d.cover = _texture(d, GL_R8, GL_RED, c, c)
+            glActiveTexture(GL_TEXTURE0 + 1)
+            d.colour = _texture(d, GL_RGBA8, GL_RGBA, c, c)
+        }
+        glActiveTexture(GL_TEXTURE0)
+        glBindTexture(GL_TEXTURE_2D, d.cover)
+        glActiveTexture(GL_TEXTURE0 + 1)
+        glBindTexture(GL_TEXTURE_2D, d.colour)
+        glActiveTexture(GL_TEXTURE0 + 2)
+        glBindTexture(GL_TEXTURE_2D, d.colour)
+        glDisable(GL_DEPTH_TEST)
+        glDisable(GL_STENCIL_TEST)
+        glDisable(GL_CULL_FACE)
+        glDisable(GL_DITHER)
+        glEnable(GL_BLEND)
+        glEnable(GL_SCISSOR_TEST)
+        glViewport(0, 0, d.w, d.h)
+        glUseProgram(d.prog)
+        glUniform2f(d.u_size, d.w * 1.0, d.h * 1.0)
+        glBindVertexArray(d.vao)
+        glBindBuffer(GL_ARRAY_BUFFER, d.vbo)
+        over(own)
+        d.cur = 0
+        return
+    }
+    if op == gpu.DEV_END {
+        glBindVertexArray(0)
+        glBindBuffer(GL_ARRAY_BUFFER, 0)
+        glUseProgram(0)
+        glDisable(GL_SCISSOR_TEST)
+        glDisable(GL_BLEND)
+        glActiveTexture(GL_TEXTURE0)
+        glBindFramebuffer(GL_FRAMEBUFFER, d.host)
+        return
+    }
+    if op == gpu.DEV_TARGET {
+        if a >= DEEPEST { a = DEEPEST - 1 }
+        d.cur = a
+        glBindFramebuffer(GL_FRAMEBUFFER, _target(d, a))
+        return
+    }
+    if op == gpu.DEV_SCISSOR {
+        d.sx0 = a
+        d.sy0 = b
+        d.sx1 = c
+        d.sy1 = e
+        glScissor(a, b, c - a, e - b)
+        return
+    }
+    if op == gpu.DEV_CLEAR {
+        if a >= c || b >= e { return }
+        glScissor(a, b, c - a, e - b)
+        glClearColor(0.0, 0.0, 0.0, 0.0)
+        glClear(GL_COLOR_BUFFER_BIT)
+        glScissor(d.sx0, d.sy0, d.sx1 - d.sx0, d.sy1 - d.sy0)
+        return
+    }
+    if op == gpu.DEV_COVER {
+        glActiveTexture(GL_TEXTURE0)
+        glTexSubImage2D(GL_TEXTURE_2D, 0, a, b, c, e, GL_RED, GL_UNSIGNED_BYTE, p)
+        return
+    }
+    if op == gpu.DEV_COLOUR {
+        glActiveTexture(GL_TEXTURE0 + 1)
+        glTexSubImage2D(GL_TEXTURE_2D, 0, a, b, c, e, GL_RGBA, GL_UNSIGNED_BYTE, p)
+        return
+    }
+    if op == gpu.DEV_READ {
+        glReadPixels(a, b, c, e, GL_RGBA, GL_UNSIGNED_BYTE, p)
+        return
+    }
+    if op == gpu.DEV_DRAW {
+        if b >= 0 {
+            glActiveTexture(GL_TEXTURE0 + 2)
+            glBindTexture(GL_TEXTURE_2D, mem.get_int_unchecked(d.texs, b * 4))
+        }
+        glBufferData(GL_ARRAY_BUFFER, (a * gpu.INSTANCE) as long, p, GL_STREAM_DRAW)
+        glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, a)
+        if b >= 0 { glBindTexture(GL_TEXTURE_2D, d.colour) }
+    }
+}
+
+// gl_present(d, framebuffer, x, y, w, h) — the picture onto the rectangle
+// (x, y), w by h, of a framebuffer of the host's (0: the window's), the
+// right way up for one whose rows count from the bottom, as a window's do.
+// A framebuffer of -1 is the one bound now: what a host's render callback
+// is handed, whatever its number.
+gl_present(p: ptr, framebuffer: int, x: int, y: int, w: int, h: int) {
+    d = p as *Gl
+    f = mem.get_int_unchecked(d.fbos, 0)
+    if d.ok == 0 || f == 0 { return }
+    if framebuffer < 0 {
+        glGetIntegerv(GL_FRAMEBUFFER_BINDING, d.one)
+        framebuffer = mem.get_int_unchecked(d.one, 0)
+    }
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, f)
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer)
+    glBlitFramebuffer(0, 0, d.w, d.h, x, y + h, x + w, y, GL_COLOR_BUFFER_BIT, GL_NEAREST)
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer)
+}
+
+// gl_read(d, out) — the picture: w * h * 4 bytes, premultiplied RGBA, rows
+// top down.
+gl_read(p: ptr, out: ptr) {
+    d = p as *Gl
+    f = mem.get_int_unchecked(d.fbos, 0)
+    if d.ok == 0 || f == 0 { return }
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, d.one)
+    was = mem.get_int_unchecked(d.one, 0)
+    glBindFramebuffer(GL_FRAMEBUFFER, f)
+    glPixelStorei(GL_PACK_ALIGNMENT, 1)
+    glReadPixels(0, 0, d.w, d.h, GL_RGBA, GL_UNSIGNED_BYTE, out)
+    glBindFramebuffer(GL_FRAMEBUFFER, was)
+}

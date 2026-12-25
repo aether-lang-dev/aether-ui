@@ -64,6 +64,17 @@ if grep -rqs "import contrib.avcodec" "$(dirname "$SOURCE")"; then
     # so all four are needed together.
     CONTRIB_LIBS="$CONTRIB_LIBS -laether_avcodec -lavcodec -lavformat -lavutil -lswscale -lswresample"
 fi
+# vgcore.gl calls OpenGL, and says what that links in its own `when
+# target.platform` lines, which `ae build` and aeb read and this script does
+# not. macOS already has it (the backend links the OpenGL framework); Windows
+# also needs the functions its opengl32 does not export (vgcore/gl_win32.c).
+if grep -rqs "import vgcore.gl" "$(dirname "$SOURCE")"; then
+    case "$(uname -s)" in
+        Darwin) ;;
+        MINGW*|MSYS*|CYGWIN*) CONTRIB_LIBS="$CONTRIB_LIBS $SCRIPT_DIR/vgcore/gl_win32.c -lopengl32" ;;
+        *) CONTRIB_LIBS="$CONTRIB_LIBS -lGL" ;;
+    esac
+fi
 
 # A missing source used to reach aetherc and come back as a bare "Error opening
 # input file: No such file or directory", with no hint that the tree is one

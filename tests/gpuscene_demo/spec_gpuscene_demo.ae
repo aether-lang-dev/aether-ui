@@ -1,0 +1,77 @@
+// spec_gpuscene_demo.ae — a vg picture reaches the screen through the GPU
+// consumer of vgcore.scene.
+//
+// The app keeps a vg picture as records and vgcore.gpu draws them with
+// OpenGL in a gpuview. What is asserted is read off the GPU: the app's
+// Probe reads one pixel of the middle card back from the framebuffer. And
+// what a change cost is the consumer's own account of it: a card that
+// changes colour is drawn in part and uploads nothing.
+//
+// A backend with no GL context shows its fallback line instead; that is a
+// pass, as in spec_gpuview_demo: saying "no GPU here" is the behaviour.
+import std.spec
+import uidriver
+import std.string
+
+press(label: string) {
+    uidriver.click_widget(uidriver.widget_id_by_text(label))
+    sleep(400)
+}
+
+has_gpu() -> int {
+    return string.contains(uidriver.get_body("/widgets"), "\"picture\"")
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "a vg picture drawn by vgcore.gpu") {
+        spec.it("the picture is there, or the app says it cannot be") callback {
+            body = uidriver.get_body("/widgets")
+            spec.assert_true(has_gpu() == 1 || string.contains(body, "no GPU surface on this backend") == 1,
+                "either the picture or an explicit fallback is shown")
+        }
+
+        spec.it("the card is the colour vg gave it, read back off the GPU") callback {
+            if has_gpu() == 0 {
+                spec.assert_true(1 == 1, "backend reports no GPU surface; nothing to render")
+            } else {
+                press("Draw")
+                press("Probe")
+                body = uidriver.get_body("/widgets")
+                spec.assert_true(string.contains(body, "card: #fff4e0") == 1, "the middle card is #fff4e0 on the GPU")
+                spec.assert_true(string.contains(body, "no program") == 0, "the shader compiled")
+            }
+        }
+
+        spec.it("a new colour is drawn in part and uploads nothing") callback {
+            if has_gpu() == 0 {
+                spec.assert_true(1 == 1, "backend reports no GPU surface; nothing to render")
+            } else {
+                press("Tint")
+                press("Probe")
+                body = uidriver.get_body("/widgets")
+                spec.assert_true(string.contains(body, "card: #e8f0ff") == 1, "the card is #e8f0ff on the GPU")
+                spec.assert_true(string.contains(body, "last drawn: in part") == 1, "the frame was drawn in part")
+                spec.assert_true(string.contains(body, "calls, 0 bytes up") == 1 || string.contains(body, "1 calls, 0 bytes up") == 1, "and nothing was uploaded for it")
+            }
+        }
+
+        spec.it("the same picture again draws nothing") callback {
+            if has_gpu() == 0 {
+                spec.assert_true(1 == 1, "backend reports no GPU surface; nothing to render")
+            } else {
+                press("Tint")
+                press("Draw")
+                press("Draw")
+                body = uidriver.get_body("/widgets")
+                spec.assert_true(string.contains(body, "frames with nothing to draw: 0\"") == 0, "an unchanged frame is not drawn")
+                press("Probe")
+                body2 = uidriver.get_body("/widgets")
+                spec.assert_true(string.contains(body2, "card: #fff4e0") == 1, "and the card is back to #fff4e0")
+            }
+        }
+    }
+    return spec.run_summary(fw)
+}

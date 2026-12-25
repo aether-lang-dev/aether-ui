@@ -1,0 +1,374 @@
+// test_gpu.ae — vgcore.gpu held against vgcore.draw, on the device that is
+// plain memory (vgcore.gpusoft). vgcore/gltest holds the OpenGL device to
+// the same pictures.
+//
+// What is asked:
+//   an instance is what gpu_layout says it is;
+//   what comes from tiles (paths, strokes, glyphs, gradients, pictures,
+//   clips) is the CPU's picture to within 2 in 255, layers and all;
+//   what the shader works out is that too away from curved edges, and on
+//   them within a bound that is stated;
+//   a kept scene drawn by its damage is, to the byte, the scene drawn whole;
+//   what did not change shape is not drawn or uploaded again;
+//   an atlas that fills is emptied and the picture is still right.
+
+import std.mem
+import std.math
+import std.string
+import std.floatarr
+import vgcore.scene
+import vgcore.draw
+import vgcore.gpu
+import vgcore.gpu (field)
+import vgcore.gpusoft
+import vgcore.test.made (rnd, reseed, glyphs_of, Made, made_new, made_face, made_pic, build, change)
+
+extern exit(code: int)
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+
+var g_fail: int = 0
+
+is(label: string, got: int, want: int) {
+    if got == want { println("  PASS: ${label}") }
+    else { println("  FAIL: ${label}: got ${got} want ${want}"); g_fail = g_fail + 1 }
+}
+
+ok(label: string, cond: int) { is(label, cond, 1) }
+
+const W: int = 320
+const H: int = 240
+
+// How far two pictures are apart: the most any byte differs, how many
+// pixels have a byte more than `near` apart, and where the worst is.
+var g_worst: int = 0
+var g_over: int = 0
+var g_where: int = 0
+apart(a: ptr, b: ptr, near: int) {
+    g_worst = 0
+    g_over = 0
+    g_where = 0
+    for (p = 0; p < W * H; p++) {
+        far = 0
+        for (c = 0; c < 4; c++) {
+            d = mem.get_byte_unchecked(a, p * 4 + c) - mem.get_byte_unchecked(b, p * 4 + c)
+            if d < 0 { d = -d }
+            if d > far { far = d }
+        }
+        if far > near { g_over = g_over + 1 }
+        if far > g_worst { g_worst = far; g_where = p }
+    }
+}
+
+// A consumer on memory with the made-up glyphs.
+struct Pair {
+    g: ptr
+    sd: ptr
+}
+pair_new() -> *Pair {
+    p = malloc(sizeof(Pair)) as *Pair
+    p.g = gpu.gpu_new(W, H)
+    p.sd = gpusoft.soft_attach(p.g)
+    glyphs_of(gpu.gpu_drawer(p.g))
+    return p
+}
+pair_free(p: *Pair) {
+    gpu.gpu_free(p.g)
+    gpusoft.soft_free(p.sd)
+    free(p as ptr)
+}
+
+var g_at: int = 0
+var g_names: int = 0
+
+main() {
+    println("an instance")
+    g_at = 0
+    g_names = 0
+    gpu.gpu_layout() callback |name: string, floats: int, at: int| {
+        if at == g_at { g_names = g_names + 1 }
+        g_at = at + floats
+        if string.equals(name, "box") == 1 && at != 0 { g_names = -100 }
+        if string.equals(name, "how") == 1 && at != 8 { g_names = -100 }
+        if string.equals(name, "colour") == 1 && at != 20 { g_names = -100 }
+        if string.equals(name, "from") == 1 && at != 24 { g_names = -100 }
+    }
+    is("seven fields, one after another", g_names, 7)
+    is("28 numbers", g_at, gpu.FLOATS)
+    is("of 4 bytes", gpu.INSTANCE, gpu.FLOATS * 4)
+
+    d = draw.draw_new(W, H)
+    glyphs_of(d)
+    m = made_new()
+
+    println("scenes from seeds, whole")
+    // (curves 0: every curve a tile; 1: rounded corners, discs and rings in
+    // the shader)
+    for (curves = 0; curves < 2; curves++) {
+        worst = 0
+        most_over = 0
+        skipped = 0
+        native = 0
+        for (sd = 1; sd <= 60; sd++) {
+            reseed(sd * 37 + 5)
+            s = scene.scene_new(W, H, 1.0)
+            build(s, m, 30)
+            draw.draw_scene(d, s)
+            p = pair_new()
+            gpu.gpu_set_curves(p.g, curves)
+            gpu.gpu_scene(p.g, s)
+            apart(draw.draw_pixels(d), gpusoft.soft_pixels(p.sd), 2)
+            if g_worst > worst { worst = g_worst }
+            if g_over > most_over { most_over = g_over }
+            if gpu.gpu_skipped(p.g) != draw.draw_skipped(d) { skipped = skipped + 1 }
+            native = native + gpu.gpu_native(p.g)
+            pair_free(p)
+            scene.scene_free(s)
+        }
+        println("    curves ${curves}: worst ${worst}, most pixels over 2 in a scene ${most_over}, ${native} shapes in the shader")
+        if curves == 0 {
+            ok("60 scenes, curves as tiles: no byte further than 2 from the CPU's", worst <= 2)
+        } else {
+            ok("60 scenes, curves in the shader: no byte further than 24", worst <= 24)
+            ok("and under 1,000 pixels of 76,800 further than 2", most_over < 1000)
+        }
+        is("what one could not draw the other could not", skipped, 0)
+    }
+
+    println("a kept scene, by its damage")
+    // one consumer follows the changes by damage; another draws each frame
+    // whole from nothing
+    frames = 0
+    parts = 0
+    unlike = 0
+    far_cpu = 0
+    for (sd = 1; sd <= 30; sd++) {
+        reseed(sd * 53 + 11)
+        s = scene.scene_new(W, H, 1.0)
+        build(s, m, 24)
+        p = pair_new()
+        gpu.gpu_scene(p.g, s)
+        scene.scene_damage_clear(s)
+        for (fr = 0; fr < 8; fr++) {
+            n = rnd(3) + 1
+            for (k = 0; k < n; k++) { change(s, m) }
+            kind = gpu.gpu_damage(p.g, s)
+            if kind == gpu.PART { parts = parts + 1 }
+            scene.scene_damage_clear(s)
+            whole = pair_new()
+            gpu.gpu_scene(whole.g, s)
+            apart(gpusoft.soft_pixels(p.sd), gpusoft.soft_pixels(whole.sd), 0)
+            if g_worst > unlike { unlike = g_worst }
+            draw.draw_scene(d, s)
+            apart(draw.draw_pixels(d), gpusoft.soft_pixels(p.sd), 2)
+            if g_worst > far_cpu { far_cpu = g_worst }
+            pair_free(whole)
+            frames = frames + 1
+        }
+        pair_free(p)
+        scene.scene_free(s)
+    }
+    println("    ${frames} frames, ${parts} drawn in part; furthest from drawn whole ${unlike}, from the CPU ${far_cpu}")
+    ok("most frames were drawn in part", parts * 2 > frames)
+    ok("240 frames by damage: within 1 of the frame drawn whole", unlike <= 1)
+    ok("and within 24 of the CPU's", far_cpu <= 24)
+
+    println("what is kept")
+    s = scene.scene_new(W, H, 1.0)
+    card = scene.scene_xf(s, 0, 1.0, 0.0, 0.0, 1.0, 20.0, 20.0)
+    scene.scene_use_xf(s, card)
+    ink = scene.scene_paint_solid(s, 20.0, 40.0, 200.0, 1.0)
+    _r = scene.scene_rect(s, 0.0, 0.0, 120.0, 80.0, 10.0, 10.0, scene.scene_color(s, 240.0, 240.0, 240.0, 1.0))
+    scene.scene_path_begin(s)
+    scene.scene_path_move(s, 10.0, 10.0)
+    scene.scene_path_line(s, 100.0, 20.0)
+    scene.scene_path_line(s, 50.0, 70.0)
+    scene.scene_path_close(s)
+    star = scene.scene_path_end(s)
+    _f = scene.scene_fill(s, star, ink, 0)
+    _b = scene.scene_glyphs_begin(s, scene.scene_face(s, made_face(), 1000), 10.0, 60.0, 16.0, ink)
+    for (k = 0; k < 5; k++) { scene.scene_glyph(s, k + 3, k * 620.0) }
+    scene.scene_glyphs_end(s, 10.0, 48.0, 60.0, 60.0)
+    scene.scene_use_xf(s, 0)
+    p = pair_new()
+    gpu.gpu_scene(p.g, s)
+    // (and one whose curves are tiles follows the same frames, to be held
+    // to the CPU closely)
+    q = pair_new()
+    gpu.gpu_set_curves(q.g, 0)
+    gpu.gpu_scene(q.g, s)
+    is("first frame: a tile for the path and one for the glyphs", gpu.gpu_tiles_made(p.g), 2)
+    is("the rounded rectangle is the shader's", gpu.gpu_native(p.g), 1)
+    is("one draw call", gpu.gpu_draws(p.g), 1)
+    ok("bytes went up", gpu.gpu_uploaded(p.g) > 0)
+    scene.scene_damage_clear(s)
+    is("nothing changed: the device is not spoken to", gpu.gpu_damage(p.g, s), gpu.NONE)
+    scene.scene_xf_move(s, card, 57.0, 33.0)
+    _q1 = gpu.gpu_damage(q.g, s)
+    is("the card moves by whole pixels: drawn in part", gpu.gpu_damage(p.g, s), gpu.PART)
+    is("and nothing is drawn again for it", gpu.gpu_tiles_made(p.g), 0)
+    is("nor uploaded", gpu.gpu_uploaded(p.g), 0)
+    ok("its tiles were there", gpu.gpu_tiles_kept(p.g) >= 2)
+    draw.draw_scene(d, s)
+    apart(draw.draw_pixels(d), gpusoft.soft_pixels(q.sd), 2)
+    ok("and it is the CPU's picture there", g_worst <= 2)
+    scene.scene_damage_clear(s)
+    scene.scene_paint_set_solid(s, ink, 200.0, 30.0, 30.0, 1.0)
+    _k = gpu.gpu_damage(p.g, s)
+    _q2 = gpu.gpu_damage(q.g, s)
+    is("its ink changes colour: still nothing uploaded", gpu.gpu_uploaded(p.g), 0)
+    draw.draw_scene(d, s)
+    apart(draw.draw_pixels(d), gpusoft.soft_pixels(q.sd), 2)
+    ok("and it is the CPU's picture in that colour", g_worst <= 2)
+    scene.scene_damage_clear(s)
+    scene.scene_xf_move(s, card, 57.5, 33.25)
+    _k3 = gpu.gpu_damage(p.g, s)
+    _q3 = gpu.gpu_damage(q.g, s)
+    is("it moves by a part of a pixel: the path and the glyphs are drawn again", gpu.gpu_tiles_made(p.g), 2)
+    draw.draw_scene(d, s)
+    apart(draw.draw_pixels(d), gpusoft.soft_pixels(q.sd), 2)
+    ok("and it is the CPU's picture between pixels (furthest ${g_worst})", g_worst <= 2)
+    scene.scene_damage_clear(s)
+    // (a quarter of a pixel on: its box is the same pixels, its picture is not)
+    scene.scene_xf_move(s, card, 57.75, 33.25)
+    _k4 = gpu.gpu_damage(p.g, s)
+    _q4 = gpu.gpu_damage(q.g, s)
+    is("a quarter of a pixel on, in the same box: drawn again", gpu.gpu_tiles_made(p.g), 2)
+    draw.draw_scene(d, s)
+    apart(draw.draw_pixels(d), gpusoft.soft_pixels(q.sd), 2)
+    ok("and it is the CPU's picture there too (furthest ${g_worst})", g_worst <= 2)
+    scene.scene_damage_clear(s)
+    scene.scene_xf_set(s, card, 0.8, 0.6, -0.6, 0.8, 120.0, 40.0)
+    _k2 = gpu.gpu_damage(p.g, s)
+    is("it turns: the path and the glyphs are drawn again", gpu.gpu_tiles_made(p.g), 2)
+    is("the rounded rectangle still is not", gpu.gpu_native(p.g), 1)
+    draw.draw_scene(d, s)
+    apart(draw.draw_pixels(d), gpusoft.soft_pixels(p.sd), 2)
+    ok("and the picture is the CPU's but for the curve", g_worst <= 24)
+    pair_free(p)
+    pair_free(q)
+    scene.scene_free(s)
+
+    println("the same shape in another gradient")
+    p = pair_new()
+    for (pass = 0; pass < 2; pass++) {
+        s = scene.scene_new(W, H, 1.0)
+        gr = scene.scene_paint_linear(s, 40.0, 40.0, 200.0, 160.0, 0)
+        if pass == 0 {
+            _s1 = scene.scene_paint_stop(s, gr, 0.0, 255.0, 0.0, 0.0, 255.0)
+            _s2 = scene.scene_paint_stop(s, gr, 1.0, 0.0, 0.0, 255.0, 255.0)
+        } else {
+            _s3 = scene.scene_paint_stop(s, gr, 0.0, 0.0, 200.0, 0.0, 255.0)
+            _s4 = scene.scene_paint_stop(s, gr, 1.0, 255.0, 255.0, 0.0, 255.0)
+        }
+        scene.scene_path_begin(s)
+        scene.scene_path_move(s, 40.0, 40.0)
+        scene.scene_path_line(s, 200.0, 60.0)
+        scene.scene_path_line(s, 120.0, 160.0)
+        scene.scene_path_close(s)
+        _f2 = scene.scene_fill(s, scene.scene_path_end(s), gr, 0)
+        gpu.gpu_scene(p.g, s)
+        draw.draw_scene(d, s)
+        apart(draw.draw_pixels(d), gpusoft.soft_pixels(p.sd), 2)
+        ok("gradient ${pass + 1}: the CPU's picture (furthest ${g_worst})", g_worst <= 2)
+        scene.scene_free(s)
+    }
+    pair_free(p)
+
+    println("an atlas that fills")
+    // (an atlas only just bigger than the picture, and scenes that change)
+    far = 0
+    emptied = 0
+    reseed(4242)
+    s = scene.scene_new(W, H, 1.0)
+    build(s, m, 40)
+    p = pair_new()
+    gpu.gpu_set_atlas(p.g, 512)
+    gpu.gpu_set_curves(p.g, 0)
+    for (fr = 0; fr < 40; fr++) {
+        for (k = 0; k < 4; k++) { change(s, m) }
+        before = gpu.gpu_tiles_kept(p.g)
+        gpu.gpu_scene(p.g, s)
+        scene.scene_damage_clear(s)
+        if fr > 0 && gpu.gpu_tiles_kept(p.g) == 0 { emptied = emptied + 1 }
+        draw.draw_scene(d, s)
+        apart(draw.draw_pixels(d), gpusoft.soft_pixels(p.sd), 2)
+        if g_worst > far { far = g_worst }
+    }
+    println("    40 frames in a 512 atlas: furthest from the CPU ${far}, skipped in the last ${gpu.gpu_skipped(p.g)}")
+    ok("the picture stays the CPU's", far <= 2)
+    pair_free(p)
+    scene.scene_free(s)
+
+    // (and one frame whose tiles are more than the atlas holds: it is emptied
+    // while the frame is drawn, after what was waiting is drawn)
+    s = scene.scene_new(W, H, 1.0)
+    for (k = 0; k < 60; k++) {
+        x = rnd(W - 110) * 1.0
+        y = rnd(H - 110) * 1.0
+        scene.scene_path_begin(s)
+        scene.scene_path_move(s, x, y)
+        scene.scene_path_line(s, x + 100.0 + k, y + 10.0)
+        scene.scene_path_line(s, x + 90.0, y + 100.0)
+        scene.scene_path_line(s, x + 10.0, y + 80.0)
+        scene.scene_path_close(s)
+        _f3 = scene.scene_fill(s, scene.scene_path_end(s), scene.scene_color(s, rnd(256) * 1.0, rnd(256) * 1.0, rnd(256) * 1.0, 0.8), 0)
+    }
+    p = pair_new()
+    gpu.gpu_set_atlas(p.g, 512)
+    gpu.gpu_scene(p.g, s)
+    draw.draw_scene(d, s)
+    apart(draw.draw_pixels(d), gpusoft.soft_pixels(p.sd), 2)
+    println("    60 tiles of 100 x 100 in a 512 atlas: emptied ${gpu.gpu_emptied(p.g)} times in the frame, furthest from the CPU ${g_worst}")
+    ok("the atlas was emptied while the frame was drawn", gpu.gpu_emptied(p.g) >= 1)
+    ok("and the picture is the CPU's", g_worst <= 2)
+    is("nothing was left out", gpu.gpu_skipped(p.g), 0)
+    pair_free(p)
+    scene.scene_free(s)
+
+    println("a blurred backdrop")
+    s = scene.scene_new(W, H, 1.0)
+    for (k = 0; k < 30; k++) {
+        _d = scene.scene_rect(s, rnd(W) * 1.0, rnd(H) * 1.0, rnd(W) * 1.0, rnd(H) * 1.0, 0.0, 0.0, scene.scene_color(s, rnd(256) * 1.0, rnd(256) * 1.0, rnd(256) * 1.0, 1.0))
+    }
+    _l = scene.scene_layer_begin(s)
+    _d2 = scene.scene_rect(s, 30.0, 30.0, 200.0, 150.0, 0.0, 0.0, scene.scene_color(s, 255.0, 255.0, 255.0, 0.5))
+    _t = scene.scene_backdrop_take(s, 60.0, 50.0, 160.0, 120.0, 6.0)
+    scene.scene_path_begin(s)
+    scene.scene_path_move(s, 60.0, 50.0)
+    scene.scene_path_line(s, 220.0, 50.0)
+    scene.scene_path_line(s, 220.0, 170.0)
+    scene.scene_path_line(s, 100.0, 170.0)
+    scene.scene_path_close(s)
+    scene.scene_use_clip(s, scene.scene_clip(s, 0, scene.scene_path_end(s), 0))
+    _bd = scene.scene_backdrop(s)
+    _d3 = scene.scene_rect(s, 60.0, 50.0, 220.0, 170.0, 0.0, 0.0, scene.scene_color(s, 255.0, 255.0, 255.0, 0.2))
+    scene.scene_use_clip(s, 0)
+    _e = scene.scene_layer_end(s, 0.9)
+    draw.draw_scene(d, s)
+    p = pair_new()
+    gpu.gpu_scene(p.g, s)
+    apart(draw.draw_pixels(d), gpusoft.soft_pixels(p.sd), 2)
+    println("    furthest from the CPU ${g_worst}, ${g_over} pixels over 2")
+    ok("the glass is the CPU's", g_worst <= 3)
+    is("read back from the picture and the layer", gpu.gpu_reads(p.g), 2)
+    ok("drawn in more than one call", gpu.gpu_draws(p.g) >= 3)
+    pair_free(p)
+    scene.scene_free(s)
+
+    println("a scale of 2")
+    reseed(77)
+    s = scene.scene_new(W, H, 2.0)
+    build(s, m, 30)
+    draw.draw_scene(d, s)
+    p = pair_new()
+    gpu.gpu_scene(p.g, s)
+    apart(draw.draw_pixels(d), gpusoft.soft_pixels(p.sd), 2)
+    println("    furthest from the CPU ${g_worst}")
+    ok("two pixels to a unit: the CPU's but for curves", g_worst <= 24)
+    pair_free(p)
+    scene.scene_free(s)
+
+    if g_fail > 0 { println("${g_fail} failed"); exit(1) }
+    println("all passed")
+}

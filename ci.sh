@@ -75,7 +75,7 @@ fi
 # -------------------------------------------------------------------------
 
 # All examples that must compile in Phase 1.
-EXAMPLES=(dragout_demo aecs_dark_demo disclosure_demo icons_demo pills_demo textpath_demo counter form picker styled system canvas testable calculator context_menu overlay_demo vg_tooltip each_demo rebuild_demo fileicon_demo richtext_demo scrollbg_demo dropon_demo markdown_demo scrollwide_demo keyhandler_demo focus_order_demo focusable_demo selfrebuild_demo scrollcanvas_demo imagefill_demo filedrop_demo barfill_demo listbox_demo table_demo transitions_demo split_demo fixed_scene_resize splitreenter_demo bindings_demo tabs_demo tabsfill_demo scrollbar_demo secondary_demo typography_demo menu rbind_demo typo_demo multiselect_demo selmode_demo dblclick_demo tree_demo tabledeleg_demo weightclamp_demo splithold_demo fillacross_demo fillnest_demo splitfill_demo splitcol_demo gridfill_demo flexround_demo shortcut_demo polish_demo vlist_demo wshortcut_demo multiwindow_demo timer_demo settle_demo frametick_demo clock_demo keycontext_demo stall_demo background_demo canvasscroll_demo canvasinput_demo canvasclip_demo canvasresetclip_demo styledbg_demo gpuview_demo gameinput_demo gpuanim_demo native_view_demo panelcanvas_demo resizecb_demo splitcanvas_demo quit_demo panelsize_demo pinsize_demo cssbatch_demo insets_demo blitborrow_demo groupalpha_demo offscreen_hud hoverpaint_demo gradspread_demo placeholder_demo button_content_demo textarea_demo multikey_demo sheet_demo winmenu_demo reorder_demo reorderable_demo overlaytr_demo a11y_demo material_demo themes_demo csssem_demo zen_demo states_demo undo_demo roles_demo command_demo palette_demo popover_demo numberfield_demo toolbar_demo clipboard window_title openurl_demo prompt_demo raise_demo glass_demo windowstate_demo vgicon_demo device_demo appearance_demo drawnbar_demo submenu_demo)
+EXAMPLES=(dragout_demo aecs_dark_demo disclosure_demo icons_demo pills_demo textpath_demo counter form picker styled system canvas testable calculator context_menu overlay_demo vg_tooltip each_demo rebuild_demo fileicon_demo richtext_demo scrollbg_demo dropon_demo markdown_demo scrollwide_demo keyhandler_demo focus_order_demo focusable_demo selfrebuild_demo scrollcanvas_demo imagefill_demo filedrop_demo barfill_demo listbox_demo table_demo transitions_demo split_demo fixed_scene_resize splitreenter_demo bindings_demo tabs_demo tabsfill_demo scrollbar_demo secondary_demo typography_demo menu rbind_demo typo_demo multiselect_demo selmode_demo dblclick_demo tree_demo tabledeleg_demo weightclamp_demo splithold_demo fillacross_demo fillnest_demo splitfill_demo splitcol_demo gridfill_demo flexround_demo shortcut_demo polish_demo vlist_demo wshortcut_demo multiwindow_demo timer_demo settle_demo frametick_demo clock_demo keycontext_demo stall_demo background_demo canvasscroll_demo canvasinput_demo canvasclip_demo canvasresetclip_demo styledbg_demo gpuview_demo gpuscene_demo gameinput_demo gpuanim_demo native_view_demo panelcanvas_demo resizecb_demo splitcanvas_demo quit_demo panelsize_demo pinsize_demo cssbatch_demo insets_demo blitborrow_demo groupalpha_demo offscreen_hud hoverpaint_demo gradspread_demo placeholder_demo button_content_demo textarea_demo multikey_demo sheet_demo winmenu_demo reorder_demo reorderable_demo overlaytr_demo a11y_demo material_demo themes_demo csssem_demo zen_demo states_demo undo_demo roles_demo command_demo palette_demo popover_demo numberfield_demo toolbar_demo clipboard window_title openurl_demo prompt_demo raise_demo glass_demo windowstate_demo vgicon_demo device_demo appearance_demo drawnbar_demo submenu_demo)
 # Examples without a test server — Phase 2 smoke-launches each.
 # calculator and testable are exercised through their HTTP drivers in
 # Phases 3-4, so they are not smoke-tested here.
@@ -340,7 +340,7 @@ run_smoke_test() {
 # AeVG port unit tests — pure Aether (no GTK/display), so they run even
 # under SKIP_RUNTIME. Each is a self-contained `main()` that exits non-zero
 # on the first failed assertion. Append new modules' tests here as they land.
-AEVG_TESTS=(test_paint_memory test_flatpath test_font test_text_path test_transform test_normalizer test_easing test_parser test_bbox test_region test_rasterize test_grammar_utils test_chrome test_grammar_context test_grammar_element test_grammar_rendering test_grammar_style test_grammar_shapes test_grammar_factories test_grammar_animations test_loader test_grammar_defs test_grammar_text test_grammar_css test_grammar_events test_path_builder test_polypath test_vg3d test_render_as_raster test_grammar_bind test_grammar_reactive test_gradient_transform test_font_family test_refresh test_reactive_bindpos test_backend_dispatch test_raster_roundtrip test_filter_routing test_gradient_fill test_vg test_transpiler test_grammar_interaction test_vg_interactive test_vg_when test_vg_bindto test_vg_bindpos test_vg_clock test_vg_hidpi test_vg_anim test_live_region test_effects test_behavior test_base64 test_vg_image test_vg_live_paint test_offscreen test_glass test_icon test_image_turned test_pixels_invariants test_pixels_property test_records)
+AEVG_TESTS=(test_paint_memory test_flatpath test_font test_text_path test_transform test_normalizer test_easing test_parser test_bbox test_region test_rasterize test_grammar_utils test_chrome test_grammar_context test_grammar_element test_grammar_rendering test_grammar_style test_grammar_shapes test_grammar_factories test_grammar_animations test_loader test_grammar_defs test_grammar_text test_grammar_css test_grammar_events test_path_builder test_polypath test_vg3d test_render_as_raster test_grammar_bind test_grammar_reactive test_gradient_transform test_font_family test_refresh test_reactive_bindpos test_backend_dispatch test_raster_roundtrip test_filter_routing test_gradient_fill test_vg test_transpiler test_grammar_interaction test_vg_interactive test_vg_when test_vg_bindto test_vg_bindpos test_vg_clock test_vg_hidpi test_vg_anim test_live_region test_effects test_behavior test_base64 test_vg_image test_vg_live_paint test_offscreen test_glass test_icon test_image_turned test_pixels_invariants test_pixels_property test_records test_gpu_scenes)
 # Tests that exercise the REAL cairo text metrics — linked against the GTK4
 # backend (the pure-Aether AEVG_TESTS link with $(ae cflags) only).
 AEVG_GTK_TESTS=(test_text_metrics test_group_pixels)
@@ -504,6 +504,13 @@ for t in vgcore/test/test_*.ae; do
         FAIL=$((FAIL + 1))
     fi
 done
+# vgcore.gl on this machine's OpenGL, with no window: held to the device in
+# memory and to the CPU's pictures (vgcore/gltest). It says SKIP where there
+# is no OpenGL to build against or no context to be had, so a green line
+# here always names the driver it ran on.
+gl_line="$(HOST_CC="$HOST_CC" sh vgcore/gltest/run.sh 2>&1)"
+echo "  $gl_line"
+case "$gl_line" in FAIL*) FAIL=$((FAIL + 1)) ;; esac
 
 # vg's own rasteriser draws the reference scenes to the same bytes whatever
 # the machine, the compiler or the optimisation level (trace_pixels.golden),
@@ -876,9 +883,12 @@ for cc in x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc; do
 done
 if [ -n "$W32_CC" ]; then
     w32_fail=0
+    # (vgcore/gl_win32.c: what vgcore.gl calls of OpenGL past 1.1, asked of
+    # the driver by name. Nothing else compiles it on a machine here.)
     for src in backend/aether_ui_win32.c \
                backend/aether_ui_test_server.c \
-               backend/aether_ui_system_extras.c; do
+               backend/aether_ui_system_extras.c \
+               vgcore/gl_win32.c; do
         # -O2 -c, not -fsyntax-only: -Wformat-truncation and the unused-
         # function check need the optimiser's flow analysis, and the MSYS2
         # build on win11 has it (a truncating snprintf passed -fsyntax-only
@@ -2280,6 +2290,11 @@ if [ "$SPEC_OK" -eq 1 ]; then
     UI_SPEC=gpuview_demo/spec_gpuview_demo \
     run_server_test "$(EX_BIN gpuview_demo)" \
                     "$SCRIPT_DIR/tests/run_spec.sh" gpuview_demo || FAIL=$((FAIL + 1))
+
+    echo "-- Phase 5e21-scene: a vg picture, kept as records, drawn by vgcore.gpu in a gpuview --"
+    UI_SPEC=gpuscene_demo/spec_gpuscene_demo \
+    run_server_test "$(EX_BIN gpuscene_demo)" \
+                    "$SCRIPT_DIR/tests/run_spec.sh" gpuscene_demo || FAIL=$((FAIL + 1))
 
     echo "-- Phase 5e21a: game input: a filled zstack, modifier keys, the right button held, pointer capture, a screenshot of the GPU view --"
     UI_SPEC=gameinput_demo/spec_gameinput_demo \

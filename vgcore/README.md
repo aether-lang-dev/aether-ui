@@ -20,9 +20,12 @@ here.
 | `vgcore.damage` | Which rectangle of a picture a new frame changes: each drawing step's number (a hash of all it depends on) and box, held against the frame before. | `vg.backend.pixels`: `pixels_damage_begin` |
 | `vgcore.blur` | A Gaussian blur of an RGBA8 buffer, two passes. | shadows and filters (`vg/raster/render_as_raster.ae`) |
 | `vgcore.pixmap` | The blurred picture behind a shape, and a picture with another's alpha. | both backends: `backdrop_blur`, `image_mask` |
-| `vgcore.scene` | A picture as records: what to draw, held as flat arrays that any number of consumers read. See below. | `vg.backend.records`; the three consumers here |
+| `vgcore.scene` | A picture as records: what to draw, held as flat arrays that any number of consumers read. See below. | `vg.backend.records`; the consumers here |
 | `vgcore.draw` | A scene's records as pixels on the CPU, whole or only where the scene says it changed. | `vg.backend.records` |
-| `vgcore.batch` | A scene's items in the sequence and the runs a GPU draws them in, and rectangles and discs as instance records. | nothing yet: it is what a GPU consumer starts from |
+| `vgcore.batch` | A scene's items in the sequence and the runs a GPU draws them in, and rectangles and discs as instance records. | nothing: for a device with a pipeline a kind, which `vgcore.gpu`'s is not |
+| `vgcore.gpu` | A scene's records as what a GPU draws: instances, one quad each, tiles in two atlases, and nine operations asked of a device. Owns no GPU. See below. | `examples/gpuscene_demo` |
+| `vgcore.gpusoft` | That device in plain memory: for a machine with no GPU, and the statement of what a shader must work out. | tests |
+| `vgcore.gl` | That device on OpenGL 3.3 core or ES 3.0, in a context the host has current. `gl_win32.c` is the functions Windows' own OpenGL lacks. | `examples/gpuscene_demo`, in a `gpuview` |
 | `vgcore.scenedump` | A scene as text, a line an item. | tests |
 
 ## The scene: one format, several consumers
@@ -78,10 +81,103 @@ slower: the ops are still turned into records to find that out. The
 Windows VM passes every check; its times that day were too unsteady to
 print (fastest and median a factor of 1.5 apart).
 
-**Not here.** A GPU consumer (`batch` is its front half, and the CPU's
-`draw_items` draws `batch`'s sequence to the same bytes as a check on it).
-More than one thread. Curves as curves. Putting an item between two others
-of a kept scene. A spatial index. `vg/live.ae` does not use any of this.
+**Not here.** More than one thread. Curves as curves. Putting an item
+between two others of a kept scene. A spatial index. `vg/live.ae` does not
+use any of this.
+
+## The GPU consumer
+
+`vgcore.gpu` reads the same records and draws them on a GPU, by way of a
+*device* it is given. It is in three files so that the next device is a
+small one:
+
+| file | what is in it | lines |
+|---|---|---|
+| `gpu.ae` | Everything that is not an API: which items become which instances, the tiles and their atlases, layers, clips, damage, what is kept between frames. | 900 |
+| `gpusoft.ae` | The device as loops over bytes. Its `_pixel` is the fragment shader, in Aether. | 350 |
+| `gl.ae` | The device on OpenGL: nine operations, one program. | 640 |
+
+**A device is nine operations** (`DEV_BEGIN`, `END`, `TARGET`, `SCISSOR`,
+`CLEAR`, `COVER`, `COLOUR`, `DRAW`, `READ`), given as one closure. A Vulkan
+or a Metal one is those nine and the shader again; nothing in `gpu.ae`
+changes.
+
+**An instance is declared once**, in `gpu_layout`:
+
+```
+field("box", 4)       // the device pixels the quad covers: x0 y0 x1 y1
+field("shape", 4)     // RECT: x0 y0 x1 y1 in its own units. DISC, RING: cx cy r and a ring's half width
+field("how", 4)       // a RECT's corner radii rx ry; the mode; opacity
+field("back", 4)      // from a device pixel back to the shape's units: the matrix a b c d
+field("back2", 4)     //   and its e f; device pixels to a unit; 1 when clipped
+field("colour", 4)    // premultiplied r g b a, 0..1
+field("from", 4)      // added to a pixel to get its texel: of its tile (x y), of its clip (x y)
+```
+
+`gl.ae` makes its vertex attributes and its shader's inputs by reading that,
+and describes its program the same way (`inputs()`, `sampler("cover")`,
+`sampler("colour")`, `sampler("layer")`, `over()`), so the two files cannot
+disagree about what an instance is.
+
+**Where a pixel's coverage comes from** is the instance's mode:
+
+| mode | what | cost of a change |
+|---|---|---|
+| `RECT`, `DISC`, `RING` | Worked out in the shader: straight sides exactly, a curve from the distance to it, sixteen samples near a curved edge. | 112 bytes, whatever changed: place, turn, size, colour. |
+| `COVER` | A tile of coverage times the instance's colour: paths, strokes, runs of glyphs. | Nothing for a move by whole pixels or a new colour; the tile again for a new shape. |
+| `COLOUR` | A tile of colour: gradients, pictures, a blurred backdrop. | The same. |
+| `LAYER` | A layer's own picture at its opacity. | Its items. |
+
+Tiles are drawn by `vgcore.draw` (`draw_tile`: one item, by itself), so what
+comes from a tile is on the GPU what it is on the CPU. They are kept by what
+they are a picture of. One program draws every mode, so a run of items is
+one draw call whatever kinds are in it; a call ends only at a layer's start
+or end and at a blurred backdrop.
+
+**What it measures** (`benchmarks/gpu_bench.sh`, fastest of many runs, each
+GPU time to `glFinish`; the page at 1600 x 1200 is 31 items; "kept" is
+10,000 rounded rectangles in 100 groups):
+
+| | Mac mini, Apple M6 | Linux N100, Intel UHD |
+|---|---|---|
+| page, whole: CPU | 11.1 ms | 47.1 ms |
+| page, whole: GPU, every tile to make (a first frame) | 10.6 ms | 48.7 ms |
+| page, whole: GPU, tiles kept (every frame after) | 0.49 ms | 3.6 ms |
+| page, one card's colour changed: CPU / GPU | 0.97 / 0.20 ms | 4.6 / 0.32 ms |
+| page, nothing changed: GPU | 0 (the device is not spoken to) | 0 |
+| kept, whole: CPU / GPU | 4.1 / 0.71 ms | 17.1 / 12.6 ms |
+| kept, one group of 100 moved: CPU / GPU | 0.13 / 0.35 ms | 0.51 / 0.97 ms |
+| kept, one colour changed: CPU / GPU | 0.024 / 0.15 ms | 0.080 / 0.22 ms |
+
+Read with care. A first frame is no faster than the CPU: it is the CPU
+drawing the tiles, and 11 MB going up. What the GPU buys is every frame
+after it. For a small change to a scene of rectangles the CPU is the faster
+of the two: a GPU frame has a cost of its own (state, a framebuffer, the
+wait for it to finish) of 0.15 to 0.3 ms before it draws anything. On the
+N100 the 10,000 rounded rectangles are barely faster than the CPU: they
+are 12 by 8 pixels with corners of 2, nearly all curved edge, each of whose
+pixels is sixteen samples in the shader.
+
+**How near the CPU's picture it is.** Tiles: within 2 in 255 on the device
+in memory, over 60 scenes from seeds (every kind, transforms, layers, clips
+in clips), the eight reference scenes and a blurred backdrop. Curves in the
+shader: within 17, on curved edges only, because the CPU fills a polygon
+(its chords up to 0.07 of a pixel inside the curve) and the shader uses the
+curve; `gpu_set_curves(g, 0)` makes them tiles for a host that wants the
+CPU's pixels. A frame drawn by damage is the frame drawn whole, to the byte.
+On OpenGL: within 1 of the device in memory on Apple's, within 3 on Mesa
+(Intel hardware and llvmpipe), whose blending rounds each step to a byte.
+
+**Not here.** The blur of a backdrop on the device: it is read back, blurred
+on the CPU and uploaded (`gpu_reads` counts them), which is right and a
+stall. Gradients and pictures in the shader: they are tiles, so a gradient
+the size of the window is a window of bytes when it changes, and a picture
+that turns is not drawn (as on the CPU). Eviction a tile at a time: an
+atlas that fills is emptied whole. A Vulkan, Metal or Direct3D device.
+Windows with a driver: `gl.ae` compiles and links there with `gl_win32.c`,
+and no machine here has an OpenGL 3.3 driver on Windows to run it on.
+`gpuview` on Win32 and UIKit answers that it is not available, so the demo
+there says so.
 
 ## What holds it to account
 
@@ -106,6 +202,24 @@ of a kept scene. A spatial index. `vg/live.ae` does not use any of this.
   seeds drawn by order against drawn as given; 480 frames of kept scenes and
   240 of rebuilt ones drawn by their damage against drawn whole; an item
   more in the middle of a rebuilt scene is its own box of damage.
+- `vgcore/test/test_gpu.ae`: `vgcore.gpu` on the device in memory against
+  `vgcore.draw`: 60 scenes from seeds with curves as tiles and in the
+  shader, 240 frames of kept scenes by damage against drawn whole and
+  against the CPU, what is and is not drawn again when a shape moves by
+  whole pixels, by part of one, turns or changes colour, an atlas emptied
+  in the middle of a frame, a blurred backdrop in a layer through a clip.
+  Seven deliberate faults (a tile's key without the fraction of a pixel or
+  without its paint, a clip's texel off by one, a layer's opacity ignored,
+  an atlas emptied before what waited was drawn, the shader's curve moved a
+  tenth of a pixel, its clip not applied) each fail it or `gl_check`.
+- `vgcore/gltest/run.sh`: `vgcore.gl` on this machine's OpenGL with no
+  window (CGL, or EGL without a display), against the device in memory and
+  the CPU. `ci.sh` runs it and prints the driver it ran on, or SKIP and why.
+- `vg/test/test_gpu_scenes.ae`: the eight reference scenes (real text,
+  shadows, gradients, frosted glass) as records on the GPU consumer, at one
+  and two pixels to a unit, and frames of the page by what they change.
+- `tests/gpuscene_demo`: a vg picture in a `gpuview`, a pixel read back off
+  the GPU before and after a change.
 - `vg/test/test_records.ae` and `test_pixels_property`: every reference
   scene, and scenes from seeds through a run of changes, by way of records
   against `vg.backend.pixels`, to the byte.

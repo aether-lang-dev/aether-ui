@@ -19,6 +19,7 @@ import vgcore.scene
 import vgcore.draw
 import vgcore.batch
 import vgcore.scenedump
+import vgcore.test.made (rnd, reseed, glyphs_of, Made, made_new, made_face, made_pic, build, change)
 
 extern exit(code: int)
 extern malloc(size: int) -> ptr
@@ -32,13 +33,6 @@ is(label: string, got: int, want: int) {
 }
 
 ok(label: string, cond: int) { is(label, cond, 1) }
-
-// A sequence of numbers that is the same everywhere.
-var g_seed: int = 1
-rnd(n: int) -> int {
-    g_seed = (g_seed * 421 + 54773) % 259200
-    return g_seed % n
-}
 
 const W: int = 320
 const H: int = 240
@@ -61,225 +55,6 @@ first_diff(a: ptr, b: ptr) -> string {
     return "none"
 }
 
-// A glyph for every id: a box with a hole, in a 1000-unit em.
-glyphs_of(d: ptr) {
-    draw.draw_glyph_source(d) callback |sink: ptr, face: ptr, gid: int, chords: int| {
-        w = 300.0 + (gid % 5) * 60.0
-        draw.draw_glyph_point(sink, 50.0, 0.0)
-        draw.draw_glyph_point(sink, w, 0.0)
-        draw.draw_glyph_point(sink, w, 700.0)
-        draw.draw_glyph_point(sink, 50.0, 700.0)
-        draw.draw_glyph_contour(sink)
-        draw.draw_glyph_point(sink, 120.0, 200.0)
-        draw.draw_glyph_point(sink, 120.0, 500.0)
-        draw.draw_glyph_point(sink, w - 70.0, 500.0)
-        draw.draw_glyph_point(sink, w - 70.0, 200.0)
-        draw.draw_glyph_contour(sink)
-    }
-}
-
-// What a made-up scene's parts are known by afterwards.
-struct Made {
-    xfs: ptr       // ints: transforms
-    n_xfs: int
-    paints: ptr    // ints: paints of an item's own
-    n_paints: int
-    rects: ptr     // ints: RECT items
-    n_rects: int
-    layers: ptr    // ints: LAYER items
-    n_layers: int
-}
-
-var g_face: ptr = null
-var g_pic: ptr = null
-
-_paint_any(s: ptr) -> int {
-    k = rnd(10)
-    if k < 6 { return scene.scene_color(s, rnd(256) * 1.0, rnd(256) * 1.0, rnd(256) * 1.0, (rnd(6) + 5) / 10.0) }
-    if k < 8 {
-        p = scene.scene_paint_linear(s, rnd(W) * 1.0, rnd(H) * 1.0, rnd(W) * 1.0, rnd(H) * 1.0, rnd(3))
-        _1 = scene.scene_paint_stop(s, p, 0.0, rnd(256) * 1.0, rnd(256) * 1.0, 40.0, 255.0)
-        _2 = scene.scene_paint_stop(s, p, 1.0, 20.0, rnd(256) * 1.0, rnd(256) * 1.0, 128.0)
-        return p
-    }
-    p = scene.scene_paint_radial(s, rnd(W) * 1.0, rnd(H) * 1.0, (rnd(60) + 10) * 1.0, (rnd(60) + 10) * 1.0, rnd(90) * 1.0, rnd(W) * 1.0, rnd(H) * 1.0, rnd(3))
-    _1 = scene.scene_paint_stop(s, p, 0.0, 255.0, rnd(256) * 1.0, 40.0, 255.0)
-    _2 = scene.scene_paint_stop(s, p, 0.6, 20.0, rnd(256) * 1.0, 220.0, 200.0)
-    _3 = scene.scene_paint_stop(s, p, 1.0, 20.0, 20.0, rnd(256) * 1.0, 0.0)
-    return p
-}
-
-_path_any(s: ptr) -> int {
-    scene.scene_path_begin(s)
-    x = rnd(W - 80) * 1.0
-    y = rnd(H - 80) * 1.0
-    n = rnd(5) + 3
-    scene.scene_path_move(s, x + rnd(80) * 1.0, y + rnd(80) * 1.0)
-    for (k = 0; k < n; k++) { scene.scene_path_line(s, x + rnd(800) / 10.0, y + rnd(800) / 10.0) }
-    if rnd(3) > 0 { scene.scene_path_close(s) }
-    if rnd(4) == 0 {
-        scene.scene_path_move(s, x + 10.0, y + 10.0)
-        scene.scene_path_line(s, x + 60.0, y + 20.0)
-        scene.scene_path_line(s, x + 30.0, y + 70.0)
-        scene.scene_path_close(s)
-    }
-    return scene.scene_path_end(s)
-}
-
-// One item of a kind picked by the seed. `plain` 1 keeps to the kinds that
-// make no layer and no clip.
-_item_any(s: ptr, m: *Made, plain: int) {
-    kind = rnd(12)
-    if kind == 0 || kind == 1 {
-        own = scene.scene_paint_solid(s, rnd(256) * 1.0, rnd(256) * 1.0, rnd(256) * 1.0, 1.0)
-        _p = mem.set_int_unchecked(m.paints, m.n_paints * 4, own)
-        m.n_paints = m.n_paints + 1
-        x = rnd(W - 40) * 1.0 + rnd(10) / 10.0
-        y = rnd(H - 40) * 1.0
-        rad = 0.0
-        if kind == 1 { rad = (rnd(12) + 2) * 1.0 }
-        r = scene.scene_rect(s, x, y, x + (rnd(70) + 6) * 1.0, y + (rnd(50) + 6) * 1.0, rad, rad, own)
-        _r = mem.set_int_unchecked(m.rects, m.n_rects * 4, r)
-        m.n_rects = m.n_rects + 1
-        return
-    }
-    if kind == 2 { _d = scene.scene_disc(s, rnd(W) * 1.0, rnd(H) * 1.0, (rnd(30) + 3) * 1.0, _paint_any(s)); return }
-    if kind == 3 { _g = scene.scene_ring(s, rnd(W) * 1.0, rnd(H) * 1.0, (rnd(30) + 6) * 1.0, (rnd(8) + 1) * 1.0, _paint_any(s)); return }
-    if kind == 4 || kind == 5 {
-        g = _path_any(s)
-        _f = scene.scene_fill(s, g, _paint_any(s), rnd(2))
-        if kind == 5 { _k = scene.scene_stroke(s, g, _paint_any(s), (rnd(60) + 5) / 10.0, rnd(3), rnd(3), 4.0) }
-        return
-    }
-    if kind == 6 {
-        g = _path_any(s)
-        _k = scene.scene_stroke(s, g, _paint_any(s), (rnd(90) + 5) / 10.0, rnd(3), rnd(3), 4.0)
-        return
-    }
-    if kind == 7 {
-        face = scene.scene_face(s, g_face, 1000)
-        size = (rnd(30) + 8) * 1.0
-        // (one in four not opaque, so drawn from their outlines)
-        al = 1.0
-        if rnd(4) == 0 { al = 0.5 }
-        x = rnd(W - 100) * 1.0 + rnd(4) / 4.0
-        y = (rnd(H - 40) + 30) * 1.0
-        _b = scene.scene_glyphs_begin(s, face, x, y, size, scene.scene_color(s, rnd(256) * 1.0, rnd(256) * 1.0, rnd(256) * 1.0, al))
-        n = rnd(5) + 1
-        for (k = 0; k < n; k++) { scene.scene_glyph(s, rnd(40), k * 620.0) }
-        scene.scene_glyphs_end(s, x, y - size * 0.7, x + (n * 620.0) * size / 1000.0, y)
-        return
-    }
-    if kind == 8 {
-        res = scene.scene_res(s, g_pic, 4, 4, 64, 0, 0)
-        if rnd(2) == 0 {
-            _i = scene.scene_image(s, res, rnd(W - 60) * 1.0, rnd(H - 60) * 1.0, (rnd(50) + 8) * 1.0, (rnd(50) + 8) * 1.0, (rnd(5) + 6) / 10.0, rnd(2))
-        } else {
-            _i = scene.scene_raster(s, res, rnd(W - 8) * 1.0, rnd(H - 8) * 1.0)
-        }
-        return
-    }
-    if plain == 1 || kind == 9 { _d = scene.scene_disc(s, rnd(W) * 1.0, rnd(H) * 1.0, (rnd(20) + 3) * 1.0, _paint_any(s)); return }
-    if kind == 10 {
-        // a layer of a few items at an opacity
-        l = scene.scene_layer_begin(s)
-        _l = mem.set_int_unchecked(m.layers, m.n_layers * 4, l)
-        m.n_layers = m.n_layers + 1
-        n = rnd(4) + 1
-        for (k = 0; k < n; k++) { _item_any(s, m, 1) }
-        _e = scene.scene_layer_end(s, (rnd(8) + 2) / 10.0)
-        return
-    }
-    // a few items inside a clip, some inside a clip inside that
-    was = scene.scene_current_clip(s)
-    c = scene.scene_clip(s, was, _path_any(s), rnd(2))
-    scene.scene_use_clip(s, c)
-    _item_any(s, m, 1)
-    _item_any(s, m, 1)
-    if rnd(2) == 0 {
-        scene.scene_use_clip(s, scene.scene_clip(s, c, _path_any(s), 0))
-        _item_any(s, m, 1)
-    }
-    scene.scene_use_clip(s, was)
-}
-
-made_new() -> *Made {
-    m = malloc(sizeof(Made)) as *Made
-    m.xfs = malloc(64 * 4)
-    m.paints = malloc(1024 * 4)
-    m.rects = malloc(1024 * 4)
-    m.layers = malloc(256 * 4)
-    m.n_xfs = 0
-    m.n_paints = 0
-    m.n_rects = 0
-    m.n_layers = 0
-    return m
-}
-
-// A scene of `n` things from the seed: a few transforms (one inside
-// another), and every kind of item under them.
-build(s: ptr, m: *Made, n: int) {
-    m.n_xfs = 0
-    m.n_paints = 0
-    m.n_rects = 0
-    m.n_layers = 0
-    for (k = 0; k < 4; k++) {
-        par = 0
-        if k == 3 { par = mem.get_int_unchecked(m.xfs, 0) }
-        sc = 1.0
-        if k == 2 { sc = 0.75 }
-        b = 0.0
-        if k == 1 { b = 0.2 }
-        t = scene.scene_xf(s, par, sc, b, -b, sc, rnd(30) * 1.0, rnd(30) * 1.0)
-        _x = mem.set_int_unchecked(m.xfs, k * 4, t)
-        m.n_xfs = k + 1
-    }
-    for (k = 0; k < n; k++) {
-        scene.scene_id(s, (k + 1) as long)
-        pick = rnd(8)
-        t = 0
-        if pick < 4 { t = mem.get_int_unchecked(m.xfs, pick) }
-        scene.scene_use_xf(s, t)
-        _item_any(s, m, 0)
-    }
-    scene.scene_use_xf(s, 0)
-}
-
-// One change to a kept scene, picked by the seed.
-change(s: ptr, m: *Made) {
-    k = rnd(8)
-    if k == 0 || k == 1 {
-        t = mem.get_int_unchecked(m.xfs, rnd(m.n_xfs))
-        scene.scene_xf_move(s, t, rnd(40) * 1.0 + rnd(4) / 4.0, rnd(40) * 1.0)
-        return
-    }
-    if k == 2 && m.n_paints > 0 {
-        scene.scene_paint_set_solid(s, mem.get_int_unchecked(m.paints, rnd(m.n_paints) * 4), rnd(256) * 1.0, rnd(256) * 1.0, rnd(256) * 1.0, (rnd(5) + 6) / 10.0)
-        return
-    }
-    if k == 3 && m.n_rects > 0 {
-        x = rnd(W - 40) * 1.0
-        y = rnd(H - 40) * 1.0
-        scene.scene_rect_set(s, mem.get_int_unchecked(m.rects, rnd(m.n_rects) * 4), x, y, x + (rnd(60) + 4) * 1.0, y + (rnd(40) + 4) * 1.0)
-        return
-    }
-    if k == 4 { scene.scene_hide(s, rnd(scene.scene_count(s)), rnd(2)); return }
-    if k == 5 && m.n_layers > 0 {
-        scene.scene_layer_set_alpha(s, mem.get_int_unchecked(m.layers, rnd(m.n_layers) * 4), rnd(11) / 10.0)
-        return
-    }
-    if k == 6 {
-        // (not a layer or its end: what is inside would be left with neither)
-        i = rnd(scene.scene_count(s))
-        kind = scene.scene_kind(s, i)
-        if kind != scene.LAYER && kind != scene.LAYER_END { scene.scene_remove(s, i) }
-        return
-    }
-    scene.scene_id(s, 9000)
-    scene.scene_use_xf(s, 0)
-    _d = scene.scene_disc(s, rnd(W) * 1.0, rnd(H) * 1.0, (rnd(25) + 3) * 1.0, scene.scene_color(s, rnd(256) * 1.0, 80.0, 80.0, 0.9))
-}
-
 // Do the damage rectangles overlap?
 apart(s: ptr) -> int {
     n = scene.scene_damage_count(s)
@@ -293,15 +68,12 @@ apart(s: ptr) -> int {
     return 1
 }
 
+var g_face: ptr = null
+var g_pic: ptr = null
+
 main() {
-    g_face = malloc(8)
-    g_pic = malloc(64)
-    for (i = 0; i < 16; i++) {
-        _1 = mem.set_byte_unchecked(g_pic, i * 4, (i * 16) % 256)
-        _2 = mem.set_byte_unchecked(g_pic, i * 4 + 1, 255 - i * 12)
-        _3 = mem.set_byte_unchecked(g_pic, i * 4 + 2, 90)
-        _4 = mem.set_byte_unchecked(g_pic, i * 4 + 3, 255 - (i % 4) * 40)
-    }
+    g_face = made_face()
+    g_pic = made_pic()
 
     println("-- boxes, orders, a transform inside another --")
     s = scene.scene_new(W, H, 1.0)
@@ -432,7 +204,7 @@ main() {
     fewer = 0
     disjoint = 1
     for (seed = 1; seed <= 60; seed++) {
-        g_seed = seed * 37 + 5
+        reseed(seed * 37 + 5)
         scene.scene_clear(s)
         build(s, m, 30)
         draw.draw_scene(whole, s)
@@ -467,7 +239,7 @@ main() {
     parts = 0
     rects = 0
     for (seed = 1; seed <= 60; seed++) {
-        g_seed = seed * 53 + 11
+        reseed(seed * 53 + 11)
         scene.scene_clear(s)
         build(s, m, 24)
         _f = draw.draw_damage(d, s)
@@ -566,7 +338,7 @@ main() {
         for (step = 0; step < 6; step++) {
             // the same scene each time but for one thing in it: the seed
             // starts over, and one number of the run is another
-            g_seed = seed * 71 + 3
+            reseed(seed * 71 + 3)
             scene.scene_rebuild_begin(s)
             build(s, m, 20)
             if step % 3 == 1 {

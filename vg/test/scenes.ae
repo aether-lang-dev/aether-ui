@@ -18,7 +18,7 @@
 // vg() or frame(off) block.
 
 exports ( scene_count, scene_name, scene_build, surface, surface_of_scale, surface_draw, surface_work, surface_track, surface_draw_damage, surface_poke, surface_width, surface_height, SCENE_W, SCENE_H,
-          surface_rec, surface_rec_of_scale, surface_rec_draw, surface_rec_kind, surface_rec_backend )
+          surface_rec, surface_rec_of_scale, surface_rec_draw, surface_rec_give, surface_rec_kind, surface_rec_backend )
 
 import vg
 import vg (rect, rrect, circle, line, path, text_anchored, g, defs, fill, stroke, opacity,
@@ -110,6 +110,14 @@ surface_rec_draw(p: ptr) -> ptr {
     records.records_end(sf.px)
     sf.kind = records.records_draw(sf.px)
     return records.records_pixels(sf.px)
+}
+// A frame given and not yet drawn: the scene's damage is still there for
+// another consumer to read (records.records_draw clears it).
+surface_rec_give(p: ptr) {
+    sf = p as *Surface
+    records.records_begin(sf.px)
+    vg.vg_flush(sf.scene)
+    records.records_end(sf.px)
 }
 surface_rec_kind(p: ptr) -> int { sf = p as *Surface; return sf.kind }
 surface_rec_backend(p: ptr) -> ptr { sf = p as *Surface; return sf.px }

@@ -1,0 +1,169 @@
+// gl_check.ae — vgcore.gl held against the device in memory and against the
+// CPU, on whatever OpenGL this machine has. vgcore/gltest/run.sh builds and
+// runs it; with no context to be had it says so and exits 77.
+//
+// The device in memory is what the shader is written from. The two are
+// asked to agree to 4 in 255, not to the byte, because blending is the
+// driver's: Apple's works in floats and is within 1; Mesa (Intel hardware
+// and llvmpipe alike) rounds each blend to a byte its own way, and under a
+// stack of translucent items that is up to 3. Against vgcore.draw the
+// bounds are vgcore/test/test_gpu.ae's and that much more.
+
+import std.mem
+import std.string
+import vgcore.scene
+import vgcore.draw
+import vgcore.gpu
+import vgcore.gpusoft
+import vgcore.gl
+import vgcore.test.made (rnd, reseed, glyphs_of, Made, made_new, made_face, made_pic, build, change)
+
+extern exit(code: int)
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+extern glctx_make() -> int
+extern glGetString(name: int) -> ptr
+
+var g_fail: int = 0
+
+is(label: string, got: int, want: int) {
+    if got == want { println("  PASS: ${label}") }
+    else { println("  FAIL: ${label}: got ${got} want ${want}"); g_fail = g_fail + 1 }
+}
+
+ok(label: string, cond: int) { is(label, cond, 1) }
+
+const W: int = 320
+const H: int = 240
+
+var g_worst: int = 0
+var g_over: int = 0
+apart(a: ptr, b: ptr, near: int) {
+    g_worst = 0
+    g_over = 0
+    for (p = 0; p < W * H; p++) {
+        far = 0
+        for (c = 0; c < 4; c++) {
+            d = mem.get_byte_unchecked(a, p * 4 + c) - mem.get_byte_unchecked(b, p * 4 + c)
+            if d < 0 { d = -d }
+            if d > far { far = d }
+        }
+        if far > near { g_over = g_over + 1 }
+        if far > g_worst { g_worst = far }
+    }
+}
+
+main() {
+    if glctx_make() == 0 {
+        println("no OpenGL context could be made here")
+        exit(77)
+    }
+    println("OpenGL: ${string.from_cstr(glGetString(7938))} on ${string.from_cstr(glGetString(7937))}")
+    out = malloc(W * H * 4)
+    d = draw.draw_new(W, H)
+    glyphs_of(d)
+    m = made_new()
+
+    g = gpu.gpu_new(W, H)
+    dev = gl.gl_attach(g)
+    glyphs_of(gpu.gpu_drawer(g))
+    if gl.gl_ok(dev) == 0 {
+        println("  FAIL: the program was not made: ${gl.gl_why(dev)}")
+        exit(1)
+    }
+    println("  PASS: the program compiled and linked")
+
+    println("scenes from seeds, whole")
+    for (curves = 0; curves < 2; curves++) {
+        from_soft = 0
+        from_cpu = 0
+        over = 0
+        gpu.gpu_set_curves(g, curves)
+        for (sd = 1; sd <= 40; sd++) {
+            reseed(sd * 37 + 5)
+            s = scene.scene_new(W, H, 1.0)
+            build(s, m, 30)
+            gpu.gpu_scene(g, s)
+            gl.gl_read(dev, out)
+            sg = gpu.gpu_new(W, H)
+            sdev = gpusoft.soft_attach(sg)
+            glyphs_of(gpu.gpu_drawer(sg))
+            gpu.gpu_set_curves(sg, curves)
+            gpu.gpu_scene(sg, s)
+            apart(out, gpusoft.soft_pixels(sdev), 1)
+            if g_worst > from_soft { from_soft = g_worst }
+            if g_over > over { over = g_over }
+            draw.draw_scene(d, s)
+            apart(out, draw.draw_pixels(d), 2)
+            if g_worst > from_cpu { from_cpu = g_worst }
+            gpu.gpu_free(sg)
+            gpusoft.soft_free(sdev)
+            scene.scene_free(s)
+        }
+        println("    curves ${curves}: furthest from the device in memory ${from_soft} (${over} pixels over 1), from the CPU ${from_cpu}")
+        ok("40 scenes: the shader is the device in memory to 4 in 255", from_soft <= 4)
+        if curves == 0 { ok("curves as tiles: within 5 of the CPU's", from_cpu <= 5) }
+        else { ok("curves in the shader: within 24 of the CPU's", from_cpu <= 24) }
+    }
+    gpu.gpu_set_curves(g, 1)
+
+    println("a kept scene, by its damage")
+    unlike = 0
+    parts = 0
+    whole = malloc(W * H * 4)
+    g2 = gpu.gpu_new(W, H)
+    dev2 = gl.gl_attach(g2)
+    glyphs_of(gpu.gpu_drawer(g2))
+    for (sd = 1; sd <= 12; sd++) {
+        reseed(sd * 53 + 11)
+        s = scene.scene_new(W, H, 1.0)
+        build(s, m, 24)
+        gpu.gpu_scene(g, s)
+        scene.scene_damage_clear(s)
+        for (fr = 0; fr < 8; fr++) {
+            n = rnd(3) + 1
+            for (k = 0; k < n; k++) { change(s, m) }
+            if gpu.gpu_damage(g, s) == gpu.PART { parts = parts + 1 }
+            scene.scene_damage_clear(s)
+            gl.gl_read(dev, out)
+            gpu.gpu_scene(g2, s)
+            gl.gl_read(dev2, whole)
+            apart(out, whole, 0)
+            if g_worst > unlike { unlike = g_worst }
+        }
+        scene.scene_free(s)
+    }
+    println("    96 frames, ${parts} drawn in part; furthest from drawn whole ${unlike}")
+    ok("by damage: within 1 of the frame drawn whole", unlike <= 1)
+    ok("most were drawn in part", parts > 40)
+
+    println("a blurred backdrop, in a layer, through a clip")
+    s = scene.scene_new(W, H, 1.0)
+    for (k = 0; k < 30; k++) {
+        _d = scene.scene_rect(s, rnd(W) * 1.0, rnd(H) * 1.0, rnd(W) * 1.0, rnd(H) * 1.0, 0.0, 0.0, scene.scene_color(s, rnd(256) * 1.0, rnd(256) * 1.0, rnd(256) * 1.0, 1.0))
+    }
+    _l = scene.scene_layer_begin(s)
+    _d2 = scene.scene_rect(s, 30.0, 30.0, 200.0, 150.0, 0.0, 0.0, scene.scene_color(s, 255.0, 255.0, 255.0, 0.5))
+    _t = scene.scene_backdrop_take(s, 60.0, 50.0, 160.0, 120.0, 6.0)
+    scene.scene_path_begin(s)
+    scene.scene_path_move(s, 60.0, 50.0)
+    scene.scene_path_line(s, 220.0, 50.0)
+    scene.scene_path_line(s, 220.0, 170.0)
+    scene.scene_path_line(s, 100.0, 170.0)
+    scene.scene_path_close(s)
+    scene.scene_use_clip(s, scene.scene_clip(s, 0, scene.scene_path_end(s), 0))
+    _bd = scene.scene_backdrop(s)
+    scene.scene_use_clip(s, 0)
+    _e = scene.scene_layer_end(s, 0.9)
+    draw.draw_scene(d, s)
+    gpu.gpu_scene(g, s)
+    gl.gl_read(dev, out)
+    apart(out, draw.draw_pixels(d), 2)
+    println("    furthest from the CPU ${g_worst}")
+    ok("the glass is the CPU's to 4 in 255", g_worst <= 4)
+    is("read back twice", gpu.gpu_reads(g), 2)
+    scene.scene_free(s)
+
+    if g_fail > 0 { println("${g_fail} failed"); exit(1) }
+    println("all passed")
+}

@@ -1,0 +1,197 @@
+// gpuscene_demo — a vg picture drawn by the GPU.
+//
+// The picture is ordinary vg: rectangles, shadows, text. It is kept as
+// records (vg.backend.records, vgcore.scene), and vgcore.gpu draws those
+// records with OpenGL into a gpuview, with native labels and buttons beside
+// it. Nothing here calls OpenGL: the app says what the picture is, and the
+// consumer says what that cost.
+//
+// What to look at: press Tint. The card changes colour, the frame is drawn
+// in part, and nothing is uploaded, because the card is 112 bytes the shader
+// reads and its text is a tile that did not change. The labels beside the
+// picture are the consumer's own account of each frame.
+//
+// gpuview_available() is asked FIRST: win32 and UIKit answer 0 today, and
+// the app says so instead of showing an empty rectangle.
+import ui
+import ui (window, vstack, hstack, text, btn, width, spacer, gpuview_create, gpuview_widget, gpuview_size,
+    gpuview_available, gpuview_on_render, gpuview_on_resize, gpuview_request_render, gpuview_read_pixel,
+    ui_state_s, ui_set_s, bind_text, enable_test_server, a11y_label)
+import vg
+import vg (rect, rrect, circle, text_anchored, fill, shadow)
+import vg.backend.records
+import vg.grammar.factories
+import vg.grammar.context
+import vgcore.scene
+import vgcore.gpu
+import vgcore.gl
+import std.os (os_getenv)
+import std.string
+
+extern malloc(size: int) -> ptr
+
+const PAGE_W = 400
+const PAGE_H = 300
+
+// The picture. A card is kept so a button can change it.
+var g_card: ptr = null
+
+picture(_ctx: ptr) {
+    rect(0, 0, PAGE_W, PAGE_H) { fill("#f4f5f7") }
+    rect(0, 0, PAGE_W, 44) { fill("#1d2a38") }
+    circle(26, 22, 10) { fill("#e0a040") }
+    text_anchored(46, 28, 15, "", "Drawn on the GPU") { fill("#ffffff") }
+    for (k = 0; k < 3; k++) {
+        x = 16 + k * 128
+        card = rrect(x, 60, 112, 64, 8) { fill("#fff4e0"); shadow(0, 2, 5, "#00000030") }
+        if k == 1 { g_card = card }
+        text_anchored(x + 10, 80, 10, "", "Total") { fill("#607080") }
+        text_anchored(x + 10, 108, 20, "", "${(k + 1) * 1234}") { fill("#101820") }
+    }
+    rrect(16, 140, 368, 144, 8) { fill("#ffffff"); shadow(0, 2, 5, "#00000030") }
+    for (k = 0; k < 12; k++) {
+        tall = 20 + (k * 37) % 90
+        rect(32 + k * 29, 270 - tall, 20, tall) { fill("#3080e0") }
+    }
+}
+
+// The picture on a GPU of w x h pixels: the records it is kept as, and the
+// consumer that draws them.
+struct Stage {
+    w: int
+    h: int
+    be: ptr        // vg.backend.records
+    page: ptr      // the vg scene
+    g: ptr         // vgcore.gpu
+    dev: ptr       // vgcore.gl
+}
+
+// (the block after it builds into the scene)
+_root(page: @keep ptr) -> ptr { return vg.vg_root(page) }
+
+stage_new(w: int, h: int) -> *Stage {
+    st = malloc(sizeof(Stage)) as *Stage
+    st.w = w
+    st.h = h
+    k = (w * 1.0) / PAGE_W
+    st.be = records.records_backend_new(w, h)
+    records.records_set_scale(st.be, k)
+    opts = factories.opts_new()
+    factories.opts_set_view_box(opts, "0 0 ${PAGE_W} ${PAGE_H}")
+    factories.opts_set_width(opts, PAGE_W * 1.0)
+    factories.opts_set_height(opts, PAGE_H * 1.0)
+    cx = factories.create_aevg_context(opts)
+    context.ctx_set_drawn_scale(cx, k)
+    st.page = vg.scene_new(cx, st.be)
+    vg.scene_set_deferred(st.page, 1)
+    _root(st.page) { picture() }
+    // a context is current: this is called from a render
+    st.g = gpu.gpu_new(w, h)
+    st.dev = gl.gl_attach(st.g)
+    records.records_glyphs(gpu.gpu_drawer(st.g))
+    return st
+}
+
+stage_free(st: *Stage) {
+    gl.gl_free(st.dev)
+    gpu.gpu_free(st.g)
+    records.records_free(st.be)
+}
+
+var g_stage: *Stage = null
+var g_w: int = 0
+var g_h: int = 0
+var g_tinted: int = 0
+var g_idle: int = 0
+
+hex2(n: int) -> string {
+    digits = "0123456789abcdef"
+    return "${string.substring(digits, n / 16, n / 16 + 1)}${string.substring(digits, n % 16, n % 16 + 1)}"
+}
+
+main() {
+    _f = vg.use_font("fonts/DejaVuSans-Bold.ttf")
+    cost = ui_state_s("no frame yet")
+    quads = ui_state_s("")
+    sent = ui_state_s("")
+    idle = ui_state_s("frames with nothing to draw: 0")
+    seen = ui_state_s("card: ?")
+    window("A vg picture on the GPU", 700, 360) {
+        hstack(12) {
+            if gpuview_available() == 1 {
+                view = gpuview_create(PAGE_W, PAGE_H)
+                gpuview_size(view, PAGE_W, PAGE_H)
+                _ = a11y_label(gpuview_widget(view), "picture")
+
+                gpuview_on_resize(view) callback |w: int, h: int| {
+                    g_w = w
+                    g_h = h
+                }
+                gpuview_on_render(view) callback |_dt: float| {
+                    if g_w <= 0 || g_h <= 0 { return }
+                    if g_stage != null && (g_stage.w != g_w || g_stage.h != g_h) {
+                        stage_free(g_stage)
+                        g_stage = null
+                    }
+                    if g_stage == null { g_stage = stage_new(g_w, g_h) }
+                    st = g_stage
+                    if gl.gl_ok(st.dev) == 0 {
+                        ui_set_s(cost, "no program: ${gl.gl_why(st.dev)}")
+                        return
+                    }
+                    // the frame: the picture given as records, then what
+                    // that changed drawn, then the whole picture shown
+                    records.records_begin(st.be)
+                    vg.vg_flush(st.page)
+                    records.records_end(st.be)
+                    sc = records.records_scene(st.be)
+                    kind = gpu.gpu_damage(st.g, sc)
+                    scene.scene_damage_clear(sc)
+                    gl.gl_present(st.dev, -1, 0, 0, st.w, st.h)
+                    if kind == gpu.NONE {
+                        g_idle = g_idle + 1
+                        ui_set_s(idle, "frames with nothing to draw: ${g_idle}")
+                    } else {
+                        how = "whole"
+                        if kind == gpu.PART { how = "part" }
+                        ui_set_s(cost, "last drawn: in ${how}")
+                        ui_set_s(quads, "${gpu.gpu_instances(st.g)} quads, ${gpu.gpu_native(st.g)} from the shader")
+                        ui_set_s(sent, "${gpu.gpu_draws(st.g)} calls, ${gpu.gpu_uploaded(st.g)} bytes up")
+                    }
+                }
+
+                vstack(8) {
+                    width(250)
+                    text("vg, kept as records, drawn by vgcore.gpu")
+                    bind_text(text(""), cost)
+                    bind_text(text(""), quads)
+                    bind_text(text(""), sent)
+                    bind_text(text(""), idle)
+                    bind_text(text(""), seen)
+                    btn("Tint") callback {
+                        g_tinted = 1 - g_tinted
+                        c = "#fff4e0"
+                        if g_tinted == 1 { c = "#e8f0ff" }
+                        if g_card != null { vg.element_set_fill(vg.node_element(g_card), c) }
+                        gpuview_request_render(view)
+                    }
+                    btn("Draw") callback { gpuview_request_render(view) }
+                    btn("Probe") callback {
+                        // a pixel of the middle card, clear of its text: what
+                        // the GPU drew, read back off it
+                        px = gpuview_read_pixel(view, g_w * 240 / PAGE_W, g_h * 70 / PAGE_H)
+                        if px == -1 {
+                            ui_set_s(seen, "card: no pixel")
+                        } else {
+                            ui_set_s(seen, "card: #${hex2((px >> 24) & 255)}${hex2((px >> 16) & 255)}${hex2((px >> 8) & 255)}")
+                        }
+                    }
+                    spacer()
+                }
+            } else {
+                text("renderer: CPU (no GPU surface on this backend)")
+            }
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}

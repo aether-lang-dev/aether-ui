@@ -99,6 +99,30 @@ records (which `records.ae` already is) and its drawing is `vgcore.draw`'s;
 its own damage (`pixels_damage_begin`) goes. That is Paul's decision, and
 the format is what a GPU consumer in Ae3D would share, which is Nic's.
 
+## A GPU consumer of the records (2026-12-25)
+
+Built the same way, to be run: `vgcore/gpu.ae` turns a scene's records into
+instances and tiles and asks nine things of a device; `vgcore/gpusoft.ae` is
+that device in memory, `vgcore/gl.ae` on OpenGL. `examples/gpuscene_demo` is
+a vg picture drawn that way in a `gpuview`. Nothing else uses it: vg's
+canvases are drawn as they were.
+
+What it settles about the format: a second consumer of a different kind
+needed three things added to `vgcore.scene`, all of them hashes
+(`scene_shape_hash`, `scene_path_hash`, `scene_paint_hash`: what a shape is
+apart from where it is put, for keeping what was worked out for it), and two
+to `vgcore.draw` (`draw_tile`, `draw_clip_tile`: one item, or one clip, by
+itself). Nothing in the items, the tables or the order changed. What it did
+not need is `vgcore.batch`: with one program for every kind, the scene's own
+sequence is already one draw call between layers.
+
+What it does not settle: whether Ae3D would take the nine operations as its
+Vulkan device's (Nic's), and whether aether-ui's canvases should be drawn
+this way where a GPU is to be had (Paul's; it would mean a context a
+canvas, or one shared, which is `aether_ui_backend.h`'s business). The
+numbers, the bounds against the CPU's pictures and what is not written are
+in `vgcore/README.md`.
+
 ## What the measurements say to do next, in order
 
 1. **Stop sending geometry as text.** Done for paths and text: a path's

@@ -1,0 +1,1057 @@
+// vgcore/gpu.ae — a scene's records as what a GPU draws.
+//
+// A third consumer of vgcore.scene, beside vgcore.draw (pixels on the CPU)
+// and vgcore.batch. It owns no GPU: it turns a scene into instances, one
+// quad each, and tells a DEVICE what to do with them through nine
+// operations. vgcore.gl is that device on OpenGL; vgcore.gpusoft is it in
+// plain memory, for a machine with no GPU and as the statement of what the
+// shader must work out. A Vulkan or a Metal device is those nine again.
+//
+//   g = gpu.gpu_new(800, 600)
+//   gl.gl_attach(g)                       // or gpusoft.soft_attach(g)
+//   gpu.gpu_scene(g, s)                   // all of it
+//   …the scene changes…
+//   kind = gpu.gpu_damage(g, s)           // only what the change touched
+//   scene.scene_damage_clear(s)
+//
+// WHAT AN INSTANCE IS
+//
+// One quad: the device pixels it covers, and what each of them gets. Its
+// fields are declared once, in gpu_layout below; a device reads that for
+// its vertex attributes and its shader's inputs. `mode` says where the
+// coverage of a pixel comes from:
+//
+//   RECT, DISC, RING   worked out in the shader from the shape's own
+//                      numbers and the matrix back from device pixels:
+//                      nothing uploaded, and a shape that moves, turns or
+//                      changes colour costs its 112 bytes.
+//   COVER              a tile of coverage, a byte a pixel, times the
+//                      instance's colour.
+//   COLOUR             a tile of premultiplied colour.
+//   LAYER              a layer's own picture, at the layer's opacity.
+//
+// Every instance may also be clipped: a clip is a tile of coverage too.
+//
+// WHERE TILES COME FROM
+//
+// vgcore.draw, the CPU consumer, draws one item by itself (draw_tile) and
+// that is uploaded to one of two atlases. So a path, a stroke, a run of
+// glyphs, a gradient and a picture are on the GPU what they are on the
+// CPU, to the byte, and the GPU composites them. A tile is kept by what it
+// is a picture of (the shape, its matrix, the fraction of a pixel it sits
+// at), so a shape moved by whole pixels, or left alone, is not drawn again:
+// frames after the first upload nothing for what did not change shape.
+//
+// ONE DRAW CALL
+//
+// Every mode is one program and both atlases are always bound, so a run of
+// items is one call whatever kinds are in it, in the scene's own sequence.
+// A call ends only where the target changes: a layer's start and end, and
+// a blurred backdrop. (vgcore.batch's sorting is for a device that has a
+// pipeline a kind; this one does not need it.)
+//
+// EFFECTIVE, NOT REQUESTED
+//
+//   What vgcore.draw cannot draw as asked this cannot either, and counts
+//   (gpu_skipped): they are the same tiles.
+//   A rounded rectangle, a disc and a ring in the shader have their edge
+//   from the distance to it, where the CPU fills a polygon: the pixels on
+//   a curved edge differ by a few levels in 255 (vgcore/test/test_gpu.ae
+//   says how many). Under a transform that is not a turn and one scale
+//   they are tiles, as the CPU draws them.
+//   A blurred backdrop is read back from the device, blurred on the CPU
+//   and uploaded (gpu_reads counts them): right, and a stall. The blur as
+//   passes on the device is not written.
+//   An atlas that fills is emptied whole, and its tiles made again as they
+//   are next needed.
+//
+// Nothing of the toolkit and nothing of vg (ci.sh keeps it so).
+
+exports (
+    gpu_new, gpu_free, gpu_device, gpu_drawer, gpu_set_atlas, gpu_atlas_side, gpu_set_curves, gpu_forget, gpu_width, gpu_height,
+    gpu_scene, gpu_damage, gpu_rect,
+    gpu_layout, field,
+    gpu_instances, gpu_native, gpu_tiles_made, gpu_tiles_kept, gpu_uploaded, gpu_draws, gpu_reads, gpu_skipped, gpu_emptied,
+    INSTANCE, FLOATS,
+    DEV_BEGIN, DEV_END, DEV_TARGET, DEV_SCISSOR, DEV_CLEAR, DEV_COVER, DEV_COLOUR, DEV_DRAW, DEV_READ,
+    MODE_RECT, MODE_DISC, MODE_RING, MODE_COVER, MODE_COLOUR, MODE_LAYER,
+    NONE, PART, ALL
+)
+
+import std.mem
+import std.math
+import std.floatarr
+import std.intmap
+import vgcore.scene
+import vgcore.draw
+import vgcore.damage
+import vgcore.surface
+import vgcore.pixmap
+
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+
+const NONE: int = 0
+const PART: int = 1
+const ALL: int = 2
+
+// ─── the device ──────────────────────────────────────────────────
+//
+// One closure, (own, op, a, b, c, d, p). Pixels everywhere are
+// premultiplied RGBA8, rows top down; rectangles are x0 y0 x1 y1 with x1,
+// y1 one past.
+
+const DEV_BEGIN: int = 0      // a frame starts: the picture is a x b, an atlas is c a side
+const DEV_END: int = 1        // the frame is given
+const DEV_TARGET: int = 2     // draw into target a: 0 the picture, 1.. a layer that deep
+const DEV_SCISSOR: int = 3    // touch nothing outside a b c d
+const DEV_CLEAR: int = 4      // a b c d of the target, to nothing
+const DEV_COVER: int = 5      // c x d bytes at p into the coverage atlas at (a, b)
+const DEV_COLOUR: int = 6     // c x d pixels at p into the colour atlas at (a, b)
+const DEV_DRAW: int = 7       // a instances at p, source over; LAYER ones read target b
+const DEV_READ: int = 8       // the target's a b, c wide and d high, to p
+
+// ─── the instance ────────────────────────────────────────────────
+
+const FLOATS: int = 28
+const INSTANCE: int = 112
+
+const MODE_RECT: int = 0
+const MODE_DISC: int = 1
+const MODE_RING: int = 2
+const MODE_COVER: int = 3
+const MODE_COLOUR: int = 4
+const MODE_LAYER: int = 5
+
+// (where each field starts, in floats: gpu_layout is what says so, and
+// vgcore/test/test_gpu.ae holds these to it)
+const K_BOX: int = 0
+const K_SHAPE: int = 4
+const K_HOW: int = 8
+const K_BACK: int = 12
+const K_BACK2: int = 16
+const K_COLOUR: int = 20
+const K_FROM: int = 24
+
+struct Layout {
+    to: ptr
+    at: int
+}
+
+_fields(l: @into ptr) -> ptr { return l }
+
+_tell(cb: fn, name: string, floats: int, at: int) {
+    cb(name, floats, at)
+}
+
+// field(name, floats) — the next `floats` numbers of an instance.
+field(_ctx: ptr, name: string, floats: int) {
+    l = _ctx as *Layout
+    _tell(l.to, name, floats, l.at)
+    l.at = l.at + floats
+}
+
+// gpu_layout() callback |name, floats, at| — an instance, field by field,
+// in the order they lie in its 112 bytes. Every number is a float of 32
+// bits. A device makes its vertex attributes and its shader's inputs of
+// this, so there is one place that says what an instance is.
+gpu_layout(to: fn) {
+    l = malloc(sizeof(Layout)) as *Layout
+    l.to = to
+    l.at = 0
+    _fields(l as ptr) {
+        field("box", 4)       // the device pixels the quad covers: x0 y0 x1 y1
+        field("shape", 4)     // RECT: x0 y0 x1 y1 in its own units. DISC, RING: cx cy r and a ring's half width
+        field("how", 4)       // a RECT's corner radii rx ry; the mode; opacity
+        field("back", 4)      // from a device pixel back to the shape's units: the matrix a b c d
+        field("back2", 4)     //   and its e f; device pixels to a unit; 1 when clipped
+        field("colour", 4)    // premultiplied r g b a, 0..1
+        field("from", 4)      // added to a pixel to get its texel: of its tile (x y), of its clip (x y)
+    }
+    free(l as ptr)
+}
+
+// ─── the consumer ────────────────────────────────────────────────
+
+// A tile: where it is, how big, which atlas, the frame it was last used.
+const TILE: int = 24
+
+struct Gpu {
+    w: int
+    h: int
+    dev: ptr         // the device's closure
+    own: ptr        //   and what it is given first
+    td: ptr          // vgcore.draw: what tiles are drawn with
+    inst: ptr        // instances not yet drawn
+    n: int
+    cap: int
+    scratch: ptr     // w * h * 4: a tile on its way up
+    tiles: ptr       // intmap: a tile's key to its number
+    tt: ptr          // TILE bytes each
+    tn: int
+    tcap: int
+    side: int        // an atlas is side x side
+    curves: int      // 1: rounded corners, discs and rings are the shader's
+    ax: ptr          // 6 ints: each atlas's pen x, pen y, shelf height
+    gen: int         // how many times the atlases were emptied
+    frame: int
+    used_now: int    // tiles used this frame
+    clipt: ptr       // an int a clip, this pass: 0 not asked, -1 none, else tile + 1
+    n_clipt: int
+    depth: int       // the target: 0, or how deep in layers
+    rx0: int         // the rectangle this pass draws
+    ry0: int
+    rx1: int
+    ry1: int
+    lost: int        // 1: what the device holds is not to be trusted (gpu_forget)
+    glass: int       // the tile of the backdrop taken, or -1
+    gx0: int
+    gy0: int
+    gx1: int
+    gy1: int
+    n_inst: int      // since the last draw: instances,
+    n_native: int    //   of them worked out in the shader,
+    n_made: int      //   tiles drawn and uploaded,
+    n_kept: int      //   tiles used that were there already,
+    n_up: int        //   bytes uploaded,
+    n_draws: int     //   draw calls,
+    n_reads: int     //   read backs,
+    n_emptied: int   //   times the atlases filled and were emptied,
+    skipped: int     //   items not drawn as asked
+}
+
+gpu_new(w: int, h: int) -> ptr {
+    g = malloc(sizeof(Gpu)) as *Gpu
+    g.w = w
+    g.h = h
+    g.dev = null
+    g.own = null
+    g.td = draw.draw_new(w, h)
+    g.cap = 256
+    g.inst = malloc(g.cap * INSTANCE)
+    g.n = 0
+    g.scratch = malloc(w * h * 4 + 4)
+    g.tiles = intmap.new(0)
+    g.tcap = 256
+    g.tt = malloc(g.tcap * TILE)
+    g.tn = 0
+    g.side = 2048
+    if w > 2048 || h > 2048 { g.side = 4096 }
+    g.curves = 1
+    g.ax = malloc(24)
+    _z = mem.set(g.ax, 0, 24)
+    g.gen = 0
+    g.frame = 0
+    g.used_now = 0
+    g.clipt = null
+    g.n_clipt = 0
+    g.depth = 0
+    g.rx0 = 0
+    g.ry0 = 0
+    g.rx1 = w
+    g.ry1 = h
+    g.lost = 0
+    g.glass = -1
+    g.gx0 = 0
+    g.gy0 = 0
+    g.gx1 = 0
+    g.gy1 = 0
+    _counts(g)
+    return g as ptr
+}
+
+gpu_free(p: ptr) {
+    if p == null { return }
+    g = p as *Gpu
+    draw.draw_free(g.td)
+    free(g.inst)
+    free(g.scratch)
+    intmap.free(g.tiles)
+    free(g.tt)
+    free(g.ax)
+    if g.clipt != null { free(g.clipt) }
+    free(p)
+}
+
+// gpu_device(g, own) callback |own, op, a, b, c, d, p| — who draws.
+gpu_device(p: ptr, own: @keep ptr, cb: @keep fn) {
+    g = p as *Gpu
+    g.own = own
+    g.dev = cb
+}
+
+// gpu_forget(g) — every tile is let go, and the next frame is drawn whole:
+// for a device whose textures were lost (a context made again), and for a
+// host that wants the memory to start over.
+gpu_forget(p: ptr) {
+    g = p as *Gpu
+    _empty(g)
+    g.lost = 1
+}
+
+// The vgcore.draw that tiles are drawn with: give it the glyph outlines
+// (draw.draw_glyph_source) the scene's faces need.
+gpu_drawer(p: ptr) -> ptr { g = p as *Gpu; return g.td }
+
+// An atlas's side, in texels: 2048 unless the picture is larger. Set
+// before the first frame.
+gpu_set_atlas(p: ptr, side: int) { g = p as *Gpu; g.side = side }
+// gpu_set_curves(g, on) — 1 (as it starts): a rounded corner, a disc and a
+// ring are worked out in the shader. 0: they are tiles, so the CPU's
+// polygons to the byte, and cost an upload when they change shape.
+gpu_set_curves(p: ptr, on: int) { g = p as *Gpu; g.curves = on }
+gpu_atlas_side(p: ptr) -> int { g = p as *Gpu; return g.side }
+gpu_width(p: ptr) -> int { g = p as *Gpu; return g.w }
+gpu_height(p: ptr) -> int { g = p as *Gpu; return g.h }
+
+gpu_instances(p: ptr) -> int { g = p as *Gpu; return g.n_inst }
+gpu_native(p: ptr) -> int { g = p as *Gpu; return g.n_native }
+gpu_tiles_made(p: ptr) -> int { g = p as *Gpu; return g.n_made }
+gpu_tiles_kept(p: ptr) -> int { g = p as *Gpu; return g.n_kept }
+gpu_uploaded(p: ptr) -> int { g = p as *Gpu; return g.n_up }
+gpu_draws(p: ptr) -> int { g = p as *Gpu; return g.n_draws }
+gpu_reads(p: ptr) -> int { g = p as *Gpu; return g.n_reads }
+gpu_skipped(p: ptr) -> int { g = p as *Gpu; return g.skipped }
+gpu_emptied(p: ptr) -> int { g = p as *Gpu; return g.n_emptied }
+
+_counts(g: *Gpu) {
+    g.n_inst = 0
+    g.n_native = 0
+    g.n_made = 0
+    g.n_kept = 0
+    g.n_up = 0
+    g.n_draws = 0
+    g.n_reads = 0
+    g.n_emptied = 0
+    g.skipped = 0
+}
+
+_call(cb: fn, own: ptr, op: int, a: int, b: int, c: int, d: int, p: ptr) {
+    cb(own, op, a, b, c, d, p)
+}
+
+_dev(g: *Gpu, op: int, a: int, b: int, c: int, d: int, p: ptr) {
+    if g.dev == null { return }
+    _call(g.dev, g.own, op, a, b, c, d, p)
+}
+
+// ─── drawing a scene ─────────────────────────────────────────────
+
+// gpu_scene(g, s) — every item, onto a cleared picture.
+gpu_scene(p: ptr, s: ptr) {
+    g = p as *Gpu
+    scene.scene_settle(s)
+    _begin(g)
+    _pass(g, s, 0, 0, g.w, g.h, 0)
+    _end(g)
+}
+
+// gpu_damage(g, s) — what the scene says changed since its damage was last
+// cleared: NONE (the device is not spoken to), PART (its rectangles) or
+// ALL. The device's picture is kept between frames, so a part is all that
+// is drawn. The scene's damage is left for the next consumer.
+gpu_damage(p: ptr, s: ptr) -> int {
+    g = p as *Gpu
+    scene.scene_settle(s)
+    if scene.scene_damage_all(s) == 1 || g.lost == 1 {
+        _begin(g)
+        _pass(g, s, 0, 0, g.w, g.h, 0)
+        _end(g)
+        return ALL
+    }
+    n = scene.scene_damage_count(s)
+    if n == 0 { return NONE }
+    _begin(g)
+    for (k = 0; k < n; k++) {
+        x0, y0, x1, y1 = scene.scene_damage_rect(s, k)
+        _pass(g, s, x0, y0, x1, y1, 1)
+    }
+    _end(g)
+    return PART
+}
+
+// gpu_rect(g, s, x0, y0, x1, y1) — that rectangle of the picture alone.
+gpu_rect(p: ptr, s: ptr, x0: int, y0: int, x1: int, y1: int) {
+    g = p as *Gpu
+    scene.scene_settle(s)
+    if x0 < 0 { x0 = 0 }
+    if y0 < 0 { y0 = 0 }
+    if x1 > g.w { x1 = g.w }
+    if y1 > g.h { y1 = g.h }
+    if x0 >= x1 || y0 >= y1 { return }
+    _begin(g)
+    _pass(g, s, x0, y0, x1, y1, 1)
+    _end(g)
+}
+
+_begin(g: *Gpu) {
+    _counts(g)
+    g.frame = g.frame + 1
+    // an atlas more than half full, most of it not used by the frame
+    // before: start again
+    y0 = mem.get_int_unchecked(g.ax, 4)
+    y1 = mem.get_int_unchecked(g.ax, 16)
+    if (y0 > g.side / 2 || y1 > g.side / 2) && g.used_now * 2 < g.tn { _empty(g) }
+    g.used_now = 0
+    _dev(g, DEV_BEGIN, g.w, g.h, g.side, 0, null)
+}
+
+_end(g: *Gpu) {
+    _dev(g, DEV_END, 0, 0, 0, 0, null)
+}
+
+// Both atlases, with nothing in them.
+_empty(g: *Gpu) {
+    intmap.clear(g.tiles)
+    g.tn = 0
+    _z = mem.set(g.ax, 0, 24)
+    g.gen = g.gen + 1
+    g.glass = -1
+    if g.clipt != null { _c = mem.set(g.clipt, 0, g.n_clipt * 4) }
+}
+
+_flush(g: *Gpu) {
+    if g.n == 0 { return }
+    _dev(g, DEV_DRAW, g.n, -1, 0, 0, g.inst)
+    g.n_draws = g.n_draws + 1
+    g.n = 0
+}
+
+_pass(g: *Gpu, s: ptr, x0: int, y0: int, x1: int, y1: int, part: int) {
+    if part == 0 { g.lost = 0 }
+    g.rx0 = x0
+    g.ry0 = y0
+    g.rx1 = x1
+    g.ry1 = y1
+    g.depth = 0
+    g.glass = -1
+    nc = scene.scene_clip_count(s)
+    if g.clipt != null { free(g.clipt) }
+    g.n_clipt = nc + 1
+    g.clipt = malloc(g.n_clipt * 4)
+    _c = mem.set(g.clipt, 0, g.n_clipt * 4)
+    _dev(g, DEV_TARGET, 0, 0, 0, 0, null)
+    _dev(g, DEV_SCISSOR, x0, y0, x1, y1, null)
+    _dev(g, DEV_CLEAR, x0, y0, x1, y1, null)
+    n = scene.scene_count(s)
+    for (i = 0; i < n; i++) {
+        kind = scene.scene_kind(s, i)
+        if kind == scene.GONE { continue }
+        if (scene.scene_flags(s, i) & scene.F_HIDDEN) != 0 && kind != scene.LAYER && kind != scene.LAYER_END { continue }
+        if kind == scene.BACKDROP_TAKE {
+            if part == 0 { _take(g, s, i) }
+            continue
+        }
+        bx0, by0, bx1, by1 = scene.scene_box(s, i)
+        if bx0 >= bx1 || by0 >= by1 { continue }
+        if bx0 >= x1 || bx1 <= x0 || by0 >= y1 || by1 <= y0 { continue }
+        if kind == scene.LAYER {
+            _flush(g)
+            g.depth = g.depth + 1
+            _dev(g, DEV_TARGET, g.depth, 0, 0, 0, null)
+            cx0, cy0, cx1, cy1 = _within(g, bx0, by0, bx1, by1)
+            _dev(g, DEV_CLEAR, cx0, cy0, cx1, cy1, null)
+            continue
+        }
+        if kind == scene.LAYER_END {
+            if g.depth == 0 { continue }
+            b = scene.scene_item_link(s, i)
+            alpha = 1.0
+            hidden = 0
+            if b >= 0 {
+                alpha = floatarr.get_unchecked(scene.scene_floats(s), scene.scene_item_aux(s, b))
+                if (scene.scene_flags(s, b) & scene.F_HIDDEN) != 0 { hidden = 1 }
+            }
+            cx0, cy0, cx1, cy1 = _within(g, bx0, by0, bx1, by1)
+            _layer_down(g, cx0, cy0, cx1, cy1, alpha, hidden)
+            continue
+        }
+        if kind == scene.BACKDROP {
+            if part == 0 { _backdrop(g, s, i) }
+            continue
+        }
+        if kind >= scene.FILL && kind <= scene.IMAGE {
+            _item(g, s, i, kind, bx0, by0, bx1, by1)
+            continue
+        }
+        // a kind this consumer does not know
+        g.skipped = g.skipped + 1
+    }
+    // (a scene with a layer left open: it lands as it is)
+    while g.depth > 0 { _layer_down(g, x0, y0, x1, y1, 1.0, 0) }
+    _flush(g)
+}
+
+// The innermost layer onto what is under it.
+_layer_down(g: *Gpu, x0: int, y0: int, x1: int, y1: int, alpha: float, hidden: int) {
+    _flush(g)
+    from = g.depth
+    g.depth = g.depth - 1
+    _dev(g, DEV_TARGET, g.depth, 0, 0, 0, null)
+    if hidden == 1 || x0 >= x1 || y0 >= y1 { return }
+    o = _emit(g, x0, y0, x1, y1, MODE_LAYER)
+    _put(g, o, K_HOW + 3, alpha)
+    _dev(g, DEV_DRAW, 1, from, 0, 0, g.inst)
+    g.n_draws = g.n_draws + 1
+    g.n = 0
+}
+
+_within(g: *Gpu, x0: int, y0: int, x1: int, y1: int) -> (int, int, int, int) {
+    if x0 < g.rx0 { x0 = g.rx0 }
+    if y0 < g.ry0 { y0 = g.ry0 }
+    if x1 > g.rx1 { x1 = g.rx1 }
+    if y1 > g.ry1 { y1 = g.ry1 }
+    if x0 >= x1 || y0 >= y1 { return 0, 0, 0, 0 }
+    return x0, y0, x1, y1
+}
+
+// ─── instances ───────────────────────────────────────────────────
+
+_put(g: *Gpu, o: int, k: int, v: float) {
+    _1 = mem.set_float32(g.inst, o + k * 4, v)
+}
+
+// Room for one more, nothing in it but its box, its mode and opacity 1.
+// Where it starts in g.inst.
+_emit(g: *Gpu, x0: int, y0: int, x1: int, y1: int, mode: int) -> int {
+    if g.n >= g.cap {
+        bigger = malloc(g.cap * 2 * INSTANCE)
+        _c = mem.copy(bigger, g.inst, g.n * INSTANCE)
+        free(g.inst)
+        g.inst = bigger
+        g.cap = g.cap * 2
+    }
+    o = g.n * INSTANCE
+    _z = mem.fill_at(g.inst, o as long, 0, INSTANCE as long)
+    _put(g, o, K_BOX, x0 * 1.0)
+    _put(g, o, K_BOX + 1, y0 * 1.0)
+    _put(g, o, K_BOX + 2, x1 * 1.0)
+    _put(g, o, K_BOX + 3, y1 * 1.0)
+    _put(g, o, K_HOW + 2, mode * 1.0)
+    _put(g, o, K_HOW + 3, 1.0)
+    g.n = g.n + 1
+    g.n_inst = g.n_inst + 1
+    return o
+}
+
+// One item that paints. Its box is (bx0 .. by1).
+_item(g: *Gpu, s: ptr, i: int, kind: int, bx0: int, by0: int, bx1: int, by1: int) {
+    f = scene.scene_floats(s)
+    pn = scene.scene_item_paint(s, i)
+    solid = 1
+    cr = 0.0
+    cg = 0.0
+    cb = 0.0
+    ca = 1.0
+    if kind != scene.IMAGE {
+        if pn < 0 { return }
+        po = scene.scene_paint_at(s, pn)
+        if floatarr.get_unchecked(f, po) != 0.0 {
+            solid = 0
+            if floatarr.get_unchecked(f, po + 2) == 0.0 { return }
+        } else {
+            ca = floatarr.get_unchecked(f, po + 6)
+            if ca <= 0.0 { return }
+            cr = floatarr.get_unchecked(f, po + 3) / 255.0 * ca
+            cg = floatarr.get_unchecked(f, po + 4) / 255.0 * ca
+            cb = floatarr.get_unchecked(f, po + 5) / 255.0 * ca
+        }
+    } else {
+        solid = 0
+    }
+    // the pixels it may touch: its box, kept to the picture, to this pass
+    // and to its clip
+    x0 = bx0
+    y0 = by0
+    x1 = bx1
+    y1 = by1
+    if x0 < 0 { x0 = 0 }
+    if y0 < 0 { y0 = 0 }
+    if x1 > g.w { x1 = g.w }
+    if y1 > g.h { y1 = g.h }
+    tx0 = x0
+    ty0 = y0
+    x0, y0, x1, y1 = _within(g, x0, y0, x1, y1)
+    if x0 >= x1 { return }
+    cl = scene.scene_item_clip(s, i)
+    for (again = 0; again < 2; again++) {
+        gen = g.gen
+        tile = -1
+        mode = MODE_COVER
+        native = 0
+        if solid == 1 && (kind == scene.RECT || kind == scene.DISC || kind == scene.RING) { native = _native(s, i, kind, g.curves) }
+        if native == 0 {
+            if solid == 0 { mode = MODE_COLOUR }
+            tile = _tile(g, s, i, solid, pn)
+            if tile < 0 { return }
+        }
+        ct = -1
+        qx0 = x0
+        qy0 = y0
+        qx1 = x1
+        qy1 = y1
+        if cl > 0 {
+            ct = _clip_tile(g, s, cl)
+            if ct < 0 { return }
+            kx0, ky0, kx1, ky1 = _clip_box(g, s, cl)
+            if qx0 < kx0 { qx0 = kx0 }
+            if qy0 < ky0 { qy0 = ky0 }
+            if qx1 > kx1 { qx1 = kx1 }
+            if qy1 > ky1 { qy1 = ky1 }
+            if qx0 >= qx1 || qy0 >= qy1 { return }
+        }
+        // (the atlases were emptied under us: what we hold is gone)
+        if g.gen != gen { continue }
+        o = _emit(g, qx0, qy0, qx1, qy1, mode)
+        if native == 1 {
+            _shape(g, s, i, kind, o)
+            g.n_native = g.n_native + 1
+        } else {
+            t = tile * TILE
+            _put(g, o, K_FROM, (mem.get_int_unchecked(g.tt, t) - tx0) * 1.0)
+            _put(g, o, K_FROM + 1, (mem.get_int_unchecked(g.tt, t + 4) - ty0) * 1.0)
+        }
+        _put(g, o, K_COLOUR, cr)
+        _put(g, o, K_COLOUR + 1, cg)
+        _put(g, o, K_COLOUR + 2, cb)
+        _put(g, o, K_COLOUR + 3, ca)
+        if ct >= 0 {
+            kx0, ky0, kx1, ky1 = _clip_box(g, s, cl)
+            t = ct * TILE
+            _put(g, o, K_BACK2 + 3, 1.0)
+            _put(g, o, K_FROM + 2, (mem.get_int_unchecked(g.tt, t) - kx0) * 1.0)
+            _put(g, o, K_FROM + 3, (mem.get_int_unchecked(g.tt, t + 4) - ky0) * 1.0)
+        }
+        return
+    }
+    // (emptied twice for one item: the atlas cannot hold it and its clip)
+    g.skipped = g.skipped + 1
+}
+
+// 1 when the shader can work this shape out as the CPU draws it: a
+// rectangle with square corners under anything, and what has a curve under
+// a turn and one scale.
+_native(s: ptr, i: int, kind: int, curves: int) -> int {
+    xf = scene.scene_item_xf(s, i)
+    a = 1.0
+    b = 0.0
+    c = 0.0
+    d = 1.0
+    if xf > 0 { a, b, c, d, _e, _f = scene.scene_world(s, xf) }
+    det = a * d - b * c
+    if det == 0.0 { return 0 }
+    if kind == scene.RECT {
+        f = scene.scene_floats(s)
+        g = scene.scene_item_geom(s, i)
+        if floatarr.get_unchecked(f, g + 8) <= 0.0 || floatarr.get_unchecked(f, g + 9) <= 0.0 { return 1 }
+    }
+    if curves == 0 { return 0 }
+    // a turn and one scale: a = d, b = -c (or its mirror)
+    da = a - d
+    db = b + c
+    if da < 0.0 { da = -da }
+    if db < 0.0 { db = -db }
+    if da < 0.000001 && db < 0.000001 { return 1 }
+    return 0
+}
+
+// The shape's own numbers and the way back to them, into the instance at o.
+_shape(g: *Gpu, s: ptr, i: int, kind: int, o: int) {
+    f = scene.scene_floats(s)
+    q = scene.scene_item_geom(s, i)
+    k = scene.scene_scale(s)
+    xf = scene.scene_item_xf(s, i)
+    a = 1.0
+    b = 0.0
+    c = 0.0
+    d = 1.0
+    e = 0.0
+    ff = 0.0
+    if xf > 0 { a, b, c, d, e, ff = scene.scene_world(s, xf) }
+    det = a * d - b * c
+    _put(g, o, K_BACK, d / (det * k))
+    _put(g, o, K_BACK + 1, -b / (det * k))
+    _put(g, o, K_BACK + 2, -c / (det * k))
+    _put(g, o, K_BACK + 3, a / (det * k))
+    _put(g, o, K_BACK2, (c * ff - d * e) / det)
+    _put(g, o, K_BACK2 + 1, (b * e - a * ff) / det)
+    if det < 0.0 { det = -det }
+    _put(g, o, K_BACK2 + 2, k * math.sqrt(det))
+    if kind == scene.RECT {
+        x = floatarr.get_unchecked(f, q + 4)
+        y = floatarr.get_unchecked(f, q + 5)
+        x2 = floatarr.get_unchecked(f, q + 6)
+        y2 = floatarr.get_unchecked(f, q + 7)
+        rx = floatarr.get_unchecked(f, q + 8)
+        ry = floatarr.get_unchecked(f, q + 9)
+        if x2 < x { t = x; x = x2; x2 = t }
+        if y2 < y { t2 = y; y = y2; y2 = t2 }
+        if rx <= 0.0 || ry <= 0.0 {
+            rx = 0.0
+            ry = 0.0
+        } else {
+            if rx > (x2 - x) / 2.0 { rx = (x2 - x) / 2.0 }
+            if ry > (y2 - y) / 2.0 { ry = (y2 - y) / 2.0 }
+        }
+        _put(g, o, K_SHAPE, x)
+        _put(g, o, K_SHAPE + 1, y)
+        _put(g, o, K_SHAPE + 2, x2)
+        _put(g, o, K_SHAPE + 3, y2)
+        _put(g, o, K_HOW, rx)
+        _put(g, o, K_HOW + 1, ry)
+        _put(g, o, K_HOW + 2, MODE_RECT * 1.0)
+        return
+    }
+    _put(g, o, K_SHAPE, floatarr.get_unchecked(f, q + 4))
+    _put(g, o, K_SHAPE + 1, floatarr.get_unchecked(f, q + 5))
+    _put(g, o, K_SHAPE + 2, floatarr.get_unchecked(f, q + 6))
+    if kind == scene.RING {
+        _put(g, o, K_SHAPE + 3, floatarr.get_unchecked(f, q + 7) / 2.0)
+        _put(g, o, K_HOW + 2, MODE_RING * 1.0)
+    } else {
+        _put(g, o, K_HOW + 2, MODE_DISC * 1.0)
+    }
+}
+
+// ─── tiles ───────────────────────────────────────────────────────
+
+// Room for a w x h tile in atlas `which` (0 coverage, 1 colour): its
+// corner, or -1 -1 when the atlas cannot hold it now.
+_room(g: *Gpu, which: int, w: int, h: int) -> (int, int) {
+    if w > g.side || h > g.side { return -1, -1 }
+    o = which * 12
+    px = mem.get_int_unchecked(g.ax, o)
+    py = mem.get_int_unchecked(g.ax, o + 4)
+    sh = mem.get_int_unchecked(g.ax, o + 8)
+    if px + w > g.side {
+        px = 0
+        py = py + sh
+        sh = 0
+    }
+    if py + h > g.side { return -1, -1 }
+    if h > sh { sh = h }
+    _1 = mem.set_int_unchecked(g.ax, o, px + w)
+    _2 = mem.set_int_unchecked(g.ax, o + 4, py)
+    _3 = mem.set_int_unchecked(g.ax, o + 8, sh)
+    return px, py
+}
+
+// A tile's place, the atlases emptied once if that is what it takes. Its
+// number, or -1.
+_place(g: *Gpu, which: int, w: int, h: int, key: long) -> int {
+    x, y = _room(g, which, w, h)
+    if x < 0 {
+        if w > g.side || h > g.side { return -1 }
+        // what is waiting was drawn from the tiles about to go
+        _flush(g)
+        _empty(g)
+        g.n_emptied = g.n_emptied + 1
+        x, y = _room(g, which, w, h)
+        if x < 0 { return -1 }
+    }
+    if g.tn >= g.tcap {
+        bigger = malloc(g.tcap * 2 * TILE)
+        _c = mem.copy(bigger, g.tt, g.tn * TILE)
+        free(g.tt)
+        g.tt = bigger
+        g.tcap = g.tcap * 2
+    }
+    t = g.tn * TILE
+    _1 = mem.set_int_unchecked(g.tt, t, x)
+    _2 = mem.set_int_unchecked(g.tt, t + 4, y)
+    _3 = mem.set_int_unchecked(g.tt, t + 8, w)
+    _4 = mem.set_int_unchecked(g.tt, t + 12, h)
+    _5 = mem.set_int_unchecked(g.tt, t + 16, which)
+    _6 = mem.set_int_unchecked(g.tt, t + 20, g.frame)
+    if key != 0 { _k = intmap.put(g.tiles, key, g.tn as long) }
+    g.tn = g.tn + 1
+    g.used_now = g.used_now + 1
+    return g.tn - 1
+}
+
+// The tile kept under `key`, counted as used, or -1.
+_kept(g: *Gpu, key: long) -> int {
+    t = intmap.get(g.tiles, key, -1) as int
+    if t < 0 { return -1 }
+    if mem.get_int_unchecked(g.tt, t * TILE + 20) != g.frame {
+        _1 = mem.set_int_unchecked(g.tt, t * TILE + 20, g.frame)
+        g.used_now = g.used_now + 1
+    }
+    g.n_kept = g.n_kept + 1
+    return t
+}
+
+// A fraction of a pixel, to a 4096th: what a tile's key holds of where the
+// shape sits.
+_frac(v: float) -> long {
+    return ((v - math.floor(v)) * 4096.0 + 0.5) as long
+}
+
+// Item i's tile: of coverage when it is one colour, else of colour.
+_tile(g: *Gpu, s: ptr, i: int, solid: int, pn: int) -> int {
+    x0, y0, x1, y1 = scene.scene_box(s, i)
+    if x0 < 0 { x0 = 0 }
+    if y0 < 0 { y0 = 0 }
+    if x1 > g.w { x1 = g.w }
+    if y1 > g.h { y1 = g.h }
+    if x0 >= x1 || y0 >= y1 { return -1 }
+    k = scene.scene_scale(s)
+    xf = scene.scene_item_xf(s, i)
+    a = 1.0
+    b = 0.0
+    c = 0.0
+    d = 1.0
+    e = 0.0
+    ff = 0.0
+    if xf > 0 { a, b, c, d, e, ff = scene.scene_world(s, xf) }
+    long key = scene.scene_shape_hash(s, i)
+    key = damage.hash_float(key, a * k)
+    key = damage.hash_float(key, b * k)
+    key = damage.hash_float(key, c * k)
+    key = damage.hash_float(key, d * k)
+    key = damage.hash_float(key, k)
+    key = damage.hash_long(key, _frac(e * k))
+    key = damage.hash_long(key, _frac(ff * k))
+    // (where its box is from where it is put: the same unless the picture's
+    // edge cuts it)
+    key = damage.hash_long(key, (x0 - math.floor(e * k) as int) as long)
+    key = damage.hash_long(key, (y0 - math.floor(ff * k) as int) as long)
+    key = damage.hash_long(key, (x1 - x0) as long)
+    key = damage.hash_long(key, (y1 - y0) as long)
+    if solid == 1 {
+        // (glyphs of an opaque colour are masks, of another outlines)
+        opaque = 0
+        if floatarr.get_unchecked(scene.scene_floats(s), scene.scene_paint_at(s, pn) + 6) >= 0.999 { opaque = 1 }
+        key = damage.hash_long(key, opaque as long)
+    } else {
+        key = damage.hash_long(key, 2)
+        key = damage.hash_long(key, scene.scene_paint_hash(s, pn))
+    }
+    if key == 0 { key = 1 }
+    t = _kept(g, key)
+    if t >= 0 { return t }
+    if draw.draw_tile(g.td, s, i, solid) == 0 {
+        g.skipped = g.skipped + 1
+        return -1
+    }
+    w = x1 - x0
+    h = y1 - y0
+    px = draw.draw_pixels(g.td)
+    if solid == 1 {
+        for (y = 0; y < h; y++) {
+            from = ((y0 + y) * g.w + x0) * 4 + 3
+            to = y * w
+            for (x = 0; x < w; x++) {
+                _1 = mem.set_byte_unchecked(g.scratch, to + x, mem.get_byte_unchecked(px, from + x * 4))
+            }
+        }
+    } else {
+        for (y = 0; y < h; y++) {
+            _2 = mem.copy_at(g.scratch, (y * w * 4) as long, px, (((y0 + y) * g.w + x0) * 4) as long, (w * 4) as long)
+        }
+    }
+    which = 1 - solid
+    t = _place(g, which, w, h, key)
+    if t < 0 {
+        g.skipped = g.skipped + 1
+        return -1
+    }
+    _up(g, t, which, w, h)
+    return t
+}
+
+// g.scratch, w x h, up to tile t.
+_up(g: *Gpu, t: int, which: int, w: int, h: int) {
+    x = mem.get_int_unchecked(g.tt, t * TILE)
+    y = mem.get_int_unchecked(g.tt, t * TILE + 4)
+    if which == 0 {
+        _dev(g, DEV_COVER, x, y, w, h, g.scratch)
+        g.n_up = g.n_up + w * h
+    } else {
+        _dev(g, DEV_COLOUR, x, y, w, h, g.scratch)
+        g.n_up = g.n_up + w * h * 4
+    }
+    g.n_made = g.n_made + 1
+}
+
+// A clip's box, kept to the picture.
+_clip_box(g: *Gpu, s: ptr, c: int) -> (int, int, int, int) {
+    x0, y0, x1, y1 = scene.scene_clip_box(s, c)
+    if x0 < 0 { x0 = 0 }
+    if y0 < 0 { y0 = 0 }
+    if x1 > g.w { x1 = g.w }
+    if y1 > g.h { y1 = g.h }
+    return x0, y0, x1, y1
+}
+
+// What a clip's mask depends on: its outline, its rule, where it is put,
+// and the same of every clip it is inside.
+_clip_key(s: ptr, c: int) -> long {
+    if c <= 0 { return 0 }
+    long h = damage.hash_start(83)
+    h = damage.hash_long(h, _clip_key(s, scene.scene_clip_parent(s, c)))
+    h = damage.hash_long(h, scene.scene_path_hash(s, scene.scene_clip_geom(s, c)))
+    h = damage.hash_long(h, scene.scene_clip_rule(s, c) as long)
+    h = damage.hash_float(h, scene.scene_scale(s))
+    xf = scene.scene_clip_xf(s, c)
+    if xf > 0 {
+        a, b, cc, d, e, f = scene.scene_world(s, xf)
+        h = damage.hash_float(h, a)
+        h = damage.hash_float(h, b)
+        h = damage.hash_float(h, cc)
+        h = damage.hash_float(h, d)
+        h = damage.hash_float(h, e)
+        h = damage.hash_float(h, f)
+    }
+    return h
+}
+
+// Clip c's tile of coverage, its box big: asked once a pass. -1 when the
+// clip lets nothing through.
+_clip_tile(g: *Gpu, s: ptr, c: int) -> int {
+    got = mem.get_int_unchecked(g.clipt, c * 4)
+    if got != 0 {
+        if got < 0 { return -1 }
+        return got - 1
+    }
+    x0, y0, x1, y1 = _clip_box(g, s, c)
+    if x0 >= x1 || y0 >= y1 {
+        _1 = mem.set_int_unchecked(g.clipt, c * 4, -1)
+        return -1
+    }
+    long key = _clip_key(s, c)
+    key = damage.hash_long(key, x0 as long)
+    key = damage.hash_long(key, y0 as long)
+    key = damage.hash_long(key, x1 as long)
+    key = damage.hash_long(key, y1 as long)
+    if key == 0 { key = 1 }
+    t = _kept(g, key)
+    if t < 0 {
+        draw.draw_clip_tile(g.td, s, c, g.scratch, x0, y0, x1, y1)
+        t = _place(g, 0, x1 - x0, y1 - y0, key)
+        if t < 0 {
+            g.skipped = g.skipped + 1
+            return -1
+        }
+        _up(g, t, 0, x1 - x0, y1 - y0)
+    }
+    _2 = mem.set_int_unchecked(g.clipt, c * 4, t + 1)
+    return t
+}
+
+// ─── the blurred backdrop ────────────────────────────────────────
+
+// What is drawn so far, every open layer on it, read back, blurred as
+// vgcore.draw blurs it, and uploaded as a tile of colour.
+_take(g: *Gpu, s: ptr, i: int) {
+    g.glass = -1
+    _flush(g)
+    f = scene.scene_floats(s)
+    q = scene.scene_item_geom(s, i)
+    k = scene.scene_scale(s)
+    sigma = floatarr.get_unchecked(f, q + 8) * k
+    ap = pixmap.backdrop_area(floatarr.get_unchecked(f, q + 4) * k, floatarr.get_unchecked(f, q + 5) * k,
+                              floatarr.get_unchecked(f, q + 6) * k, floatarr.get_unchecked(f, q + 7) * k, sigma, g.w, g.h)
+    a = ap as *pixmap.Area
+    if a.cw <= 0 { free(ap); return }
+    n = a.w * a.h
+    px = malloc(n * 4)
+    _z = mem.set(px, 0, n * 4)
+    one = malloc(n * 4)
+    for (dep = 0; dep <= g.depth; dep++) {
+        _dev(g, DEV_TARGET, dep, 0, 0, 0, null)
+        _dev(g, DEV_READ, a.x, a.y, a.w, a.h, one)
+        g.n_reads = g.n_reads + 1
+        for (p = 0; p < n; p++) {
+            o = p * 4
+            r, gg, bl, al = surface.surface_under(one, o, mem.get_byte_unchecked(px, o), mem.get_byte_unchecked(px, o + 1),
+                                                  mem.get_byte_unchecked(px, o + 2), mem.get_byte_unchecked(px, o + 3))
+            _1 = mem.set_byte_unchecked(px, o, r)
+            _2 = mem.set_byte_unchecked(px, o + 1, gg)
+            _3 = mem.set_byte_unchecked(px, o + 2, bl)
+            _4 = mem.set_byte_unchecked(px, o + 3, al)
+        }
+    }
+    _dev(g, DEV_TARGET, g.depth, 0, 0, 0, null)
+    free(one)
+    for (p = 0; p < n; p++) {
+        o = p * 4
+        al = mem.get_byte_unchecked(px, o + 3)
+        if al > 0 && al < 255 {
+            _5 = mem.set_byte_unchecked(px, o, surface.surface_unpremul(mem.get_byte_unchecked(px, o), al))
+            _6 = mem.set_byte_unchecked(px, o + 1, surface.surface_unpremul(mem.get_byte_unchecked(px, o + 1), al))
+            _7 = mem.set_byte_unchecked(px, o + 2, surface.surface_unpremul(mem.get_byte_unchecked(px, o + 2), al))
+        }
+    }
+    glass = pixmap.blurred(px, a.w, a.h, a.x, a.y, a.x0, a.y0, a.cw, a.ch, a.f, sigma)
+    free(px)
+    // the cells, each a.f pixels, as the picture they are put down as
+    x0 = a.x0
+    y0 = a.y0
+    x1 = a.x0 + a.cw * a.f
+    y1 = a.y0 + a.ch * a.f
+    if x0 < 0 { x0 = 0 }
+    if y0 < 0 { y0 = 0 }
+    if x1 > g.w { x1 = g.w }
+    if y1 > g.h { y1 = g.h }
+    if x0 < x1 && y0 < y1 {
+        base = draw.draw_pixels(g.td)
+        surface.surface_clear_in(base, g.w, x0, y0, x1, y1)
+        surface.surface_image(base, g.w, 0, 0, g.w, g.h, null, glass, a.cw, a.ch,
+                              a.x0 * 1.0, a.y0 * 1.0, (a.cw * a.f) * 1.0, (a.ch * a.f) * 1.0, 1.0, 0)
+        w = x1 - x0
+        h = y1 - y0
+        for (y = 0; y < h; y++) {
+            _8 = mem.copy_at(g.scratch, (y * w * 4) as long, base, (((y0 + y) * g.w + x0) * 4) as long, (w * 4) as long)
+        }
+        t = _place(g, 1, w, h, 0)
+        if t >= 0 {
+            _up(g, t, 1, w, h)
+            g.glass = t
+            g.gx0 = x0
+            g.gy0 = y0
+            g.gx1 = x1
+            g.gy1 = y1
+        } else {
+            g.skipped = g.skipped + 1
+        }
+    }
+    free(glass)
+    free(ap)
+}
+
+// The backdrop taken, put down through the item's clip.
+_backdrop(g: *Gpu, s: ptr, i: int) {
+    if g.glass < 0 { return }
+    cl = scene.scene_item_clip(s, i)
+    x0 = g.gx0
+    y0 = g.gy0
+    x1 = g.gx1
+    y1 = g.gy1
+    ct = -1
+    if cl > 0 {
+        gen = g.gen
+        ct = _clip_tile(g, s, cl)
+        // (the atlases emptied: the glass went with them)
+        if ct < 0 || g.gen != gen { g.glass = -1; return }
+        kx0, ky0, kx1, ky1 = _clip_box(g, s, cl)
+        if x0 < kx0 { x0 = kx0 }
+        if y0 < ky0 { y0 = ky0 }
+        if x1 > kx1 { x1 = kx1 }
+        if y1 > ky1 { y1 = ky1 }
+    }
+    if x0 < x1 && y0 < y1 {
+        o = _emit(g, x0, y0, x1, y1, MODE_COLOUR)
+        t = g.glass * TILE
+        _put(g, o, K_FROM, (mem.get_int_unchecked(g.tt, t) - g.gx0) * 1.0)
+        _put(g, o, K_FROM + 1, (mem.get_int_unchecked(g.tt, t + 4) - g.gy0) * 1.0)
+        if ct >= 0 {
+            kx0, ky0, kx1, ky1 = _clip_box(g, s, cl)
+            t = ct * TILE
+            _put(g, o, K_BACK2 + 3, 1.0)
+            _put(g, o, K_FROM + 2, (mem.get_int_unchecked(g.tt, t) - kx0) * 1.0)
+            _put(g, o, K_FROM + 3, (mem.get_int_unchecked(g.tt, t + 4) - ky0) * 1.0)
+        }
+    }
+    g.glass = -1
+}
