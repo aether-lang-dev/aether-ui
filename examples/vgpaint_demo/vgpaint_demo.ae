@@ -32,7 +32,8 @@
 
 import ui                                   // full — transitive canvas_* resolve
 import ui (window, vstack, hstack, text, enable_test_server)
-import vg.live (vg, vg_renderer_effective)
+import vg.live (vg, vg_renderer_effective, canvas_region, video_region, region_set_animated)
+import vg.region
 import vg                                    // full — vg.live uses vg.scene_new
 import vg (view_box, rect, circle, g, fill, opacity, defs, css, clip_path,
            css_class, css_id, node_element, element_set_fill,
@@ -65,8 +66,11 @@ recolor_on_double(_ctx: ptr, color: string) {
     }
 }
 
+// The vg root node from any shape node (shape nodes carry the scene).
+_root_of(node: ptr) -> ptr { return vg.vg_root(vg.node_scene(node)) }
+
 main() {
-    window("vg paint", 330, 710) {
+    window("vg paint", 400, 710) {
         vstack(4) {
             said = text("vg paint")
             first = vg(view_box(0, 0, 200, 100), 200, 100) {
@@ -132,6 +136,23 @@ main() {
                 // (Beside the last scene, not under it: a phone is no taller.)
                 vg(view_box(0, 0, 200, 100), 100, 100) {
                     rect(0, -200, 200, 500) { fill("#0000ff") }
+                }
+                // Live regions in their z order: a picture (a video's frame,
+                // all green) under a drawn region (a red square in its
+                // middle), whichever was added first.
+                vg(view_box(0, 0, 200, 100), 60, 30) {
+                    bg = rect(0, 0, 200, 100) { fill("#ffffff") }
+                    over = canvas_region(_root_of(bg), 0.0, 0.0, 200.0, 100.0)
+                        callback |rn: ptr, t: float| {
+                            rect(rn, 60, 20, 80, 60) { fill("#ff0000") }
+                        }
+                    region.region_set_z(over, 1)
+                    region_set_animated(over, 0)
+                    under = video_region(_root_of(bg), 0.0, 0.0, 200.0, 100.0, 4, 4)
+                    region.region_set_z(under, 0)
+                    frame = region.new_frame_buffer(4, 4)
+                    for (i = 0; i < 16; i++) { region.buf_set_px(frame, i, 0, 255, 0, 255) }
+                    region.region_push(under, region.frame_finish(frame, 4, 4), 64)
                 }
             }
         }

@@ -214,6 +214,13 @@ main() {
         }
     }
 
+    spec.describe(fw, "live regions in their z order") {
+        spec.it("a drawn region above a picture is over it, though added first") callback {
+            assert_px(8, 100.0, 50.0, 0xff0000, "the drawn square, over the picture")
+            assert_px(8, 20.0, 50.0, 0x00ff00, "the picture, beside the square")
+        }
+    }
+
     spec.describe(fw, "group opacity on the live vg path") {
         spec.it("a g() at opacity 0.5 composites once: the overlap is no darker") callback {
             l = pixel_at(5, 50.0, 50.0)

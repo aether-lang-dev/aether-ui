@@ -63,6 +63,7 @@ import std.os (now_monotonic_ms)
 import std.string
 
 extern malloc(size: int) -> ptr
+extern aether_ui_string_ptr(s: string) -> ptr
 
 // ─── which rasteriser draws a live scene ─────────────────────────
 //
@@ -77,7 +78,6 @@ extern malloc(size: int) -> ptr
 // scenes are made. What it does not do as native does, for now:
 //   - text is in a face of the machine's for its weight and slant (DejaVu,
 //     Arial), or the one the program chose: not the platform's own UI face;
-//   - a video_region's frames are drawn over the scene, whatever their z.
 //
 // vg_renderer_effective(node) says which one a scene is drawn by: ask it,
 // not what was asked for.
@@ -441,19 +441,55 @@ _flush_own(scene: ptr, canvas_id: int, o: *OwnScene, t: float) {
     pixels.pixels_clear(o.px)
     _own_clip_to_viewbox(scene, o)
     vg.vg_flush(scene)
+    // The live regions into the same buffer, in their z order (low to high,
+    // the order they were added breaking ties), as _render_live_z_ordered
+    // puts them on the canvas: drawn ones as shapes, a video's frame as a
+    // picture scaled to its rect.
     regions = vg.scene_live_regions(scene)
     n = 0
     if regions != null { n = list.size(regions) }
+    zmin = 0
+    zmax = -1
     for (i = 0; i < n; i++) {
         it, _e = list.get(regions, i)
-        if region.region_kind(it) != region.LIVE_RASTER { vg.render_one_draw(scene, it, t) }
+        z = region.region_z(it)
+        if i == 0 || z < zmin { zmin = z }
+        if i == 0 || z > zmax { zmax = z }
+    }
+    for (z = zmin; z <= zmax; z++) {
+        for (i = 0; i < n; i++) {
+            it, _e2 = list.get(regions, i)
+            if region.region_z(it) != z { continue }
+            if region.region_kind(it) != region.LIVE_RASTER {
+                vg.render_one_draw(scene, it, t)
+                continue
+            }
+            src = region.region_src_fn(it)
+            if src != null { region.invoke_region_source(src, it, t) }
+            _own_raster(scene, o, it)
+        }
     }
     ui.canvas_draw_image_scaled_borrowed_ptr(canvas_id, 0.0, 0.0, o.w * 1.0, o.h * 1.0, o.bw, o.bh,
                                               pixels.pixels_straight(o.px), o.bw * o.bh * 4)
-    for (i = 0; i < n; i++) {
-        it, _e2 = list.get(regions, i)
-        if region.region_kind(it) == region.LIVE_RASTER { _render_one_region(scene, canvas_id, it, t) }
-    }
+}
+
+// One video region's current frame into the buffer, scaled to its rect.
+_own_raster(scene: ptr, o: *OwnScene, rg: ptr) {
+    flen = region.region_frame_len(rg)
+    if flen == 0 { return }
+    ctx = vg.scene_ctx(scene)
+    x0, y0 = rendering.map_xy(ctx, region.region_x(rg), region.region_y(rg))
+    x1, y1 = rendering.map_xy(ctx, region.region_x(rg) + region.region_w(rg), region.region_y(rg) + region.region_h(rg))
+    opts = map.new()
+    _1 = map.put(opts, "x", string.from_float(x0))
+    _2 = map.put(opts, "y", string.from_float(y0))
+    _3 = map.put(opts, "w", string.from_float(x1 - x0))
+    _4 = map.put(opts, "h", string.from_float(y1 - y0))
+    _5 = map.put(opts, "pw", string.from_int(region.region_pw(rg)))
+    _6 = map.put(opts, "ph", string.from_int(region.region_ph(rg)))
+    // (the frame is a string of bytes: its bytes, not the string's own header)
+    _d = dispatch.dispatch_image(o.px, opts, aether_ui_string_ptr(region.region_frame(rg)), flen)
+    map.free(opts)
 }
 
 // Render the live regions in ascending z. Stable: for each z value present

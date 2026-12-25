@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A live scene drawn by vg's own rasteriser keeps its regions' z order**: a
+  `video_region`'s frame goes into the same buffer as the shapes, between the
+  drawn regions below and above it, where it was put on the canvas over all
+  of them. `vgpaint_demo` has a drawn region over a picture and asks for the
+  pixels of each, both ways of drawing.
 - **vg's own rasteriser draws serif text in a serif face** (`system_face_of`:
   DejaVu Serif; Times New Roman), for a family that says so and for a text
   with no family, which is serif on the canvas too. `svg_pixels` no longer
