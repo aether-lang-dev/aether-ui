@@ -17,7 +17,7 @@
 // whole-pixel move moves the pixels. scene_build(i) is the same scene for a
 // vg() or frame(off) block.
 
-exports ( scene_count, scene_name, scene_build, surface, surface_draw, surface_width, surface_height, SCENE_W, SCENE_H )
+exports ( scene_count, scene_name, scene_build, surface, surface_of_scale, surface_draw, surface_width, surface_height, SCENE_W, SCENE_H )
 
 import vg
 import vg (rect, rrect, circle, line, path, text_anchored, g, defs, fill, stroke, opacity,
@@ -79,15 +79,27 @@ struct Surface {
 }
 
 surface(i: int, scale: int, dx: int, dy: int) -> ptr {
+    return _surface(i, scale, dx, dy, 1)
+}
+
+// The same picture as surface(i, scale, 0, 0), made the other way: the scene
+// is laid out at the page's own size and the backend draws it scale times as
+// large (pixels_set_scale), as a live scene on a screen of that scale is.
+surface_of_scale(i: int, scale: int) -> ptr {
+    return _surface(i, 1, 0, 0, scale)
+}
+
+_surface(i: int, scale: int, dx: int, dy: int, be_scale: int) -> ptr {
     sf = malloc(sizeof(Surface)) as *Surface
-    sf.w = SCENE_W * scale
-    sf.h = SCENE_H * scale
+    sf.w = SCENE_W * scale * be_scale
+    sf.h = SCENE_H * scale * be_scale
     sf.px = pixels.pixels_backend_new(sf.w, sf.h)
+    pixels.pixels_set_scale(sf.px, be_scale * 1.0)
     fopts = factories.opts_new()
     // The move in page units, in sixteenths: exact in binary whatever the scale.
     factories.opts_set_view_box(fopts, "${_frac(-dx, scale)} ${_frac(-dy, scale)} ${SCENE_W} ${SCENE_H}")
-    factories.opts_set_width(fopts, sf.w * 1.0)
-    factories.opts_set_height(fopts, sf.h * 1.0)
+    factories.opts_set_width(fopts, (SCENE_W * scale) * 1.0)
+    factories.opts_set_height(fopts, (SCENE_H * scale) * 1.0)
     sc = vg.scene_new(factories.create_aevg_context(fopts), sf.px)
     vg.scene_set_deferred(sc, 1)
     sf.scene = sc

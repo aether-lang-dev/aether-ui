@@ -11,13 +11,16 @@
 //     120,000 here). Allowed: one level, in at most one pixel in 10,000.
 //     Exact needs crossings in fixed point, which is the kernel's to do.
 //
+//   - drawn twice as large by the backend (pixels_set_scale), it is the
+//     scene laid out twice as large.
+//
 // These are what a cache, a damage rectangle or a faster fill gets wrong
 // first, so they come before any of those.
 
 import std.string
 import std.mem
 import vg
-import vg.test.scenes (scene_count, scene_name, surface, surface_draw, surface_width, surface_height)
+import vg.test.scenes (scene_count, scene_name, surface, surface_of_scale, surface_draw, surface_width, surface_height)
 
 extern exit(code: int)
 extern malloc(size: int) -> ptr
@@ -77,6 +80,41 @@ main() {
             println("  PASS: ${name}: drawn twice the same; moved by 3,2 it moves (${near} pixels a level off)")
         } else {
             println("  FAIL: ${name}: ${again} bytes differ drawn again, ${fresh} on a fresh surface; moved by 3,2, ${far} pixels are more than a level off and ${near} are off at all")
+            bad = bad + 1
+        }
+    }
+    // A scene laid out at its own size and drawn twice as large by the
+    // backend (pixels_set_scale) is the picture of the scene laid out twice
+    // as large: the same shapes at the same sharpness. Shadows differ a
+    // little (their blur is made at the scene's size and scaled up).
+    for (i = 0; i < scene_count(); i++) {
+        name = scene_name(i)
+        a = surface(i, 2, 0, 0)
+        w = surface_width(a)
+        h = surface_height(a)
+        n = w * h * 4
+        laid = malloc(n)
+        _c2 = memcpy(laid, surface_draw(a), n)
+        scaled = surface_draw(surface_of_scale(i, 2))
+        long sum = 0
+        for (k = 0; k < n; k++) {
+            e = mem.get_byte_unchecked(laid, k) - mem.get_byte_unchecked(scaled, k)
+            if e < 0 { e = -e }
+            sum = sum + e as long
+        }
+        // hundredths of a level, mean over every channel
+        off = (sum * 100 / (n as long)) as int
+        most = 5
+        if string.equals(name, "blur") == 1 || string.equals(name, "page") == 1 { most = 20 }
+        // Round caps and joins, and a glyph's curves, are cut into as many
+        // chords as the size they are laid out at asks for, not the size the
+        // buffer draws them at: a little coarser. For the flattening to mend.
+        if string.equals(name, "strokes") == 1 { most = 20 }
+        if string.equals(name, "text") == 1 { most = 100 }
+        if off <= most {
+            println("  PASS: ${name}: drawn at scale 2 by the backend as laid out at 2 (off by ${off} hundredths of a level)")
+        } else {
+            println("  FAIL: ${name}: drawn at scale 2 by the backend is ${off} hundredths of a level from laid out at 2 (at most ${most})")
             bad = bad + 1
         }
     }

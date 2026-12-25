@@ -29,6 +29,7 @@ import std.spec
 import uidriver
 import std.string
 import std.json
+import std.os
 
 
 // The c-th canvas's field from /widgets (canvases are listed in creation
@@ -124,6 +125,18 @@ dark_count(c: int, x0: float, x1: float, y: float) -> int {
 main() {
     fw = spec.init()
     uidriver.wait_server()
+
+    // The whole spec is run twice by ci.sh: with the toolkit's canvas drawing
+    // the scenes, and with vg's own rasteriser (AETHER_UI_VG=own). Every
+    // pixel asked for below is asked of whichever it is.
+    spec.describe(fw, "which rasteriser draws the scenes") {
+        spec.it("is the one asked for, and says so") callback {
+            want = "native"
+            e = os.os_getenv("AETHER_UI_VG")
+            if e != null && string.equals(e, "own") == 1 { want = "own" }
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "drawn by: ${want}", 20), "drawn by ${want}")
+        }
+    }
 
     spec.describe(fw, "gradients on the live vg path") {
         spec.it("a linear gradient from defs runs red to blue across its rect") callback {

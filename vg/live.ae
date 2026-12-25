@@ -40,12 +40,16 @@
 // A selective import alone shadows the full module for transitive callees;
 // see example_vg.ae's 4-line preamble.
 
-exports ( vg, vg_px, vg_redraw, video_region, video_source, canvas_region, vg_flush_live, region_set_animated )
+exports ( vg, vg_px, vg_redraw, video_region, video_source, canvas_region, vg_flush_live, region_set_animated,
+          vg_renderer, vg_renderer_effective )
 
 import ui
 import vg
 import vg.grammar.factories
 import vg.backend.gtk
+import vg.backend.pixels
+import std.intmap
+import std.mem
 import vg.grammar.events
 import vg.grammar.context
 import vg.grammar.rendering
@@ -57,6 +61,84 @@ import std.os (now_monotonic_ms)
 import std.string
 
 extern malloc(size: int) -> ptr
+
+// ─── which rasteriser draws a live scene ─────────────────────────
+//
+// "native": the scene's shapes are replayed through the toolkit's canvas
+// (cairo, CoreGraphics, GDI+, UIKit, android Canvas): the platform's text and
+// the platform's pixels, which differ from one to the next. The default.
+//
+// "own": vg's own rasteriser (vg.backend.pixels) draws the scene into a
+// buffer at the screen's pixel scale, and the canvas is given that one
+// picture. The same pixels on every platform, to the byte. Chosen with
+// AETHER_UI_VG=own in the environment, or vg_renderer("own") before the
+// scenes are made. What it does not do as native does, for now:
+//   - text is in vg's one outline font (bold), not the platform's faces;
+//   - a radial gradient's focal point and elliptical radii are not drawn;
+//   - shapes that overflow a letterboxed viewBox are not cut at its edge;
+//   - a video_region's frames are drawn over the scene, whatever their z.
+//
+// vg_renderer_effective(node) says which one a scene is drawn by: ask it,
+// not what was asked for.
+
+struct OwnScene {
+    px: ptr       // the pixels backend, bw x bh
+    w: int        // the canvas, in its own units
+    h: int
+    bw: int       // the buffer
+    bh: int
+    s: float      // buffer pixels to a canvas unit
+}
+
+var g_vg_renderer = -1        // -1 not said (the environment's), 0 native, 1 own
+var g_vg_own: ptr = null      // intmap: canvas id -> *OwnScene
+
+// vg_renderer("own" | "native") — which one scenes made from now on use.
+vg_renderer(which: string) {
+    own = 0
+    if string.equals(which, "own") == 1 { own = 1 }
+    g_vg_renderer = own
+}
+
+_own_wanted() -> int {
+    if g_vg_renderer >= 0 { return g_vg_renderer }
+    e = os.os_getenv("AETHER_UI_VG")
+    if e != null && string.equals(e, "own") == 1 { return 1 }
+    return 0
+}
+
+_own_of(canvas_id: int) -> ptr {
+    if g_vg_own == null { return null }
+    return mem.long_to_ptr(intmap.get(g_vg_own, canvas_id as long, 0))
+}
+
+// vg_renderer_effective(node) — "own" or "native": what draws this scene.
+vg_renderer_effective(node: ptr) -> string {
+    if _own_of(vg.scene_canvas(vg.node_scene(node))) != null { return "own" }
+    return "native"
+}
+
+// A buffer for a w x h canvas at the scale of the screen it is on.
+_own_size(op: ptr, scene: ptr, canvas_id: int, w: int, h: int) {
+    o = op as *OwnScene
+    s = ui.pixel_scale(ui.canvas_widget(canvas_id))
+    if s < 1.0 { s = 1.0 }
+    if w < 1 { w = 1 }
+    if h < 1 { h = 1 }
+    bw = (w * s + 0.5) as int
+    bh = (h * s + 0.5) as int
+    if o.px != null && bw == o.bw && bh == o.bh && s == o.s { return }
+    // (The backend's buffers go with the process: a canvas is resized by a
+    // person, not every frame. To free with the kernel's buffer type.)
+    o.px = pixels.pixels_backend_new(bw, bh)
+    pixels.pixels_set_scale(o.px, s)
+    o.w = w
+    o.h = h
+    o.bw = bw
+    o.bh = bh
+    o.s = s
+    vg.scene_set_backend(scene, o.px)
+}
 
 // vg(view_box, w, h) { … } — open a live vector-graphics scene inside the
 // enclosing surface (_ctx). Creates the canvas (attached to the surface),
@@ -79,6 +161,17 @@ _vg_open(_ctx: ptr, vb: string, w: int, h: int, px: int) -> ptr {
     // Canvas attached to the enclosing surface container (_ctx).
     canvas_id = _canvas_create_attached(_ctx, w, h)
     backend = gtk.gtk_backend_new(canvas_id)
+    ptr own = null
+    if _own_wanted() == 1 {
+        fresh = malloc(sizeof(OwnScene)) as *OwnScene
+        fresh.px = null
+        fresh.bw = 0
+        fresh.bh = 0
+        fresh.s = 0.0
+        own = fresh
+        if g_vg_own == null { g_vg_own = intmap.new(0) }
+        _put = intmap.put(g_vg_own, canvas_id as long, mem.ptr_to_long(own))
+    }
 
     // AevgContext: viewBox → canvas mapping at w×h px.
     ctx = _build_ctx(vb, w, h)
@@ -87,6 +180,7 @@ _vg_open(_ctx: ptr, vb: string, w: int, h: int, px: int) -> ptr {
     // stored on the scene (vg.scene_set_canvas) so vg_redraw can present it.
     scene = vg.scene_new(ctx, backend)
     vg.scene_set_canvas(scene, canvas_id)
+    if own != null { _own_size(own, scene, canvas_id, w, h) }
     // Deferred mode: shapes record instead of drawing; the surface body
     // flushes them with final colours. Register the flush closure now — it
     // captures `scene` + `canvas_id` and fires after the block (see header).
@@ -170,6 +264,7 @@ _vg_open(_ctx: ptr, vb: string, w: int, h: int, px: int) -> ptr {
         if px == 1 { nvb = "0 0 ${rw as int} ${rh as int}" }
         new_ctx = _build_ctx(nvb, rw as int, rh as int)
         vg.scene_set_ctx(scene, new_ctx)
+        if own != null { _own_size(own, scene, canvas_id, rw as int, rh as int) }
         ui.canvas_clear(canvas_id)
         _flush_live(scene, canvas_id, ms_to_secs(now_monotonic_ms()))
     }
@@ -304,8 +399,37 @@ region_set_animated(rg: ptr, on: int) {
 // present. Z-order lets raster + draw interleave freely (e.g. video behind a
 // drawn HUD behind another video).
 _flush_live(scene: ptr, canvas_id: int, t: float) {
+    op = _own_of(canvas_id)
+    if op != null {
+        _flush_own(scene, canvas_id, op as *OwnScene, t)
+        return
+    }
     _flush_clipped(scene, canvas_id)
     _render_live_z_ordered(scene, canvas_id, t)
+}
+
+// The same frame by vg's own rasteriser: the shapes and the drawn regions
+// into the buffer, the buffer onto the canvas as one picture, and any video
+// frames over it. The callers cleared the canvas first, so the picture the
+// canvas borrowed last time is no longer its to read.
+_flush_own(scene: ptr, canvas_id: int, o: *OwnScene, t: float) {
+    // A window moved to a screen of another scale wants another buffer.
+    _own_size(o, scene, canvas_id, o.w, o.h)
+    pixels.pixels_clear(o.px)
+    vg.vg_flush(scene)
+    regions = vg.scene_live_regions(scene)
+    n = 0
+    if regions != null { n = list.size(regions) }
+    for (i = 0; i < n; i++) {
+        it, _e = list.get(regions, i)
+        if region.region_kind(it) != region.LIVE_RASTER { vg.render_one_draw(scene, it, t) }
+    }
+    ui.canvas_draw_image_scaled_borrowed_ptr(canvas_id, 0.0, 0.0, o.w * 1.0, o.h * 1.0, o.bw, o.bh,
+                                              pixels.pixels_straight(o.px), o.bw * o.bh * 4)
+    for (i = 0; i < n; i++) {
+        it, _e2 = list.get(regions, i)
+        if region.region_kind(it) == region.LIVE_RASTER { _render_one_region(scene, canvas_id, it, t) }
+    }
 }
 
 // Render the live regions in ascending z. Stable: for each z value present

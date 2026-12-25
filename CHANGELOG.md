@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A live `vg()` scene can be drawn by vg's own rasteriser**: `AETHER_UI_VG=own`
+  in the environment, or `vg_renderer("own")` from `vg.live`, has
+  `vg.backend.pixels` draw it at the screen's pixel scale and gives the canvas
+  one picture, the same bytes on every platform. The toolkit's canvas stays
+  the default; `vg_renderer_effective(node)` says which draws a scene.
+  `pixels_set_scale` is the backend's part of it. `vgpaint_demo`'s spec runs
+  both ways in `ci.sh`. `docs/design/own-rasteriser.md` has what it does not
+  yet do as the canvas does (text in one face, above all).
 - **vg's own rasteriser is measured and pinned.** `vg/test/scenes.ae` has eight
   reference scenes built from numbers alone. `benchmarks/vg_bench.sh` times
   `vg.backend.pixels` on each at three sizes (`benchmarks/vg_bench_results.md`

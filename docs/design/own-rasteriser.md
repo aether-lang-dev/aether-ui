@@ -1,0 +1,60 @@
+# vg's own rasteriser, on screen
+
+Status 2026-12-25: tier 2 exists behind a flag; native stays the default.
+
+## Three ways to draw one scene
+
+1. **Native** (the default). A live `vg()` scene's shapes are replayed
+   through the toolkit's canvas: cairo, CoreGraphics, GDI+, UIKit, android
+   Canvas. The platform's text, the platform's pixels, different on each.
+2. **Own** (`AETHER_UI_VG=own`, or `vg.live`'s `vg_renderer("own")` before
+   the scenes are made). `vg.backend.pixels`, pure Aether, draws the scene
+   into a buffer at the screen's pixel scale (`pixels_set_scale`) and the
+   canvas is given that one picture. The same bytes on every platform.
+   `vg_renderer_effective(node)` says which of the two draws a scene.
+3. **GPU**. Not begun. It wants the scene record format settled first.
+
+## What is checked
+
+- `vg/test/trace_pixels.sh`: a checksum of each reference scene
+  (`vg/test/scenes.ae`) against `trace_pixels.golden`. The same on arm64 and
+  x86-64, clang and gcc, -O0 and -O2, with and without AVX2 and FMA: `ae
+  cflags` carries `-ffp-contract=off`. With `-ffp-contract=fast` on arm64 the
+  trace still passed, so on these scenes a fused multiply-add changes no byte;
+  the flag stays for the scene where it would.
+- `vg/test/test_pixels_invariants.ae`: drawn twice, the same bytes; moved by
+  whole pixels, the pixels move (to one level, see below); drawn at scale 2 by
+  the backend, the picture of the scene laid out at 2.
+- `vg/test/svg-score-pixels.py`: the own rasteriser against librsvg
+  (`vg/test/svg-scores-pixels.md`).
+- `tests/vgpaint_demo`: the same live scenes and the same pixels asked for,
+  once drawn natively and once by the own rasteriser. Run on macOS, Linux and
+  Windows; not yet on iOS or Android.
+- `benchmarks/vg_bench.sh`: what it costs (`benchmarks/vg_bench_results.md`).
+
+## What own does not do as native does
+
+- Text is in vg's one outline font (a bold face found on the machine, or
+  `use_font`): no families, weights, shaping or fallback.
+- A radial gradient's focal point and elliptical radii are not drawn.
+- Shapes that overflow a letterboxed viewBox are not cut at its edge.
+- A `video_region`'s frames are drawn over the scene, whatever their z.
+- A buffer made for one size is not freed when the canvas is resized.
+- Each frame is the whole scene drawn again and the whole buffer blitted.
+
+## What the measurements say to do next, in order
+
+1. **Stop sending geometry as text.** A path goes from the scene to a
+   backend as a string of points, parsed (with a regular expression) on every
+   draw. For a page of text that is most of the 25 ms. A backend should be
+   handed arrays of numbers, and the flattened outline of a shape that has
+   not changed should be kept.
+2. **Flatten for the size drawn.** Curves are cut into a fixed number of
+   chords, chosen for the size a scene is laid out at; with a backend scale
+   they are a little coarse (the invariants test allows for it and says so).
+3. **Crossings in fixed point.** An edge's crossing of a scanline is worked
+   out in floats from where the edge is, so a scene moved by whole pixels has
+   a few pixels in 100,000 one level off. Exact needs fixed point.
+4. A cache of glyph masks, then damage rectangles, then a faster fill.
+
+Whether own becomes the default anywhere is not decided here.

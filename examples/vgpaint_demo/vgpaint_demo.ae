@@ -32,7 +32,7 @@
 
 import ui                                   // full — transitive canvas_* resolve
 import ui (window, vstack, text, enable_test_server)
-import vg.live (vg)
+import vg.live (vg, vg_renderer_effective)
 import vg                                    // full — vg.live uses vg.scene_new
 import vg (view_box, rect, circle, g, fill, opacity, defs, css, clip_path,
            css_class, css_id, node_element, element_set_fill,
@@ -68,13 +68,16 @@ recolor_on_double(_ctx: ptr, color: string) {
 main() {
     window("vg paint", 240, 710) {
         vstack(4) {
-            text("vg paint")
-            vg(view_box(0, 0, 200, 100), 200, 100) {
+            said = text("vg paint")
+            first = vg(view_box(0, 0, 200, 100), 200, 100) {
                 defs("<linearGradient id='sky' x1='0' y1='0' x2='1' y2='0'><stop offset='0' stop-color='#ff0000'/><stop offset='1' stop-color='#0000ff'/></linearGradient><radialGradient id='glow' cx='0.5' cy='0.5' r='0.5'><stop offset='0' stop-color='#ffffff'/><stop offset='1' stop-color='#008800'/></radialGradient>")
                 rect(0, 0, 200, 100) { fill("#ffffff") }
                 rect(0, 0, 200, 40) { fill("url(#sky)") }
                 circle(100, 70, 28) { fill("url(#glow)") }
             }
+            // Which rasteriser draws these scenes: the toolkit's canvas, or
+            // vg's own with AETHER_UI_VG=own. Asked of a scene, not assumed.
+            ui.set_text(said, "vg paint, drawn by: ${vg_renderer_effective(first)}")
             vg(view_box(0, 0, 200, 100), 200, 100) {
                 defs("<clipPath id='disc'><circle cx='50' cy='50' r='30'/></clipPath><clipPath id='tri'><polygon points='110,90 150,10 190,90'/></clipPath><linearGradient id='sky2' x1='0' y1='0' x2='1' y2='0'><stop offset='0' stop-color='#ff0000'/><stop offset='1' stop-color='#0000ff'/></linearGradient>")
                 rect(0, 0, 200, 100) { fill("#ffffff") }

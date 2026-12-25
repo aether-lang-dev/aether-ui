@@ -1836,6 +1836,11 @@ if [ "$SPEC_OK" -eq 1 ]; then
     UI_SPEC=vgpaint_demo/spec_vgpaint_demo \
     run_server_test "$(EX_BIN vgpaint_demo)" \
                     "$SCRIPT_DIR/tests/run_spec.sh" vgpaint_demo || FAIL=$((FAIL + 1))
+    # The same scenes and the same pixels asked for, drawn by vg's own
+    # rasteriser and put on the canvas as one picture.
+    AETHER_UI_VG=own UI_SPEC=vgpaint_demo/spec_vgpaint_demo \
+    run_server_test "$(EX_BIN vgpaint_demo)" \
+                    "$SCRIPT_DIR/tests/run_spec.sh" vgpaint_demo_own || FAIL=$((FAIL + 1))
 fi
 
 echo

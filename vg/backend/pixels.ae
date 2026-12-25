@@ -40,7 +40,7 @@
 
 exports (
     pixels_backend_new, pixels_clear, pixels_width, pixels_height,
-    pixels_premultiplied, pixels_straight, pixels_at
+    pixels_premultiplied, pixels_straight, pixels_at, pixels_set_scale, pixels_scale
 )
 
 import std.string
@@ -100,6 +100,7 @@ struct PxBackend {
     glass: ptr       // the blurred backdrop last taken (vg.backdrop_blur), and its Area
     garea: ptr
     font_ctx: ptr    // identity context, for flattening glyph outlines
+    s: float         // buffer pixels to one unit of the ops (pixels_set_scale); 1.0
 }
 
 struct PxLayer {
@@ -143,6 +144,7 @@ pixels_backend_new(w: int, h: int) -> ptr {
     b.mask = null
     b.glass = null
     b.garea = null
+    b.s = 1.0
     id = transform.affine_identity()
     fw = w * 1.0
     fh = h * 1.0
@@ -169,6 +171,18 @@ pixels_backend_new(w: int, h: int) -> ptr {
 _px(d: ptr) -> *PxBackend {
     return dispatch.backend_self(d) as *PxBackend
 }
+
+// pixels_set_scale(d, s) — draw every op s times its size, about the origin:
+// the ops stay in the units they came in (a window's points) and the buffer
+// is s of its pixels to each, as a screen of that scale wants. Shapes, text,
+// strokes and gradients are drawn at the buffer's own sharpness; a raster op
+// (a shadow's blurred mask) is made at the ops' size and scaled up. Set
+// before drawing; 1.0 at first.
+pixels_set_scale(d: ptr, s: float) {
+    b = _px(d)
+    if s > 0.0 { b.s = s }
+}
+pixels_scale(d: ptr) -> float { b = _px(d); return b.s }
 
 pixels_width(d: ptr) -> int  { b = _px(d); return b.w }
 pixels_height(d: ptr) -> int { b = _px(d); return b.h }
@@ -345,6 +359,7 @@ _set_gradient(b: *PxBackend, opts: ptr, prefix: string, grad_type: string) -> in
 
 // The gradient's colour at canvas point (x, y) into b.cr..b.ca.
 _grad_at(b: *PxBackend, x: float, y: float) {
+    if b.s != 1.0 { x = x / b.s; y = y / b.s }
     t = 0.0
     if b.paint == 1 {
         dx = b.gx2 - b.gx1
@@ -398,6 +413,7 @@ _edges_reset(b: *PxBackend) { b.n_edges = 0 }
 
 _edge(b: *PxBackend, x1: float, y1: float, x2: float, y2: float) {
     if y1 == y2 { return }          // a horizontal edge crosses no scanline
+    if b.s != 1.0 { x1 = x1 * b.s; y1 = y1 * b.s; x2 = x2 * b.s; y2 = y2 * b.s }
     need = (b.n_edges + 1) * 4
     if need > floatarr.size(b.edges) {
         b.edges = _grow(b.edges, need * 2)
@@ -1019,6 +1035,19 @@ px_raster(p: ptr, opts: ptr) -> ptr {
     if e != "" { return _fresh() }
     if n < w * h * 4 { return _fresh() }
     src = aether_ui_string_ptr(pixels)
+    if b.s != 1.0 {
+        // Scaled up onto the buffer, from where it was to be blitted.
+        o = map.new()
+        _1 = map.put(o, "x", string.from_int((_of(opts, "x", 0.0) + 0.5) as int))
+        _2 = map.put(o, "y", string.from_int((_of(opts, "y", 0.0) + 0.5) as int))
+        _3 = map.put(o, "w", string.from_int(w))
+        _4 = map.put(o, "h", string.from_int(h))
+        _5 = map.put(o, "pw", string.from_int(w))
+        _6 = map.put(o, "ph", string.from_int(h))
+        _image(b, o, src, w * h * 4, b.s)
+        map.free(o)
+        return _fresh()
+    }
     x0 = (_of(opts, "x", 0.0) + 0.5) as int
     y0 = (_of(opts, "y", 0.0) + 0.5) as int
     for (j = 0; j < h; j++) {
@@ -1047,14 +1076,20 @@ _put(b: *PxBackend, x: int, y: int, r: float, g: float, bl: float, a: float) {
 // image: pw x ph straight RGBA scaled onto the dest rect (x, y, w, h).
 px_image(p: ptr, opts: ptr, rgba: ptr, byte_len: int) {
     b = p as *PxBackend
+    _image(b, opts, rgba, byte_len, b.s)
+}
+
+// The same with the dest rect times k (the backend's scale, or 1.0 for a rect
+// that is in buffer pixels already).
+_image(b: *PxBackend, opts: ptr, rgba: ptr, byte_len: int, k: float) {
     pw = _oi(opts, "pw", 0)
     ph = _oi(opts, "ph", 0)
     if pw <= 0 || ph <= 0 || rgba == null { return }
     if byte_len < pw * ph * 4 { return }
-    dx = _of(opts, "x", 0.0)
-    dy = _of(opts, "y", 0.0)
-    dw = _of(opts, "w", 0.0)
-    dh = _of(opts, "h", 0.0)
+    dx = _of(opts, "x", 0.0) * k
+    dy = _of(opts, "y", 0.0) * k
+    dw = _of(opts, "w", 0.0) * k
+    dh = _of(opts, "h", 0.0) * k
     if dw <= 0.0 || dh <= 0.0 { return }
     alpha = _of(opts, "opacity", 1.0)
     nearest = _oi(opts, "pixelated", 0)
@@ -1141,8 +1176,8 @@ _bilinear(b: *PxBackend, src: ptr, pw: int, ph: int, u: float, v: float) {
 px_backdrop_take(p: ptr, opts: ptr) -> ptr {
     b = p as *PxBackend
     _glass_drop(b)
-    sigma = _of(opts, "sigma", 0.0)
-    ap = pixmap.backdrop_area(_of(opts, "x", 0.0), _of(opts, "y", 0.0), _of(opts, "w", 0.0), _of(opts, "h", 0.0), sigma, b.w, b.h)
+    sigma = _of(opts, "sigma", 0.0) * b.s
+    ap = pixmap.backdrop_area(_of(opts, "x", 0.0) * b.s, _of(opts, "y", 0.0) * b.s, _of(opts, "w", 0.0) * b.s, _of(opts, "h", 0.0) * b.s, sigma, b.w, b.h)
     a = ap as *pixmap.Area
     if a.cw <= 0 { free(ap); return _fresh() }
     px = malloc(a.w * a.h * 4)
@@ -1193,7 +1228,7 @@ px_backdrop(p: ptr) -> ptr {
     _4 = map.put(o, "h", string.from_int(a.ch * a.f))
     _5 = map.put(o, "pw", string.from_int(a.cw))
     _6 = map.put(o, "ph", string.from_int(a.ch))
-    px_image(p, o, b.glass, a.cw * a.ch * 4)
+    _image(b, o, b.glass, a.cw * a.ch * 4, 1.0)
     map.free(o)
     _glass_drop(b)
     return _fresh()
