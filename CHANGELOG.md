@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Even-odd fills go through the exact-area fill too** (`cover_row_rule`
+  folds the running sum), and the sub-scanline filler is gone from
+  `vg.backend.pixels`: one way to fill, under either rule. The budget showed
+  it first (an even-odd scene looked at a sixth more pixels than the same
+  shapes filled nonzero); the SVG corpus mean against librsvg is 4.88.
 - **A budget for vg's own rasteriser**: `vg/test/budget_pixels.sh` holds each
   reference scene to the shapes it fills, the edges they are made of, the rows
   composited and the pixels looked at (`pixels_work`), in

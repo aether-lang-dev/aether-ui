@@ -91,6 +91,32 @@ main() {
     near("in the ring again", floatarr.get_unchecked(cov, 8), 1.0)
     for (y = 5; y < 10; y++) { _a2 = row(c, y, cov, 0) }
 
+    println("-- even-odd: a hole wound the same way is still a hole --")
+    for (pass = 0; pass < 2; pass++) {
+        cover.cover_begin(c, 10, 10)
+        set(pts, 0, 1.0, 1.0); set(pts, 1, 9.0, 1.0); set(pts, 2, 9.0, 9.0); set(pts, 3, 1.0, 9.0)
+        poly(c, pts, 4)
+        set(pts, 0, 3.5, 3.0); set(pts, 1, 6.5, 3.0); set(pts, 2, 6.5, 7.0); set(pts, 3, 3.5, 7.0)
+        poly(c, pts, 4)
+        t = 0.0
+        for (y = 0; y < 10; y++) {
+            for (x = 0; x < 64; x++) { floatarr.set_unchecked(cov, x, 0.0) }
+            _a3 = cover.cover_row_rule(c, y, cov, 0, pass)
+            if y == 5 {
+                if pass == 1 {
+                    near("even-odd: in the ring", floatarr.get_unchecked(cov, 2), 1.0)
+                    near("even-odd: the hole's edge, half a pixel in", floatarr.get_unchecked(cov, 3), 0.5)
+                    near("even-odd: in the hole", floatarr.get_unchecked(cov, 5), 0.0)
+                    near("even-odd: its far edge", floatarr.get_unchecked(cov, 6), 0.5)
+                } else {
+                    near("nonzero: the same two, the inner is covered", floatarr.get_unchecked(cov, 5), 1.0)
+                }
+            }
+            for (x = 0; x < 10; x++) { t = t + floatarr.get_unchecked(cov, x) }
+        }
+        if pass == 1 { near("even-odd: 64 less the 12 of the hole", t, 52.0) } else { near("nonzero: all 64", t, 64.0) }
+    }
+
     println("-- two of one direction, one over the other: covered once --")
     cover.cover_begin(c, 10, 4)
     set(pts, 0, 1.0, 1.0); set(pts, 1, 6.0, 1.0); set(pts, 2, 6.0, 3.0); set(pts, 3, 1.0, 3.0)

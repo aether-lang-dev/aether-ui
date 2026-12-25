@@ -11,7 +11,7 @@ here.
 
 | module | what it does | used by |
 |---|---|---|
-| `vgcore.cover` | Each pixel's exact covered area under the nonzero rule, from an outline's lines. A port of font-zy's rasteriser (MIT, `THIRD_PARTY_LICENSES.md`). | `vg.backend.pixels`: every nonzero fill, every glyph mask |
+| `vgcore.cover` | Each pixel's exact covered area under the nonzero or the even-odd rule, from an outline's lines. A port of font-zy's rasteriser (MIT, `THIRD_PARTY_LICENSES.md`). | `vg.backend.pixels`: every fill, every glyph mask |
 | `vgcore.flatten` | How many chords a quadratic or a cubic needs to stay within a tolerance at the size it is drawn. | `vg.grammar.flatpath` (both backends), glyph curves in `vg.backend.pixels` |
 | `vgcore.masks` | Coverage masks kept under a number the caller makes up, in two generations within a budget. | `vg.backend.pixels`: glyphs by face, size and quarter pixel |
 
@@ -36,8 +36,7 @@ here.
 ## What is not here yet
 
 Still in `vg.backend.pixels` and `vg/raster/`, with `aether_ui_` names or
-vg's option maps between them and standing alone: the even-odd filler
-(sub-scanlines), stroke-to-outline, the premultiplied buffer and its
+vg's option maps between them and standing alone: stroke-to-outline, the premultiplied buffer and its
 compositing, gradient paint, image scaling, blur. Each wants the same
 treatment `cover` had: numbers in, a caller's buffer out, its own tests.
 

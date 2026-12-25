@@ -2,8 +2,8 @@ rects 400x300 fills=151 edges=1104 rows=4675 pixels=299595
 rects 800x600 fills=151 edges=1504 rows=9125 pixels=1167025
 curves 400x300 fills=61 edges=4162 rows=3743 pixels=409320
 curves 800x600 fills=61 edges=5754 rows=7486 pixels=1620331
-evenodd 400x300 fills=61 edges=4162 rows=3743 pixels=474497
-evenodd 800x600 fills=61 edges=5754 rows=7486 pixels=1891102
+evenodd 400x300 fills=61 edges=4162 rows=3743 pixels=409320
+evenodd 800x600 fills=61 edges=5754 rows=7486 pixels=1620331
 strokes 400x300 fills=61 edges=6099 rows=7879 pixels=403142
 strokes 800x600 fills=61 edges=8051 rows=15698 pixels=1559434
 gradients 400x300 fills=13 edges=407 rows=1690 pixels=194690

@@ -31,10 +31,10 @@
 //
 // The rule is nonzero, as min(|sum|, 1): exact where the winding is -1, 0 or
 // 1, and where it is more (shapes of one direction laid over each other) the
-// overlap's edge is a little heavier than a true union's. Even-odd is not
-// this module's: vg's scanline filler has it.
+// overlap's edge is a little heavier than a true union's. cover_row_rule has
+// even-odd as well, by folding the sum.
 
-exports ( cover_new, cover_free, cover_begin, cover_reset, cover_line, cover_row, cover_row_first, cover_row_last )
+exports ( cover_new, cover_free, cover_begin, cover_reset, cover_line, cover_row, cover_row_rule, cover_row_first, cover_row_last )
 
 import std.floatarr
 import std.intarr
@@ -300,6 +300,15 @@ _sloped(c: *Cover, x0: float, y0: float, x1: float, y1: float) {
 // written: cover_row_first and cover_row_last say which (first > last: the
 // row has nothing, and nothing was written). 1 when anything is covered.
 cover_row(p: ptr, y: int, cov: ptr, at: int) -> int {
+    return cover_row_rule(p, y, cov, at, 0)
+}
+
+// The same under either rule: evenodd 1 for even-odd, where a place wound
+// round twice is outside again. The sum is folded: 0 to 1 is coverage coming
+// in, 1 to 2 is it going out again. Exact wherever one edge crosses a pixel
+// (a ring's hole, drawn either way round); where two edges of different
+// windings cross in one pixel it is their sum that is folded, not each.
+cover_row_rule(p: ptr, y: int, cov: ptr, at: int, evenodd: int) -> int {
     c = p as *Cover
     row = y + 1
     lo = intarr.get_unchecked(c.lo, row)
@@ -322,7 +331,12 @@ cover_row(p: ptr, y: int, cov: ptr, at: int) -> int {
         }
         k = acc
         if k < 0.0 { k = -k }
-        if k > 1.0 { k = 1.0 }
+        if evenodd == 1 {
+            k = k - 2.0 * math.floor(k / 2.0)
+            if k > 1.0 { k = 2.0 - k }
+        } else {
+            if k > 1.0 { k = 1.0 }
+        }
         // what is left of a sum that should have come back to nothing
         if k < 0.000001 { k = 0.0 } else { any = 1 }
         floatarr.set_unchecked(cov, at + x, k)

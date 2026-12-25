@@ -60,8 +60,8 @@ Status 2026-12-25: tier 2 exists behind a flag; native stays the default.
    found) and shadows.
 3. **Crossings in fixed point.** No longer needed for nonzero fills:
    `vgcore.cover` works each shape out in a patch of its own, from its own
-   corner, and a scene moved by whole pixels moves to the byte. Even-odd is
-   still by sub-scanlines.
+   corner, and a scene moved by whole pixels moves to the byte. Even-odd
+   goes through it too, the running sum folded.
 4. A cache of glyph masks is done (`vgcore.masks`; `test_pixels_property`
    holds it and whatever cache comes next to made-anew, to the byte). Then
    damage rectangles, then blending a span at
