@@ -23,8 +23,9 @@
 //                       enclosing group ends
 //   backdrop            the frame so far, blurred, inside the clip
 //
-// Anti-aliasing: four sub-scanlines a pixel row, each span's coverage exact
-// along x. Strokes become polygons (each segment a quad, joins miter / round /
+// Anti-aliasing: a nonzero fill has each pixel's exact covered area
+// (vgcore.cover); an even-odd one four sub-scanlines a pixel row, each span's
+// coverage exact along x. Strokes become polygons (each segment a quad, joins miter / round /
 // bevel with SVG's miter limit 4, caps butt / round / square) filled nonzero,
 // all of one orientation so overlaps union instead of cancelling.
 //
@@ -59,6 +60,7 @@ import vg.grammar.context
 import vg.geom.transform
 import vg.geom.polypath
 import vg.grammar.flatpath
+import vgcore.cover
 
 extern malloc(size: int) -> ptr
 extern free(p: ptr)
@@ -103,6 +105,7 @@ struct PxBackend {
     garea: ptr
     font_ctx: ptr    // identity context, for flattening glyph outlines
     s: float         // buffer pixels to one unit of the ops (pixels_set_scale); 1.0
+    cv: ptr          // vgcore.cover: the patch nonzero fills are worked out in
 }
 
 struct PxLayer {
@@ -147,6 +150,7 @@ pixels_backend_new(w: int, h: int) -> ptr {
     b.glass = null
     b.garea = null
     b.s = 1.0
+    b.cv = cover.cover_new()
     id = transform.affine_identity()
     fw = w * 1.0
     fh = h * 1.0
@@ -459,8 +463,11 @@ _poly_edges(b: *PxBackend, n: int, orient: int) {
         area = 0.0
         for (i = 0; i < n; i++) {
             j = (i + 1) % n
-            area = area + floatarr.get_unchecked(p, i * 2) * floatarr.get_unchecked(p, j * 2 + 1)
-                        - floatarr.get_unchecked(p, j * 2) * floatarr.get_unchecked(p, i * 2 + 1)
+            // (One statement on one line: a second line that began with the
+            // minus was a statement of its own, the sum was of the first
+            // products alone and always positive, and nothing was turned.)
+            cross = floatarr.get_unchecked(p, i * 2) * floatarr.get_unchecked(p, j * 2 + 1) - floatarr.get_unchecked(p, j * 2) * floatarr.get_unchecked(p, i * 2 + 1)
+            area = area + cross
         }
         if area > 0.0 { rev = 1 }
     }
@@ -802,6 +809,25 @@ _fill(b: *PxBackend, evenodd: int) {
     if rx0 < 0 { rx0 = 0 }
     if rx1 > b.w - 1 { rx1 = b.w - 1 }
     if y0 >= y1 || rx0 > rx1 { b.n_edges = 0; return }
+    if evenodd == 0 {
+        // Nonzero: each pixel's exact area (vgcore.cover), over the box the
+        // shape is in. The sub-scanlines below are for even-odd, which that
+        // has not.
+        cover.cover_begin(b.cv, rx1 - rx0 + 1, y1 - y0)
+        ox = rx0 * 1.0
+        oy = y0 * 1.0
+        for (i = 0; i < ne; i++) {
+            cover.cover_line(b.cv, floatarr.get_unchecked(e, i * 4) - ox, floatarr.get_unchecked(e, i * 4 + 1) - oy,
+                             floatarr.get_unchecked(e, i * 4 + 2) - ox, floatarr.get_unchecked(e, i * 4 + 3) - oy)
+        }
+        for (y = y0; y < y1; y++) {
+            if cover.cover_row(b.cv, y - y0, b.cov, rx0) == 1 {
+                _composite_row(b, y, rx0 + cover.cover_row_first(b.cv), rx0 + cover.cover_row_last(b.cv))
+            }
+        }
+        b.n_edges = 0
+        return
+    }
     if ne * 2 + 2 > floatarr.size(b.cross) { b.cross = _grow(b.cross, ne * 4 + 4) }
     cr = b.cross
     cov = b.cov

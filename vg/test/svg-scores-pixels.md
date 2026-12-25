@@ -18,7 +18,8 @@ than the slack on those (`--slack`).
 
 ## The 208-file corpus (by hand)
 
-`svg-corpus-pixels.csv`, 2026-12-25, aether-ui 7d2ec240. The corpus is tsyne's
+`svg-corpus-pixels.csv`, 2026-12-25, with the exact-area fill (the mean was
+5.21 with sub-scanlines, the counts the same). The corpus is tsyne's
 `cosyne/test/svg`: W3C tests mixed with pictures from many hands under many
 licences, which is why it is not in this repository.
 
@@ -29,8 +30,8 @@ licences, which is why it is not in this repository.
 | good (< 20) | 193 | 198 |
 | ok (< 40) | 8 | 8 |
 | diff | 7 | 2 |
-| mean | 5.21 | 3.61 |
-| under 1.0 | 108 | 125 |
+| mean | 4.93 | 3.61 |
+| under 1.0 | 122 | 125 |
 
 144 of the 208 score within 1.0 of each other on the two. The canvas column
 is five months old and was not taken again.

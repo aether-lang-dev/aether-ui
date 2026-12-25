@@ -23,7 +23,7 @@ Status 2026-12-25: tier 2 exists behind a flag; native stays the default.
   trace still passed, so on these scenes a fused multiply-add changes no byte;
   the flag stays for the scene where it would.
 - `vg/test/test_pixels_invariants.ae`: drawn twice, the same bytes; moved by
-  whole pixels, the pixels move (to one level, see below); drawn at scale 2 by
+  whole pixels, the pixels move; drawn at scale 2 by
   the backend, the picture of the scene laid out at 2.
 - `vg/test/svg-score-pixels.py`: the own rasteriser against librsvg
   (`vg/test/svg-scores-pixels.md`).
@@ -54,9 +54,11 @@ Status 2026-12-25: tier 2 exists behind a flag; native stays the default.
 2. **Flatten for the size drawn.** Curves are cut into a fixed number of
    chords, chosen for the size a scene is laid out at; with a backend scale
    they are a little coarse (the invariants test allows for it and says so).
-3. **Crossings in fixed point.** An edge's crossing of a scanline is worked
-   out in floats from where the edge is, so a scene moved by whole pixels has
-   a few pixels in 100,000 one level off. Exact needs fixed point.
-4. A cache of glyph masks, then damage rectangles, then a faster fill.
+3. **Crossings in fixed point.** No longer needed for nonzero fills:
+   `vgcore.cover` works each shape out in a patch of its own, from its own
+   corner, and a scene moved by whole pixels moves to the byte. Even-odd is
+   still by sub-scanlines.
+4. A cache of glyph masks, then damage rectangles, then blending a span at
+   a time (large solid areas are now the blend's time, a pixel at a time).
 
 Whether own becomes the default anywhere is not decided here.

@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`vgcore/`: the part of vg that stands by itself**, with nothing of the
+  toolkit or of vg's scene in it (`ci.sh` keeps it so). Its first module,
+  `vgcore.cover`, gives each pixel's exact covered area under the nonzero
+  rule: a port of font-zy's rasteriser (MIT, `THIRD_PARTY_LICENSES.md`).
+  `vg.backend.pixels` fills with it in place of four sub-scanlines a row:
+  strokes two to three times faster, edges exact, and a scene moved by whole
+  pixels now moves to the byte. Even-odd fills stay on the sub-scanlines.
 - **vg's own rasteriser is handed geometry as numbers.** A path's flattened
   points reach `vg.backend.pixels` as the floats `shape_path` made, as the
   canvas backend already had them, and a text's glyph outlines as the polypath
@@ -800,6 +807,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **vg's own rasteriser: a bevel or miter join no longer cuts a hole in its
+  stroke.** The pieces of a stroke were to be turned one way round before
+  they were filled together, and never were: the test's sum was written over
+  two lines, and the second line, beginning with a minus, was a statement of
+  its own. A join wound against the segments it lay on cancelled them where
+  they met.
 - **GTK4: a real pointer's motion reaches a canvas while the driver is on.**
   Every motion was dropped there, to keep out the one GTK makes of a parked
   pointer after a relayout; now only that one is, so a spec can move a real

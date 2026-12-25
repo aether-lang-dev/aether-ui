@@ -1,0 +1,122 @@
+// test_cover.ae — vgcore.cover against areas worked out by hand.
+
+import std.floatarr
+import vgcore.cover
+
+extern exit(code: int)
+
+near(label: string, got: float, want: float) {
+    d = got - want
+    if d < 0.0 { d = -d }
+    if d < 0.000001 { println("  PASS: ${label}") }
+    else { println("  FAIL: ${label}: got ${got} want ${want}"); exit(1) }
+}
+
+// A row read out whole: what cover_row does not write is not covered.
+row(c: ptr, y: int, cov: ptr, at: int) -> int {
+    for (x = 0; x < 64; x++) { floatarr.set_unchecked(cov, x, 0.0) }
+    return cover.cover_row(c, y, cov, at)
+}
+
+// A closed polygon's edges, in order.
+poly(c: ptr, pts: ptr, n: int) {
+    for (i = 0; i < n; i++) {
+        j = (i + 1) % n
+        cover.cover_line(c, floatarr.get_unchecked(pts, i * 2), floatarr.get_unchecked(pts, i * 2 + 1),
+                         floatarr.get_unchecked(pts, j * 2), floatarr.get_unchecked(pts, j * 2 + 1))
+    }
+}
+
+set(pts: ptr, i: int, x: float, y: float) {
+    floatarr.set_unchecked(pts, i * 2, x)
+    floatarr.set_unchecked(pts, i * 2 + 1, y)
+}
+
+// The whole patch's coverage summed: the outline's area inside it.
+area(c: ptr, w: int, h: int, cov: ptr) -> float {
+    t = 0.0
+    for (y = 0; y < h; y++) {
+        _any = cover.cover_row(c, y, cov, 0)
+        for (x = cover.cover_row_first(c); x <= cover.cover_row_last(c); x++) { t = t + floatarr.get_unchecked(cov, x) }
+    }
+    return t
+}
+
+main() {
+    c = cover.cover_new()
+    pts, _e = floatarr.new(64)
+    cov, _e2 = floatarr.new(64)
+
+    println("-- a rectangle on half pixels --")
+    cover.cover_begin(c, 8, 6)
+    set(pts, 0, 1.5, 1.25); set(pts, 1, 5.5, 1.25); set(pts, 2, 5.5, 4.0); set(pts, 3, 1.5, 4.0)
+    poly(c, pts, 4)
+    _r0 = row(c, 0, cov, 0)
+    near("nothing in the row above", floatarr.get_unchecked(cov, 2), 0.0)
+    _r1 = row(c, 1, cov, 0)
+    near("left edge, top row: half a pixel wide, three quarters high", floatarr.get_unchecked(cov, 1), 0.375)
+    near("inside, top row: three quarters", floatarr.get_unchecked(cov, 3), 0.75)
+    near("right edge, top row", floatarr.get_unchecked(cov, 5), 0.375)
+    near("past the right edge", floatarr.get_unchecked(cov, 6), 0.0)
+    _r2 = row(c, 2, cov, 0)
+    near("inside, a whole row", floatarr.get_unchecked(cov, 3), 1.0)
+    near("left edge, a whole row: half", floatarr.get_unchecked(cov, 1), 0.5)
+    _r3 = row(c, 3, cov, 0)
+    _r4 = row(c, 4, cov, 0)
+    near("nothing below it", floatarr.get_unchecked(cov, 3), 0.0)
+    _r5 = row(c, 5, cov, 0)
+
+    println("-- the same wound the other way --")
+    cover.cover_begin(c, 8, 6)
+    set(pts, 0, 1.5, 4.0); set(pts, 1, 5.5, 4.0); set(pts, 2, 5.5, 1.25); set(pts, 3, 1.5, 1.25)
+    poly(c, pts, 4)
+    near("its area", area(c, 8, 6, cov), 11.0)
+
+    println("-- a triangle: its area, whatever the slopes --")
+    cover.cover_begin(c, 10, 10)
+    set(pts, 0, 1.3, 0.7); set(pts, 1, 8.9, 3.1); set(pts, 2, 2.2, 9.4)
+    poly(c, pts, 3)
+    // shoelace: |1.3(3.1-9.4) + 8.9(9.4-0.7) + 2.2(0.7-3.1)| / 2 = 31.98
+    near("31.98 square pixels", area(c, 10, 10, cov), 31.98)
+
+    println("-- a hole wound the other way is not covered --")
+    cover.cover_begin(c, 10, 10)
+    set(pts, 0, 1.0, 1.0); set(pts, 1, 9.0, 1.0); set(pts, 2, 9.0, 9.0); set(pts, 3, 1.0, 9.0)
+    poly(c, pts, 4)
+    set(pts, 0, 3.0, 3.0); set(pts, 1, 3.0, 7.0); set(pts, 2, 7.0, 7.0); set(pts, 3, 7.0, 3.0)
+    poly(c, pts, 4)
+    for (y = 0; y < 5; y++) { _a = row(c, y, cov, 0) }
+    near("in the ring", floatarr.get_unchecked(cov, 2), 1.0)
+    near("in the hole", floatarr.get_unchecked(cov, 5), 0.0)
+    near("in the ring again", floatarr.get_unchecked(cov, 8), 1.0)
+    for (y = 5; y < 10; y++) { _a2 = row(c, y, cov, 0) }
+
+    println("-- two of one direction, one over the other: covered once --")
+    cover.cover_begin(c, 10, 4)
+    set(pts, 0, 1.0, 1.0); set(pts, 1, 6.0, 1.0); set(pts, 2, 6.0, 3.0); set(pts, 3, 1.0, 3.0)
+    poly(c, pts, 4)
+    set(pts, 0, 4.0, 1.0); set(pts, 1, 9.0, 1.0); set(pts, 2, 9.0, 3.0); set(pts, 3, 4.0, 3.0)
+    poly(c, pts, 4)
+    near("their union: 16", area(c, 10, 4, cov), 16.0)
+
+    println("-- an outline larger than the patch is cut to it --")
+    cover.cover_begin(c, 6, 5)
+    set(pts, 0, -3.0, -2.5); set(pts, 1, 4.5, -2.5); set(pts, 2, 4.5, 20.0); set(pts, 3, -3.0, 20.0)
+    poly(c, pts, 4)
+    near("4.5 wide, all 5 rows", area(c, 6, 5, cov), 22.5)
+    cover.cover_begin(c, 6, 5)
+    set(pts, 0, 2.5, 1.0); set(pts, 1, 30.0, 1.0); set(pts, 2, 30.0, 4.0); set(pts, 3, 2.5, 4.0)
+    poly(c, pts, 4)
+    near("off the right edge: 3.5 wide, 3 rows", area(c, 6, 5, cov), 10.5)
+    cover.cover_begin(c, 6, 5)
+    set(pts, 0, -4.0, 2.5); set(pts, 1, 3.0, -4.5); set(pts, 2, 10.0, 2.5); set(pts, 3, 3.0, 9.5)
+    poly(c, pts, 4)
+    // a diamond about (3, 2.5) reaching 7 each way: |x - 3| + |y - 2.5| <= 7
+    // over all of the 6 x 5 patch, so it covers every pixel of it
+    near("a diamond over the whole patch", area(c, 6, 5, cov), 30.0)
+
+    println("-- read out, the patch is clean again --")
+    cover.cover_begin(c, 6, 5)
+    near("nothing left", area(c, 6, 5, cov), 0.0)
+    println("cover: all passed")
+}

@@ -483,6 +483,28 @@ for t in "${AEVG_TESTS[@]}"; do
     fi
 done
 
+# vgcore is the part of vg that stands by itself: nothing of the toolkit and
+# nothing of vg's scene in it, so that something else could use it. Kept so
+# here, and its own tests run with no stub and no backend linked.
+if grep -rnE "aether_ui_|^import (ui|vg)( |\.|$)" vgcore --include='*.ae' | grep -v "^vgcore/[a-z_/]*\.ae:[0-9]*: *//"; then
+    echo "  FAIL vgcore names the toolkit or vg (the lines above)"
+    FAIL=$((FAIL + 1))
+else
+    echo "  OK   vgcore stands by itself"
+fi
+for t in vgcore/test/test_*.ae; do
+    name="$(basename "$t" .ae)"
+    if aetherc --lib "$ROOT" "$t" "build/vgcore_${name}.c" > "/tmp/ci_vgcore_${name}.log" 2>&1 \
+       && "$HOST_CC" "build/vgcore_${name}.c" $(ae cflags) -o "build/vgcore_${name}" >> "/tmp/ci_vgcore_${name}.log" 2>&1 \
+       && "build/vgcore_${name}" > "/tmp/ci_vgcore_${name}_run.log" 2>&1; then
+        echo "  OK   vgcore $name"
+    else
+        echo "  FAIL vgcore $name"
+        tail -15 "/tmp/ci_vgcore_${name}.log" "/tmp/ci_vgcore_${name}_run.log" 2>/dev/null | sed 's/^/       /'
+        FAIL=$((FAIL + 1))
+    fi
+done
+
 # vg's own rasteriser draws the reference scenes to the same bytes whatever
 # the machine, the compiler or the optimisation level (trace_pixels.golden),
 # and holds its invariants on each of them. Both before any cache or faster

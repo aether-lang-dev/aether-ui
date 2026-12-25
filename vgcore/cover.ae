@@ -1,0 +1,340 @@
+// vgcore/cover.ae — exact-area coverage of a filled outline.
+//
+// The lines of an outline go in, in any order; out comes, row by row, how
+// much of each pixel the outline covers under the nonzero rule. No
+// sub-scanlines: each line walks the pixel grid cell by cell and leaves in
+// each cell it crosses the signed area it cuts from that cell and the area it
+// owes every cell to the right; a running sum along a row then gives each
+// pixel's exact coverage.
+//
+// Ported from font-zy's raster.zig (Youssef Afella, MIT: see
+// THIRD_PARTY_LICENSES.md), which has the method from font-rs. What is this
+// module's own: doubles, rows that are summed apart from each other (so a row
+// owes nothing to the one before, and rows could be done at once), cells
+// cleared as they are read in place of a second buffer of flags, and lines
+// clipped to the buffer instead of clamped.
+//
+// vgcore is the part of vg that stands by itself: plain functions, buffers
+// the caller owns, nothing of the toolkit and nothing of vg's scene. ci.sh
+// keeps it so (no `import ui`, no `import vg`, no aether_ui_ name).
+//
+//   c = cover.cover_new()
+//   cover.cover_begin(c, w, h)                 // a w x h patch, (0,0) its corner
+//   cover.cover_line(c, x0, y0, x1, y1)  …     // every edge of the outline
+//   for (y = 0; y < h; y++) {
+//       cover.cover_row(c, y, cov, at)         // cov[at + x] = 0.0 .. 1.0
+//   }
+//
+// cover_row clears what it reads, so after the last row the patch is clean
+// for the next cover_begin. A patch whose rows are not all read must be
+// begun again with cover_reset.
+//
+// The rule is nonzero, as min(|sum|, 1): exact where the winding is -1, 0 or
+// 1, and where it is more (shapes of one direction laid over each other) the
+// overlap's edge is a little heavier than a true union's. Even-odd is not
+// this module's: vg's scanline filler has it.
+
+exports ( cover_new, cover_free, cover_begin, cover_reset, cover_line, cover_row, cover_row_first, cover_row_last )
+
+import std.floatarr
+import std.intarr
+import std.math
+
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+
+struct Cover {
+    a: ptr        // floatarr: (w + 2) cells a row, h + 2 rows, one spare row first
+    cap: int
+    w: int
+    h: int
+    stride: int   // w + 2
+    lo: ptr       // intarr, a row each: the first and last cell a line left
+    hi: ptr       //   anything in (lo > hi: none), so a row is read no wider
+    rows: int     // rows lo and hi have room for
+    first: int    // what cover_row last gave: the pixels it wrote, first..last
+    last: int
+}
+
+cover_new() -> ptr {
+    c = malloc(sizeof(Cover)) as *Cover
+    c.a, _e = floatarr.new(4096)
+    c.cap = 4096
+    c.w = 0
+    c.h = 0
+    c.stride = 2
+    floatarr.floatarr_fill(c.a, 0.0)
+    c.lo, _e2 = intarr.new(64)
+    c.hi, _e3 = intarr.new(64)
+    c.rows = 64
+    c.first = 0
+    c.last = -1
+    return c
+}
+
+cover_free(p: ptr) {
+    c = p as *Cover
+    floatarr.floatarr_free(c.a)
+    intarr.intarr_free(c.lo)
+    intarr.intarr_free(c.hi)
+    free(p)
+}
+
+// A clean w x h patch. The buffer is kept between patches and only grows.
+cover_begin(p: ptr, w: int, h: int) {
+    c = p as *Cover
+    c.w = w
+    c.h = h
+    c.stride = w + 2
+    need = (w + 2) * (h + 3)
+    if need > c.cap {
+        floatarr.floatarr_free(c.a)
+        c.cap = need * 2
+        c.a, _e = floatarr.new(c.cap)
+        floatarr.floatarr_fill(c.a, 0.0)
+    }
+    if h + 3 > c.rows {
+        intarr.intarr_free(c.lo)
+        intarr.intarr_free(c.hi)
+        c.rows = (h + 3) * 2
+        c.lo, _e2 = intarr.new(c.rows)
+        c.hi, _e3 = intarr.new(c.rows)
+    }
+    for (i = 0; i < h + 3; i++) {
+        intarr.set_unchecked(c.lo, i, w + 2)
+        intarr.set_unchecked(c.hi, i, -1)
+    }
+}
+
+// Every cell of the patch back to nothing, for a patch that was not read out.
+cover_reset(p: ptr) {
+    c = p as *Cover
+    n = c.stride * (c.h + 3)
+    for (i = 0; i < n; i++) { floatarr.set_unchecked(c.a, i, 0.0) }
+    for (i = 0; i < c.h + 3; i++) {
+        intarr.set_unchecked(c.lo, i, c.w + 2)
+        intarr.set_unchecked(c.hi, i, -1)
+    }
+}
+
+// One edge, from (x0, y0) to (x1, y1) in the patch's pixels. The part of it
+// above or below the patch is left out; the part to the left counts as lying
+// on the left edge (it covers everything right of it, as it does); the part
+// to the right covers nothing in the patch.
+cover_line(p: ptr, x0: float, y0: float, x1: float, y1: float) {
+    c = p as *Cover
+    if y0 == y1 { return }
+    fh = c.h * 1.0
+    fw = c.w * 1.0
+    // top and bottom: cut the line where it leaves
+    if (y0 <= 0.0 && y1 <= 0.0) || (y0 >= fh && y1 >= fh) { return }
+    if y0 < 0.0 { x0 = x0 + (0.0 - y0) / (y1 - y0) * (x1 - x0); y0 = 0.0 }
+    if y1 < 0.0 { x1 = x1 + (0.0 - y1) / (y0 - y1) * (x0 - x1); y1 = 0.0 }
+    if y0 > fh { x0 = x0 + (fh - y0) / (y1 - y0) * (x1 - x0); y0 = fh }
+    if y1 > fh { x1 = x1 + (fh - y1) / (y0 - y1) * (x0 - x1); y1 = fh }
+    if y0 == y1 { return }
+    // left and right: the part outside becomes an upright line on the edge
+    if x0 <= 0.0 && x1 <= 0.0 { _upright(c, 0.0, y0, y1); return }
+    if x0 >= fw && x1 >= fw { _upright(c, fw, y0, y1); return }
+    if x0 < 0.0 || x1 < 0.0 {
+        ym = y0 + (0.0 - x0) / (x1 - x0) * (y1 - y0)
+        if x0 < 0.0 {
+            _upright(c, 0.0, y0, ym)
+            cover_line(p, 0.0, ym, x1, y1)
+        } else {
+            cover_line(p, x0, y0, 0.0, ym)
+            _upright(c, 0.0, ym, y1)
+        }
+        return
+    }
+    if x0 > fw || x1 > fw {
+        ym = y0 + (fw - x0) / (x1 - x0) * (y1 - y0)
+        if x0 > fw {
+            _upright(c, fw, y0, ym)
+            cover_line(p, fw, ym, x1, y1)
+        } else {
+            cover_line(p, x0, y0, fw, ym)
+            _upright(c, fw, ym, y1)
+        }
+        return
+    }
+    if x0 == x1 { _upright(c, x0, y0, y1); return }
+    _sloped(c, x0, y0, x1, y1)
+}
+
+// Into cell i its own share, into the next what it owes the rest of the row.
+// row is i's (the spare row first is 0), col its place in the row.
+_add(c: *Cover, i: int, row: int, col: int, v0: float, v1: float) {
+    floatarr.set_unchecked(c.a, i, floatarr.get_unchecked(c.a, i) + v0)
+    floatarr.set_unchecked(c.a, i + 1, floatarr.get_unchecked(c.a, i + 1) + v1)
+    if col < intarr.get_unchecked(c.lo, row) { intarr.set_unchecked(c.lo, row, col) }
+    if col + 1 > intarr.get_unchecked(c.hi, row) { intarr.set_unchecked(c.hi, row, col + 1) }
+}
+
+// An upright line at x from y0 to y1, row by row.
+_upright(c: *Cover, x0: float, y0: float, y1: float) {
+    if y0 == y1 { return }
+    w = c.stride
+    x0i = math.floor(x0) as int
+    y0i = math.floor(y0) as int
+    y1i = math.floor(y1) as int
+    dy = y1 - y0
+    sy = w
+    sy_f = 1.0
+    plane_y = y0i * 1.0 - y0 + 1.0
+    if dy < 0.0 {
+        sy = -w
+        sy_f = -1.0
+        plane_y = y0i * 1.0 - y0
+    }
+    x = x0 - x0i * 1.0
+    y = 0.0
+    i = (y0i + 1) * w + x0i
+    row = y0i + 1
+    srow = 1
+    if dy < 0.0 { srow = -1 }
+    iter = y0i - y1i
+    if iter < 0 { iter = -iter }
+    while iter > 0 {
+        prev_i = i
+        prev_y = y
+        y = plane_y
+        i = i + sy
+        plane_y = plane_y + sy_f
+        height = y - prev_y
+        left = x * height
+        _add(c, prev_i, row, x0i, height - left, left)
+        row = row + srow
+        iter = iter - 1
+    }
+    height = dy - y
+    left = x * height
+    _add(c, i, row, x0i, height - left, left)
+}
+
+// A sloped line: from cell to cell, across whichever side of the cell it
+// meets first, leaving in each the area to its left.
+_sloped(c: *Cover, x0: float, y0: float, x1: float, y1: float) {
+    w = c.stride
+    x0i = math.floor(x0) as int
+    y0i = math.floor(y0) as int
+    x1i = math.floor(x1) as int
+    y1i = math.floor(y1) as int
+    dx = (x1 - x0) * 0.5
+    dy = y1 - y0
+    px = x0i * 1.0 - x0
+    sx = 1
+    sx_f = 1.0
+    sx_hf = 0.5
+    plane_x = px + 1.0
+    idx = 0.5 / dx
+    tx = plane_x * idx
+    if dx < 0.0 {
+        sx = -1
+        sx_f = -1.0
+        sx_hf = -0.5
+        plane_x = px
+        idx = -0.5 / dx
+        tx = -plane_x * idx
+    }
+    sy = w
+    sy_f = 1.0
+    idy = 1.0 / dy
+    plane_y = y0i * 1.0 - y0 + 1.0
+    ty = plane_y * idy
+    if dy < 0.0 {
+        sy = -w
+        sy_f = -1.0
+        idy = -1.0 / dy
+        plane_y = y0i * 1.0 - y0
+        ty = -plane_y * idy
+    }
+    plane_x = plane_x * 0.5
+    x = 0.0
+    y = 0.0
+    i = (y0i + 1) * w + x0i
+    row = y0i + 1
+    col = x0i
+    srow = 1
+    if dy < 0.0 { srow = -1 }
+    ix = x1i - x0i
+    if ix < 0 { ix = -ix }
+    iy = y1i - y0i
+    if iy < 0 { iy = -iy }
+    iter = ix + iy
+    while iter > 0 {
+        prev_i = i
+        prev_x = x
+        prev_y = y
+        prev_px = px
+        prev_row = row
+        prev_col = col
+        if tx < ty {
+            x = plane_x
+            y = tx * dy
+            tx = tx + idx
+            i = i + sx
+            col = col + sx
+            px = px + sx_f
+            plane_x = plane_x + sx_hf
+        } else {
+            x = ty * dx
+            y = plane_y
+            ty = ty + idy
+            i = i + sy
+            row = row + srow
+            plane_y = plane_y + sy_f
+        }
+        height = y - prev_y
+        left = (x + prev_x - prev_px) * height
+        _add(c, prev_i, prev_row, prev_col, height - left, left)
+        iter = iter - 1
+    }
+    height = dy - y
+    left = (dx + x - px) * height
+    _add(c, i, row, col, height - left, left)
+}
+
+// Row y's coverage into cov[at + x], each 0.0 to 1.0, and the row's cells
+// cleared. Only the pixels from the first a line touched to the last are
+// written: cover_row_first and cover_row_last say which (first > last: the
+// row has nothing, and nothing was written). 1 when anything is covered.
+cover_row(p: ptr, y: int, cov: ptr, at: int) -> int {
+    c = p as *Cover
+    row = y + 1
+    lo = intarr.get_unchecked(c.lo, row)
+    hi = intarr.get_unchecked(c.hi, row)
+    c.first = 0
+    c.last = -1
+    if lo > hi { return 0 }
+    base = row * c.stride
+    acc = 0.0
+    any = 0
+    w = c.w
+    if lo < 0 { lo = 0 }
+    stop = hi
+    if stop > w - 1 { stop = w - 1 }
+    for (x = lo; x <= stop; x++) {
+        v = floatarr.get_unchecked(c.a, base + x)
+        if v != 0.0 {
+            acc = acc + v
+            floatarr.set_unchecked(c.a, base + x, 0.0)
+        }
+        k = acc
+        if k < 0.0 { k = -k }
+        if k > 1.0 { k = 1.0 }
+        // what is left of a sum that should have come back to nothing
+        if k < 0.000001 { k = 0.0 } else { any = 1 }
+        floatarr.set_unchecked(cov, at + x, k)
+    }
+    // cells past the row's pixels, where lines on its right edge left theirs
+    for (x = stop + 1; x <= hi; x++) { floatarr.set_unchecked(c.a, base + x, 0.0) }
+    intarr.set_unchecked(c.lo, row, w + 2)
+    intarr.set_unchecked(c.hi, row, -1)
+    c.first = lo
+    c.last = stop
+    return any
+}
+
+cover_row_first(p: ptr) -> int { c = p as *Cover; return c.first }
+cover_row_last(p: ptr) -> int  { c = p as *Cover; return c.last }
