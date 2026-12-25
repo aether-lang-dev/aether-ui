@@ -54,8 +54,11 @@ path also has as diff. Two things closed most of the first gap: a radial
 gradient's focal point and elliptical radii (radialgradient1.svg from 30.7 to
 1.8), and text in a face of the machine's for its weight, slant, pitch and
 family, serif where none is named (the corpus mean from 4.52 to 3.92;
-decimal.svg, two large digits and nothing else, from 123.0 to 80.3, so its
-serif and librsvg's are still not the same face or not in the same place).
+decimal.svg, two large digits and nothing else, from 123.0 to 80.3: side by
+side the two pictures are the same digits in the same place in two faces.
+librsvg asks fontconfig, which on the lab machine answers Noto Serif;
+`system_face_of` looks for DejaVu Serif first and finds it. Asking fontconfig
+would mean running `fc-match` from a module that draws, which was not done).
 
 Where it is the better: test_style_stroke.svg (28.1 to 0.0),
 test_stroke_style.svg (25.2 to 4.1), accessible.svg (17.9 to 0.4).
