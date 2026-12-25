@@ -34,8 +34,11 @@ Status 2026-12-25: tier 2 exists behind a flag; native stays the default.
 
 ## What own does not do as native does
 
-- Text is in vg's one outline font (a bold face found on the machine, or
-  `use_font`): no families, weights, shaping or fallback.
+- Text is in a face of the machine's own for its weight, slant and pitch
+  (DejaVu; Arial and Courier New), not the platform's UI face nor a family
+  asked for by name, and there is no shaping or fallback. So text is not the
+  same bytes from one OS to the next unless the program chooses its font
+  (`use_font`), as the reference scenes do.
 - A radial gradient's focal point and elliptical radii are not drawn.
 - Shapes that overflow a letterboxed viewBox are not cut at its edge.
 - A `video_region`'s frames are drawn over the scene, whatever their z.

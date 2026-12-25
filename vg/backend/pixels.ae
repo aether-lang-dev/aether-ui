@@ -1122,10 +1122,15 @@ px_text(p: ptr, opts: ptr) -> ptr {
     k = 0.0
     if string.equals(al, "center") == 1 { k = 0.5 }
     if string.equals(al, "trailing") == 1 { k = 1.0 }
+    // The face: the one the program chose (use_font), else one of the
+    // machine's for this text's weight, slant and pitch, else the one found.
+    ptr face = null
+    if vg.font_chosen() == 0 { face = vg.system_face(_oi(opts, "bold", 0), _oi(opts, "italic", 0), _oi(opts, "monospace", 0)) }
     if k > 0.0 {
         adv = aether_ui_text_measure(size, txt)
         if adv <= 0.0 { adv = string.length(txt) * size * 0.6 }
-        own = vg.text_paths_width(txt, size)
+        own = 0.0
+        if face != null { own = vg.text_paths_width_in(face, txt, size) } else { own = vg.text_paths_width(txt, size) }
         x = x + adv * k - own * k
     }
     // The glyphs' outlines as the numbers they are. They used to go by way
@@ -1136,7 +1141,8 @@ px_text(p: ptr, opts: ptr) -> ptr {
     em = size * b.s
     chords = flatten.quad_chords(0.0, 0.0, em * 0.15, 0.0, em * 0.15, em * 0.15, flatten.TOLERANCE * 2.0)
     if chords < 3 { chords = 3 }
-    pp = vg.text_polypath_chords(txt, x, y, size, chords)
+    ptr pp = null
+    if face != null { pp = vg.text_polypath_chords_in(face, txt, x, y, size, chords) } else { pp = vg.text_polypath_chords(txt, x, y, size, chords) }
     _pts_from_polypath(b, pp)
     polypath.pp_free(pp)
     if b.n_pts == 0 { return _fresh() }

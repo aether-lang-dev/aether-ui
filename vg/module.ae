@@ -48,7 +48,7 @@ exports (
     image_set_pixels, image_set_bytes, image_set_fit, image_pixel_w, image_pixel_h, image_box,
     use_font, typeface, outline_font, text_paths, text_paths_width, text_paths_ascent, text_paths_descent,
     font_open, text_paths_in, text_path_in, text_paths_width_in, text_paths_ascent_in, text_paths_descent_in, text_path, text_path_anchored,
-    text_polypath, text_polypath_in, text_polypath_chords,
+    text_polypath, text_polypath_in, text_polypath_chords, text_polypath_chords_in, font_chosen, system_face,
     fill, stroke, opacity, transform, linecap, linejoin,
     // Definitions and CSS for the scene; a shape's clip path, class and id.
     defs, css, clip_path, clip_rect, css_class, css_id,
@@ -1084,11 +1084,28 @@ crop_rgba(src: ptr, pw: int, sx: int, sy: int, sw: int, sh: int) -> ptr {
 // text-path call lazy-loads the vendored default ($AEVG_FONT override,
 // then fonts/DejaVuSans-Bold.ttf, then DejaVu, macOS and Windows system
 // faces — see _tp_font_candidate).
+var g_font_chosen = 0
+var g_faces: ptr = null         // 8 font handles, by style (system_face)
+var g_faces_tried: ptr = null
 extern aether_ui_vgfont_get() -> ptr
 extern aether_ui_vgfont_set(f: ptr)
 
 // Load a TTF/TTC and make it the outline font. Returns 1 on success.
 use_font(path: string) -> int {
+    if _use_font(path) == 1 {
+        g_font_chosen = 1
+        return 1
+    }
+    return 0
+}
+
+// 1 once the program has chosen its outline font itself (use_font): every
+// text is then in that face, as it asked. 0 while the font is only the one
+// found for it, when a backend that draws text itself may pick a face for
+// each text's own weight and slant (system_face).
+font_chosen() -> int { return g_font_chosen }
+
+_use_font(path: string) -> int {
     fh = font.font_load(path)
     if font.font_ok(fh) == 1 {
         aether_ui_vgfont_set(fh)
@@ -1097,12 +1114,73 @@ use_font(path: string) -> int {
     return 0
 }
 
+// system_face(bold, italic, monospace) — a face of the machine's own for a
+// text of that weight, slant and pitch, as an outline font: DejaVu on Linux
+// and FreeBSD, Arial and Courier New on macOS and Windows. Found once and
+// kept. Null when the machine has none of them (the callers fall back to the
+// one outline font). What it is not: the platform's own UI face, a family
+// asked for by name, or any shaping.
+system_face(bold: int, italic: int, monospace: int) -> ptr {
+    k = 0
+    if bold == 1 { k = k + 1 }
+    if italic == 1 { k = k + 2 }
+    if monospace == 1 { k = k + 4 }
+    if g_faces == null {
+        g_faces = malloc(8 * 8)
+        g_faces_tried = malloc(8 * 8)
+        for (i = 0; i < 8; i++) {
+            _z1 = mem.set_ptr_unchecked(g_faces, i * 8, null)
+            _z2 = mem.set_long_unchecked(g_faces_tried, i * 8, 0)
+        }
+    }
+    if mem.get_long_unchecked(g_faces_tried, k * 8) == 1 { return mem.get_ptr_unchecked(g_faces, k * 8) }
+    _t = mem.set_long_unchecked(g_faces_tried, k * 8, 1)
+    for (i = 0; i < 7; i++) {
+        path = _system_face_path(k, i)
+        if string.length(path) == 0 { continue }
+        fh = font.font_load(path)
+        if font.font_ok(fh) == 1 {
+            _s = mem.set_ptr_unchecked(g_faces, k * 8, fh)
+            return fh
+        }
+    }
+    return null
+}
+
+// The i-th place to look for style k (1 bold, 2 italic, 4 monospace).
+_system_face_path(k: int, i: int) -> string {
+    dj = "DejaVuSans"
+    if k == 1 { dj = "DejaVuSans-Bold" }
+    if k == 2 { dj = "DejaVuSans-Oblique" }
+    if k == 3 { dj = "DejaVuSans-BoldOblique" }
+    if k == 4 { dj = "DejaVuSansMono" }
+    if k == 5 { dj = "DejaVuSansMono-Bold" }
+    if k == 6 { dj = "DejaVuSansMono-Oblique" }
+    if k == 7 { dj = "DejaVuSansMono-BoldOblique" }
+    if i == 0 { return "/usr/share/fonts/truetype/dejavu/${dj}.ttf" }   // Debian, Ubuntu
+    if i == 1 { return "/usr/share/fonts/dejavu/${dj}.ttf" }            // Fedora
+    if i == 2 { return "/usr/share/fonts/TTF/${dj}.ttf" }               // Arch
+    if i == 3 { return "/usr/local/share/fonts/dejavu/${dj}.ttf" }      // FreeBSD
+    mac = "Arial"
+    win = "arial"
+    if k == 1 { mac = "Arial Bold"; win = "arialbd" }
+    if k == 2 { mac = "Arial Italic"; win = "ariali" }
+    if k == 3 { mac = "Arial Bold Italic"; win = "arialbi" }
+    if k == 4 { mac = "Courier New"; win = "cour" }
+    if k == 5 { mac = "Courier New Bold"; win = "courbd" }
+    if k == 6 { mac = "Courier New Italic"; win = "couri" }
+    if k == 7 { mac = "Courier New Bold Italic"; win = "courbi" }
+    if i == 4 { return "/System/Library/Fonts/Supplemental/${mac}.ttf" }
+    if i == 5 { return "C:/Windows/Fonts/${win}.ttf" }
+    return ""
+}
+
 _tp_font() -> ptr {
     fh = aether_ui_vgfont_get()
     if fh != null { return fh }
     envp = os_getenv("AEVG_FONT")
     if envp != null {
-        if use_font(envp) == 1 { return aether_ui_vgfont_get() }
+        if _use_font(envp) == 1 { return aether_ui_vgfont_get() }
     }
     // The vendored face first (when run from the repo), then each OS's own:
     // DejaVu where distros put it, then the macOS and Windows stock faces,
@@ -1110,7 +1188,7 @@ _tp_font() -> ptr {
     n = _tp_font_candidate_count()
     i = 0
     while i < n {
-        if use_font(_tp_font_candidate(i)) == 1 { return aether_ui_vgfont_get() }
+        if _use_font(_tp_font_candidate(i)) == 1 { return aether_ui_vgfont_get() }
         i = i + 1
     }
     return null
@@ -1191,8 +1269,11 @@ text_polypath_in(fh: ptr, txt: string, x: float, y: float, size: float) -> ptr {
 // `chords` (text_polypath's 4 suit text of ordinary sizes; a backend that
 // knows the pixels it draws in asks for what those need).
 text_polypath_chords(txt: string, x: float, y: float, size: float, chords: int) -> ptr {
+    return text_polypath_chords_in(_tp_font(), txt, x, y, size, chords)
+}
+text_polypath_chords_in(fh: ptr, txt: string, x: float, y: float, size: float, chords: int) -> ptr {
     if chords < 1 { chords = 1 }
-    return _text_polypath(_tp_font(), txt, x, y, size, chords)
+    return _text_polypath(fh, txt, x, y, size, chords)
 }
 
 _text_polypath(fh: ptr, txt: string, x: float, y: float, size: float, chords: int) -> ptr {

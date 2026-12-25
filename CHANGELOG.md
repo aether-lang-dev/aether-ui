@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **vg's own rasteriser draws text in the weight, slant and pitch asked for**:
+  regular, bold, italic and monospace faces of the machine's own (DejaVu on
+  Linux and FreeBSD, Arial and Courier New on macOS and Windows) through
+  `vg.system_face`. Every text was in the one bold outline font. A program
+  that chose its font (`use_font`) still gets that one for everything
+  (`font_chosen`).
 - **A shadow's blurred mask reaches vg's own rasteriser as bytes.** It was
   kept by its element as base64 and decoded on every draw. A page with a few
   cards at 1600x1200 took 42 ms on a Mac mini and takes 19; the pixels are

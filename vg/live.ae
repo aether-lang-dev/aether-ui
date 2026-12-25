@@ -73,7 +73,8 @@ extern malloc(size: int) -> ptr
 // picture. The same pixels on every platform, to the byte. Chosen with
 // AETHER_UI_VG=own in the environment, or vg_renderer("own") before the
 // scenes are made. What it does not do as native does, for now:
-//   - text is in vg's one outline font (bold), not the platform's faces;
+//   - text is in a face of the machine's for its weight and slant (DejaVu,
+//     Arial), or the one the program chose: not the platform's own UI face;
 //   - a radial gradient's focal point and elliptical radii are not drawn;
 //   - shapes that overflow a letterboxed viewBox are not cut at its edge;
 //   - a video_region's frames are drawn over the scene, whatever their z.
