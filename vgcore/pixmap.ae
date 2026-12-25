@@ -1,4 +1,4 @@
-// vg/raster/pixmap.ae — two operations on RGBA8 buffers, pure Aether, so
+// vgcore/pixmap.ae — two operations on RGBA8 buffers, pure Aether, so
 // every backend draws the same: the blurred picture behind a shape
 // (vg.backdrop_blur), and a picture with another's alpha (vg.image_mask).
 //

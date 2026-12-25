@@ -14,6 +14,11 @@ here.
 | `vgcore.cover` | Each pixel's exact covered area under the nonzero or the even-odd rule, from an outline's lines. A port of font-zy's rasteriser (MIT, `THIRD_PARTY_LICENSES.md`). | `vg.backend.pixels`: every fill, every glyph mask |
 | `vgcore.flatten` | How many chords a quadratic or a cubic needs to stay within a tolerance at the size it is drawn. | `vg.grammar.flatpath` (both backends), glyph curves in `vg.backend.pixels` |
 | `vgcore.masks` | Coverage masks kept under a number the caller makes up, in two generations within a budget. | `vg.backend.pixels`: glyphs by face, size and quarter pixel |
+| `vgcore.outline` | The lines of a shape: polygons, discs, a polyline's fill and its stroke (a quad a segment, a wedge a joint, butt, round and square caps, miter, round and bevel joints), all wound one way. | `vg.backend.pixels`: every shape's edges |
+| `vgcore.paint` | One colour, or a gradient along a line or out from a point (an ellipse, turned, with a focal point; pad, reflect, repeat), laid a row of coverage at a time onto a buffer or into a clip. | `vg.backend.pixels`: every fill |
+| `vgcore.surface` | Premultiplied RGBA8 buffers of the caller's: source-over, a layer over what is under it, the straight copy, a picture pixel for pixel or scaled (nearest, or the four texels about). | `vg.backend.pixels`: its frame, groups, images |
+| `vgcore.blur` | A Gaussian blur of an RGBA8 buffer, two passes. | shadows and filters (`vg/raster/render_as_raster.ae`) |
+| `vgcore.pixmap` | The blurred picture behind a shape, and a picture with another's alpha. | both backends: `backdrop_blur`, `image_mask` |
 
 ## What holds it to account
 
@@ -23,6 +28,14 @@ here.
   tolerance, and a third as many would not.
 - `vgcore/test/test_masks.ae`: kept, found, replaced, and let go within the
   budget.
+- `vgcore/test/test_outline.ae`: the area inside a stroke with each cap and
+  each joint, a closed one, repeated points, a ring, at a scale.
+- `vgcore/test/test_paint.ae`: colours along a gradient at points worked out
+  by hand (each spread, three stops, an ellipse, a turned one, a focal
+  point), rows laid with and without a clip, a clip made of coverage.
+- `vgcore/test/test_surface.ae`: the bytes of a blend, a layer, a stack, a
+  blit and a scaled picture.
+- `vgcore/test/test_blur.ae`: the kernel and the blur of small pictures.
 - Through vg: `vg/test/trace_pixels.sh` (the same bytes on arm64 and x86-64,
   clang and gcc, -O0 and -O2, with and without AVX2 and FMA, on macOS, Linux
   and Windows), `test_pixels_invariants` (drawn twice the same; moved by
@@ -35,10 +48,16 @@ here.
 
 ## What is not here yet
 
-Still in `vg.backend.pixels` and `vg/raster/`, with `aether_ui_` names or
-vg's option maps between them and standing alone: stroke-to-outline, the premultiplied buffer and its
-compositing, gradient paint, image scaling, blur. Each wants the same
-treatment `cover` had: numbers in, a caller's buffer out, its own tests.
+The whole of filling a shape is here now: lines from `outline`, coverage
+from `cover`, colour from `paint`, onto a `surface`. What `vg.backend.pixels`
+still does itself is what is vg's: reading an op's options, a face's glyph
+outlines, the stack of groups and clips, and which of these to call. Moving
+the code changed no byte of the reference scenes (`vg/test/trace_pixels.sh`)
+and no count of the work they cost (`budget_pixels.sh`).
+
+Not here: a way to draw less than the whole buffer (nothing takes a rectangle
+to keep to), and anything that runs on more than one thread, though `cover`'s
+rows are worked out apart from each other so that they could be.
 
 Not designed: a scene record format that a CPU and a GPU consumer could both
 draw (the envy document's E-R1). That is the public face a second user would

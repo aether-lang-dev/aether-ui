@@ -11,7 +11,7 @@
 //     bytes.copy_from_bytes — the v0.192 primitive).
 //   - Kernel is normalised (Σ = 1) and symmetric around centre.
 
-import vg.raster.blur
+import vgcore.blur
 import std.bytes
 import std.floatarr
 import std.math

@@ -1,14 +1,14 @@
 // vg/test/test_glass.ae — frosted glass (vg.backdrop_blur) and pictures
 // masked by a picture (vg.image_mask), drawn into pixels by
 // vg.backend.pixels. The canvas backends share the blur and the mask
-// (vg/raster/pixmap.ae); examples/glass_demo is their test.
+// (vgcore/pixmap.ae); examples/glass_demo is their test.
 
 import std.string
 import std.mem
 import std.math
 import vg
 import vg.offscreen
-import vg.raster.pixmap
+import vgcore.pixmap
 
 extern exit(code: int)
 extern malloc(size: int) -> ptr

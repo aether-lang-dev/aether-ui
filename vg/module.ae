@@ -100,7 +100,7 @@ import std.mem
 import std.os (os_getenv)
 import vg.raster.render_as_raster
 import vg.raster.rasterize
-import vg.raster.pixmap
+import vgcore.pixmap
 import vg.backend.dispatch
 import vg.grammar.reactive
 import vg.grammar.bind

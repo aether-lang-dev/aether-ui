@@ -47,7 +47,7 @@ import std.math
 // pure pass-throughs, so the backend speaks the shared C canvas ABI
 // directly — same commands, no cycle. Misnamed "gtk" for history: these
 // impls exist on every backend.
-import vg.raster.pixmap
+import vgcore.pixmap
 import vg.raster.rasterize
 import vg.backend.dispatch
 import vg.grammar.flatpath

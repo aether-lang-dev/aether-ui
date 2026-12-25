@@ -1,0 +1,372 @@
+// vgcore/paint.ae — what a covered pixel is coloured: one colour, or a
+// gradient along a line or out from a point, laid a row at a time onto a
+// vgcore.surface buffer by the coverage vgcore.cover found.
+//
+//   p = paint.paint_new()
+//   paint.paint_stops_clear(p)
+//   paint.paint_stop(p, 0.0, 255.0, 0.0, 0.0, 255.0)       // offset, r g b a (0..255)
+//   paint.paint_stop(p, 1.0, 0.0, 0.0, 255.0, 255.0)
+//   paint.paint_linear(p, 10.0, 0.0, 90.0, 0.0, paint.SPREAD_PAD)
+//   paint.paint_row(p, buf, w, y, x0, x1, cov, null)       // cov[x]: 0.0 .. 1.0
+//
+// A gradient's geometry is in the caller's units; the rows are in pixels,
+// and paint_set_scale says how many pixels a unit is. paint_row clears the
+// coverage it reads, x0 .. x1 + 1, so the same row buffer serves the next.
+//
+// Nothing of the toolkit and nothing of vg (ci.sh keeps it so).
+
+exports ( paint_new, paint_free, paint_set_scale, paint_solid, paint_stops_clear, paint_stop, paint_linear, paint_radial, paint_kind, paint_at, paint_r, paint_g, paint_b, paint_a, paint_row, paint_mask_row, SOLID, LINEAR, RADIAL, SPREAD_PAD, SPREAD_REFLECT, SPREAD_REPEAT, MOST_STOPS )
+
+import std.floatarr
+import std.math
+import std.mem
+import vgcore.surface
+
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+
+const SOLID: int = 0
+const LINEAR: int = 1
+const RADIAL: int = 2
+const SPREAD_PAD: int = 0
+const SPREAD_REFLECT: int = 1
+const SPREAD_REPEAT: int = 2
+const MOST_STOPS: int = 16
+// How finely a gradient's colours are worked out along it, once a paint.
+const RAMP: int = 1024
+
+struct Paint {
+    kind: int
+    cr: float        // the colour at hand: the solid one, or the gradient's
+    cg: float        //   where paint_at last looked (r, g, b 0..255, a 0..1)
+    cb: float
+    ca: float
+    stops: ptr       // floatarr: offset, r, g, b, a (0..255) a stop
+    n_stops: int
+    spread: int
+    gx1: float       // linear: the line (gx1, gy1)-(gx2, gy2)
+    gy1: float       // radial: the centre (gx1, gy1)
+    gx2: float
+    gy2: float
+    g_rx: float      // a radial gradient's two radii, the turn of its axes
+    g_ry: float      //   (cosine and sine), and its focal point in the space
+    g_cos: float     //   where the gradient is the unit circle
+    g_sin: float
+    g_fx: float
+    g_fy: float
+    g_focal: int     // 1 when the focal point is not the centre
+    ramp: ptr        // floatarr, RAMP x 4: the colours along the gradient
+    s: float         // pixels to a unit
+}
+
+paint_new() -> ptr {
+    p = malloc(sizeof(Paint)) as *Paint
+    p.kind = SOLID
+    p.cr = 0.0
+    p.cg = 0.0
+    p.cb = 0.0
+    p.ca = 1.0
+    p.stops, _e1 = floatarr.new(MOST_STOPS * 5)
+    p.n_stops = 0
+    p.spread = SPREAD_PAD
+    p.gx1 = 0.0
+    p.gy1 = 0.0
+    p.gx2 = 0.0
+    p.gy2 = 0.0
+    p.g_rx = 0.0
+    p.g_ry = 0.0
+    p.g_cos = 1.0
+    p.g_sin = 0.0
+    p.g_fx = 0.0
+    p.g_fy = 0.0
+    p.g_focal = 0
+    p.ramp, _e2 = floatarr.new(RAMP * 4)
+    p.s = 1.0
+    return p as ptr
+}
+
+paint_free(pp: ptr) {
+    if pp == null { return }
+    p = pp as *Paint
+    floatarr.floatarr_free(p.stops)
+    floatarr.floatarr_free(p.ramp)
+    free(pp)
+}
+
+paint_set_scale(pp: ptr, s: float) { p = pp as *Paint; p.s = s }
+paint_kind(pp: ptr) -> int { p = pp as *Paint; return p.kind }
+paint_r(pp: ptr) -> float { p = pp as *Paint; return p.cr }
+paint_g(pp: ptr) -> float { p = pp as *Paint; return p.cg }
+paint_b(pp: ptr) -> float { p = pp as *Paint; return p.cb }
+paint_a(pp: ptr) -> float { p = pp as *Paint; return p.ca }
+
+// One colour: r, g, b in 0..255, a in 0..1.
+paint_solid(pp: ptr, r: float, g: float, b: float, a: float) {
+    p = pp as *Paint
+    p.kind = SOLID
+    p.cr = r
+    p.cg = g
+    p.cb = b
+    p.ca = a
+}
+
+paint_stops_clear(pp: ptr) { p = pp as *Paint; p.n_stops = 0 }
+
+// A stop, in order of offset: offset 0..1, then r, g, b, a in 0..255.
+// 0 when there are MOST_STOPS already.
+paint_stop(pp: ptr, off: float, r: float, g: float, b: float, a: float) -> int {
+    p = pp as *Paint
+    if p.n_stops >= MOST_STOPS { return 0 }
+    o = p.n_stops * 5
+    floatarr.set_unchecked(p.stops, o, off)
+    floatarr.set_unchecked(p.stops, o + 1, r)
+    floatarr.set_unchecked(p.stops, o + 2, g)
+    floatarr.set_unchecked(p.stops, o + 3, b)
+    floatarr.set_unchecked(p.stops, o + 4, a)
+    p.n_stops = p.n_stops + 1
+    return 1
+}
+
+// The stops given, along the line from (x1, y1) to (x2, y2).
+paint_linear(pp: ptr, x1: float, y1: float, x2: float, y2: float, spread: int) {
+    p = pp as *Paint
+    p.kind = LINEAR
+    p.spread = spread
+    p.gx1 = x1
+    p.gy1 = y1
+    p.gx2 = x2
+    p.gy2 = y2
+    _ramp(p)
+}
+
+// The stops given, out from (fx, fy) to the ellipse about (cx, cy) with
+// radii rx and ry, its axes turned `rot` degrees. A focal point outside the
+// ellipse is held just inside it (SVG 1.1's rule).
+paint_radial(pp: ptr, cx: float, cy: float, rx: float, ry: float, rot: float, fx: float, fy: float, spread: int) {
+    p = pp as *Paint
+    p.kind = RADIAL
+    p.spread = spread
+    p.gx1 = cx
+    p.gy1 = cy
+    p.g_rx = rx
+    p.g_ry = ry
+    p.g_cos = 1.0
+    p.g_sin = 0.0
+    if rot != 0.0 {
+        // (the C library's cosine and sine: a turned gradient is the one
+        // thing here that may differ in a last bit from machine to machine)
+        p.g_cos = math.cos(rot * math.pi() / 180.0)
+        p.g_sin = math.sin(rot * math.pi() / 180.0)
+    }
+    p.g_focal = 0
+    p.g_fx = 0.0
+    p.g_fy = 0.0
+    if p.g_rx > 0.0 && p.g_ry > 0.0 {
+        ex = fx - p.gx1
+        ey = fy - p.gy1
+        ux = (ex * p.g_cos + ey * p.g_sin) / p.g_rx
+        uy = (ey * p.g_cos - ex * p.g_sin) / p.g_ry
+        fl = math.sqrt(ux * ux + uy * uy)
+        if fl > 0.0001 {
+            if fl > 0.99 { ux = ux * 0.99 / fl; uy = uy * 0.99 / fl }
+            p.g_fx = ux
+            p.g_fy = uy
+            p.g_focal = 1
+        }
+    }
+    _ramp(p)
+}
+
+_ramp(p: *Paint) {
+    for (i = 0; i < RAMP; i++) {
+        _stops_at(p, i * 1.0 / (RAMP - 1.0))
+        floatarr.set_unchecked(p.ramp, i * 4, p.cr)
+        floatarr.set_unchecked(p.ramp, i * 4 + 1, p.cg)
+        floatarr.set_unchecked(p.ramp, i * 4 + 2, p.cb)
+        floatarr.set_unchecked(p.ramp, i * 4 + 3, p.ca)
+    }
+}
+
+// The colour at the pixel point (x, y) as the colour at hand (paint_r …).
+// A solid paint's is its own.
+paint_at(pp: ptr, x: float, y: float) {
+    p = pp as *Paint
+    if p.kind != SOLID { _at(p, x, y) }
+}
+
+_at(p: *Paint, x: float, y: float) {
+    if p.s != 1.0 { x = x / p.s; y = y / p.s }
+    t = 0.0
+    if p.kind == LINEAR {
+        dx = p.gx2 - p.gx1
+        dy = p.gy2 - p.gy1
+        l2 = dx * dx + dy * dy
+        if l2 > 0.0 { t = ((x - p.gx1) * dx + (y - p.gy1) * dy) / l2 }
+    } else {
+        if p.g_rx > 0.0 && p.g_ry > 0.0 {
+            ex = x - p.gx1
+            ey = y - p.gy1
+            ux = (ex * p.g_cos + ey * p.g_sin) / p.g_rx
+            uy = (ey * p.g_cos - ex * p.g_sin) / p.g_ry
+            if p.g_focal == 0 {
+                t = math.sqrt(ux * ux + uy * uy)
+            } else {
+                // how far along the ray from the focal point through here
+                // the unit circle is: this point is 1 / that of the way
+                qx = ux - p.g_fx
+                qy = uy - p.g_fy
+                qa = qx * qx + qy * qy
+                if qa > 0.0 {
+                    qb = qx * p.g_fx + qy * p.g_fy
+                    qc = p.g_fx * p.g_fx + p.g_fy * p.g_fy - 1.0
+                    far = (math.sqrt(qb * qb - qa * qc) - qb) / qa
+                    if far > 0.0 { t = 1.0 / far }
+                }
+            }
+        }
+    }
+    _ramp_at(p, t)
+}
+
+// The colour at t along the gradient (before its spread is applied) from
+// the ramp.
+_ramp_at(p: *Paint, t: float) {
+    if p.spread == SPREAD_REPEAT {
+        t = t - math.floor(t)
+    } else {
+        if p.spread == SPREAD_REFLECT {
+            m = t - 2.0 * math.floor(t / 2.0)
+            t = m
+            if m > 1.0 { t = 2.0 - m }
+        }
+    }
+    if t < 0.0 { t = 0.0 }
+    if t > 1.0 { t = 1.0 }
+    i = (t * (RAMP - 1.0) + 0.5) as int * 4
+    p.cr = floatarr.get_unchecked(p.ramp, i)
+    p.cg = floatarr.get_unchecked(p.ramp, i + 1)
+    p.cb = floatarr.get_unchecked(p.ramp, i + 2)
+    p.ca = floatarr.get_unchecked(p.ramp, i + 3)
+}
+
+// The colour at t in 0..1 from the stops themselves.
+_stops_at(p: *Paint, t: float) {
+    s = p.stops
+    n = p.n_stops
+    // before the first stop / after the last: that stop's colour
+    k = 0
+    while k < n && floatarr.get_unchecked(s, k * 5) < t { k = k + 1 }
+    if k == 0 { _stop_into(p, 0, 0, 0.0); return }
+    if k >= n { _stop_into(p, n - 1, n - 1, 0.0); return }
+    o0 = floatarr.get_unchecked(s, (k - 1) * 5)
+    o1 = floatarr.get_unchecked(s, k * 5)
+    f = 0.0
+    if o1 > o0 { f = (t - o0) / (o1 - o0) }
+    _stop_into(p, k - 1, k, f)
+}
+_stop_into(p: *Paint, i: int, j: int, f: float) {
+    s = p.stops
+    g = 1.0 - f
+    p.cr = floatarr.get_unchecked(s, i * 5 + 1) * g + floatarr.get_unchecked(s, j * 5 + 1) * f
+    p.cg = floatarr.get_unchecked(s, i * 5 + 2) * g + floatarr.get_unchecked(s, j * 5 + 2) * f
+    p.cb = floatarr.get_unchecked(s, i * 5 + 3) * g + floatarr.get_unchecked(s, j * 5 + 3) * f
+    p.ca = (floatarr.get_unchecked(s, i * 5 + 4) * g + floatarr.get_unchecked(s, j * 5 + 4) * f) / 255.0
+}
+
+// Row y of the surface `buf` (w wide), pixels x0 .. x1, painted by the
+// coverage in `cov` (cov[x], 0.0 .. 1.0 and no more than a little over),
+// through `clip` if there is one. The coverage read is cleared, and the one
+// past x1 with it.
+paint_row(pp: ptr, buf: ptr, w: int, y: int, x0: int, x1: int, cov: ptr, clip: ptr) {
+    p = pp as *Paint
+    row = y * w
+    if p.kind == SOLID && clip == null {
+        // One colour, nothing to clip by: the common case, with the colour's
+        // bytes worked out once for the pixels it covers whole.
+        ir = (p.cr + 0.5) as int
+        ig = (p.cg + 0.5) as int
+        ib = (p.cb + 0.5) as int
+        whole = 0
+        if p.ca >= 0.999 { whole = 1 }
+        for (x = x0; x <= x1; x++) {
+            c = floatarr.get_unchecked(cov, x)
+            if c <= 0.0 { continue }
+            floatarr.set_unchecked(cov, x, 0.0)
+            o = (row + x) * 4
+            if whole == 1 && c >= 0.999 {
+                _1 = mem.set_byte_unchecked(buf, o, ir)
+                _2 = mem.set_byte_unchecked(buf, o + 1, ig)
+                _3 = mem.set_byte_unchecked(buf, o + 2, ib)
+                _4 = mem.set_byte_unchecked(buf, o + 3, 255)
+                continue
+            }
+            if c > 1.0 { c = 1.0 }
+            surface.surface_blend(buf, o, p.cr, p.cg, p.cb, p.ca * c)
+        }
+        floatarr.set_unchecked(cov, x1 + 1, 0.0)
+        return
+    }
+    if p.kind == LINEAR && clip == null {
+        // A linear gradient with nothing to clip by: how far along it a
+        // pixel is grows by the same step from one pixel to the next.
+        gdx = p.gx2 - p.gx1
+        gdy = p.gy2 - p.gy1
+        l2 = gdx * gdx + gdy * gdy
+        step = 0.0
+        t = 0.0
+        if l2 > 0.0 {
+            step = gdx / l2 / p.s
+            t = (((x0 + 0.5) / p.s - p.gx1) * gdx + ((y + 0.5) / p.s - p.gy1) * gdy) / l2
+        }
+        for (x = x0; x <= x1; x++) {
+            c = floatarr.get_unchecked(cov, x)
+            if c > 0.0 {
+                floatarr.set_unchecked(cov, x, 0.0)
+                _ramp_at(p, t)
+                o = (row + x) * 4
+                if c >= 0.999 && p.ca >= 0.999 {
+                    _1 = mem.set_byte_unchecked(buf, o, (p.cr + 0.5) as int)
+                    _2 = mem.set_byte_unchecked(buf, o + 1, (p.cg + 0.5) as int)
+                    _3 = mem.set_byte_unchecked(buf, o + 2, (p.cb + 0.5) as int)
+                    _4 = mem.set_byte_unchecked(buf, o + 3, 255)
+                } else {
+                    if c > 1.0 { c = 1.0 }
+                    surface.surface_blend(buf, o, p.cr, p.cg, p.cb, p.ca * c)
+                }
+            }
+            t = t + step
+        }
+        floatarr.set_unchecked(cov, x1 + 1, 0.0)
+        return
+    }
+    for (x = x0; x <= x1; x++) {
+        c = floatarr.get_unchecked(cov, x)
+        if c <= 0.0 { continue }
+        floatarr.set_unchecked(cov, x, 0.0)
+        if c > 1.0 { c = 1.0 }
+        if clip != null {
+            c = c * mem.get_byte_unchecked(clip, row + x) / 255.0
+        }
+        if p.kind != SOLID { _at(p, x + 0.5, y + 0.5) }
+        surface.surface_blend(buf, (row + x) * 4, p.cr, p.cg, p.cb, p.ca * c)
+    }
+    // the coverage spills one past the last column a span can end in
+    floatarr.set_unchecked(cov, x1 + 1, 0.0)
+}
+
+// The same row of coverage as bytes (0..255) into `mask` (w wide), times
+// `clip` if there is one: how a clip is made of an outline.
+paint_mask_row(mask: ptr, w: int, y: int, x0: int, x1: int, cov: ptr, clip: ptr) {
+    row = y * w
+    for (x = x0; x <= x1; x++) {
+        c = floatarr.get_unchecked(cov, x)
+        if c <= 0.0 { continue }
+        floatarr.set_unchecked(cov, x, 0.0)
+        if c > 1.0 { c = 1.0 }
+        if clip != null {
+            c = c * mem.get_byte_unchecked(clip, row + x) / 255.0
+        }
+        _1 = mem.set_byte_unchecked(mask, row + x, (c * 255.0 + 0.5) as int)
+    }
+    floatarr.set_unchecked(cov, x1 + 1, 0.0)
+}

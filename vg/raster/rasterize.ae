@@ -35,7 +35,7 @@ import std.bytes
 // Pixel writes go through std.mem's INLINED accessors (aether >= 0.579,
 // #1733) on the buffer's raw data pointer, hoisted once per fill —
 // bytes.set is an extern call per byte and dominated the span loops.
-// Full rationale + measurements in vg/raster/blur.ae's import note.
+// Full rationale + measurements in vgcore/blur.ae's import note.
 import std.mem
 import std.floatarr
 import std.string

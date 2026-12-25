@@ -1,0 +1,176 @@
+// test_paint.ae — vgcore.paint: colours along a gradient and rows laid
+// onto a surface, against values worked out by hand.
+
+import std.mem
+import std.floatarr
+import vgcore.paint
+
+extern exit(code: int)
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+
+is(label: string, got: int, want: int) {
+    if got == want { println("  PASS: ${label}") }
+    else { println("  FAIL: ${label}: got ${got} want ${want}"); exit(1) }
+}
+
+within(label: string, got: float, want: float, tol: float) {
+    d = got - want
+    if d < 0.0 { d = -d }
+    if d <= tol { println("  PASS: ${label}") }
+    else { println("  FAIL: ${label}: got ${got} want ${want}"); exit(1) }
+}
+
+chan(buf: ptr, w: int, x: int, y: int, k: int) -> int { return mem.get_byte_unchecked(buf, (y * w + x) * 4 + k) }
+
+red_to_blue(p: ptr) {
+    paint.paint_stops_clear(p)
+    _a = paint.paint_stop(p, 0.0, 255.0, 0.0, 0.0, 255.0)
+    _b = paint.paint_stop(p, 1.0, 0.0, 0.0, 255.0, 255.0)
+}
+
+// A ramp of 1024 steps is within a quarter of a level of the stops.
+const STEP: float = 0.26
+
+main() {
+    w = 32
+    h = 4
+    buf = malloc(w * h * 4)
+    _z = mem.set(buf, 0, w * h * 4)
+    cov, _e = floatarr.new(w + 2)
+    p = paint.paint_new()
+
+    println("-- one colour --")
+    paint.paint_solid(p, 10.0, 20.0, 30.0, 1.0)
+    floatarr.set_unchecked(cov, 2, 1.0)
+    floatarr.set_unchecked(cov, 3, 0.5)
+    paint.paint_row(p, buf, w, 1, 2, 3, cov, null)
+    is("covered whole: the colour", chan(buf, w, 2, 1, 0) * 1000000 + chan(buf, w, 2, 1, 1) * 1000 + chan(buf, w, 2, 1, 2), 10020030)
+    is("opaque", chan(buf, w, 2, 1, 3), 255)
+    is("covered half: half of it", chan(buf, w, 3, 1, 3), 128)
+    is("r of the half", chan(buf, w, 3, 1, 0), 5)
+    is("nothing where there was no coverage", chan(buf, w, 4, 1, 3), 0)
+    within("the coverage read is cleared", floatarr.get_unchecked(cov, 2) + floatarr.get_unchecked(cov, 3), 0.0, 0.0)
+    floatarr.set_unchecked(cov, 6, 1.0)
+    floatarr.set_unchecked(cov, 7, 0.75)       // the spill one past a span's end
+    paint.paint_row(p, buf, w, 1, 6, 6, cov, null)
+    within("and the one past the end", floatarr.get_unchecked(cov, 7), 0.0, 0.0)
+    is("which was not painted", chan(buf, w, 7, 1, 3), 0)
+
+    println("-- along a line --")
+    red_to_blue(p)
+    paint.paint_linear(p, 10.0, 0.0, 20.0, 0.0, paint.SPREAD_PAD)
+    is("it is a line's", paint.paint_kind(p), paint.LINEAR)
+    paint.paint_at(p, 15.0, 2.0)
+    within("halfway: half red", paint.paint_r(p), 127.5, STEP)
+    within("half blue", paint.paint_b(p), 127.5, STEP)
+    within("opaque, as alpha 0..1", paint.paint_a(p), 1.0, 0.0)
+    paint.paint_at(p, 12.5, 0.0)
+    within("a quarter of the way", paint.paint_r(p), 191.25, STEP)
+    paint.paint_at(p, 3.0, 0.0)
+    within("before the line: its first colour", paint.paint_r(p), 255.0, 0.0)
+    paint.paint_at(p, 40.0, 0.0)
+    within("after it: its last", paint.paint_b(p), 255.0, 0.0)
+    paint.paint_at(p, 15.0, 300.0)
+    within("the same all the way across it", paint.paint_r(p), 127.5, STEP)
+
+    println("-- spread --")
+    paint.paint_linear(p, 10.0, 0.0, 20.0, 0.0, paint.SPREAD_REPEAT)
+    paint.paint_at(p, 22.5, 0.0)
+    within("repeat: a quarter into the next is a quarter in", paint.paint_r(p), 191.25, STEP)
+    paint.paint_at(p, 7.5, 0.0)
+    within("repeat: and a quarter before the start is three in", paint.paint_r(p), 63.75, STEP)
+    paint.paint_linear(p, 10.0, 0.0, 20.0, 0.0, paint.SPREAD_REFLECT)
+    paint.paint_at(p, 22.5, 0.0)
+    within("reflect: a quarter past the end is a quarter back", paint.paint_r(p), 63.75, STEP)
+
+    println("-- three stops --")
+    paint.paint_stops_clear(p)
+    _s1 = paint.paint_stop(p, 0.0, 0.0, 0.0, 0.0, 255.0)
+    _s2 = paint.paint_stop(p, 0.25, 200.0, 0.0, 0.0, 255.0)
+    _s3 = paint.paint_stop(p, 1.0, 200.0, 100.0, 0.0, 0.0)
+    paint.paint_linear(p, 0.0, 0.0, 100.0, 0.0, paint.SPREAD_PAD)
+    paint.paint_at(p, 12.5, 0.0)
+    within("between the first two", paint.paint_r(p), 100.0, STEP)
+    paint.paint_at(p, 62.5, 0.0)
+    within("between the last two: g", paint.paint_g(p), 50.0, STEP)
+    within("and alpha", paint.paint_a(p), 0.5, 0.001)
+    for (i = 0; i < paint.MOST_STOPS - 3; i++) { _k = paint.paint_stop(p, 1.0, 0.0, 0.0, 0.0, 0.0) }
+    is("no more than MOST_STOPS", paint.paint_stop(p, 1.0, 0.0, 0.0, 0.0, 0.0), 0)
+
+    println("-- a row of a gradient --")
+    red_to_blue(p)
+    paint.paint_linear(p, 0.0, 0.0, 32.0, 0.0, paint.SPREAD_PAD)
+    _z2 = mem.set(buf, 0, w * h * 4)
+    for (x = 0; x < w; x++) { floatarr.set_unchecked(cov, x, 1.0) }
+    paint.paint_row(p, buf, w, 0, 0, w - 1, cov, null)
+    clip = malloc(w * h)
+    _c = mem.set(clip, 255, w * h)
+    for (x = 0; x < w; x++) { floatarr.set_unchecked(cov, x, 1.0) }
+    paint.paint_row(p, buf, w, 1, 0, w - 1, cov, clip)
+    worst = 0
+    falls = 1
+    for (x = 0; x < w; x++) {
+        d = chan(buf, w, x, 0, 0) - chan(buf, w, x, 1, 0)
+        if d < 0 { d = -d }
+        if d > worst { worst = d }
+        if x > 0 && chan(buf, w, x, 0, 0) > chan(buf, w, x - 1, 0, 0) { falls = 0 }
+    }
+    is("stepped along the row and looked up pixel by pixel agree to a level", worst <= 1, 1)
+    is("red falls all the way along", falls, 1)
+    within("the middle pixel", chan(buf, w, 16, 0, 0) * 1.0, 255.0 * (1.0 - 16.5 / 32.0), 1.0)
+    _c2 = mem.set(clip, 0, w * h)
+    _z3 = mem.set(buf, 0, w * h * 4)
+    for (x = 0; x < w; x++) { floatarr.set_unchecked(cov, x, 1.0) }
+    paint.paint_row(p, buf, w, 2, 0, w - 1, cov, clip)
+    is("nothing through a shut clip", chan(buf, w, 5, 2, 3), 0)
+
+    println("-- scale --")
+    paint.paint_set_scale(p, 2.0)
+    paint.paint_at(p, 32.0, 0.0)
+    within("pixel 32 at 2 is unit 16: halfway", paint.paint_r(p), 127.5, STEP)
+    paint.paint_set_scale(p, 1.0)
+
+    println("-- out from a point --")
+    red_to_blue(p)
+    paint.paint_radial(p, 50.0, 50.0, 20.0, 10.0, 0.0, 50.0, 50.0, paint.SPREAD_PAD)
+    paint.paint_at(p, 50.0, 50.0)
+    within("the centre: the first colour", paint.paint_r(p), 255.0, 0.0)
+    paint.paint_at(p, 70.0, 50.0)
+    within("the long radius away, along it: the last", paint.paint_b(p), 255.0, STEP)
+    paint.paint_at(p, 50.0, 60.0)
+    within("the short radius away, along it: the last", paint.paint_b(p), 255.0, STEP)
+    paint.paint_at(p, 60.0, 50.0)
+    within("half the long radius: halfway", paint.paint_r(p), 127.5, STEP)
+    paint.paint_at(p, 50.0, 55.0)
+    within("half the short radius: halfway", paint.paint_r(p), 127.5, STEP)
+    paint.paint_radial(p, 50.0, 50.0, 20.0, 10.0, 90.0, 50.0, 50.0, paint.SPREAD_PAD)
+    paint.paint_at(p, 50.0, 60.0)
+    within("turned a quarter: the long radius is upright", paint.paint_r(p), 127.5, STEP)
+    paint.paint_radial(p, 50.0, 50.0, 20.0, 20.0, 0.0, 60.0, 50.0, paint.SPREAD_PAD)
+    paint.paint_at(p, 60.0, 50.0)
+    within("a focal point: the first colour is there", paint.paint_r(p), 255.0, 0.0)
+    paint.paint_at(p, 65.0, 50.0)
+    within("halfway from it to the near edge", paint.paint_r(p), 127.5, STEP)
+    paint.paint_at(p, 45.0, 50.0)
+    within("and halfway to the far one", paint.paint_r(p), 127.5, STEP)
+    paint.paint_at(p, 30.0, 50.0)
+    within("the edge is the last colour all round", paint.paint_b(p), 255.0, STEP)
+
+    println("-- a clip made of coverage --")
+    mask = malloc(w * h)
+    _m = mem.set(mask, 0, w * h)
+    floatarr.set_unchecked(cov, 4, 1.0)
+    floatarr.set_unchecked(cov, 5, 0.5)
+    paint.paint_mask_row(mask, w, 1, 4, 5, cov, null)
+    is("whole", mem.get_byte_unchecked(mask, w + 4), 255)
+    is("half", mem.get_byte_unchecked(mask, w + 5), 128)
+    _c3 = mem.set(clip, 51, w * h)
+    floatarr.set_unchecked(cov, 4, 1.0)
+    paint.paint_mask_row(mask, w, 2, 4, 4, cov, clip)
+    is("times the clip there was", mem.get_byte_unchecked(mask, 2 * w + 4), 51)
+
+    paint.paint_free(p)
+    free(buf); free(clip); free(mask)
+    println("test_paint: all passed")
+}

@@ -1,0 +1,152 @@
+// test_surface.ae — vgcore.surface against bytes worked out by hand.
+
+import std.mem
+import vgcore.surface
+
+extern exit(code: int)
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+
+is(label: string, got: int, want: int) {
+    if got == want { println("  PASS: ${label}") }
+    else { println("  FAIL: ${label}: got ${got} want ${want}"); exit(1) }
+}
+
+near(label: string, got: float, want: float) {
+    d = got - want
+    if d < 0.0 { d = -d }
+    if d < 0.000001 { println("  PASS: ${label}") }
+    else { println("  FAIL: ${label}: got ${got} want ${want}"); exit(1) }
+}
+
+// A pixel's four bytes as one number, r first: 255,0,0,255 is 255000000255.
+px(buf: ptr, w: int, x: int, y: int) -> long {
+    o = (y * w + x) * 4
+    long v = mem.get_byte_unchecked(buf, o) as long
+    v = v * 1000 + mem.get_byte_unchecked(buf, o + 1) as long
+    v = v * 1000 + mem.get_byte_unchecked(buf, o + 2) as long
+    v = v * 1000 + mem.get_byte_unchecked(buf, o + 3) as long
+    return v
+}
+
+same(label: string, got: long, want: long) {
+    if got == want { println("  PASS: ${label}") }
+    else { println("  FAIL: ${label}: got ${got} want ${want}"); exit(1) }
+}
+
+set4(buf: ptr, o: int, r: int, g: int, b: int, a: int) {
+    _1 = mem.set_byte_unchecked(buf, o, r)
+    _2 = mem.set_byte_unchecked(buf, o + 1, g)
+    _3 = mem.set_byte_unchecked(buf, o + 2, b)
+    _4 = mem.set_byte_unchecked(buf, o + 3, a)
+}
+
+main() {
+    w = 4
+    h = 4
+    buf = malloc(w * h * 4)
+    _z = mem.set(buf, 0, w * h * 4)
+
+    println("-- blend --")
+    surface.surface_blend(buf, 0, 255.0, 0.0, 0.0, 1.0)
+    same("opaque red on nothing", px(buf, w, 0, 0), 255000000255)
+    surface.surface_blend(buf, 4, 255.0, 0.0, 0.0, 0.5)
+    same("half red on nothing: premultiplied", px(buf, w, 1, 0), 128000000128)
+    set4(buf, 8, 0, 0, 0, 255)
+    surface.surface_blend(buf, 8, 255.0, 255.0, 255.0, 0.5)
+    same("half white on black", px(buf, w, 2, 0), 128128128255)
+    surface.surface_blend(buf, 0, 0.0, 255.0, 0.0, 0.0)
+    same("nothing at alpha 0", px(buf, w, 0, 0), 255000000255)
+
+    println("-- put, through a clip --")
+    clip = malloc(w * h)
+    _c = mem.set(clip, 255, w * h)
+    _c2 = mem.set_byte_unchecked(clip, 1 * w + 1, 0)
+    _c3 = mem.set_byte_unchecked(clip, 1 * w + 2, 51)
+    surface.surface_put(buf, w, clip, 0, 1, 0.0, 0.0, 255.0, 1.0)
+    same("where the clip is whole", px(buf, w, 0, 1), 255255)
+    surface.surface_put(buf, w, clip, 1, 1, 0.0, 0.0, 255.0, 1.0)
+    same("where it is none", px(buf, w, 1, 1), 0)
+    surface.surface_put(buf, w, clip, 2, 1, 0.0, 0.0, 255.0, 1.0)
+    same("where it is a fifth", px(buf, w, 2, 1), 51051)
+
+    println("-- straight --")
+    is("unpremul 64 of 128", surface.surface_unpremul(64, 128), 128)
+    is("unpremul never over 255", surface.surface_unpremul(200, 128), 255)
+    out = malloc(w * h * 4)
+    surface.surface_straight(buf, out, w * h)
+    same("half red, straight", px(out, w, 1, 0), 255000000128)
+    same("opaque as it was", px(out, w, 0, 0), 255000000255)
+    same("clear is all zero", px(out, w, 3, 3), 0)
+    r, g, b, a = surface.surface_pixel(buf, w, h, 1, 0)
+    is("pixel: r", r, 255)
+    is("pixel: a", a, 128)
+    r2, g2, b2, a2 = surface.surface_pixel(buf, w, h, 9, 0)
+    is("pixel off the surface", r2 + g2 + b2 + a2, 0)
+
+    println("-- a layer over what is under it --")
+    lay = malloc(w * h * 4)
+    _l = mem.set(lay, 0, w * h * 4)
+    set4(lay, 0, 0, 255, 0, 255)             // opaque green over the opaque red at (0, 0)
+    set4(lay, 12, 0, 255, 0, 255)            // and over nothing at (3, 0)
+    surface.surface_over(lay, buf, w * h, 0.5)
+    same("at half: half of each", px(buf, w, 0, 0), 128128000255)
+    same("at half over nothing: half green", px(buf, w, 3, 0), 128000128)
+    same("where the layer is clear, as it was", px(buf, w, 2, 0), 128128128255)
+    surface.surface_over(lay, buf, w * h, 0.0)
+    same("at 0: nothing", px(buf, w, 3, 0), 128000128)
+
+    println("-- a stack read as one picture --")
+    r3, g3, b3, a3 = surface.surface_under(lay, 0, 255, 0, 0, 255)
+    is("opaque on top hides what is under: r", r3, 0)
+    is("g", g3, 255)
+    set4(lay, 4, 100, 0, 0, 128)
+    r4, g4, b4, a4 = surface.surface_under(lay, 4, 0, 0, 200, 255)
+    is("half on top: its r", r4, 100)
+    is("and half of the b under it", b4, 100)
+    is("opaque still", a4, 255)
+    r5, g5, b5, a5 = surface.surface_under(lay, 8, 7, 8, 9, 10)
+    is("clear on top: as it was", r5 * 1000000 + g5 * 10000 + b5 * 100 + a5, 7080910)
+
+    println("-- blit --")
+    _z2 = mem.set(buf, 0, w * h * 4)
+    pic = malloc(2 * 2 * 4)
+    set4(pic, 0, 255, 0, 0, 255); set4(pic, 4, 0, 255, 0, 255)
+    set4(pic, 8, 0, 0, 255, 255); set4(pic, 12, 255, 255, 255, 255)
+    surface.surface_blit(buf, w, h, null, pic, 2, 2, 1, 1)
+    same("corner at (1, 1)", px(buf, w, 1, 1), 255000000255)
+    same("its last pixel at (2, 2)", px(buf, w, 2, 2), 255255255255)
+    same("nothing beside it", px(buf, w, 3, 3), 0)
+    surface.surface_blit(buf, w, h, null, pic, 2, 2, -1, 3)
+    same("off two edges: the part that is on", px(buf, w, 0, 3), 255000255)
+
+    println("-- a picture scaled --")
+    _z3 = mem.set(buf, 0, w * h * 4)
+    two = malloc(2 * 1 * 4)
+    set4(two, 0, 255, 0, 0, 255); set4(two, 4, 0, 0, 255, 255)
+    surface.surface_image(buf, w, h, null, two, 2, 1, 0.0, 0.0, 4.0, 2.0, 1.0, 1)
+    same("nearest: the left half red", px(buf, w, 1, 1), 255000000255)
+    same("nearest: the right half blue", px(buf, w, 2, 0), 255255)
+    same("nearest: nothing below the rectangle", px(buf, w, 0, 2), 0)
+    _z4 = mem.set(buf, 0, w * h * 4)
+    surface.surface_image(buf, w, h, null, two, 2, 1, 0.0, 0.0, 4.0, 2.0, 1.0, 0)
+    same("smooth: the first pixel all red", px(buf, w, 0, 0), 255000000255)
+    same("smooth: the second a quarter of the way", px(buf, w, 1, 0), 191000064255)
+    _z5 = mem.set(buf, 0, w * h * 4)
+    surface.surface_image(buf, w, h, null, two, 2, 1, 0.0, 0.0, 4.0, 2.0, 0.5, 1)
+    same("at half opacity", px(buf, w, 0, 0), 128000000128)
+
+    println("-- a sample between texels --")
+    sr, sg, sb, sa = surface.surface_sample(two, 2, 1, 0.5, 0.0)
+    near("halfway from red to blue: r", sr, 127.5)
+    near("b", sb, 127.5)
+    near("a", sa, 1.0)
+    set4(two, 4, 0, 0, 255, 0)
+    cr, cg, cb, ca = surface.surface_sample(two, 2, 1, 0.5, 0.0)
+    near("beside a clear texel: still red", cr, 255.0)
+    near("no blue from it", cb, 0.0)
+    near("at half the alpha", ca, 0.5)
+
+    free(buf); free(clip); free(out); free(lay); free(pic); free(two)
+    println("test_surface: all passed")
+}

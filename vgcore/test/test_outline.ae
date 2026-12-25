@@ -1,0 +1,117 @@
+// test_outline.ae — vgcore.outline's fills and strokes, by the area
+// vgcore.cover finds inside them, against areas worked out by hand.
+
+import std.floatarr
+import vgcore.cover
+import vgcore.outline
+
+extern exit(code: int)
+
+within(label: string, got: float, want: float, tol: float) {
+    d = got - want
+    if d < 0.0 { d = -d }
+    if d <= tol { println("  PASS: ${label}") }
+    else { println("  FAIL: ${label}: got ${got} want ${want}"); exit(1) }
+}
+
+set(pts: ptr, i: int, x: float, y: float) {
+    floatarr.set_unchecked(pts, i * 2, x)
+    floatarr.set_unchecked(pts, i * 2 + 1, y)
+}
+
+// The area inside the outline's lines, in a w x h patch; the outline is
+// reset.
+area(o: ptr, c: ptr, w: int, h: int, cov: ptr) -> float {
+    cover.cover_begin(c, w, h)
+    e = outline.outline_lines(o)
+    for (i = 0; i < outline.outline_count(o); i++) {
+        cover.cover_line(c, floatarr.get_unchecked(e, i * 4), floatarr.get_unchecked(e, i * 4 + 1),
+                         floatarr.get_unchecked(e, i * 4 + 2), floatarr.get_unchecked(e, i * 4 + 3))
+    }
+    t = 0.0
+    for (y = 0; y < h; y++) {
+        if cover.cover_row(c, y, cov, 0) == 1 {
+            for (x = cover.cover_row_first(c); x <= cover.cover_row_last(c); x++) {
+                t = t + floatarr.get_unchecked(cov, x)
+                floatarr.set_unchecked(cov, x, 0.0)
+            }
+        }
+    }
+    outline.outline_reset(o)
+    return t
+}
+
+ell(pts: ptr) { set(pts, 0, 2.0, 2.0); set(pts, 1, 12.0, 2.0); set(pts, 2, 12.0, 12.0) }
+
+main() {
+    o = outline.outline_new()
+    c = cover.cover_new()
+    pts, _e = floatarr.new(64)
+    cov, _e2 = floatarr.new(128)
+    pi = 3.14159265358979
+
+    println("-- one segment, each cap --")
+    set(pts, 0, 3.0, 5.0); set(pts, 1, 13.0, 5.0)
+    outline.outline_stroke(o, pts, 0, 2, 0, 2.0, outline.CAP_BUTT, outline.JOIN_MITER, 4.0)
+    within("butt: length by width", area(o, c, 20, 12, cov), 20.0, 0.000001)
+    outline.outline_stroke(o, pts, 0, 2, 0, 2.0, outline.CAP_SQUARE, outline.JOIN_MITER, 4.0)
+    within("square: half a width more at each end", area(o, c, 20, 12, cov), 24.0, 0.000001)
+    outline.outline_stroke(o, pts, 0, 2, 0, 2.0, outline.CAP_ROUND, outline.JOIN_MITER, 4.0)
+    within("round: a disc's worth more", area(o, c, 20, 12, cov), 20.0 + pi, 0.15)
+    set(pts, 0, 3.0, 2.0); set(pts, 1, 3.0, 9.0)
+    outline.outline_stroke(o, pts, 0, 2, 0, 3.0, outline.CAP_BUTT, outline.JOIN_MITER, 4.0)
+    within("upright, on half pixels", area(o, c, 20, 12, cov), 21.0, 0.000001)
+
+    println("-- a right angle, each join --")
+    ell(pts)
+    outline.outline_stroke(o, pts, 0, 3, 0, 2.0, outline.CAP_BUTT, outline.JOIN_MITER, 4.0)
+    within("miter: the corner square filled", area(o, c, 20, 16, cov), 40.0, 0.000001)
+    ell(pts)
+    outline.outline_stroke(o, pts, 0, 3, 0, 2.0, outline.CAP_BUTT, outline.JOIN_BEVEL, 4.0)
+    within("bevel: half of it", area(o, c, 20, 16, cov), 39.5, 0.000001)
+    ell(pts)
+    outline.outline_stroke(o, pts, 0, 3, 0, 2.0, outline.CAP_BUTT, outline.JOIN_ROUND, 4.0)
+    within("round: a quarter disc of it", area(o, c, 20, 16, cov), 39.0 + pi / 4.0, 0.1)
+    ell(pts)
+    outline.outline_stroke(o, pts, 0, 3, 0, 2.0, outline.CAP_BUTT, outline.JOIN_MITER, 1.2)
+    within("a miter past its limit is a bevel", area(o, c, 20, 16, cov), 39.5, 0.000001)
+
+    println("-- points that repeat --")
+    set(pts, 0, 2.0, 2.0); set(pts, 1, 2.0, 2.0); set(pts, 2, 12.0, 2.0); set(pts, 3, 12.0, 2.0); set(pts, 4, 12.0, 12.0)
+    outline.outline_stroke(o, pts, 0, 5, 0, 2.0, outline.CAP_BUTT, outline.JOIN_MITER, 4.0)
+    within("are one point", area(o, c, 20, 16, cov), 40.0, 0.000001)
+    set(pts, 0, 6.0, 6.0)
+    outline.outline_stroke(o, pts, 0, 1, 0, 4.0, outline.CAP_BUTT, outline.JOIN_MITER, 4.0)
+    within("a lone point with butt caps is nothing", area(o, c, 20, 16, cov), 0.0, 0.000001)
+    outline.outline_stroke(o, pts, 0, 1, 0, 4.0, outline.CAP_SQUARE, outline.JOIN_MITER, 4.0)
+    within("with square caps a square", area(o, c, 20, 16, cov), 16.0, 0.000001)
+
+    println("-- closed --")
+    set(pts, 0, 3.0, 3.0); set(pts, 1, 13.0, 3.0); set(pts, 2, 13.0, 11.0); set(pts, 3, 3.0, 11.0)
+    outline.outline_stroke(o, pts, 0, 4, 1, 2.0, outline.CAP_BUTT, outline.JOIN_MITER, 4.0)
+    within("a rectangle's stroke: outer less inner", area(o, c, 20, 16, cov), 12.0 * 10.0 - 8.0 * 6.0, 0.000001)
+    outline.outline_fill(o, pts, 0, 4)
+    within("and its fill", area(o, c, 20, 16, cov), 80.0, 0.000001)
+
+    println("-- a ring: a disc and a smaller one turned --")
+    outline.outline_disc(o, 10.0, 10.0, 6.0, 1)
+    n0 = outline.outline_count(o)
+    outline.outline_disc(o, 10.0, 10.0, 3.0, 1)
+    outline.outline_reverse_from(o, n0)
+    within("the difference of their areas", area(o, c, 24, 24, cov), pi * 27.0, 1.5)
+
+    println("-- scale --")
+    outline.outline_set_scale(o, 2.0)
+    set(pts, 0, 3.0, 5.0); set(pts, 1, 13.0, 5.0)
+    outline.outline_stroke(o, pts, 0, 2, 0, 2.0, outline.CAP_BUTT, outline.JOIN_MITER, 4.0)
+    within("at 2, four times the pixels", area(o, c, 40, 24, cov), 80.0, 0.000001)
+    outline.outline_set_scale(o, 1.0)
+
+    println("-- a level line is no line --")
+    outline.outline_line(o, 1.0, 4.0, 9.0, 4.0)
+    if outline.outline_count(o) == 0 { println("  PASS: dropped") } else { println("  FAIL: kept"); exit(1) }
+
+    outline.outline_free(o)
+    cover.cover_free(c)
+    println("test_outline: all passed")
+}

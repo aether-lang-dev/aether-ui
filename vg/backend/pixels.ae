@@ -52,7 +52,7 @@ import std.list
 import std.floatarr
 import vg
 import vg.raster.rasterize
-import vg.raster.pixmap
+import vgcore.pixmap
 import vg.backend.dispatch
 import vg.grammar.utils
 import vg.grammar.shapes
@@ -61,6 +61,9 @@ import vg.geom.transform
 import vg.geom.polypath
 import vg.grammar.flatpath
 import vgcore.cover
+import vgcore.outline
+import vgcore.paint
+import vgcore.surface
 import vgcore.flatten
 import vgcore.masks
 import vg.font
@@ -81,26 +84,12 @@ struct PxBackend {
     clip: ptr        // coverage mask w*h (0..255), or null for no clip
     layers: ptr      // std.list of *PxLayer, innermost last
     cov: ptr         // floatarr w+2: one pixel row's coverage
-    edges: ptr       // floatarr: x1,y1,x2,y2 per edge of the shape at hand
-    n_edges: int
-    poly: ptr        // floatarr: scratch polygon (x, y pairs)
+    ol: ptr          // vgcore.outline: the lines of the shape at hand
     pts: ptr         // floatarr: a parsed "points" polyline (x, y pairs)
     subs: ptr        // floatarr: subpaths of pts (start, count, closed)
     n_pts: int
     n_subs: int
-    // the paint of the fill at hand
-    paint: int       // 0 solid, 1 linear gradient, 2 radial gradient
-    cr: float
-    cg: float
-    cb: float
-    ca: float        // 0..1
-    stops: ptr       // floatarr: off, r, g, b, a (0..255) per stop
-    n_stops: int
-    spread: int      // 0 pad, 1 reflect, 2 repeat
-    gx1: float
-    gy1: float
-    gx2: float
-    gy2: float       // linear: the axis; radial: centre (gx1, gy1), radius gx2
+    pt: ptr          // vgcore.paint: the paint of the fill at hand
     mask_mode: int   // 1 while a clip outline is being rasterized into `mask`
     mask: ptr        // the mask being built (mask_mode 1)
     glass: ptr       // the blurred backdrop last taken (vg.backdrop_blur), and its Area
@@ -108,19 +97,10 @@ struct PxBackend {
     font_ctx: ptr    // identity context, for flattening glyph outlines
     s: float         // buffer pixels to one unit of the ops (pixels_set_scale); 1.0
     cv: ptr          // vgcore.cover: the patch nonzero fills are worked out in
-    g_rx: float      // a radial gradient's two radii, the turn of its axes
-    g_ry: float      //   (cosine and sine), and its focal point in the space
-    g_cos: float     //   where the gradient is the unit circle
-    g_sin: float
-    g_fx: float
-    g_fy: float
-    g_focal: int     // 1 when the focal point is not the centre
     n_fills: int     // since pixels_clear: shapes filled,
     n_edges_all: int //   the edges they were made of,
     n_rows: int      //   rows composited,
     n_px: int        //   and pixels those rows looked at (pixels_work)
-    ramp: ptr        // floatarr, GRAD_RAMP x 4: the gradient at hand's colours along
-                     //   it (r, g, b 0..255, a 0..1), worked out once a fill
     glyphs: ptr      // vgcore.masks: glyphs kept between texts and draws
     faces: ptr       // the font handles those are of, GLYPH_FACES pointers
     n_faces: int
@@ -146,28 +126,18 @@ pixels_backend_new(w: int, h: int) -> ptr {
     b.clip = null
     b.layers = list.new()
     b.cov, _e1 = floatarr.new(w + 2)
-    b.edges, _e3 = floatarr.new(4096)
-    b.n_edges = 0
-    b.poly, _e4 = floatarr.new(1024)
+    b.ol = outline.outline_new()
     b.pts, _e5 = floatarr.new(1024)
     b.subs, _e6 = floatarr.new(96)
     b.n_pts = 0
     b.n_subs = 0
-    b.paint = 0
-    b.cr = 0.0
-    b.cg = 0.0
-    b.cb = 0.0
-    b.ca = 1.0
-    b.stops, _e7 = floatarr.new(80)
-    b.n_stops = 0
-    b.spread = 0
+    b.pt = paint.paint_new()
     b.mask_mode = 0
     b.mask = null
     b.glass = null
     b.garea = null
     b.s = 1.0
     b.cv = cover.cover_new()
-    b.ramp, _e8 = floatarr.new(GRAD_RAMP * 4)
     b.glyphs = masks.masks_new(4194304)
     b.faces = malloc(GLYPH_FACES * 8)
     b.n_faces = 0
@@ -207,7 +177,7 @@ _px(d: ptr) -> *PxBackend {
 // before drawing; 1.0 at first.
 pixels_set_scale(d: ptr, s: float) {
     b = _px(d)
-    if s > 0.0 { b.s = s }
+    if s > 0.0 { b.s = s; outline.outline_set_scale(b.ol, s); paint.paint_set_scale(b.pt, s) }
 }
 pixels_scale(d: ptr) -> float { b = _px(d); return b.s }
 
@@ -221,14 +191,12 @@ pixels_free(d: ptr) {
     if b.out != null { free(b.out) }
     _glass_drop(b)
     floatarr.floatarr_free(b.cov)
-    floatarr.floatarr_free(b.edges)
-    floatarr.floatarr_free(b.poly)
+    outline.outline_free(b.ol)
     floatarr.floatarr_free(b.pts)
     floatarr.floatarr_free(b.subs)
-    floatarr.floatarr_free(b.stops)
+    paint.paint_free(b.pt)
     cover.cover_free(b.cv)
     masks.masks_free(b.glyphs)
-    floatarr.floatarr_free(b.ramp)
     free(b.faces)
     b.base = null
     b.out = null
@@ -278,49 +246,15 @@ pixels_straight(d: ptr) -> ptr {
     b = _px(d)
     n = b.w * b.h
     if b.out == null { b.out = malloc(n * 4) }
-    src = b.base
-    dst = b.out
-    for (i = 0; i < n; i++) {
-        o = i * 4
-        a = mem.get_byte_unchecked(src, o + 3)
-        if a == 0 {
-            _1 = mem.set_byte_unchecked(dst, o, 0)
-            _2 = mem.set_byte_unchecked(dst, o + 1, 0)
-            _3 = mem.set_byte_unchecked(dst, o + 2, 0)
-            _4 = mem.set_byte_unchecked(dst, o + 3, 0)
-        } else {
-            if a == 255 {
-                _5 = mem.set_byte_unchecked(dst, o, mem.get_byte_unchecked(src, o))
-                _6 = mem.set_byte_unchecked(dst, o + 1, mem.get_byte_unchecked(src, o + 1))
-                _7 = mem.set_byte_unchecked(dst, o + 2, mem.get_byte_unchecked(src, o + 2))
-            } else {
-                _8 = mem.set_byte_unchecked(dst, o, _unpremul(mem.get_byte_unchecked(src, o), a))
-                _9 = mem.set_byte_unchecked(dst, o + 1, _unpremul(mem.get_byte_unchecked(src, o + 1), a))
-                _10 = mem.set_byte_unchecked(dst, o + 2, _unpremul(mem.get_byte_unchecked(src, o + 2), a))
-            }
-            _11 = mem.set_byte_unchecked(dst, o + 3, a)
-        }
-    }
+    surface.surface_straight(b.base, b.out, n)
     return b.out
-}
-
-_unpremul(c: int, a: int) -> int {
-    v = (c * 255 + a / 2) / a
-    if v > 255 { return 255 }
-    return v
 }
 
 // pixels_at(d, x, y) — one pixel as straight (r, g, b, a), 0..255 each;
 // all 0 off the buffer. For a test, which reads a colour, not a buffer.
 pixels_at(d: ptr, x: int, y: int) -> (int, int, int, int) {
     b = _px(d)
-    if x < 0 || y < 0 || x >= b.w || y >= b.h { return 0, 0, 0, 0 }
-    o = (y * b.w + x) * 4
-    a = mem.get_byte_unchecked(b.base, o + 3)
-    if a == 0 { return 0, 0, 0, 0 }
-    return _unpremul(mem.get_byte_unchecked(b.base, o), a),
-           _unpremul(mem.get_byte_unchecked(b.base, o + 1), a),
-           _unpremul(mem.get_byte_unchecked(b.base, o + 2), a), a
+    return surface.surface_pixel(b.base, b.w, b.h, x, y)
 }
 
 // ─── opts ────────────────────────────────────────────────────────
@@ -360,13 +294,10 @@ _set_solid(b: *PxBackend, css: string) -> int {
     if string.length(css) == 0 { return 0 }
     if string.equals(css, "none") == 1 { return 0 }
     c = rasterize.parse_color_to_rgba(css)
-    b.paint = 0
-    b.cr = rasterize.rgba_r(c) * 1.0
-    b.cg = rasterize.rgba_g(c) * 1.0
-    b.cb = rasterize.rgba_b(c) * 1.0
-    b.ca = rasterize.rgba_a(c) / 255.0
+    a = rasterize.rgba_a(c) / 255.0
+    paint.paint_solid(b.pt, rasterize.rgba_r(c) * 1.0, rasterize.rgba_g(c) * 1.0, rasterize.rgba_b(c) * 1.0, a)
     free(c)
-    if b.ca <= 0.0 { return 0 }
+    if a <= 0.0 { return 0 }
     return 1
 }
 
@@ -377,16 +308,19 @@ _set_gradient(b: *PxBackend, opts: ptr, prefix: string, grad_type: string) -> in
     if string.length(stops_s) == 0 { return 0 }
     toks = string_split(stops_s, " ")
     n = string_array_size(toks)
+    paint.paint_stops_clear(b.pt)
     valid = 0
     for (i = 0; i < n; i++) {
         tok = string_array_get(toks, i)
-        if string.length(tok) > 0 && valid < 16 {
+        if string.length(tok) > 0 && valid < paint.MOST_STOPS {
             parts = string_split(tok, ",")
             if string_array_size(parts) >= 5 {
-                for (k = 0; k < 5; k++) {
-                    v, _ve = string.to_float(string_array_get(parts, k))
-                    floatarr.set_unchecked(b.stops, valid * 5 + k, v)
-                }
+                off, _e0 = string.to_float(string_array_get(parts, 0))
+                r, _e1 = string.to_float(string_array_get(parts, 1))
+                g, _e2 = string.to_float(string_array_get(parts, 2))
+                bl, _e3 = string.to_float(string_array_get(parts, 3))
+                a, _e4 = string.to_float(string_array_get(parts, 4))
+                _k = paint.paint_stop(b.pt, off, r, g, bl, a)
                 valid = valid + 1
             }
             string_array_free(parts)
@@ -394,167 +328,34 @@ _set_gradient(b: *PxBackend, opts: ptr, prefix: string, grad_type: string) -> in
     }
     string_array_free(toks)
     if valid == 0 { return 0 }
-    b.n_stops = valid
     sp = _os(opts, string.concat(prefix, "Spread"))
-    b.spread = 0
-    if string.equals(sp, "reflect") == 1 { b.spread = 1 }
-    if string.equals(sp, "repeat") == 1 { b.spread = 2 }
+    spread = paint.SPREAD_PAD
+    if string.equals(sp, "reflect") == 1 { spread = paint.SPREAD_REFLECT }
+    if string.equals(sp, "repeat") == 1 { spread = paint.SPREAD_REPEAT }
     if string.equals(grad_type, "radial") == 1 {
-        b.paint = 2
-        b.gx1 = _of(opts, string.concat(prefix, "CX"), 0.0)
-        b.gy1 = _of(opts, string.concat(prefix, "CY"), 0.0)
-        b.gx2 = _of(opts, string.concat(prefix, "R"), 0.0)
+        cx = _of(opts, string.concat(prefix, "CX"), 0.0)
+        cy = _of(opts, string.concat(prefix, "CY"), 0.0)
         // The ellipse it is, when the op says: two radii and the turn of
         // their axes; else the circle of R.
-        b.g_rx = _of(opts, string.concat(prefix, "RX"), 0.0)
-        b.g_ry = _of(opts, string.concat(prefix, "RY"), 0.0)
-        if b.g_rx <= 0.0 || b.g_ry <= 0.0 {
-            b.g_rx = b.gx2
-            b.g_ry = b.gx2
+        rx = _of(opts, string.concat(prefix, "RX"), 0.0)
+        ry = _of(opts, string.concat(prefix, "RY"), 0.0)
+        if rx <= 0.0 || ry <= 0.0 {
+            rx = _of(opts, string.concat(prefix, "R"), 0.0)
+            ry = rx
         }
-        if b.gx2 <= 0.0 { b.gx2 = b.g_rx }
-        rot = _of(opts, string.concat(prefix, "ROT"), 0.0)
-        b.g_cos = 1.0
-        b.g_sin = 0.0
-        if rot != 0.0 {
-            // (the C library's cosine and sine: a turned gradient is the one
-            // thing here that may differ in a last bit from machine to machine)
-            b.g_cos = math.cos(rot * math.pi() / 180.0)
-            b.g_sin = math.sin(rot * math.pi() / 180.0)
-        }
-        // The focal point, where the gradient starts: in the unit circle's
-        // space, and held just inside it (SVG 1.1's rule for one outside).
-        b.g_focal = 0
-        b.g_fx = 0.0
-        b.g_fy = 0.0
-        if b.g_rx > 0.0 && b.g_ry > 0.0 {
-            fx = _of(opts, string.concat(prefix, "FX"), b.gx1) - b.gx1
-            fy = _of(opts, string.concat(prefix, "FY"), b.gy1) - b.gy1
-            ux = (fx * b.g_cos + fy * b.g_sin) / b.g_rx
-            uy = (fy * b.g_cos - fx * b.g_sin) / b.g_ry
-            fl = math.sqrt(ux * ux + uy * uy)
-            if fl > 0.0001 {
-                if fl > 0.99 { ux = ux * 0.99 / fl; uy = uy * 0.99 / fl }
-                b.g_fx = ux
-                b.g_fy = uy
-                b.g_focal = 1
-            }
-        }
+        paint.paint_radial(b.pt, cx, cy, rx, ry, _of(opts, string.concat(prefix, "ROT"), 0.0),
+                           _of(opts, string.concat(prefix, "FX"), cx), _of(opts, string.concat(prefix, "FY"), cy), spread)
     } else {
-        b.paint = 1
-        b.gx1 = _of(opts, string.concat(prefix, "X1"), 0.0)
-        b.gy1 = _of(opts, string.concat(prefix, "Y1"), 0.0)
-        b.gx2 = _of(opts, string.concat(prefix, "X2"), 0.0)
-        b.gy2 = _of(opts, string.concat(prefix, "Y2"), 0.0)
-    }
-    for (i = 0; i < GRAD_RAMP; i++) {
-        _stops_at(b, i * 1.0 / (GRAD_RAMP - 1.0))
-        floatarr.set_unchecked(b.ramp, i * 4, b.cr)
-        floatarr.set_unchecked(b.ramp, i * 4 + 1, b.cg)
-        floatarr.set_unchecked(b.ramp, i * 4 + 2, b.cb)
-        floatarr.set_unchecked(b.ramp, i * 4 + 3, b.ca)
+        paint.paint_linear(b.pt, _of(opts, string.concat(prefix, "X1"), 0.0), _of(opts, string.concat(prefix, "Y1"), 0.0),
+                           _of(opts, string.concat(prefix, "X2"), 0.0), _of(opts, string.concat(prefix, "Y2"), 0.0), spread)
     }
     return 1
 }
 
-// The gradient's colour at canvas point (x, y) into b.cr..b.ca.
-_grad_at(b: *PxBackend, x: float, y: float) {
-    if b.s != 1.0 { x = x / b.s; y = y / b.s }
-    t = 0.0
-    if b.paint == 1 {
-        dx = b.gx2 - b.gx1
-        dy = b.gy2 - b.gy1
-        l2 = dx * dx + dy * dy
-        if l2 > 0.0 { t = ((x - b.gx1) * dx + (y - b.gy1) * dy) / l2 }
-    } else {
-        if b.g_rx > 0.0 && b.g_ry > 0.0 {
-            ex = x - b.gx1
-            ey = y - b.gy1
-            ux = (ex * b.g_cos + ey * b.g_sin) / b.g_rx
-            uy = (ey * b.g_cos - ex * b.g_sin) / b.g_ry
-            if b.g_focal == 0 {
-                t = math.sqrt(ux * ux + uy * uy)
-            } else {
-                // how far along the ray from the focal point through here
-                // the unit circle is: this point is 1 / that of the way
-                qx = ux - b.g_fx
-                qy = uy - b.g_fy
-                qa = qx * qx + qy * qy
-                if qa > 0.0 {
-                    qb = qx * b.g_fx + qy * b.g_fy
-                    qc = b.g_fx * b.g_fx + b.g_fy * b.g_fy - 1.0
-                    far = (math.sqrt(qb * qb - qa * qc) - qb) / qa
-                    if far > 0.0 { t = 1.0 / far }
-                }
-            }
-        }
-    }
-    _ramp_at(b, t)
-}
-
-// The colour at t along the gradient (before its spread is applied) from
-// the ramp, into b.cr..b.ca.
-_ramp_at(b: *PxBackend, t: float) {
-    if b.spread == 2 {
-        t = t - math.floor(t)
-    } else {
-        if b.spread == 1 {
-            m = t - 2.0 * math.floor(t / 2.0)
-            t = m
-            if m > 1.0 { t = 2.0 - m }
-        }
-    }
-    if t < 0.0 { t = 0.0 }
-    if t > 1.0 { t = 1.0 }
-    i = (t * (GRAD_RAMP - 1.0) + 0.5) as int * 4
-    b.cr = floatarr.get_unchecked(b.ramp, i)
-    b.cg = floatarr.get_unchecked(b.ramp, i + 1)
-    b.cb = floatarr.get_unchecked(b.ramp, i + 2)
-    b.ca = floatarr.get_unchecked(b.ramp, i + 3)
-}
-
-// The colour at t in 0..1 from the stops themselves, into b.cr..b.ca.
-_stops_at(b: *PxBackend, t: float) {
-    s = b.stops
-    n = b.n_stops
-    // before the first stop / after the last: that stop's colour
-    k = 0
-    while k < n && floatarr.get_unchecked(s, k * 5) < t { k = k + 1 }
-    if k == 0 { _stop_into(b, 0, 0, 0.0); return }
-    if k >= n { _stop_into(b, n - 1, n - 1, 0.0); return }
-    o0 = floatarr.get_unchecked(s, (k - 1) * 5)
-    o1 = floatarr.get_unchecked(s, k * 5)
-    f = 0.0
-    if o1 > o0 { f = (t - o0) / (o1 - o0) }
-    _stop_into(b, k - 1, k, f)
-}
-_stop_into(b: *PxBackend, i: int, j: int, f: float) {
-    s = b.stops
-    g = 1.0 - f
-    b.cr = floatarr.get_unchecked(s, i * 5 + 1) * g + floatarr.get_unchecked(s, j * 5 + 1) * f
-    b.cg = floatarr.get_unchecked(s, i * 5 + 2) * g + floatarr.get_unchecked(s, j * 5 + 2) * f
-    b.cb = floatarr.get_unchecked(s, i * 5 + 3) * g + floatarr.get_unchecked(s, j * 5 + 3) * f
-    b.ca = (floatarr.get_unchecked(s, i * 5 + 4) * g + floatarr.get_unchecked(s, j * 5 + 4) * f) / 255.0
-}
-
 // ─── edges ───────────────────────────────────────────────────────
-
-_edges_reset(b: *PxBackend) { b.n_edges = 0 }
-
-_edge(b: *PxBackend, x1: float, y1: float, x2: float, y2: float) {
-    if y1 == y2 { return }          // a horizontal edge crosses no scanline
-    if b.s != 1.0 { x1 = x1 * b.s; y1 = y1 * b.s; x2 = x2 * b.s; y2 = y2 * b.s }
-    need = (b.n_edges + 1) * 4
-    if need > floatarr.size(b.edges) {
-        b.edges = _grow(b.edges, need * 2)
-    }
-    base = b.n_edges * 4
-    floatarr.set_unchecked(b.edges, base, x1)
-    floatarr.set_unchecked(b.edges, base + 1, y1)
-    floatarr.set_unchecked(b.edges, base + 2, x2)
-    floatarr.set_unchecked(b.edges, base + 3, y2)
-    b.n_edges = b.n_edges + 1
-}
+//
+// The lines of the shape at hand are vgcore.outline's (b.ol): polygons,
+// discs, fills and strokes of polylines.
 
 _grow(a: ptr, size: int) -> ptr {
     n, _e = floatarr.new(size)
@@ -564,59 +365,6 @@ _grow(a: ptr, size: int) -> ptr {
     }
     floatarr.free(a)
     return n
-}
-
-// The scratch polygon: points (x, y) in b.poly, `n` of them.
-_poly_set(b: *PxBackend, i: int, x: float, y: float) {
-    if (i + 1) * 2 > floatarr.size(b.poly) {
-        b.poly = _grow(b.poly, (i + 1) * 4)
-    }
-    floatarr.set_unchecked(b.poly, i * 2, x)
-    floatarr.set_unchecked(b.poly, i * 2 + 1, y)
-}
-
-// Add the scratch polygon's closed outline as edges. orient: 0 as given
-// (a fill keeps its own windings: counters are holes), 1 every piece the
-// same way round (a stroke's pieces: overlaps union under nonzero).
-_poly_edges(b: *PxBackend, n: int, orient: int) {
-    if n < 3 { return }
-    p = b.poly
-    rev = 0
-    if orient == 1 {
-        area = 0.0
-        for (i = 0; i < n; i++) {
-            j = (i + 1) % n
-            // (One statement on one line: a second line that began with the
-            // minus was a statement of its own, the sum was of the first
-            // products alone and always positive, and nothing was turned.)
-            cross = floatarr.get_unchecked(p, i * 2) * floatarr.get_unchecked(p, j * 2 + 1) - floatarr.get_unchecked(p, j * 2) * floatarr.get_unchecked(p, i * 2 + 1)
-            area = area + cross
-        }
-        if area > 0.0 { rev = 1 }
-    }
-    for (i = 0; i < n; i++) {
-        j = (i + 1) % n
-        x1 = floatarr.get_unchecked(p, i * 2)
-        y1 = floatarr.get_unchecked(p, i * 2 + 1)
-        x2 = floatarr.get_unchecked(p, j * 2)
-        y2 = floatarr.get_unchecked(p, j * 2 + 1)
-        if rev == 1 { _edge(b, x2, y2, x1, y1) } else { _edge(b, x1, y1, x2, y2) }
-    }
-}
-
-// A disc as a polygon, fine enough that its chord error stays under a
-// quarter pixel.
-_disc(b: *PxBackend, cx: float, cy: float, r: float, orient: int) {
-    if r <= 0.0 { return }
-    // as many sides as the pixels it is drawn in ask for
-    n = (r * b.s * 1.5) as int + 12
-    if n > 256 { n = 256 }
-    step = math.tau() / (n * 1.0)
-    for (i = 0; i < n; i++) {
-        a = step * i
-        _poly_set(b, i, cx + r * math.cos(a), cy + r * math.sin(a))
-    }
-    _poly_edges(b, n, orient)
 }
 
 // ─── "points" polylines ──────────────────────────────────────────
@@ -672,7 +420,6 @@ _parse_points(b: *PxBackend, s: string) {
 // How many steps a gradient's colours are worked out at, once a fill: each
 // pixel then looks its colour up. 1024 is finer than a byte's 256 levels
 // along any ramp a screen is wide enough to show.
-const GRAD_RAMP: int = 1024
 
 const GLYPH_MOST_EM: float = 64.0
 const GLYPH_FACES: int = 16
@@ -682,7 +429,7 @@ _text_by_masks(b: *PxBackend, face: ptr, txt: string, x: float, y: float, size: 
     if em > GLYPH_MOST_EM || em <= 0.0 || b.w < 200 || b.mask_mode == 1 { return 0 }
     if string.length(css) == 0 { css = "black" }
     if _set_solid(b, css) == 0 { return 1 }          // nothing to draw: drawn
-    if b.ca < 0.999 { return 0 }
+    if paint.paint_a(b.pt) < 0.999 { return 0 }
     fh = face
     if fh == null { fh = vg.outline_font() }
     if fh == null { return 1 }
@@ -869,12 +616,7 @@ _pty(b: *PxBackend, i: int) -> float { return floatarr.get_unchecked(b.pts, i * 
 // Every subpath of the parsed polyline, closed, as fill edges.
 _fill_edges_from_pts(b: *PxBackend) {
     for (k = 0; k < b.n_subs; k++) {
-        st = _sub_start(b, k)
-        c = _sub_count(b, k)
-        for (i = 0; i < c; i++) {
-            j = (i + 1) % c
-            _edge(b, _ptx(b, st + i), _pty(b, st + i), _ptx(b, st + j), _pty(b, st + j))
-        }
+        outline.outline_fill(b.ol, b.pts, _sub_start(b, k), _sub_count(b, k))
     }
 }
 
@@ -894,147 +636,11 @@ _join_code(opts: ptr) -> int {
     return 0
 }
 
-// The parsed polyline's stroke outline, as edges: a quad per segment, a
-// join at each inner vertex (and at the seam of a closed subpath), a cap at
-// each open end.
+// The parsed polyline's stroke: vgcore.outline's, a subpath at a time.
 _stroke_edges_from_pts(b: *PxBackend, sw: float, cap: int, join: int) {
-    hw = sw / 2.0
-    if hw <= 0.0 { return }
     for (k = 0; k < b.n_subs; k++) {
-        st = _sub_start(b, k)
-        c = _sub_count(b, k)
-        closed = _sub_closed(b, k)
-        // Drop repeated points: a zero-length segment has no direction.
-        m = 0
-        for (i = 0; i < c; i++) {
-            x = _ptx(b, st + i)
-            y = _pty(b, st + i)
-            keep = 1
-            if m > 0 {
-                if math.abs_float(x - _ptx(b, st + m - 1)) < 0.0001 && math.abs_float(y - _pty(b, st + m - 1)) < 0.0001 { keep = 0 }
-            }
-            if keep == 1 {
-                floatarr.set_unchecked(b.pts, (st + m) * 2, x)
-                floatarr.set_unchecked(b.pts, (st + m) * 2 + 1, y)
-                m = m + 1
-            }
-        }
-        if closed == 1 && m > 2 {
-            if math.abs_float(_ptx(b, st) - _ptx(b, st + m - 1)) < 0.0001 && math.abs_float(_pty(b, st) - _pty(b, st + m - 1)) < 0.0001 { m = m - 1 }
-        }
-        if m == 1 {
-            // A lone point: round and square caps still draw a dot.
-            if cap == 1 { _disc(b, _ptx(b, st), _pty(b, st), hw, 1) }
-            if cap == 2 { _square_dot(b, _ptx(b, st), _pty(b, st), hw) }
-            continue
-        }
-        if m < 2 { continue }
-        nseg = m - 1
-        if closed == 1 { nseg = m }
-        for (i = 0; i < nseg; i++) {
-            j = (i + 1) % m
-            x1 = _ptx(b, st + i)
-            y1 = _pty(b, st + i)
-            x2 = _ptx(b, st + j)
-            y2 = _pty(b, st + j)
-            dx = x2 - x1
-            dy = y2 - y1
-            len = math.sqrt(dx * dx + dy * dy)
-            ux = dx / len
-            uy = dy / len
-            // square caps lengthen the open ends by half the width
-            if closed == 0 && cap == 2 {
-                if i == 0 { x1 = x1 - ux * hw; y1 = y1 - uy * hw }
-                if i == nseg - 1 { x2 = x2 + ux * hw; y2 = y2 + uy * hw }
-            }
-            nx = -uy * hw
-            ny = ux * hw
-            _poly_set(b, 0, x1 + nx, y1 + ny)
-            _poly_set(b, 1, x2 + nx, y2 + ny)
-            _poly_set(b, 2, x2 - nx, y2 - ny)
-            _poly_set(b, 3, x1 - nx, y1 - ny)
-            _poly_edges(b, 4, 1)
-        }
-        // joins
-        for (i = 0; i < m; i++) {
-            if closed == 0 && (i == 0 || i == m - 1) { continue }
-            ip = (i + m - 1) % m
-            inx = (i + 1) % m
-            _join(b, _ptx(b, st + ip), _pty(b, st + ip), _ptx(b, st + i), _pty(b, st + i),
-                  _ptx(b, st + inx), _pty(b, st + inx), hw, join)
-        }
-        if closed == 0 && cap == 1 {
-            _disc(b, _ptx(b, st), _pty(b, st), hw, 1)
-            _disc(b, _ptx(b, st + m - 1), _pty(b, st + m - 1), hw, 1)
-        }
+        outline.outline_stroke(b.ol, b.pts, _sub_start(b, k), _sub_count(b, k), _sub_closed(b, k), sw, cap, join, PX_MITER_LIMIT)
     }
-}
-
-_square_dot(b: *PxBackend, x: float, y: float, hw: float) {
-    _poly_set(b, 0, x - hw, y - hw)
-    _poly_set(b, 1, x + hw, y - hw)
-    _poly_set(b, 2, x + hw, y + hw)
-    _poly_set(b, 3, x - hw, y + hw)
-    _poly_edges(b, 4, 1)
-}
-
-// The join at (x, y) between the segment from (ax, ay) and the one to
-// (cx, cy): the wedge on the outside of the turn, which the two quads leave
-// open.
-_join(b: *PxBackend, ax: float, ay: float, x: float, y: float, cx: float, cy: float, hw: float, join: int) {
-    d1x = x - ax
-    d1y = y - ay
-    d2x = cx - x
-    d2y = cy - y
-    l1 = math.sqrt(d1x * d1x + d1y * d1y)
-    l2 = math.sqrt(d2x * d2x + d2y * d2y)
-    if l1 <= 0.0 || l2 <= 0.0 { return }
-    d1x = d1x / l1
-    d1y = d1y / l1
-    d2x = d2x / l2
-    d2y = d2y / l2
-    turn = d1x * d2y - d1y * d2x
-    if math.abs_float(turn) < 0.000001 && d1x * d2x + d1y * d2y > 0.0 { return }   // straight on
-    if join == 1 {
-        _disc(b, x, y, hw, 1)
-        return
-    }
-    // the outside of the turn: the normal side away from it
-    s = 1.0
-    if turn > 0.0 { s = -1.0 }
-    n1x = -d1y * hw * s
-    n1y = d1x * hw * s
-    n2x = -d2y * hw * s
-    n2y = d2x * hw * s
-    if join == 0 {
-        // miter: where the two offset edges meet, if within the limit
-        cosang = d1x * d2x + d1y * d2y
-        // miter length / stroke width = 1 / sin(theta / 2), theta the
-        // angle between the segments; 1 / sqrt((1 - cos(pi - a)) / 2)
-        half = (1.0 + cosang) / 2.0
-        if half > 0.0000001 {
-            ratio = 1.0 / math.sqrt(half)
-            if ratio <= PX_MITER_LIMIT {
-                mx = n1x + n2x
-                my = n1y + n2y
-                ml = math.sqrt(mx * mx + my * my)
-                if ml > 0.0 {
-                    k = hw * ratio / ml
-                    _poly_set(b, 0, x, y)
-                    _poly_set(b, 1, x + n1x, y + n1y)
-                    _poly_set(b, 2, x + mx * k, y + my * k)
-                    _poly_set(b, 3, x + n2x, y + n2y)
-                    _poly_edges(b, 4, 1)
-                    return
-                }
-            }
-        }
-    }
-    // bevel (and a miter past its limit)
-    _poly_set(b, 0, x, y)
-    _poly_set(b, 1, x + n1x, y + n1y)
-    _poly_set(b, 2, x + n2x, y + n2y)
-    _poly_edges(b, 3, 1)
 }
 
 // ─── the scan converter ──────────────────────────────────────────
@@ -1042,11 +648,11 @@ _join(b: *PxBackend, ax: float, ay: float, x: float, y: float, cx: float, cy: fl
 // Fill the edges gathered so far with the current paint (or, in mask mode,
 // into the clip being built), then forget them.
 _fill(b: *PxBackend, evenodd: int) {
-    ne = b.n_edges
+    ne = outline.outline_count(b.ol)
     if ne == 0 { return }
     b.n_fills = b.n_fills + 1
     b.n_edges_all = b.n_edges_all + ne
-    e = b.edges
+    e = outline.outline_lines(b.ol)
     ymin = floatarr.get_unchecked(e, 1)
     ymax = ymin
     xmin = floatarr.get_unchecked(e, 0)
@@ -1069,7 +675,7 @@ _fill(b: *PxBackend, evenodd: int) {
     rx1 = math.ceil(xmax) as int
     if rx0 < 0 { rx0 = 0 }
     if rx1 > b.w - 1 { rx1 = b.w - 1 }
-    if y0 >= y1 || rx0 > rx1 { b.n_edges = 0; return }
+    if y0 >= y1 || rx0 > rx1 { outline.outline_reset(b.ol); return }
     // Each pixel's exact covered area (vgcore.cover), over the box the shape
     // is in, under either rule.
     cover.cover_begin(b.cv, rx1 - rx0 + 1, y1 - y0)
@@ -1084,110 +690,19 @@ _fill(b: *PxBackend, evenodd: int) {
             _composite_row(b, y, rx0 + cover.cover_row_first(b.cv), rx0 + cover.cover_row_last(b.cv))
         }
     }
-    b.n_edges = 0
+    outline.outline_reset(b.ol)
 }
 
+// A row of coverage (b.cov, x0 .. x1) onto the target in the paint at hand,
+// or into the clip being built.
 _composite_row(b: *PxBackend, y: int, x0: int, x1: int) {
-    cov = b.cov
-    row = y * b.w
     b.n_rows = b.n_rows + 1
     b.n_px = b.n_px + x1 - x0 + 1
-    if b.paint == 0 && b.clip == null && b.mask_mode == 0 {
-        // One colour, nothing to clip by: the common case, with the colour's
-        // bytes worked out once for the pixels it covers whole.
-        buf = b.target
-        ir = (b.cr + 0.5) as int
-        ig = (b.cg + 0.5) as int
-        ib = (b.cb + 0.5) as int
-        whole = 0
-        if b.ca >= 0.999 { whole = 1 }
-        for (x = x0; x <= x1; x++) {
-            c = floatarr.get_unchecked(cov, x)
-            if c <= 0.0 { continue }
-            floatarr.set_unchecked(cov, x, 0.0)
-            o = (row + x) * 4
-            if whole == 1 && c >= 0.999 {
-                _1 = mem.set_byte_unchecked(buf, o, ir)
-                _2 = mem.set_byte_unchecked(buf, o + 1, ig)
-                _3 = mem.set_byte_unchecked(buf, o + 2, ib)
-                _4 = mem.set_byte_unchecked(buf, o + 3, 255)
-                continue
-            }
-            if c > 1.0 { c = 1.0 }
-            _blend(buf, o, b.cr, b.cg, b.cb, b.ca * c)
-        }
-        floatarr.set_unchecked(cov, x1 + 1, 0.0)
+    if b.mask_mode == 1 {
+        paint.paint_mask_row(b.mask, b.w, y, x0, x1, b.cov, b.clip)
         return
     }
-    if b.paint == 1 && b.clip == null && b.mask_mode == 0 {
-        // A linear gradient with nothing to clip by: how far along it a
-        // pixel is grows by the same step from one pixel to the next.
-        buf = b.target
-        gdx = b.gx2 - b.gx1
-        gdy = b.gy2 - b.gy1
-        l2 = gdx * gdx + gdy * gdy
-        step = 0.0
-        t = 0.0
-        if l2 > 0.0 {
-            step = gdx / l2 / b.s
-            t = (((x0 + 0.5) / b.s - b.gx1) * gdx + ((y + 0.5) / b.s - b.gy1) * gdy) / l2
-        }
-        for (x = x0; x <= x1; x++) {
-            c = floatarr.get_unchecked(cov, x)
-            if c > 0.0 {
-                floatarr.set_unchecked(cov, x, 0.0)
-                _ramp_at(b, t)
-                o = (row + x) * 4
-                if c >= 0.999 && b.ca >= 0.999 {
-                    _1 = mem.set_byte_unchecked(buf, o, (b.cr + 0.5) as int)
-                    _2 = mem.set_byte_unchecked(buf, o + 1, (b.cg + 0.5) as int)
-                    _3 = mem.set_byte_unchecked(buf, o + 2, (b.cb + 0.5) as int)
-                    _4 = mem.set_byte_unchecked(buf, o + 3, 255)
-                } else {
-                    if c > 1.0 { c = 1.0 }
-                    _blend(buf, o, b.cr, b.cg, b.cb, b.ca * c)
-                }
-            }
-            t = t + step
-        }
-        floatarr.set_unchecked(cov, x1 + 1, 0.0)
-        return
-    }
-    for (x = x0; x <= x1; x++) {
-        c = floatarr.get_unchecked(cov, x)
-        if c <= 0.0 { continue }
-        floatarr.set_unchecked(cov, x, 0.0)
-        if c > 1.0 { c = 1.0 }
-        if b.clip != null {
-            c = c * mem.get_byte_unchecked(b.clip, row + x) / 255.0
-        }
-        if b.mask_mode == 1 {
-            _1 = mem.set_byte_unchecked(b.mask, row + x, (c * 255.0 + 0.5) as int)
-            continue
-        }
-        if b.paint != 0 { _grad_at(b, x + 0.5, y + 0.5) }
-        _blend(b.target, (row + x) * 4, b.cr, b.cg, b.cb, b.ca * c)
-    }
-    // the coverage spills one past the last column a span can end in
-    floatarr.set_unchecked(cov, x1 + 1, 0.0)
-}
-
-// Source-over of straight colour (r, g, b in 0..255) at alpha `sa` onto a
-// premultiplied pixel.
-_blend(buf: ptr, o: int, r: float, g: float, bl: float, sa: float) {
-    if sa <= 0.0 { return }
-    if sa >= 0.999 {
-        _1 = mem.set_byte_unchecked(buf, o, (r + 0.5) as int)
-        _2 = mem.set_byte_unchecked(buf, o + 1, (g + 0.5) as int)
-        _3 = mem.set_byte_unchecked(buf, o + 2, (bl + 0.5) as int)
-        _4 = mem.set_byte_unchecked(buf, o + 3, 255)
-        return
-    }
-    k = 1.0 - sa
-    _5 = mem.set_byte_unchecked(buf, o, (r * sa + mem.get_byte_unchecked(buf, o) * k + 0.5) as int)
-    _6 = mem.set_byte_unchecked(buf, o + 1, (g * sa + mem.get_byte_unchecked(buf, o + 1) * k + 0.5) as int)
-    _7 = mem.set_byte_unchecked(buf, o + 2, (bl * sa + mem.get_byte_unchecked(buf, o + 2) * k + 0.5) as int)
-    _8 = mem.set_byte_unchecked(buf, o + 3, (255.0 * sa + mem.get_byte_unchecked(buf, o + 3) * k + 0.5) as int)
+    paint.paint_row(b.pt, b.target, b.w, y, x0, x1, b.cov, b.clip)
 }
 
 // ─── ops ─────────────────────────────────────────────────────────
@@ -1206,30 +721,18 @@ px_circle(p: ptr, opts: ptr) -> ptr {
     cx = (x + x2) / 2.0
     cy = (y + y2) / 2.0
     if _set_solid(b, _os(opts, "fillColor")) == 1 {
-        _disc(b, cx, cy, r, 0)
+        outline.outline_disc(b.ol, cx, cy, r, 0)
         _fill(b, 0)
     }
     if _set_solid(b, stroke) == 1 && sw > 0.0 {
         // a ring: the outer disc one way round, the inner the other
-        _disc(b, cx, cy, r + sw / 2.0, 1)
-        n0 = b.n_edges
-        _disc(b, cx, cy, r - sw / 2.0, 1)
-        _reverse_edges_from(b, n0)
+        outline.outline_disc(b.ol, cx, cy, r + sw / 2.0, 1)
+        n0 = outline.outline_count(b.ol)
+        outline.outline_disc(b.ol, cx, cy, r - sw / 2.0, 1)
+        outline.outline_reverse_from(b.ol, n0)
         _fill(b, 0)
     }
     return _fresh()
-}
-
-_reverse_edges_from(b: *PxBackend, from: int) {
-    e = b.edges
-    for (i = from; i < b.n_edges; i++) {
-        x1 = floatarr.get_unchecked(e, i * 4)
-        y1 = floatarr.get_unchecked(e, i * 4 + 1)
-        floatarr.set_unchecked(e, i * 4, floatarr.get_unchecked(e, i * 4 + 2))
-        floatarr.set_unchecked(e, i * 4 + 1, floatarr.get_unchecked(e, i * 4 + 3))
-        floatarr.set_unchecked(e, i * 4 + 2, x1)
-        floatarr.set_unchecked(e, i * 4 + 3, y1)
-    }
 }
 
 px_rectangle(p: ptr, opts: ptr) -> ptr {
@@ -1251,11 +754,11 @@ px_rectangle(p: ptr, opts: ptr) -> ptr {
         }
     }
     if _set_solid(b, _os(opts, "fillColor")) == 1 {
-        _poly_set(b, 0, x, y)
-        _poly_set(b, 1, x2, y)
-        _poly_set(b, 2, x2, y2)
-        _poly_set(b, 3, x, y2)
-        _poly_edges(b, 4, 0)
+        outline.outline_point(b.ol, 0, x, y)
+        outline.outline_point(b.ol, 1, x2, y)
+        outline.outline_point(b.ol, 2, x2, y2)
+        outline.outline_point(b.ol, 3, x, y2)
+        outline.outline_close(b.ol, 4, 0)
         _fill(b, 0)
     }
     if _set_solid(b, _os(opts, "strokeColor")) == 1 && sw > 0.0 {
@@ -1418,29 +921,8 @@ px_raster(p: ptr, opts: ptr) -> ptr {
         map.free(o)
         return _fresh()
     }
-    x0 = (_of(opts, "x", 0.0) + 0.5) as int
-    y0 = (_of(opts, "y", 0.0) + 0.5) as int
-    for (j = 0; j < h; j++) {
-        ty = y0 + j
-        if ty < 0 || ty >= b.h { continue }
-        for (i = 0; i < w; i++) {
-            tx = x0 + i
-            if tx < 0 || tx >= b.w { continue }
-            so = (j * w + i) * 4
-            _put(b, tx, ty, mem.get_byte_unchecked(src, so) * 1.0, mem.get_byte_unchecked(src, so + 1) * 1.0,
-                 mem.get_byte_unchecked(src, so + 2) * 1.0, mem.get_byte_unchecked(src, so + 3) / 255.0)
-        }
-    }
+    surface.surface_blit(b.target, b.w, b.h, b.clip, src, w, h, (_of(opts, "x", 0.0) + 0.5) as int, (_of(opts, "y", 0.0) + 0.5) as int)
     return _fresh()
-}
-
-// One straight-colour pixel through the clip onto the target.
-_put(b: *PxBackend, x: int, y: int, r: float, g: float, bl: float, a: float) {
-    if a <= 0.0 { return }
-    if b.clip != null {
-        a = a * mem.get_byte_unchecked(b.clip, y * b.w + x) / 255.0
-    }
-    _blend(b.target, (y * b.w + x) * 4, r, g, bl, a)
 }
 
 // image: pw x ph straight RGBA scaled onto the dest rect (x, y, w, h).
@@ -1456,87 +938,9 @@ _image(b: *PxBackend, opts: ptr, rgba: ptr, byte_len: int, k: float) {
     ph = _oi(opts, "ph", 0)
     if pw <= 0 || ph <= 0 || rgba == null { return }
     if byte_len < pw * ph * 4 { return }
-    dx = _of(opts, "x", 0.0) * k
-    dy = _of(opts, "y", 0.0) * k
-    dw = _of(opts, "w", 0.0) * k
-    dh = _of(opts, "h", 0.0) * k
-    if dw <= 0.0 || dh <= 0.0 { return }
-    alpha = _of(opts, "opacity", 1.0)
-    nearest = _oi(opts, "pixelated", 0)
-    tx0 = math.floor(dx) as int
-    ty0 = math.floor(dy) as int
-    tx1 = math.ceil(dx + dw) as int
-    ty1 = math.ceil(dy + dh) as int
-    if tx0 < 0 { tx0 = 0 }
-    if ty0 < 0 { ty0 = 0 }
-    if tx1 > b.w { tx1 = b.w }
-    if ty1 > b.h { ty1 = b.h }
-    sx = pw / dw
-    sy = ph / dh
-    for (ty = ty0; ty < ty1; ty++) {
-        v = (ty + 0.5 - dy) * sy
-        if v < 0.0 || v >= ph * 1.0 { continue }
-        for (tx = tx0; tx < tx1; tx++) {
-            u = (tx + 0.5 - dx) * sx
-            if u < 0.0 || u >= pw * 1.0 { continue }
-            if nearest == 1 {
-                so = ((v as int) * pw + (u as int)) * 4
-                _put(b, tx, ty, mem.get_byte_unchecked(rgba, so) * 1.0, mem.get_byte_unchecked(rgba, so + 1) * 1.0,
-                     mem.get_byte_unchecked(rgba, so + 2) * 1.0, mem.get_byte_unchecked(rgba, so + 3) / 255.0 * alpha)
-            } else {
-                _bilinear(b, rgba, pw, ph, u - 0.5, v - 0.5)
-                _put(b, tx, ty, b.cr, b.cg, b.cb, b.ca * alpha)
-            }
-        }
-    }
-}
-
-// Bilinear sample (straight colour, weighted by alpha so transparent texels
-// do not darken their neighbours) into b.cr..b.ca.
-_bilinear(b: *PxBackend, src: ptr, pw: int, ph: int, u: float, v: float) {
-    if u < 0.0 { u = 0.0 }
-    if v < 0.0 { v = 0.0 }
-    x0 = u as int
-    y0 = v as int
-    if x0 > pw - 1 { x0 = pw - 1 }
-    if y0 > ph - 1 { y0 = ph - 1 }
-    x1 = x0 + 1
-    y1 = y0 + 1
-    if x1 > pw - 1 { x1 = pw - 1 }
-    if y1 > ph - 1 { y1 = ph - 1 }
-    fx = u - x0
-    fy = v - y0
-    if fx > 1.0 { fx = 1.0 }
-    if fy > 1.0 { fy = 1.0 }
-    r = 0.0
-    g = 0.0
-    bl = 0.0
-    a = 0.0
-    for (k = 0; k < 4; k++) {
-        xx = x0
-        yy = y0
-        wt = (1.0 - fx) * (1.0 - fy)
-        if k == 1 { xx = x1; wt = fx * (1.0 - fy) }
-        if k == 2 { yy = y1; wt = (1.0 - fx) * fy }
-        if k == 3 { xx = x1; yy = y1; wt = fx * fy }
-        o = (yy * pw + xx) * 4
-        ta = mem.get_byte_unchecked(src, o + 3) * wt
-        r = r + mem.get_byte_unchecked(src, o) * ta
-        g = g + mem.get_byte_unchecked(src, o + 1) * ta
-        bl = bl + mem.get_byte_unchecked(src, o + 2) * ta
-        a = a + ta
-    }
-    if a <= 0.0 {
-        b.cr = 0.0
-        b.cg = 0.0
-        b.cb = 0.0
-        b.ca = 0.0
-        return
-    }
-    b.cr = r / a
-    b.cg = g / a
-    b.cb = bl / a
-    b.ca = a / 255.0
+    surface.surface_image(b.target, b.w, b.h, b.clip, rgba, pw, ph,
+                          _of(opts, "x", 0.0) * k, _of(opts, "y", 0.0) * k, _of(opts, "w", 0.0) * k, _of(opts, "h", 0.0) * k,
+                          _of(opts, "opacity", 1.0), _oi(opts, "pixelated", 0))
 }
 
 // ─── the blurred backdrop ────────────────────────────────────────
@@ -1562,18 +966,13 @@ px_backdrop_take(p: ptr, opts: ptr) -> ptr {
                     l = item as *PxLayer
                     src = l.prev_target
                 }
-                sa = mem.get_byte_unchecked(src, o + 3)
-                if sa == 0 { continue }
-                r = mem.get_byte_unchecked(src, o) + (r * (255 - sa) + 127) / 255
-                g = mem.get_byte_unchecked(src, o + 1) + (g * (255 - sa) + 127) / 255
-                bl = mem.get_byte_unchecked(src, o + 2) + (bl * (255 - sa) + 127) / 255
-                al = sa + (al * (255 - sa) + 127) / 255
+                r, g, bl, al = surface.surface_under(src, o, r, g, bl, al)
             }
             t = (y * a.w + x) * 4
             if al > 0 && al < 255 {
-                r = _unpremul(r, al)
-                g = _unpremul(g, al)
-                bl = _unpremul(bl, al)
+                r = surface.surface_unpremul(r, al)
+                g = surface.surface_unpremul(g, al)
+                bl = surface.surface_unpremul(bl, al)
             }
             _1 = mem.set_byte_unchecked(px, t, r)
             _2 = mem.set_byte_unchecked(px, t + 1, g)
@@ -1641,20 +1040,7 @@ px_group_end_alpha(b: *PxBackend, alpha: float) -> int {
     l = item as *PxLayer
     layer = b.target
     dst = l.prev_target
-    if alpha > 0.0 {
-        np = b.w * b.h
-        for (i = 0; i < np; i++) {
-            o = i * 4
-            la = mem.get_byte_unchecked(layer, o + 3)
-            if la == 0 { continue }
-            sa = la / 255.0 * alpha
-            k = 1.0 - sa
-            _1 = mem.set_byte_unchecked(dst, o, (mem.get_byte_unchecked(layer, o) * alpha + mem.get_byte_unchecked(dst, o) * k + 0.5) as int)
-            _2 = mem.set_byte_unchecked(dst, o + 1, (mem.get_byte_unchecked(layer, o + 1) * alpha + mem.get_byte_unchecked(dst, o + 1) * k + 0.5) as int)
-            _3 = mem.set_byte_unchecked(dst, o + 2, (mem.get_byte_unchecked(layer, o + 2) * alpha + mem.get_byte_unchecked(dst, o + 2) * k + 0.5) as int)
-            _4 = mem.set_byte_unchecked(dst, o + 3, (la * alpha + mem.get_byte_unchecked(dst, o + 3) * k + 0.5) as int)
-        }
-    }
+    surface.surface_over(layer, dst, b.w * b.h, alpha)
     free(layer)
     if b.clip != null && b.clip != l.prev_clip { free(b.clip) }
     b.clip = l.prev_clip

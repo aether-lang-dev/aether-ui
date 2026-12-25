@@ -1,0 +1,331 @@
+// vgcore/outline.ae — the lines a shape's fill is bounded by.
+//
+// An Outline gathers lines (x1, y1, x2, y2) for vgcore.cover to work out
+// coverage from. It takes them one at a time, as closed polygons, as discs,
+// as the fill of a polyline, and as the stroke of a polyline: a quad for
+// each segment, a wedge at each joint, a cap at each open end, every piece
+// wound the same way so that under the nonzero rule their overlaps are one
+// shape.
+//
+//   o = outline.outline_new()
+//   outline.outline_set_scale(o, 2.0)          // device pixels to a unit
+//   outline.outline_stroke(o, pts, 0, n, 0, 3.0, outline.CAP_ROUND, outline.JOIN_MITER, 4.0)
+//   e = outline.outline_lines(o)               // floatarr, 4 a line
+//   for (i = 0; i < outline.outline_count(o); i++) { cover.cover_line(c, …) }
+//   outline.outline_reset(o)
+//
+// Points go in in the caller's units; lines come out multiplied by the
+// scale. Nothing of the toolkit and nothing of vg (ci.sh keeps it so).
+
+exports ( outline_new, outline_free, outline_reset, outline_set_scale, outline_scale, outline_count, outline_lines, outline_line, outline_point, outline_close, outline_disc, outline_square, outline_reverse_from, outline_fill, outline_stroke, CAP_BUTT, CAP_ROUND, CAP_SQUARE, JOIN_MITER, JOIN_ROUND, JOIN_BEVEL )
+
+import std.floatarr
+import std.math
+
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+
+const CAP_BUTT: int = 0
+const CAP_ROUND: int = 1
+const CAP_SQUARE: int = 2
+const JOIN_MITER: int = 0
+const JOIN_ROUND: int = 1
+const JOIN_BEVEL: int = 2
+
+struct Outline {
+    lines: ptr     // floatarr: x1, y1, x2, y2 a line
+    n: int
+    poly: ptr      // floatarr: the polygon being made (x, y pairs)
+    s: float       // what a point is multiplied by as it becomes a line's end
+}
+
+outline_new() -> ptr {
+    o = malloc(sizeof(Outline)) as *Outline
+    o.lines, _e1 = floatarr.new(4096)
+    o.n = 0
+    o.poly, _e2 = floatarr.new(1024)
+    o.s = 1.0
+    return o as ptr
+}
+
+outline_free(p: ptr) {
+    if p == null { return }
+    o = p as *Outline
+    floatarr.floatarr_free(o.lines)
+    floatarr.floatarr_free(o.poly)
+    free(p)
+}
+
+outline_reset(p: ptr) { o = p as *Outline; o.n = 0 }
+outline_set_scale(p: ptr, s: float) { o = p as *Outline; o.s = s }
+outline_scale(p: ptr) -> float { o = p as *Outline; return o.s }
+outline_count(p: ptr) -> int { o = p as *Outline; return o.n }
+outline_lines(p: ptr) -> ptr { o = p as *Outline; return o.lines }
+
+_grow(a: ptr, size: int) -> ptr {
+    n, _e = floatarr.new(size)
+    old = floatarr.size(a)
+    for (i = 0; i < old; i++) {
+        floatarr.set_unchecked(n, i, floatarr.get_unchecked(a, i))
+    }
+    floatarr.free(a)
+    return n
+}
+
+// One line. A level one is dropped: it crosses no row.
+outline_line(p: ptr, x1: float, y1: float, x2: float, y2: float) {
+    o = p as *Outline
+    _line(o, x1, y1, x2, y2)
+}
+
+_line(o: *Outline, x1: float, y1: float, x2: float, y2: float) {
+    if y1 == y2 { return }
+    if o.s != 1.0 { x1 = x1 * o.s; y1 = y1 * o.s; x2 = x2 * o.s; y2 = y2 * o.s }
+    need = (o.n + 1) * 4
+    if need > floatarr.size(o.lines) {
+        o.lines = _grow(o.lines, need * 2)
+    }
+    base = o.n * 4
+    floatarr.set_unchecked(o.lines, base, x1)
+    floatarr.set_unchecked(o.lines, base + 1, y1)
+    floatarr.set_unchecked(o.lines, base + 2, x2)
+    floatarr.set_unchecked(o.lines, base + 3, y2)
+    o.n = o.n + 1
+}
+
+// Point `i` of the polygon being made; outline_close then adds it.
+outline_point(p: ptr, i: int, x: float, y: float) {
+    o = p as *Outline
+    _point(o, i, x, y)
+}
+
+_point(o: *Outline, i: int, x: float, y: float) {
+    if (i + 1) * 2 > floatarr.size(o.poly) {
+        o.poly = _grow(o.poly, (i + 1) * 4)
+    }
+    floatarr.set_unchecked(o.poly, i * 2, x)
+    floatarr.set_unchecked(o.poly, i * 2 + 1, y)
+}
+
+// The polygon's first `n` points as a closed run of lines. same_way 0: as
+// given (a fill keeps its windings: counters are holes). same_way 1: turned
+// if need be so that every polygon closed this way goes round the same way
+// (a stroke's pieces, which must add up under the nonzero rule).
+outline_close(p: ptr, n: int, same_way: int) {
+    o = p as *Outline
+    _close(o, n, same_way)
+}
+
+_close(o: *Outline, n: int, same_way: int) {
+    if n < 3 { return }
+    p = o.poly
+    rev = 0
+    if same_way == 1 {
+        area = 0.0
+        for (i = 0; i < n; i++) {
+            j = (i + 1) % n
+            cross = floatarr.get_unchecked(p, i * 2) * floatarr.get_unchecked(p, j * 2 + 1) - floatarr.get_unchecked(p, j * 2) * floatarr.get_unchecked(p, i * 2 + 1)
+            area = area + cross
+        }
+        if area > 0.0 { rev = 1 }
+    }
+    for (i = 0; i < n; i++) {
+        j = (i + 1) % n
+        x1 = floatarr.get_unchecked(p, i * 2)
+        y1 = floatarr.get_unchecked(p, i * 2 + 1)
+        x2 = floatarr.get_unchecked(p, j * 2)
+        y2 = floatarr.get_unchecked(p, j * 2 + 1)
+        if rev == 1 { _line(o, x2, y2, x1, y1) } else { _line(o, x1, y1, x2, y2) }
+    }
+}
+
+// A disc, with as many sides as the pixels it is drawn in ask for.
+outline_disc(p: ptr, cx: float, cy: float, r: float, same_way: int) {
+    o = p as *Outline
+    _disc(o, cx, cy, r, same_way)
+}
+
+_disc(o: *Outline, cx: float, cy: float, r: float, same_way: int) {
+    if r <= 0.0 { return }
+    n = (r * o.s * 1.5) as int + 12
+    if n > 256 { n = 256 }
+    step = math.tau() / (n * 1.0)
+    for (i = 0; i < n; i++) {
+        a = step * i
+        _point(o, i, cx + r * math.cos(a), cy + r * math.sin(a))
+    }
+    _close(o, n, same_way)
+}
+
+// The square of half-side `hw` about a point.
+outline_square(p: ptr, x: float, y: float, hw: float) {
+    o = p as *Outline
+    _square(o, x, y, hw)
+}
+
+_square(o: *Outline, x: float, y: float, hw: float) {
+    _point(o, 0, x - hw, y - hw)
+    _point(o, 1, x + hw, y - hw)
+    _point(o, 2, x + hw, y + hw)
+    _point(o, 3, x - hw, y + hw)
+    _close(o, 4, 1)
+}
+
+// Turn round every line from the `from`th on: what was added becomes a
+// hole in what was there (a ring is a disc and a smaller one turned).
+outline_reverse_from(p: ptr, from: int) {
+    o = p as *Outline
+    e = o.lines
+    for (i = from; i < o.n; i++) {
+        x1 = floatarr.get_unchecked(e, i * 4)
+        y1 = floatarr.get_unchecked(e, i * 4 + 1)
+        floatarr.set_unchecked(e, i * 4, floatarr.get_unchecked(e, i * 4 + 2))
+        floatarr.set_unchecked(e, i * 4 + 1, floatarr.get_unchecked(e, i * 4 + 3))
+        floatarr.set_unchecked(e, i * 4 + 2, x1)
+        floatarr.set_unchecked(e, i * 4 + 3, y1)
+    }
+}
+
+// `count` points of `pts` (x, y pairs) from the `start`th, closed, as the
+// lines of a fill.
+outline_fill(p: ptr, pts: ptr, start: int, count: int) {
+    o = p as *Outline
+    for (i = 0; i < count; i++) {
+        j = (i + 1) % count
+        _line(o, floatarr.get_unchecked(pts, (start + i) * 2), floatarr.get_unchecked(pts, (start + i) * 2 + 1),
+              floatarr.get_unchecked(pts, (start + j) * 2), floatarr.get_unchecked(pts, (start + j) * 2 + 1))
+    }
+}
+
+// The stroke, `width` wide, of `count` points of `pts` from the `start`th.
+// Points that repeat the one before are dropped, and dropped IN `pts`: the
+// run is shorter afterwards and the caller's count no longer describes it.
+// A miter longer than `miter_limit` widths is a bevel.
+outline_stroke(p: ptr, pts: ptr, start: int, count: int, closed: int, width: float, cap: int, join: int, miter_limit: float) {
+    o = p as *Outline
+    hw = width / 2.0
+    if hw <= 0.0 { return }
+    st = start
+    m = 0
+    for (i = 0; i < count; i++) {
+        x = floatarr.get_unchecked(pts, (st + i) * 2)
+        y = floatarr.get_unchecked(pts, (st + i) * 2 + 1)
+        keep = 1
+        if m > 0 {
+            if math.abs_float(x - _x(pts, st + m - 1)) < 0.0001 && math.abs_float(y - _y(pts, st + m - 1)) < 0.0001 { keep = 0 }
+        }
+        if keep == 1 {
+            floatarr.set_unchecked(pts, (st + m) * 2, x)
+            floatarr.set_unchecked(pts, (st + m) * 2 + 1, y)
+            m = m + 1
+        }
+    }
+    if closed == 1 && m > 2 {
+        if math.abs_float(_x(pts, st) - _x(pts, st + m - 1)) < 0.0001 && math.abs_float(_y(pts, st) - _y(pts, st + m - 1)) < 0.0001 { m = m - 1 }
+    }
+    if m == 1 {
+        // A lone point: round and square caps still draw a dot.
+        if cap == CAP_ROUND { _disc(o, _x(pts, st), _y(pts, st), hw, 1) }
+        if cap == CAP_SQUARE { _square(o, _x(pts, st), _y(pts, st), hw) }
+        return
+    }
+    if m < 2 { return }
+    nseg = m - 1
+    if closed == 1 { nseg = m }
+    for (i = 0; i < nseg; i++) {
+        j = (i + 1) % m
+        x1 = _x(pts, st + i)
+        y1 = _y(pts, st + i)
+        x2 = _x(pts, st + j)
+        y2 = _y(pts, st + j)
+        dx = x2 - x1
+        dy = y2 - y1
+        len = math.sqrt(dx * dx + dy * dy)
+        ux = dx / len
+        uy = dy / len
+        // square caps lengthen the open ends by half the width
+        if closed == 0 && cap == CAP_SQUARE {
+            if i == 0 { x1 = x1 - ux * hw; y1 = y1 - uy * hw }
+            if i == nseg - 1 { x2 = x2 + ux * hw; y2 = y2 + uy * hw }
+        }
+        nx = -uy * hw
+        ny = ux * hw
+        _point(o, 0, x1 + nx, y1 + ny)
+        _point(o, 1, x2 + nx, y2 + ny)
+        _point(o, 2, x2 - nx, y2 - ny)
+        _point(o, 3, x1 - nx, y1 - ny)
+        _close(o, 4, 1)
+    }
+    for (i = 0; i < m; i++) {
+        if closed == 0 && (i == 0 || i == m - 1) { continue }
+        ip = (i + m - 1) % m
+        inx = (i + 1) % m
+        _join(o, _x(pts, st + ip), _y(pts, st + ip), _x(pts, st + i), _y(pts, st + i),
+              _x(pts, st + inx), _y(pts, st + inx), hw, join, miter_limit)
+    }
+    if closed == 0 && cap == CAP_ROUND {
+        _disc(o, _x(pts, st), _y(pts, st), hw, 1)
+        _disc(o, _x(pts, st + m - 1), _y(pts, st + m - 1), hw, 1)
+    }
+}
+
+_x(pts: ptr, i: int) -> float { return floatarr.get_unchecked(pts, i * 2) }
+_y(pts: ptr, i: int) -> float { return floatarr.get_unchecked(pts, i * 2 + 1) }
+
+// The joint at (x, y) between the segment from (ax, ay) and the one to
+// (cx, cy): the wedge on the outside of the turn, which the two quads leave
+// open.
+_join(o: *Outline, ax: float, ay: float, x: float, y: float, cx: float, cy: float, hw: float, join: int, miter_limit: float) {
+    d1x = x - ax
+    d1y = y - ay
+    d2x = cx - x
+    d2y = cy - y
+    l1 = math.sqrt(d1x * d1x + d1y * d1y)
+    l2 = math.sqrt(d2x * d2x + d2y * d2y)
+    if l1 <= 0.0 || l2 <= 0.0 { return }
+    d1x = d1x / l1
+    d1y = d1y / l1
+    d2x = d2x / l2
+    d2y = d2y / l2
+    turn = d1x * d2y - d1y * d2x
+    if math.abs_float(turn) < 0.000001 && d1x * d2x + d1y * d2y > 0.0 { return }   // straight on
+    if join == JOIN_ROUND {
+        _disc(o, x, y, hw, 1)
+        return
+    }
+    // the outside of the turn: the normal side away from it
+    s = 1.0
+    if turn > 0.0 { s = -1.0 }
+    n1x = -d1y * hw * s
+    n1y = d1x * hw * s
+    n2x = -d2y * hw * s
+    n2y = d2x * hw * s
+    if join == JOIN_MITER {
+        // miter length / stroke width = 1 / sin(theta / 2), theta the
+        // angle between the segments
+        cosang = d1x * d2x + d1y * d2y
+        half = (1.0 + cosang) / 2.0
+        if half > 0.0000001 {
+            ratio = 1.0 / math.sqrt(half)
+            if ratio <= miter_limit {
+                mx = n1x + n2x
+                my = n1y + n2y
+                ml = math.sqrt(mx * mx + my * my)
+                if ml > 0.0 {
+                    k = hw * ratio / ml
+                    _point(o, 0, x, y)
+                    _point(o, 1, x + n1x, y + n1y)
+                    _point(o, 2, x + mx * k, y + my * k)
+                    _point(o, 3, x + n2x, y + n2y)
+                    _close(o, 4, 1)
+                    return
+                }
+            }
+        }
+    }
+    // bevel (and a miter past its limit)
+    _point(o, 0, x, y)
+    _point(o, 1, x + n1x, y + n1y)
+    _point(o, 2, x + n2x, y + n2y)
+    _close(o, 3, 1)
+}
