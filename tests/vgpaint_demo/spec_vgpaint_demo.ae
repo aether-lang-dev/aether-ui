@@ -205,12 +205,12 @@ main() {
     spec.describe(fw, "a viewBox smaller than its canvas") {
         spec.it("cuts a shape that overflows it at its edge") callback {
             assert_px(7, 100.0, 50.0, 0x0000ff, "inside the viewBox")
-            assert_px(7, 4.0, 50.0, 0x0000ff, "just inside its left edge")
-            // 40 viewBox units left of its edge is still on the canvas
-            out = pixel_at(7, -40.0, 50.0)
-            spec.assert_true(blue(out) < 128 || red(out) > 128, "left of the viewBox the shape is cut: ${hex(out)}")
-            out = pixel_at(7, 240.0, 50.0)
-            spec.assert_true(blue(out) < 128 || red(out) > 128, "and right of it: ${hex(out)}")
+            assert_px(7, 100.0, 4.0, 0x0000ff, "just inside its top edge")
+            // 30 viewBox units above its edge is still on the canvas
+            out = pixel_at(7, 100.0, -30.0)
+            spec.assert_true(blue(out) < 128 || red(out) > 128, "above the viewBox the shape is cut: ${hex(out)}")
+            out = pixel_at(7, 100.0, 130.0)
+            spec.assert_true(blue(out) < 128 || red(out) > 128, "and below it: ${hex(out)}")
         }
     }
 

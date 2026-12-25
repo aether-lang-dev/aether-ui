@@ -31,7 +31,7 @@
 //   UI_SPEC=vgpaint_demo/spec_vgpaint_demo tests/run_spec.sh
 
 import ui                                   // full — transitive canvas_* resolve
-import ui (window, vstack, text, enable_test_server)
+import ui (window, vstack, hstack, text, enable_test_server)
 import vg.live (vg, vg_renderer_effective)
 import vg                                    // full — vg.live uses vg.scene_new
 import vg (view_box, rect, circle, g, fill, opacity, defs, css, clip_path,
@@ -66,7 +66,7 @@ recolor_on_double(_ctx: ptr, color: string) {
 }
 
 main() {
-    window("vg paint", 240, 770) {
+    window("vg paint", 330, 710) {
         vstack(4) {
             said = text("vg paint")
             first = vg(view_box(0, 0, 200, 100), 200, 100) {
@@ -118,18 +118,21 @@ main() {
                     rect(80, 20, 100, 60) { fill("#ff0000") }
                 }
             }
-            vg(view_box(0, 0, 200, 100), 200, 100) {
-                rect(0, 0, 200, 100) { fill("#ffffff") }
-                text_sized(10, 60, 40, "MM") {
-                    fill("#000000")
-                    transform("translate(100 0)")
+            hstack(4) {
+                vg(view_box(0, 0, 200, 100), 200, 100) {
+                    rect(0, 0, 200, 100) { fill("#ffffff") }
+                    text_sized(10, 60, 40, "MM") {
+                        fill("#000000")
+                        transform("translate(100 0)")
+                    }
                 }
-            }
-            // A viewBox that does not fill its canvas (2:1 in a 200 x 50 one
-            // would; this is 200 x 100 in it, so it sits in the middle half):
-            // a shape wider than the viewBox is cut at the viewBox's edge.
-            vg(view_box(0, 0, 200, 100), 200, 50) {
-                rect(-200, 0, 600, 100) { fill("#0000ff") }
+                // A viewBox that does not fill its canvas: 2:1 in a square
+                // one, so it sits in the middle half with a bar above and
+                // below. A shape taller than the viewBox is cut at its edge.
+                // (Beside the last scene, not under it: a phone is no taller.)
+                vg(view_box(0, 0, 200, 100), 100, 100) {
+                    rect(0, -200, 200, 500) { fill("#0000ff") }
+                }
             }
         }
         if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
