@@ -1,0 +1,50 @@
+// Aether UI stall journal example: stall_watch(), stall_count(),
+// stalls_json().
+//
+// Three ways to hold the UI thread for a third of a second: in a button's
+// handler, in a timer_once block, and in a repeating timer's tick. The
+// journal says how long each took, and what it was where it can know: the
+// timer_once by name, the tick as "ui thread" (the toolkit ran it, and all
+// the journal sees is its 20 ms beat coming late). A click made by the test
+// driver is named by its request.
+// tests/stall_demo/spec_stall_demo.ae drives it.
+//
+//   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server (9222).
+
+import ui
+import ui (window, vstack, text, btn, timer, timer_once, bind_text, ui_state_s, ui_set_s, ui_state_i, ui_set_i, ui_get_i,
+    stall_watch, stall_watching, stall_count, stalls_json, enable_test_server)
+import std.os (os_getenv)
+
+main() {
+    said = ui_state_s("stalls: 0")
+    // 1 when the next tick of the repeating timer is to block.
+    armed = ui_state_i(0)
+    window("Stall journal", 360, 260) {
+        vstack(6) {
+            bind_text(text("stalls: 0"), said)
+            btn("block in a click") callback {
+                sleep(300)
+            }
+            btn("block in a timer_once") callback {
+                _t = timer_once(10) callback { sleep(300) }
+            }
+            btn("block in a timer tick") callback {
+                ui_set_i(armed, 1)
+            }
+            btn("quick") callback { }
+            btn("count") callback {
+                ui_set_s(said, "stalls: ${stall_count()}, watching for ${stall_watching()} ms")
+            }
+            btn("watch at 100") callback { stall_watch(100) }
+            btn("stop watching") callback { stall_watch(0) }
+        }
+        _tick = timer(25) callback {
+            if ui_get_i(armed) == 1 {
+                ui_set_i(armed, 0)
+                sleep(300)
+            }
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}

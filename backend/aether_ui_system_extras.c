@@ -1807,6 +1807,121 @@ int aether_ui_clock_advance(int ms) {
     return ran;
 }
 
+// ─── The stall journal ───────────────────────────────────────────────────
+// What kept the UI thread, and for how long. Off until it is asked for
+// (aether_ui_stall_watch; AETHER_UI_STALLS=<ms> in the environment when the
+// driver starts): then a bounded ring of the pieces of work that took at
+// least that many milliseconds.
+//
+// Two ways a piece gets into it:
+//   - Work this layer starts itself is timed exactly and named: a timer_once
+//     block ("timer_once"), a frame's subscribers ("frame"), a driver request
+//     ("driver POST /widget/7/click": the click's handler ran inside it).
+//   - Everything else (a person's click, a layout, a draw: work the toolkit
+//     starts) is seen from outside. A 20 ms timer beats on the UI thread; a
+//     beat that comes late by the threshold or more is a stall of that
+//     length, less whatever was named in it, recorded as "ui thread". It
+//     says how long, not what.
+// A late beat is also what the system holding the app back looks like (App
+// Nap, a hidden window's throttled timers, a sleeping display): a "ui
+// thread" stall in an app nobody is looking at may be that.
+//
+// The beat is a real timer whatever ui's clock is: a stall is wall time.
+#define AEUI_STALL_RING 64
+#define AEUI_STALL_BEAT_MS 20
+typedef struct { double at_ms; double ms; char what[96]; } AeuiStall;
+static AeuiStall g_stalls[AEUI_STALL_RING];
+static int g_stall_n = 0;                 // recorded since the watch began
+static int g_stall_over = 0;              // the threshold; 0: not watching
+static int g_stall_timer = 0;
+static double g_stall_beat = 0.0;         // when the last beat came
+static double g_stall_named = 0.0;        // ms of named work since that beat
+static double g_stall_t0 = 0.0;           // when the watch began
+
+static void aeui_stall_record(const char* what, double at, double ms) {
+    AeuiStall* e = &g_stalls[g_stall_n % AEUI_STALL_RING];
+    e->at_ms = at - g_stall_t0;
+    e->ms = ms;
+    snprintf(e->what, sizeof(e->what), "%s", what ? what : "");
+    g_stall_n++;
+}
+
+static void aeui_stall_beat(void* env) {
+    (void)env;
+    double now = aeui_mono_ms();
+    double gap = now - g_stall_beat - AEUI_STALL_BEAT_MS - g_stall_named;
+    if (g_stall_over > 0 && gap >= (double)g_stall_over) aeui_stall_record("ui thread", g_stall_beat, gap);
+    g_stall_beat = now;
+    g_stall_named = 0.0;
+}
+
+// Watch for work of over_ms or more (at least 1). 0 stops, and keeps what
+// was recorded.
+void aether_ui_stall_watch(int over_ms) {
+    if (over_ms <= 0) {
+        if (g_stall_timer) { aether_ui_timer_cancel_impl(g_stall_timer); g_stall_timer = 0; }
+        g_stall_over = 0;
+        return;
+    }
+    if (!g_stall_timer) {
+        void* box = aeui_c_box((void*)aeui_stall_beat, NULL);
+        if (!box) return;
+        g_stall_timer = aether_ui_timer_create_impl(AEUI_STALL_BEAT_MS, box);
+        if (g_stall_timer <= 0) { g_stall_timer = 0; aeui_box_release(box); return; }
+        g_stall_beat = aeui_mono_ms();
+        g_stall_named = 0.0;
+        g_stall_t0 = g_stall_beat;
+        g_stall_n = 0;
+    }
+    g_stall_over = over_ms;
+}
+
+int aether_ui_stall_watching(void) { return g_stall_over; }
+int aether_ui_stall_count(void) { return g_stall_n; }
+
+// A piece of work this layer runs: begin gives the time, end records it if
+// it was long enough, under `what`.
+double aether_ui_stall_begin(void) { return g_stall_over > 0 ? aeui_mono_ms() : 0.0; }
+void aether_ui_stall_end(const char* what, double t0) {
+    if (g_stall_over <= 0 || t0 <= 0.0) return;
+    double ms = aeui_mono_ms() - t0;
+    g_stall_named += ms;
+    if (ms >= (double)g_stall_over) aeui_stall_record(what, t0, ms);
+}
+
+// The journal's entries of over_ms or more, oldest first, as JSON:
+// {"watching":50,"recorded":3,"stalls":[{"at_ms":812.4,"ms":301.2,"what":"ui thread"},…]}
+// at_ms is from when the watch began. A buffer of this layer's, good until
+// the next call.
+const char* aether_ui_stalls_json(int over_ms) {
+    static char* buf = NULL;
+    static size_t cap = 0;
+    size_t need = 128 + (size_t)AEUI_STALL_RING * 200;
+    if (cap < need) {
+        char* nb = (char*)realloc(buf, need);
+        if (!nb) return "{}";
+        buf = nb;
+        cap = need;
+    }
+    int kept = g_stall_n < AEUI_STALL_RING ? g_stall_n : AEUI_STALL_RING;
+    int first = g_stall_n - kept;
+    size_t o = (size_t)snprintf(buf, cap, "{\"watching\":%d,\"recorded\":%d,\"stalls\":[", g_stall_over, g_stall_n);
+    int any = 0;
+    for (int i = 0; i < kept; i++) {
+        AeuiStall* e = &g_stalls[(first + i) % AEUI_STALL_RING];
+        if (e->ms < (double)over_ms) continue;
+        o += (size_t)snprintf(buf + o, cap - o, "%s{\"at_ms\":%.1f,\"ms\":%.1f,\"what\":\"", any ? "," : "", e->at_ms, e->ms);
+        for (const char* c = e->what; *c && o + 8 < cap; c++) {
+            if (*c == '"' || *c == '\\') buf[o++] = '\\';
+            if ((unsigned char)*c >= 0x20) buf[o++] = *c;
+        }
+        o += (size_t)snprintf(buf + o, cap - o, "\"}");
+        any = 1;
+    }
+    snprintf(buf + o, cap - o, "]}");
+    return buf;
+}
+
 // timer_once(ms, fn). The env owns the caller's box; the backend releases the
 // wrapper box (and so, through the destructor, the env and the caller's box)
 // when the timer is cancelled -- which the first tick does, before it calls
@@ -1831,7 +1946,9 @@ static void aeui_after_tick(void* env) {
     if (!a || a->fired) return;
     a->fired = 1;
     aether_ui_clock_timer_cancel(a->timer_id);  // before fn: exactly once
+    double st = aether_ui_stall_begin();
     invoke_closure(a->user_box);
+    aether_ui_stall_end("timer_once", st);
 }
 
 int aether_ui_timer_once_impl(int delay_ms, void* boxed_closure) {
@@ -1893,11 +2010,13 @@ static void aeui_frame_deliver(double ts, const char* source) {
     g_frame_count++;
     g_frame_dispatching++;
     int n = g_frame_n;   // one added during this frame waits for the next
+    double st = aether_ui_stall_begin();
     for (int i = 0; i < n; i++) {
         if (!g_frame_subs[i].alive) continue;
         AeClosureLocal* c = (AeClosureLocal*)g_frame_subs[i].box;
         if (c && c->fn) ((void (*)(void*, double))c->fn)(c->env, ts);
     }
+    aether_ui_stall_end("frame", st);
     g_frame_dispatching--;
     if (g_frame_dispatching == 0) {
         aeui_frame_sweep();

@@ -283,6 +283,15 @@ void aeui_drop_note(int x, int y);
  * for it, which canvas_on_scroll's delta is not. */
 void aeui_scroll_note(int points, int natural);
 
+/* The stall journal (aether_ui_system_extras.c, "The stall journal"): what
+ * kept the UI thread for over_ms or more, since it was asked to watch. */
+void   aether_ui_stall_watch(int over_ms);      /* 0 stops */
+int    aether_ui_stall_watching(void);          /* the threshold, 0: not watching */
+int    aether_ui_stall_count(void);
+const char* aether_ui_stalls_json(int over_ms);
+double aether_ui_stall_begin(void);
+void   aether_ui_stall_end(const char* what, double t0);
+
 /* The clock timers and frames read (aether_ui_system_extras.c, "The clock"):
  * the machine's, or with AETHER_UI_CLOCK=manual one that only an advance
  * moves. A timer made through these is the backend's own when the clock is

@@ -786,6 +786,30 @@ those with `AETHER_UI_NO_ANIMATION`), the window in which a
 tooltip's delay). [`examples/clock_demo`](examples/clock_demo) and its spec
 run both ways.
 
+### What held the UI thread
+
+`ui.stall_watch(100)` (or `AETHER_UI_STALLS=100` in the environment, with the
+driver) keeps a journal of the pieces of work that held the UI thread for 100
+ms or more: the last 64, how long each took, when, and what it was where that
+can be known.
+
+```sh
+curl 'http://127.0.0.1:9222/debug/stalls?over=100'
+# {"watching":100,"recorded":3,"stalls":[
+#   {"at_ms":412.0,"ms":300.2,"what":"driver POST /widget/5/click"},
+#   {"at_ms":980.7,"ms":300.1,"what":"timer_once"},
+#   {"at_ms":1502.3,"ms":281.9,"what":"ui thread"}]}
+```
+
+A `timer_once` block, a frame's `on_frame` blocks and a driver request are
+timed exactly and named. Everything else (a person's click, a layout, a
+draw) is seen from outside, as a 20 ms beat on the UI thread coming late, and
+is `"ui thread"`: how long, not what. A late beat is also what the system
+holding the app back looks like (App Nap, a hidden window), so an unnamed
+stall in an app nobody is looking at may be that. `ui.stall_count()` and
+`ui.stalls_json(over_ms)` read it from inside the app.
+[`examples/stall_demo`](examples/stall_demo).
+
 ## Widget accessors
 
 A widget handle is a `ui.Widget` (`type Widget = distinct int`), not a plain
@@ -1040,6 +1064,7 @@ To find the example that already does what you are writing, start from
 | [`examples/frametick_demo`](examples/frametick_demo) | on_frame (the display-synced frame clock), frame_source, timer_once |
 | [`examples/clock_demo`](examples/clock_demo) | `AETHER_UI_CLOCK=manual`: timers, frames and vg animations on a clock a test advances |
 | [`examples/keycontext_demo`](examples/keycontext_demo) | `key_context`, `keymap_bind_when`: one key by where the focus is, keys in sequence held and replayed |
+| [`examples/stall_demo`](examples/stall_demo) | `stall_watch`, `GET /debug/stalls`: what held the UI thread, and for how long |
 
 ## AetherUIDriver — automated UI testing, baked in
 

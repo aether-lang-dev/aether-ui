@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A stall journal**: `ui.stall_watch(over_ms)`, or `AETHER_UI_STALLS=<ms>`
+  with the driver, keeps the last 64 pieces of work that held the UI thread
+  that long, with how long each took (`GET /debug/stalls?over=N`,
+  `ui.stalls_json`, `ui.stall_count`). A `timer_once` block, a frame's
+  `on_frame` blocks and a driver request are timed exactly and named; work
+  the toolkit starts (a click, a layout, a draw) is seen as a 20 ms beat on
+  the UI thread coming late and is `"ui thread"`: how long, not what. Shared
+  code only: no backend changed. `examples/stall_demo` and its spec.
 - **Key contexts, and keys in sequence.** `key_context(widget, "Editor
   mode=insert")` says what a panel is; `keymap_bind_when(km, keys, name,
   when)` binds one key or several in sequence where a predicate over the

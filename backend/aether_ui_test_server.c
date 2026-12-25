@@ -821,7 +821,15 @@ static void handle_request_trampoline(void* arg) {
        not whenever the main run loop next turns (spec_driver_rss). */
     void* pool = objc_autoreleasePoolPush();
 #endif
+    /* The stall journal names the request: what a click's handler took is
+       what its POST took (the journal's own route is not journalled). */
+    double st = strncmp(c->path, "/debug/stalls", 13) == 0 ? 0.0 : aether_ui_stall_begin();
     handle_request_with_mods(c->out, c->h, c->method, c->path);
+    if (st > 0.0) {
+        char what[96];
+        snprintf(what, sizeof(what), "driver %s %.80s", c->method == 1 ? "POST" : "GET", c->path);
+        aether_ui_stall_end(what, st);
+    }
 #ifdef __APPLE__
     objc_autoreleasePoolPop(pool);
 #endif
@@ -2289,6 +2297,20 @@ static void handle_request_inner(AeuiReply* out,
                  aether_ui_frame_subscribers_impl(), aether_ui_frame_running_impl());
         send_http(out, 200, "OK", "application/json", body);
 
+    // --- /debug/stalls ---
+    // GET /debug/stalls[?over=N] -> the stall journal: work that kept the UI
+    // thread N ms or more (default: the watch's own threshold) since the
+    // watch began. POST /debug/stalls/watch?over=N starts watching (0 stops).
+    // AETHER_UI_STALLS=N in the environment starts it with the driver.
+    } else if (method == 0 && strncmp(path, "/debug/stalls", 13) == 0) {
+        const char* v = extract_query_param(path, "over");
+        int over = v ? atoi(v) : aether_ui_stall_watching();
+        send_http(out, 200, "OK", "application/json", aether_ui_stalls_json(over));
+    } else if (method == 1 && strncmp(path, "/debug/stalls/watch", 19) == 0) {
+        const char* v = extract_query_param(path, "over");
+        aether_ui_stall_watch(v ? atoi(v) : 100);
+        send_http(out, 200, "OK", "application/json", aether_ui_stalls_json(aether_ui_stall_watching()));
+
     // --- /clock ---
     // GET /clock -> {"mode":"manual"|"real","now_ms":N,"pending":K}: which
     // clock timers and frames read, the time on it, and (manual) how many
@@ -2666,6 +2688,9 @@ void aether_ui_test_server_start(int port, const AetherDriverHooks* hooks) {
         if (p > 0 && p < 65536) port = p;
     }
     g_server_running = 1;
+    // AETHER_UI_STALLS=<ms>: keep the stall journal from the start.
+    const char* env_stalls = getenv("AETHER_UI_STALLS");
+    if (env_stalls && atoi(env_stalls) > 0) aether_ui_stall_watch(atoi(env_stalls));
     ServerArgs* args = (ServerArgs*)malloc(sizeof(ServerArgs));
     args->port = port;
     args->hooks = hooks;

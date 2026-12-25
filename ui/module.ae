@@ -120,6 +120,7 @@ exports (
     pick_folder,
     is_dark_mode, set_appearance, chosen_appearance, reduced_motion, os_reduced_motion,
     timer, timer_cancel, backend_name, clock_mode, clock_now_ms, clock_advance,
+    stall_watch, stall_watching, stall_count, stalls_json,
     timer_once, on_frame, frame_cancel, frame_source, frame_count,
     window_create, window_set_body, window_show, window_close, app_quit,
     window_on_close, window_may_close, window_on_nav, window_on_resize, window_is_open, window_min_size,
@@ -638,6 +639,10 @@ extern aether_ui_clock_timer_cancel(timer_id: int)
 extern aether_ui_clock_is_manual() -> int
 extern aether_ui_clock_now_ms() -> float
 extern aether_ui_clock_advance(ms: int) -> int
+extern aether_ui_stall_watch(over_ms: int)
+extern aether_ui_stall_watching() -> int
+extern aether_ui_stall_count() -> int
+extern aether_ui_stalls_json(over_ms: int) -> string
 extern aether_ui_frame_add_impl(boxed_closure: ptr) -> int
 extern aether_ui_frame_cancel_impl(frame_id: int)
 extern aether_ui_frame_source_impl() -> string
@@ -7138,6 +7143,39 @@ clock_mode() -> string {
 // has been advanced to (0 at the start).
 clock_now_ms() -> float {
     return aether_ui_clock_now_ms()
+}
+
+// stall_watch(over_ms) — keep a journal of what holds the UI thread for
+// over_ms or more: the last 64 such pieces of work, how long each took, when,
+// and what it was where that is known. 0 stops. Off until asked for: while
+// it watches, a 20 ms timer beats on the UI thread.
+//
+// Named exactly: a timer_once block ("timer_once"), a frame's on_frame
+// blocks ("frame"), a driver request ("driver POST /widget/7/click"). The
+// rest (a person's click, a layout, a draw) is seen as the beat coming late,
+// and is "ui thread": how long, not what. A late beat is also what the
+// system holding the app back looks like (App Nap, a hidden window).
+//
+// stall_count() is how many were recorded; stalls_json(over_ms) the ones of
+// over_ms or more, oldest first:
+//   {"watching":50,"recorded":2,"stalls":[{"at_ms":812.4,"ms":301.2,"what":"ui thread"}, …]}
+// The driver serves the same at GET /debug/stalls?over=N, and
+// AETHER_UI_STALLS=<ms> in the environment starts the watch with it.
+stall_watch(over_ms: int) {
+    aether_ui_stall_watch(over_ms)
+}
+
+// The threshold being watched for, 0 when not watching.
+stall_watching() -> int {
+    return aether_ui_stall_watching()
+}
+
+stall_count() -> int {
+    return aether_ui_stall_count()
+}
+
+stalls_json(over_ms: int) -> string {
+    return aether_ui_stalls_json(over_ms)
 }
 
 // clock_advance(ms) — move the manual clock on. The number of timer ticks
