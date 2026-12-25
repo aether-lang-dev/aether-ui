@@ -102,6 +102,12 @@ changes, and once straight away; `recompute` reads its inputs and sets a
 derived cell, which widgets bind to like any other. Watching one input,
 pass it twice.
 
+A `computed_s` lives as long as the program. For an observer with an end,
+`token = state_observe(a, b) callback { … }` runs its block whenever `a` or `b`
+is set (once for a `ui_batch` that sets both) until `state_unobserve(token)`:
+a panel that follows a cell while it is open stops when it closes. Unlike
+`computed_s` it does not run once at the start.
+
 `ui_batch() callback { ... }` makes several sets one change: derived state
 recomputes once when the batch closes, not after each set. Bindings still
 apply on each set.

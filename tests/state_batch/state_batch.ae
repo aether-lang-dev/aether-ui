@@ -16,7 +16,7 @@
 import ui
 import ui (NO_WIDGET, root_vstack, vstack, text, ui_state_s, ui_get_s, ui_set_s,
     ui_state_list, ui_set_list, each, each_bind, computed_s, ui_batch,
-    clear_children)
+    clear_children, state_observe, state_unobserve)
 import std.string
 import std.list
 
@@ -26,6 +26,9 @@ var recomputes = 0
 var torn = 0
 var renders = 0
 var bad = 0
+var seen = 0
+var once = 0
+var self_token: ptr = null
 
 check(label: string, got: int, want: int) {
     if got != want { println("  MISMATCH: ${label} got=${got} want=${want}")  bad = bad + 1 }
@@ -109,6 +112,39 @@ main() {
     _ = list.add(two, null)
     ui_set_list(rows, two)
     check("and not once its container is gone", renders, 1)
+
+    // --- an observer with an end (state_observe / state_unobserve) ------
+    cell = ui_state_s("a")
+    twin = ui_state_s("a")
+    token = state_observe(cell, twin) callback { seen = seen + 1 }
+    check("state_observe does not run at once (computed_s seeds; this follows)", seen, 0)
+    put(cell, "b")
+    check("it runs on a set", seen, 1)
+    ui_batch() callback {
+        put(cell, "c")
+        put(twin, "c")
+    }
+    check("once for a batch that set both its cells", seen, 2)
+    ui_batch() callback {
+        put(cell, "d")
+        state_unobserve(token)        // marked by the set above, stopped before the close
+    }
+    check("stopped inside a batch that had marked it: not run", seen, 2)
+    put(cell, "e")
+    put(twin, "e")
+    check("and not run again after", seen, 2)
+    // one that stops itself from inside, with another still listening
+    other_seen = ui_state_s("")
+    // (its token in a var: a closure has the value a local had when it was made)
+    self_token = state_observe(cell, 0) callback {
+        once = once + 1
+        state_unobserve(self_token)
+    }
+    _keep = state_observe(cell, 0) callback { put(other_seen, ui_get_s(cell)) }
+    put(cell, "f")
+    put(cell, "g")
+    check("an observer that stops itself ran once", once, 1)
+    check_s("and the one after it in the list still runs", ui_get_s(other_seen), "g")
 
     if bad > 0 { println("state_batch: ${bad} mismatch(es)")  exit(1) }
     println("state_batch: observers coalesce per batch and die with their owner")

@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`state_observe(a, b) callback { … }` and `state_unobserve(token)`**: an
+  observer of one or two state cells that has an end. A `computed_s` lives as
+  long as the program; a panel that follows a cell while it is open can now
+  stop when it closes. Batched as `computed_s` is, and safe to stop from
+  inside itself or inside a batch that had marked it.
 - **`scene_refresh` draws a scene on screen once, not three times.** It
   flushed the scene before and after evaluating the bindings and then
   presented it, which flushes again; the first two were only to track shapes

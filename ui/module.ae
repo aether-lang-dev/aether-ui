@@ -61,7 +61,7 @@ exports (
     ui_state, ui_get, ui_set, text_bound,
     ui_state_s, ui_get_s, ui_set_s, ui_state_i, ui_get_i, ui_set_i,
     ui_state_b, ui_get_b, ui_set_b,
-    ui_state_list, ui_get_list, ui_set_list, each_bind, computed_s, ui_batch,
+    ui_state_list, ui_get_list, ui_set_list, each_bind, computed_s, ui_batch, state_observe, state_unobserve,
     bind_text, bind_text_fmt, bind_enabled, bind_hidden, bind_value,
     set_text, get_text, set_toggle, get_toggle,
     set_button_label, set_hidden, set_window_title,
@@ -2776,6 +2776,10 @@ _state_hub() -> ptr {
 // Register cb to run when cell a or b (0 = none) is set. owner > 0 ties its
 // life to that widget.
 _state_observe(a: int, b: int, owner: Widget, cb: @keep fn) {
+    _o = _state_observe_kept(a, b, owner, cb)
+}
+
+_state_observe_kept(a: int, b: int, owner: Widget, cb: @keep fn) -> ptr {
     hub = _state_hub() as *StateHub
     o = malloc(sizeof(StateObs)) as *StateObs
     o.a = a
@@ -2785,6 +2789,33 @@ _state_observe(a: int, b: int, owner: Widget, cb: @keep fn) {
     o.dirty = 0
     o.dead = 0
     _ = list.add(hub.obs, o as ptr)
+    return o as ptr
+}
+
+// state_observe(a, b, cb) -> token: run cb whenever cell a or b is set (0 for
+// no second cell), until state_unobserve(token). Inside a ui_batch it runs
+// once, at the batch's close, however many of its cells were set. What
+// computed_s is made of, for an observer that has an end: a panel that
+// follows a cell while it is open stops following when it closes, where a
+// computed_s lives as long as the program.
+//
+//   following = state_observe(selection, 0) callback { refill(panel) }
+//   …
+//   state_unobserve(following)        // the token is spent: not to be used again
+state_observe(a: int, b: int, cb: @keep fn) -> ptr {
+    bb = b
+    if bb == a { bb = 0 }
+    return _state_observe_kept(a, bb, NO_WIDGET, cb)
+}
+
+// Stop an observer: it is not run again, not even by a batch that had
+// marked it. May be called from inside the observer itself.
+state_unobserve(token: ptr) {
+    if token == null { return }
+    o = token as *StateObs
+    o.dead = 1
+    o.dirty = 0
+    _state_hub_compact(_state_hub())
 }
 
 _state_obs_live(op: ptr) -> int {
