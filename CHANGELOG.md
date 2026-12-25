@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A shadow's blurred mask reaches vg's own rasteriser as bytes.** It was
+  kept by its element as base64 and decoded on every draw. A page with a few
+  cards at 1600x1200 took 42 ms on a Mac mini and takes 19; the pixels are
+  the same.
 - **A curve is cut into the chords its size asks for** (`vgcore.flatten`),
   on the toolkit's canvas and in vg's own rasteriser alike: a handful for an
   icon, dozens for a curve across a window, none further than a tenth of a

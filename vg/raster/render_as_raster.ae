@@ -55,6 +55,7 @@ import vg.backend.dispatch
 
 extern free(p: ptr)
 extern malloc(size: int) -> ptr
+extern memcpy(dst: ptr, src: ptr, n: int) -> ptr
 extern lrint(x: float) -> long
 
 // ─── render_as_raster ────────────────────────────────────────────
@@ -265,6 +266,8 @@ invoke_shape_filler(cb: fn, buf: ptr, w: int, h: int,
 // the element. kind: 0 = circle (bw==bh==2r), 1 = rect.
 
 struct ShadowCache {
+    raw: ptr           // the same pixels as bytes (straight RGBA), kept with the
+                       //   cache for a backend that takes them as they are
     b64: string
     out_w: int
     out_h: int
@@ -363,6 +366,9 @@ render_shadow_path(ctx: ptr, backend: ptr, kind: int,
         b64 = utils.base64_encode_bytes(enc, pc)
 
         c = malloc(sizeof(ShadowCache)) as *ShadowCache
+        // (a copy of its own: the buffers above are the encoder's to free)
+        c.raw = malloc(pc)
+        _cp = memcpy(c.raw, bytes.data(pixels), pc)
         c.b64 = b64
         c.out_w = buf_w
         c.out_h = buf_h
@@ -383,6 +389,9 @@ render_shadow_path(ctx: ptr, backend: ptr, kind: int,
     _o3 = map.put(opts, "w", string.from_int(c.out_w))
     _o4 = map.put(opts, "h", string.from_int(c.out_h))
     _o5 = map.put(opts, "rawPixels", c.b64)
+    // The bytes themselves beside their base64: a backend that reads
+    // "rawBytes" need not decode a picture it was given the last time too.
+    if c.raw != null { _o6 = map.put(opts, "rawBytes", c.raw) }
     drawn = dispatch.dispatch_raster(backend, opts)
     map.free(opts)
     if drawn != null { }

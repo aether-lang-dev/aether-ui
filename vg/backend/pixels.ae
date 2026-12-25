@@ -1130,15 +1130,23 @@ px_text(p: ptr, opts: ptr) -> ptr {
 // raster: base64 RGBA (straight), w x h, blitted 1:1 at (x, y).
 px_raster(p: ptr, opts: ptr) -> ptr {
     b = p as *PxBackend
-    raw = _os(opts, "rawPixels")
-    if string.length(raw) == 0 { return _fresh() }
     w = _oi(opts, "w", 0)
     h = _oi(opts, "h", 0)
     if w <= 0 || h <= 0 { return _fresh() }
-    pixels, n, e = utils.base64_decode(raw)
-    if e != "" { return _fresh() }
-    if n < w * h * 4 { return _fresh() }
-    src = aether_ui_string_ptr(pixels)
+    // The bytes as they are when the op carries them (a shadow's mask, kept
+    // by its element between draws); else from the base64.
+    src, _hr = map.get(opts, "rawBytes")
+    pixels = ""
+    if src == null {
+        raw = _os(opts, "rawPixels")
+        if string.length(raw) == 0 { return _fresh() }
+        n = 0
+        e = ""
+        pixels, n, e = utils.base64_decode(raw)
+        if e != "" { return _fresh() }
+        if n < w * h * 4 { return _fresh() }
+        src = aether_ui_string_ptr(pixels)
+    }
     if b.s != 1.0 {
         // Scaled up onto the buffer, from where it was to be blitted.
         o = map.new()
