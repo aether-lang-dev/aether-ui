@@ -911,6 +911,33 @@ _span(cov: ptr, xa: float, xb: float, wgt: float, fw: float) {
 _composite_row(b: *PxBackend, y: int, x0: int, x1: int) {
     cov = b.cov
     row = y * b.w
+    if b.paint == 0 && b.clip == null && b.mask_mode == 0 {
+        // One colour, nothing to clip by: the common case, with the colour's
+        // bytes worked out once for the pixels it covers whole.
+        buf = b.target
+        ir = (b.cr + 0.5) as int
+        ig = (b.cg + 0.5) as int
+        ib = (b.cb + 0.5) as int
+        whole = 0
+        if b.ca >= 0.999 { whole = 1 }
+        for (x = x0; x <= x1; x++) {
+            c = floatarr.get_unchecked(cov, x)
+            if c <= 0.0 { continue }
+            floatarr.set_unchecked(cov, x, 0.0)
+            o = (row + x) * 4
+            if whole == 1 && c >= 0.999 {
+                _1 = mem.set_byte_unchecked(buf, o, ir)
+                _2 = mem.set_byte_unchecked(buf, o + 1, ig)
+                _3 = mem.set_byte_unchecked(buf, o + 2, ib)
+                _4 = mem.set_byte_unchecked(buf, o + 3, 255)
+                continue
+            }
+            if c > 1.0 { c = 1.0 }
+            _blend(buf, o, b.cr, b.cg, b.cb, b.ca * c)
+        }
+        floatarr.set_unchecked(cov, x1 + 1, 0.0)
+        return
+    }
     for (x = x0; x <= x1; x++) {
         c = floatarr.get_unchecked(cov, x)
         if c <= 0.0 { continue }
