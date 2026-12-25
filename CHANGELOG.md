@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **vg's own rasteriser draws serif text in a serif face** (`system_face_of`:
+  DejaVu Serif; Times New Roman), for a family that says so and for a text
+  with no family, which is serif on the canvas too. `svg_pixels` no longer
+  chooses one bold font for a whole SVG. The corpus mean against librsvg is
+  3.92, with 196 of 208 good.
 - **vg's own rasteriser draws a radial gradient as the ellipse it is, from its
   focal point**: two radii, the turn of their axes, and `fx`/`fy`. It drew
   every one as a circle about its centre. The four `radial_ellipse_*` files

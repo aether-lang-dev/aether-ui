@@ -191,10 +191,11 @@ words() {
     }
     ok("the word draws", maxx > minx)
     near("a middle-anchored word is centred on its x", (minx + maxx) / 2, 100, 2)
-    // the face it was drawn in: the machine's regular one where it has one
-    // (no font was chosen here), else the outline font found
+    // the face it was drawn in: the machine's regular serif one where it has
+    // one (no font was chosen here, and a text with no family is serif, as
+    // the canvas draws it), else the outline font found
     says = vg.text_paths_width("Options", 20.0)
-    face = vg.system_face(0, 0, 0)
+    face = vg.system_face_of(0, 0, 0, 1)
     if face != null { says = vg.text_paths_width_in(face, "Options", 20.0) }
     near("and is as wide as the font says", maxx - minx + 1, says as int, 3)
 }

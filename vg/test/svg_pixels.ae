@@ -33,7 +33,8 @@ main() {
         println("svg_pixels: cannot read ${args_get(1)}: ${err}")
         exit(2)
     }
-    _f = vg.use_font("fonts/DejaVuSans-Bold.ttf")
+    // No font chosen: each text is in a face of the machine's own for its
+    // weight, slant, pitch and family, as a live scene's is.
     w = size
     h = size
     ar = loader.svg_aspect_ratio(svg)

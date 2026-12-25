@@ -1340,7 +1340,15 @@ px_text(p: ptr, opts: ptr) -> ptr {
     // The face: the one the program chose (use_font), else one of the
     // machine's for this text's weight, slant and pitch, else the one found.
     ptr face = null
-    if vg.font_chosen() == 0 { face = vg.system_face(_oi(opts, "bold", 0), _oi(opts, "italic", 0), _oi(opts, "monospace", 0)) }
+    if vg.font_chosen() == 0 {
+        // a serif face for a family that says so ("serif", Times, Georgia),
+        // which "sans-serif" does not
+        fam = string.to_lower(_os(opts, "fontFamily"))
+        serif = 0
+        if string.contains(fam, "times") == 1 || string.contains(fam, "georgia") == 1 { serif = 1 }
+        if string.contains(fam, "serif") == 1 && string.contains(fam, "sans") == 0 { serif = 1 }
+        face = vg.system_face_of(_oi(opts, "bold", 0), _oi(opts, "italic", 0), _oi(opts, "monospace", 0), serif)
+    }
     if k > 0.0 {
         adv = aether_ui_text_measure(size, txt)
         if adv <= 0.0 { adv = string.length(txt) * size * 0.6 }

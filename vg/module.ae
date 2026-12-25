@@ -48,7 +48,7 @@ exports (
     image_set_pixels, image_set_bytes, image_set_fit, image_pixel_w, image_pixel_h, image_box,
     use_font, typeface, outline_font, text_paths, text_paths_width, text_paths_ascent, text_paths_descent,
     font_open, text_paths_in, text_path_in, text_paths_width_in, text_paths_ascent_in, text_paths_descent_in, text_path, text_path_anchored,
-    text_polypath, text_polypath_in, text_polypath_chords, text_polypath_chords_in, font_chosen, system_face,
+    text_polypath, text_polypath_in, text_polypath_chords, text_polypath_chords_in, font_chosen, system_face, system_face_of,
     fill, stroke, opacity, transform, linecap, linejoin,
     // Definitions and CSS for the scene; a shape's clip path, class and id.
     defs, css, clip_path, clip_rect, css_class, css_id,
@@ -1120,19 +1120,27 @@ _use_font(path: string) -> int {
 
 // system_face(bold, italic, monospace) — a face of the machine's own for a
 // text of that weight, slant and pitch, as an outline font: DejaVu on Linux
-// and FreeBSD, Arial and Courier New on macOS and Windows. Found once and
+// and FreeBSD, Arial and Courier New on macOS and Windows (system_face_of
+// has serif ones too). Found once and
 // kept. Null when the machine has none of them (the callers fall back to the
 // one outline font). What it is not: the platform's own UI face, a family
 // asked for by name, or any shaping.
 system_face(bold: int, italic: int, monospace: int) -> ptr {
+    return system_face_of(bold, italic, monospace, 0)
+}
+
+// The same with a serif face asked for (DejaVu Serif; Times New Roman), for
+// a text whose family says so. A monospace one is monospace whatever else.
+system_face_of(bold: int, italic: int, monospace: int, serif: int) -> ptr {
     k = 0
     if bold == 1 { k = k + 1 }
     if italic == 1 { k = k + 2 }
     if monospace == 1 { k = k + 4 }
+    if serif == 1 && monospace == 0 { k = k + 8 }
     if g_faces == null {
-        g_faces = malloc(8 * 8)
-        g_faces_tried = malloc(8 * 8)
-        for (i = 0; i < 8; i++) {
+        g_faces = malloc(12 * 8)
+        g_faces_tried = malloc(12 * 8)
+        for (i = 0; i < 12; i++) {
             _z1 = mem.set_ptr_unchecked(g_faces, i * 8, null)
             _z2 = mem.set_long_unchecked(g_faces_tried, i * 8, 0)
         }
@@ -1151,9 +1159,13 @@ system_face(bold: int, italic: int, monospace: int) -> ptr {
     return null
 }
 
-// The i-th place to look for style k (1 bold, 2 italic, 4 monospace).
+// The i-th place to look for style k (1 bold, 2 italic, 4 monospace, 8 serif).
 _system_face_path(k: int, i: int) -> string {
     dj = "DejaVuSans"
+    if k == 8 { dj = "DejaVuSerif" }
+    if k == 9 { dj = "DejaVuSerif-Bold" }
+    if k == 10 { dj = "DejaVuSerif-Italic" }
+    if k == 11 { dj = "DejaVuSerif-BoldItalic" }
     if k == 1 { dj = "DejaVuSans-Bold" }
     if k == 2 { dj = "DejaVuSans-Oblique" }
     if k == 3 { dj = "DejaVuSans-BoldOblique" }
@@ -1174,6 +1186,10 @@ _system_face_path(k: int, i: int) -> string {
     if k == 5 { mac = "Courier New Bold"; win = "courbd" }
     if k == 6 { mac = "Courier New Italic"; win = "couri" }
     if k == 7 { mac = "Courier New Bold Italic"; win = "courbi" }
+    if k == 8 { mac = "Times New Roman"; win = "times" }
+    if k == 9 { mac = "Times New Roman Bold"; win = "timesbd" }
+    if k == 10 { mac = "Times New Roman Italic"; win = "timesi" }
+    if k == 11 { mac = "Times New Roman Bold Italic"; win = "timesbi" }
     if i == 4 { return "/System/Library/Fonts/Supplemental/${mac}.ttf" }
     if i == 5 { return "C:/Windows/Fonts/${win}.ttf" }
     return ""
