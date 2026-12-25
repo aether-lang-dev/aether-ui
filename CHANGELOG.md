@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **vg's own rasteriser draws a radial gradient as the ellipse it is, from its
+  focal point**: two radii, the turn of their axes, and `fx`/`fy`. It drew
+  every one as a circle about its centre. The four `radial_ellipse_*` files
+  score 0.0 to 0.1 against librsvg (3.9 to 37.5 before) and the corpus mean is
+  4.52, with 195 of 208 good.
 - **Even-odd fills go through the exact-area fill too** (`cover_row_rule`
   folds the running sum), and the sub-scanline filler is gone from
   `vg.backend.pixels`: one way to fill, under either rule. The budget showed

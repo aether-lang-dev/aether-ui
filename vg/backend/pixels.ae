@@ -32,11 +32,12 @@
 // without fringes that way); pixels_straight() converts it for a host that
 // wants straight alpha, pixels_premultiplied() hands it over as it is.
 //
-// Effective, not requested: text draws in the ONE outline font vg has (the
-// fontFamily / bold / italic / monospace opts are not separate faces here),
-// and an anchored text is re-anchored with that font's own advance, so
-// "middle" is centred on what is drawn. Radial gradients take centre and
-// radius (a focal point, or an elliptical rx / ry, draws as the circle).
+// Effective, not requested: text draws in a face of the machine's for its
+// weight, slant and pitch (vg.system_face), or the one font the program
+// chose (use_font): not a family asked for by name. An anchored text is
+// re-anchored with that face's own advance, so "middle" is centred on what
+// is drawn. A radial gradient is the ellipse it is given (two radii and the
+// turn of their axes), from its focal point.
 
 exports (
     pixels_backend_new, pixels_clear, pixels_width, pixels_height,
@@ -107,6 +108,13 @@ struct PxBackend {
     font_ctx: ptr    // identity context, for flattening glyph outlines
     s: float         // buffer pixels to one unit of the ops (pixels_set_scale); 1.0
     cv: ptr          // vgcore.cover: the patch nonzero fills are worked out in
+    g_rx: float      // a radial gradient's two radii, the turn of its axes
+    g_ry: float      //   (cosine and sine), and its focal point in the space
+    g_cos: float     //   where the gradient is the unit circle
+    g_sin: float
+    g_fx: float
+    g_fy: float
+    g_focal: int     // 1 when the focal point is not the centre
     n_fills: int     // since pixels_clear: shapes filled,
     n_edges_all: int //   the edges they were made of,
     n_rows: int      //   rows composited,
@@ -396,11 +404,41 @@ _set_gradient(b: *PxBackend, opts: ptr, prefix: string, grad_type: string) -> in
         b.gx1 = _of(opts, string.concat(prefix, "CX"), 0.0)
         b.gy1 = _of(opts, string.concat(prefix, "CY"), 0.0)
         b.gx2 = _of(opts, string.concat(prefix, "R"), 0.0)
-        if b.gx2 <= 0.0 {
-            rx = _of(opts, string.concat(prefix, "RX"), 0.0)
-            ry = _of(opts, string.concat(prefix, "RY"), 0.0)
-            b.gx2 = rx
-            if ry > rx { b.gx2 = ry }
+        // The ellipse it is, when the op says: two radii and the turn of
+        // their axes; else the circle of R.
+        b.g_rx = _of(opts, string.concat(prefix, "RX"), 0.0)
+        b.g_ry = _of(opts, string.concat(prefix, "RY"), 0.0)
+        if b.g_rx <= 0.0 || b.g_ry <= 0.0 {
+            b.g_rx = b.gx2
+            b.g_ry = b.gx2
+        }
+        if b.gx2 <= 0.0 { b.gx2 = b.g_rx }
+        rot = _of(opts, string.concat(prefix, "ROT"), 0.0)
+        b.g_cos = 1.0
+        b.g_sin = 0.0
+        if rot != 0.0 {
+            // (the C library's cosine and sine: a turned gradient is the one
+            // thing here that may differ in a last bit from machine to machine)
+            b.g_cos = math.cos(rot * math.pi() / 180.0)
+            b.g_sin = math.sin(rot * math.pi() / 180.0)
+        }
+        // The focal point, where the gradient starts: in the unit circle's
+        // space, and held just inside it (SVG 1.1's rule for one outside).
+        b.g_focal = 0
+        b.g_fx = 0.0
+        b.g_fy = 0.0
+        if b.g_rx > 0.0 && b.g_ry > 0.0 {
+            fx = _of(opts, string.concat(prefix, "FX"), b.gx1) - b.gx1
+            fy = _of(opts, string.concat(prefix, "FY"), b.gy1) - b.gy1
+            ux = (fx * b.g_cos + fy * b.g_sin) / b.g_rx
+            uy = (fy * b.g_cos - fx * b.g_sin) / b.g_ry
+            fl = math.sqrt(ux * ux + uy * uy)
+            if fl > 0.0001 {
+                if fl > 0.99 { ux = ux * 0.99 / fl; uy = uy * 0.99 / fl }
+                b.g_fx = ux
+                b.g_fy = uy
+                b.g_focal = 1
+            }
         }
     } else {
         b.paint = 1
@@ -429,10 +467,26 @@ _grad_at(b: *PxBackend, x: float, y: float) {
         l2 = dx * dx + dy * dy
         if l2 > 0.0 { t = ((x - b.gx1) * dx + (y - b.gy1) * dy) / l2 }
     } else {
-        if b.gx2 > 0.0 {
+        if b.g_rx > 0.0 && b.g_ry > 0.0 {
             ex = x - b.gx1
             ey = y - b.gy1
-            t = math.sqrt(ex * ex + ey * ey) / b.gx2
+            ux = (ex * b.g_cos + ey * b.g_sin) / b.g_rx
+            uy = (ey * b.g_cos - ex * b.g_sin) / b.g_ry
+            if b.g_focal == 0 {
+                t = math.sqrt(ux * ux + uy * uy)
+            } else {
+                // how far along the ray from the focal point through here
+                // the unit circle is: this point is 1 / that of the way
+                qx = ux - b.g_fx
+                qy = uy - b.g_fy
+                qa = qx * qx + qy * qy
+                if qa > 0.0 {
+                    qb = qx * b.g_fx + qy * b.g_fy
+                    qc = b.g_fx * b.g_fx + b.g_fy * b.g_fy - 1.0
+                    far = (math.sqrt(qb * qb - qa * qc) - qb) / qa
+                    if far > 0.0 { t = 1.0 / far }
+                }
+            }
         }
     }
     _ramp_at(b, t)

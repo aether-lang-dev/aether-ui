@@ -39,7 +39,6 @@ Status 2026-12-25: tier 2 exists behind a flag; native stays the default.
   asked for by name, and there is no shaping or fallback. So text is not the
   same bytes from one OS to the next unless the program chooses its font
   (`use_font`), as the reference scenes do.
-- A radial gradient's focal point and elliptical radii are not drawn.
 - A `video_region`'s frames are drawn over the scene, whatever their z.
 - Each frame is the whole scene drawn again and the whole buffer blitted.
 

@@ -77,7 +77,6 @@ extern malloc(size: int) -> ptr
 // scenes are made. What it does not do as native does, for now:
 //   - text is in a face of the machine's for its weight and slant (DejaVu,
 //     Arial), or the one the program chose: not the platform's own UI face;
-//   - a radial gradient's focal point and elliptical radii are not drawn;
 //   - a video_region's frames are drawn over the scene, whatever their z.
 //
 // vg_renderer_effective(node) says which one a scene is drawn by: ask it,
