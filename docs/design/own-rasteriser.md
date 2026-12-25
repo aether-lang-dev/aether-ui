@@ -36,8 +36,8 @@ Status 2026-12-25: tier 2 exists behind a flag; native stays the default.
 - `tests/vgpaint_demo`: the same live scenes and the same pixels asked for,
   once drawn natively and once by the own rasteriser. `ci.sh` runs both on
   macOS, Linux and the iPhone simulator; run by hand on Windows (2026-12-25,
-  12 of 12 both ways, before the last three checks were added); not yet on
-  Android, which cannot be built on the lab machines.
+  15 of 15 both ways); not yet on Android, which cannot be built on the lab
+  machines.
 - `benchmarks/vg_bench.sh`: what it costs (`benchmarks/vg_bench_results.md`).
 
 ## What own does not do as native does
