@@ -34,6 +34,32 @@ main() {
     uidriver.wait_server()
 
     spec.describe(fw, "sheets over AetherUIDriver") {
+        // A key a person types goes to the sheet while one is up. On AppKit
+        // run headless the sheet is presented to nobody, and the key went to
+        // the window behind it (found by Grove: a grid's cursor moved under
+        // its own dialog).
+        spec.it("a key typed with a sheet up is not heard by the window behind it") callback {
+            mc = uidriver.widget_id_of("canvas", "")
+            uidriver.focus_widget(mc)
+            sleep(200)
+            uidriver.post_ok("/window/key?combo=Down&real=1", "Down, no sheet")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "behind: 1 Down", 30), "the window's canvas hears it")
+            o = uidriver.widget_id_by_text("open sheet")
+            uidriver.post_ok("/widget/${o}/click", "open the sheet")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "status: open", 20), "the sheet is up")
+            uidriver.post_ok("/window/key?combo=Down&real=1", "Down, sheet up")
+            uidriver.post_ok("/window/key?combo=Down&real=1", "and again")
+            sleep(300)
+            spec.assert_true(string.contains(uidriver.get_body("/widgets"), "behind: 1 Down"), "the canvas behind heard neither")
+            c = uidriver.widget_id_by_text("close sheet")
+            uidriver.post_ok("/widget/${c}/click", "dismiss it")
+            sleep(300)
+            uidriver.focus_widget(mc)
+            sleep(200)
+            uidriver.post_ok("/window/key?combo=Down&real=1", "Down, sheet gone")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "behind: 2 Down", 30), "and hears the next")
+        }
+
         spec.it("starts with no sheet body registered") callback {
             b = uidriver.get_body("/widgets")
             n = uidriver.count_occurrences(b, "\"text\":\"Inside the sheet\"")
@@ -63,11 +89,11 @@ main() {
             sleep(200)
             // (A button takes no keyboard on an iPhone: the sheet's canvas has it.)
             at = uidriver.focused_widget()
-            spec.assert_true(at == ok || at == uidriver.widget_id_of("canvas", ""), "something in the sheet: ${at}")
+            spec.assert_true(at == ok || at == uidriver.widget_id_last_of("canvas", ""), "something in the sheet: ${at}")
         }
 
         spec.it("an arrow reaches a focused canvas in the sheet") callback {
-            cv = uidriver.widget_id_of("canvas", "")
+            cv = uidriver.widget_id_last_of("canvas", "")
             uidriver.focus_widget(cv)
             sleep(200)
             spec.assert_eq(uidriver.focused_widget(), cv, "the canvas")

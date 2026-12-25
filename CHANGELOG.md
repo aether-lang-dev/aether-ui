@@ -937,6 +937,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A key typed with a sheet up no longer reaches the window behind it when
+  nothing is shown** (`AETHER_UI_HEADLESS`): AppKit, GTK4 and Win32 each
+  present a sheet to nobody then, and a real key (`/window/key?real=1`) went
+  to whatever had the focus in the main window; on AppKit and GTK4 the focus
+  asked after was the main window's too. The sheet is now where the keyboard
+  is, shown or not. Found by Grove (a grid's cursor moved under its own
+  dialog). `sheet_demo`'s spec has the case. UIKit and Android not looked at.
+
 - **A stroke thinner than a pixel is held to a pixel of the buffer it is
   drawn in.** `map_stroke_width` widened it to one canvas unit and faded it;
   drawn at a scale (the own rasteriser on a screen of two pixels to a point)

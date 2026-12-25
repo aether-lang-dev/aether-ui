@@ -37,6 +37,13 @@ main() {
         status = text("status: idle")
         keys = text("keys: none")
         drawn = text("canvas: none")
+        // A canvas of the window's own that hears the arrows while it has
+        // the focus: and none while a sheet is up, wherever the focus was
+        // left behind it.
+        behind = text("behind: 0")
+        behind_n = 0
+        mc = ui.canvas_create(120, 20)
+        ui.canvas_on_key(mc, |k: string| { behind_n = behind_n + 1; ui.set_text(behind, "behind: ${behind_n} ${k}") })
         // The app's shortcut and its key handler: heard whichever of its
         // windows the keyboard is in, the sheet too.
         ui.shortcut("Ctrl+J") callback { heard = heard + 1; ui.set_text(keys, "keys: Ctrl+J ${heard}") }

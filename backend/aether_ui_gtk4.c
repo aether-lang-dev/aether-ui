@@ -6974,8 +6974,13 @@ static void on_window_active(GtkWindow* w, GParamSpec* ps, gpointer data) {
     (void)ps; (void)data;
     if (gtk_window_is_active(w)) aeui_window_is_front(w);
 }
+// The sheet that is up when no window is shown to say so: headless, a sheet
+// is realized and not mapped, but it is still where the keyboard is, and the
+// window behind it must not hear a key meant for it. Weak: gone with the sheet.
+static GtkWindow* aeui_sheet_headless = NULL;
 static GtkWindow* aeui_key_window(void) {
     if (aeui_front && gtk_widget_get_mapped(GTK_WIDGET(aeui_front))) return aeui_front;
+    if (aeui_sheet_headless) return aeui_sheet_headless;
     return aeui_window_by_id(1);
 }
 
@@ -7801,6 +7806,7 @@ void aether_ui_sheet_present_impl(int handle) {
     const char* headless = getenv("AETHER_UI_HEADLESS");
     if (headless && headless[0] && headless[0] != '0') {
         gtk_widget_realize(win);
+        g_set_weak_pointer(&aeui_sheet_headless, GTK_WINDOW(win));
         return;
     }
     aeui_window_is_front(GTK_WINDOW(win));
@@ -7810,6 +7816,7 @@ void aether_ui_sheet_present_impl(int handle) {
 void aether_ui_sheet_dismiss_impl(int handle) {
     GtkWidget* win = aether_ui_get_widget(handle);
     if (win && GTK_IS_WINDOW(win)) {
+        if (aeui_sheet_headless == GTK_WINDOW(win)) g_clear_weak_pointer(&aeui_sheet_headless);
         gtk_window_close(GTK_WINDOW(win));
     }
 }

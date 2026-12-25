@@ -11643,11 +11643,20 @@ void aether_ui_sheet_set_body_impl(int handle, int root_handle) {
     aether_ui_window_set_body_impl(handle, root_handle);
 }
 
+// The sheet that is up when no window is shown to say so: headless, a sheet
+// is made and not shown, but it is still where the keyboard is, and the
+// window behind it must not hear a key meant for it.
+static HWND w32_sheet_headless = NULL;
+
 void aether_ui_sheet_present_impl(int handle) {
+    Widget* w = widget_at(handle);
+    if (w && aeui_is_headless()) w32_sheet_headless = w->hwnd;
     aether_ui_window_show_impl(handle);
 }
 
 void aether_ui_sheet_dismiss_impl(int handle) {
+    Widget* w = widget_at(handle);
+    if (w && w->hwnd == w32_sheet_headless) w32_sheet_headless = NULL;
     aether_ui_window_close_impl(handle);
 }
 
@@ -17484,6 +17493,11 @@ static LRESULT CALLBACK driver_host_proc(HWND hwnd, UINT msg,
             int shift = kmods & 1, ctrl = (kmods >> 1) & 1, alt = (kmods >> 2) & 1, super = (kmods >> 3) & 1;
             HWND target = GetFocus();
             if (!target && app_count > 0) target = apps[0].hwnd;
+            // To the sheet while one is up (headless, where it is not shown
+            // and so took no focus): the window behind hears nothing typed.
+            if (w32_sheet_headless && !IsWindow(w32_sheet_headless)) w32_sheet_headless = NULL;
+            if (w32_sheet_headless && target != w32_sheet_headless && !IsChild(w32_sheet_headless, target))
+                target = w32_sheet_headless;
             ctx->retval = 0;
             if (vk && target) {
                 UINT sc = MapVirtualKeyW((UINT)vk, MAPVK_VK_TO_VSC);
