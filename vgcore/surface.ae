@@ -8,7 +8,7 @@
 //
 // Nothing of the toolkit and nothing of vg (ci.sh keeps it so).
 
-exports ( surface_blend, surface_put, surface_unpremul, surface_straight, surface_pixel, surface_over, surface_under, surface_image, surface_blit, surface_sample )
+exports ( surface_blend, surface_put, surface_unpremul, surface_straight, surface_pixel, surface_over, surface_over_in, surface_straight_in, surface_clear_in, surface_under, surface_image, surface_blit, surface_sample )
 
 import std.mem
 import std.math
@@ -102,6 +102,60 @@ surface_over(layer: ptr, dst: ptr, n: int, alpha: float) {
     }
 }
 
+// surface_over for the pixels of a rectangle alone (x0, y0 inside; x1, y1
+// one past) of two w-wide surfaces.
+surface_over_in(layer: ptr, dst: ptr, w: int, x0: int, y0: int, x1: int, y1: int, alpha: float) {
+    if alpha <= 0.0 { return }
+    for (y = y0; y < y1; y++) {
+        for (x = x0; x < x1; x++) {
+            o = (y * w + x) * 4
+            la = mem.get_byte_unchecked(layer, o + 3)
+            if la == 0 { continue }
+            sa = la / 255.0 * alpha
+            k = 1.0 - sa
+            _1 = mem.set_byte_unchecked(dst, o, (mem.get_byte_unchecked(layer, o) * alpha + mem.get_byte_unchecked(dst, o) * k + 0.5) as int)
+            _2 = mem.set_byte_unchecked(dst, o + 1, (mem.get_byte_unchecked(layer, o + 1) * alpha + mem.get_byte_unchecked(dst, o + 1) * k + 0.5) as int)
+            _3 = mem.set_byte_unchecked(dst, o + 2, (mem.get_byte_unchecked(layer, o + 2) * alpha + mem.get_byte_unchecked(dst, o + 2) * k + 0.5) as int)
+            _4 = mem.set_byte_unchecked(dst, o + 3, (la * alpha + mem.get_byte_unchecked(dst, o + 3) * k + 0.5) as int)
+        }
+    }
+}
+
+// surface_straight for the pixels of a rectangle alone.
+surface_straight_in(src: ptr, dst: ptr, w: int, x0: int, y0: int, x1: int, y1: int) {
+    for (y = y0; y < y1; y++) {
+        for (x = x0; x < x1; x++) {
+            o = (y * w + x) * 4
+            a = mem.get_byte_unchecked(src, o + 3)
+            if a == 0 {
+                _1 = mem.set_byte_unchecked(dst, o, 0)
+                _2 = mem.set_byte_unchecked(dst, o + 1, 0)
+                _3 = mem.set_byte_unchecked(dst, o + 2, 0)
+                _4 = mem.set_byte_unchecked(dst, o + 3, 0)
+            } else {
+                if a == 255 {
+                    _5 = mem.set_byte_unchecked(dst, o, mem.get_byte_unchecked(src, o))
+                    _6 = mem.set_byte_unchecked(dst, o + 1, mem.get_byte_unchecked(src, o + 1))
+                    _7 = mem.set_byte_unchecked(dst, o + 2, mem.get_byte_unchecked(src, o + 2))
+                } else {
+                    _8 = mem.set_byte_unchecked(dst, o, surface_unpremul(mem.get_byte_unchecked(src, o), a))
+                    _9 = mem.set_byte_unchecked(dst, o + 1, surface_unpremul(mem.get_byte_unchecked(src, o + 1), a))
+                    _10 = mem.set_byte_unchecked(dst, o + 2, surface_unpremul(mem.get_byte_unchecked(src, o + 2), a))
+                }
+                _11 = mem.set_byte_unchecked(dst, o + 3, a)
+            }
+        }
+    }
+}
+
+// Every pixel of a rectangle of a w-wide surface back to nothing.
+surface_clear_in(buf: ptr, w: int, x0: int, y0: int, x1: int, y1: int) {
+    if x0 >= x1 { return }
+    for (y = y0; y < y1; y++) {
+        _f = mem.fill_at(buf, ((y * w + x0) * 4) as long, 0, ((x1 - x0) * 4) as long)
+    }
+}
+
 // The premultiplied pixel at byte offset `o` of `src` over the
 // premultiplied (r, g, b, a) so far, in whole numbers: how a stack of layers
 // is read as one picture, lowest first, without drawing it anywhere.
@@ -115,14 +169,16 @@ surface_under(src: ptr, o: int, r: int, g: int, bl: int, a: int) -> (int, int, i
 }
 
 // A straight RGBA8 picture, sw x sh, pixel for pixel with its corner at
-// (x0, y0), through the clip.
-surface_blit(buf: ptr, w: int, h: int, clip: ptr, src: ptr, sw: int, sh: int, x0: int, y0: int) {
+// (x0, y0), through the clip. Only the pixels of the rectangle (bx0, by0
+// inside; bx1, by1 one past) are touched: the whole surface, or the part of
+// it being drawn.
+surface_blit(buf: ptr, w: int, bx0: int, by0: int, bx1: int, by1: int, clip: ptr, src: ptr, sw: int, sh: int, x0: int, y0: int) {
     for (j = 0; j < sh; j++) {
         ty = y0 + j
-        if ty < 0 || ty >= h { continue }
+        if ty < by0 || ty >= by1 { continue }
         for (i = 0; i < sw; i++) {
             tx = x0 + i
-            if tx < 0 || tx >= w { continue }
+            if tx < bx0 || tx >= bx1 { continue }
             so = (j * sw + i) * 4
             surface_put(buf, w, clip, tx, ty, mem.get_byte_unchecked(src, so) * 1.0, mem.get_byte_unchecked(src, so + 1) * 1.0,
                         mem.get_byte_unchecked(src, so + 2) * 1.0, mem.get_byte_unchecked(src, so + 3) / 255.0)
@@ -132,18 +188,19 @@ surface_blit(buf: ptr, w: int, h: int, clip: ptr, src: ptr, sw: int, sh: int, x0
 
 // A straight RGBA8 picture, pw x ph, scaled onto the rectangle (dx, dy, dw,
 // dh) at `alpha`, through the clip. nearest 1: each pixel the one texel it
-// falls in; 0: the four about it.
-surface_image(buf: ptr, w: int, h: int, clip: ptr, rgba: ptr, pw: int, ph: int, dx: float, dy: float, dw: float, dh: float, alpha: float, nearest: int) {
+// falls in; 0: the four about it. Kept to the rectangle (bx0, by0, bx1,
+// by1) as surface_blit is.
+surface_image(buf: ptr, w: int, bx0: int, by0: int, bx1: int, by1: int, clip: ptr, rgba: ptr, pw: int, ph: int, dx: float, dy: float, dw: float, dh: float, alpha: float, nearest: int) {
     if pw <= 0 || ph <= 0 || rgba == null { return }
     if dw <= 0.0 || dh <= 0.0 { return }
     tx0 = math.floor(dx) as int
     ty0 = math.floor(dy) as int
     tx1 = math.ceil(dx + dw) as int
     ty1 = math.ceil(dy + dh) as int
-    if tx0 < 0 { tx0 = 0 }
-    if ty0 < 0 { ty0 = 0 }
-    if tx1 > w { tx1 = w }
-    if ty1 > h { ty1 = h }
+    if tx0 < bx0 { tx0 = bx0 }
+    if ty0 < by0 { ty0 = by0 }
+    if tx1 > bx1 { tx1 = bx1 }
+    if ty1 > by1 { ty1 = by1 }
     sx = pw / dw
     sy = ph / dh
     for (ty = ty0; ty < ty1; ty++) {

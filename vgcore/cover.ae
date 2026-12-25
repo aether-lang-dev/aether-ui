@@ -34,7 +34,7 @@
 // overlap's edge is a little heavier than a true union's. cover_row_rule has
 // even-odd as well, by folding the sum.
 
-exports ( cover_new, cover_free, cover_begin, cover_reset, cover_line, cover_row, cover_row_rule, cover_row_first, cover_row_last )
+exports ( cover_new, cover_free, cover_begin, cover_reset, cover_line, cover_row, cover_row_rule, cover_row_drop, cover_row_first, cover_row_last )
 
 import std.floatarr
 import std.intarr
@@ -348,6 +348,21 @@ cover_row_rule(p: ptr, y: int, cov: ptr, at: int, evenodd: int) -> int {
     c.first = lo
     c.last = stop
     return any
+}
+
+// Row y left unread: its cells cleared and nothing given, for a row the
+// caller is not drawing.
+cover_row_drop(p: ptr, y: int) {
+    c = p as *Cover
+    row = y + 1
+    lo = intarr.get_unchecked(c.lo, row)
+    hi = intarr.get_unchecked(c.hi, row)
+    if lo > hi { return }
+    if lo < 0 { lo = 0 }
+    base = row * c.stride
+    for (x = lo; x <= hi; x++) { floatarr.set_unchecked(c.a, base + x, 0.0) }
+    intarr.set_unchecked(c.lo, row, c.w + 2)
+    intarr.set_unchecked(c.hi, row, -1)
 }
 
 cover_row_first(p: ptr) -> int { c = p as *Cover; return c.first }

@@ -10,6 +10,12 @@
 // the second set from the start and drawn once. The two buffers must be the
 // same bytes. This is the test a cache has to pass before it is trusted.
 //
+// And the same of drawing only what a frame changes (pixels_damage_begin):
+// a kept scene whose backend redraws the damage alone, taken through a run
+// of changes (one shape, some, none, one hidden, all with their opacity,
+// back again), is after each the bytes of a scene drawn in full, in both of
+// the backend's copies of the frame.
+//
 //   PROPERTY_SEEDS=200 build/test_pixels_property     more scenes (default 40)
 //   PROPERTY_SEED=17 ...                              that one alone
 
@@ -17,10 +23,11 @@ import std.string
 import std.mem
 import std.os (os_getenv)
 import vg
-import vg (rect, rrect, circle, line, path, text_anchored, g, fill, stroke, opacity, shadow,
+import vg (rect, rrect, circle, line, path, text_anchored, g, fill, stroke, opacity, shadow, defs, clip_rect,
            element_set_fill, element_set_opacity, element_set_text, node_element)
 import vg.backend.pixels
 import vg.grammar.factories
+import vg.grammar.element
 
 extern exit(code: int)
 extern malloc(size: int) -> ptr
@@ -72,18 +79,21 @@ blob(cx: int, cy: int, r: int) -> string {
 
 // The scene of a seed, its shapes in colour set `set`.
 build(_ctx: ptr, m: *Made, seed: int, set: int) {
+    defs("<linearGradient id='lg' x1='0' y1='0' x2='1' y2='0.4'><stop offset='0' stop-color='#20c060'/><stop offset='1' stop-color='#2040c0c0'/></linearGradient><radialGradient id='rg' cx='0.5' cy='0.5' r='0.5' fx='0.3' fy='0.4'><stop offset='0' stop-color='#ffffff'/><stop offset='1' stop-color='#ff8000'/></radialGradient>")
     rect(0, 0, W, H) { fill("#ffffff") }
     v = seed
     v = next(v)
     count = 6 + v % (MOST - 6)
     for (i = 0; i < count; i++) {
-        v = next(v); kind = v % 7
+        v = next(v); kind = v % 11
         v = next(v); x = (v % (W * 10 - 400)) as float / 10.0
         v = next(v); y = (v % (H * 10 - 300)) as float / 10.0
         v = next(v); a = 6.0 + (v % 500) as float / 10.0
         v = next(v); b = 6.0 + (v % 300) as float / 10.0
-        c = shade(seed, set, i)
-        o = faint(seed, set, i)
+        // (by the place the shape is kept at, which is how check finds it
+        // again: not every turn of the loop keeps one)
+        c = shade(seed, set, m.n)
+        o = faint(seed, set, m.n)
         if kind == 0 { keep(m, rect(x, y, a, b) { fill(c); opacity(o) }) }
         if kind == 1 { keep(m, rrect(x, y, a, b, 5.0) { fill(c); opacity(o); shadow(0, 2, 3, "#00000050") }) }
         if kind == 2 { keep(m, circle(x + 20.0, y + 20.0, b / 2.0 + 3.0) { fill(c); opacity(o) }) }
@@ -91,7 +101,27 @@ build(_ctx: ptr, m: *Made, seed: int, set: int) {
         if kind == 4 { keep(m, path(blob((x + 30.0) as int, (y + 25.0) as int, (b / 2.0 + 6.0) as int)) { fill(c); stroke("#102030", 1.5); opacity(o) }) }
         if kind == 5 {
             _t = mem.set_byte_unchecked(m.texts, m.n, 1)
-            keep(m, text_anchored(x, y + 20.0, 9.0 + b / 4.0, "", label(seed, set, i)) { fill(c); opacity(o) })
+            keep(m, text_anchored(x, y + 20.0, 9.0 + b / 4.0, "", label(seed, set, m.n)) { fill(c); opacity(o) })
+        }
+        // Shapes that are not changed themselves and are drawn again in part
+        // when one over or under them is: a gradient stepped along its rows,
+        // one worked out pixel by pixel, a layer at an opacity with a
+        // changing shape in it, shapes cut by a clip.
+        if kind == 7 { rect(x, y, a * 2.0, b * 2.0) { fill("url(#lg)") } }
+        if kind == 8 { circle(x + 30.0, y + 30.0, b + 8.0) { fill("url(#rg)") } }
+        if kind == 9 {
+            g() {
+                opacity(0.6)
+                rect(x, y, a * 1.5, b * 1.5) { fill("url(#lg)") }
+                keep(m, circle(x + a, y + b, b / 2.0 + 4.0) { fill(c); opacity(o) })
+            }
+        }
+        if kind == 10 {
+            g() {
+                clip_rect(x + 3.0, y + 3.0, a, b)
+                keep(m, rect(x, y, a * 2.0, b * 2.0) { fill(c); opacity(o) })
+                circle(x + a, y + b, b) { fill("url(#rg)") }
+            }
         }
         if kind == 6 {
             line(x, y, x + a, y + b) { stroke("#405060", 1.0 + b / 20.0) }
@@ -150,6 +180,124 @@ check(seed: int, stale: int) -> int {
     return d
 }
 
+// ─── drawing only what a frame changes ───────────────────────────
+
+var g_parts = 0        // frames whose damage was a part of the buffer
+var g_small = 0        // of them, under a quarter of it
+var g_nones = 0        // frames with nothing changed that were found so
+var g_frames = 0
+
+// Shapes of `m` to colour set `set`: all of them (which 0), every third
+// (1), or the last alone (2). deep 1: their opacity too.
+alter(m: *Made, seed: int, set: int, which: int, deep: int) {
+    for (i = 0; i < m.n; i++) {
+        if which == 1 && (i + seed) % 3 != 0 { continue }
+        if which == 2 && i != m.n - 1 { continue }
+        el = node_element(mem.get_ptr_unchecked(m.nodes, i * 8))
+        element_set_fill(el, shade(seed, set, i))
+        if mem.get_byte_unchecked(m.texts, i) == 1 { element_set_text(el, label(seed, set, i)) }
+        if deep == 1 { element_set_opacity(el, faint(seed, set, i)) }
+    }
+}
+
+// The frame by its damage: measured, then drawn where it changed.
+draw_damage(m: *Made) -> int {
+    pixels.pixels_damage_begin(m.px)
+    vg.vg_flush(m.scene)
+    kind = pixels.pixels_damage_end(m.px)
+    if kind != pixels.DAMAGE_NONE {
+        pixels.pixels_clear(m.px)
+        vg.vg_flush(m.scene)
+    }
+    g_frames = g_frames + 1
+    if kind == pixels.DAMAGE_PART {
+        g_parts = g_parts + 1
+        x0, y0, x1, y1 = pixels.pixels_damage_rect(m.px)
+        if (x1 - x0) * (y1 - y0) * 4 < W * H { g_small = g_small + 1 }
+    }
+    return kind
+}
+
+// Bytes in which the two backends' frames differ, in either copy.
+apart(a: *Made, b: *Made) -> int {
+    d = 0
+    pa = pixels.pixels_premultiplied(a.px)
+    pb = pixels.pixels_premultiplied(b.px)
+    sa = pixels.pixels_straight(a.px)
+    sb = pixels.pixels_straight(b.px)
+    for (i = 0; i < W * H * 4; i++) {
+        if mem.get_byte_unchecked(pa, i) != mem.get_byte_unchecked(pb, i) { d = d + 1 }
+        if mem.get_byte_unchecked(sa, i) != mem.get_byte_unchecked(sb, i) { d = d + 1 }
+    }
+    return d
+}
+
+// 0 when the seed holds; else which step went wrong (its number times a
+// million) and in how many bytes.
+check_damage(seed: int) -> int {
+    kept = made(seed, 0) as *Made
+    full = made(seed, 0) as *Made
+    pixels.pixels_track(kept.px, 1)
+    _k0 = draw(kept)
+    _f0 = draw(full)
+    d = apart(kept, full)
+    if d > 0 { return 1000000 + d }
+    // one shape
+    alter(kept, seed, 1, 2, 0)
+    alter(full, seed, 1, 2, 0)
+    _k1 = draw_damage(kept)
+    _f1 = draw(full)
+    d = apart(kept, full)
+    if d > 0 { return 2000000 + d }
+    // every third
+    alter(kept, seed, 1, 1, 0)
+    alter(full, seed, 1, 1, 0)
+    _k2 = draw_damage(kept)
+    _f2 = draw(full)
+    d = apart(kept, full)
+    if d > 0 { return 3000000 + d }
+    // nothing
+    if draw_damage(kept) == pixels.DAMAGE_NONE { g_nones = g_nones + 1 }
+    d = apart(kept, full)
+    if d > 0 { return 4000000 + d }
+    // one hidden: every op after it moves a place
+    hid = kept.n / 2
+    element.element_set_visible(node_element(mem.get_ptr_unchecked(kept.nodes, hid * 8)), 0)
+    element.element_set_visible(node_element(mem.get_ptr_unchecked(full.nodes, hid * 8)), 0)
+    _k4 = draw_damage(kept)
+    _f4 = draw(full)
+    d = apart(kept, full)
+    if d > 0 { return 5000000 + d }
+    // all of them, their opacity too
+    alter(kept, seed, 1, 0, 1)
+    alter(full, seed, 1, 0, 1)
+    _k5 = draw_damage(kept)
+    _f5 = draw(full)
+    d = apart(kept, full)
+    if d > 0 { return 6000000 + d }
+    // shown again, and a frame drawn in full between two drawn by damage
+    element.element_set_visible(node_element(mem.get_ptr_unchecked(kept.nodes, hid * 8)), 1)
+    element.element_set_visible(node_element(mem.get_ptr_unchecked(full.nodes, hid * 8)), 1)
+    _k6 = draw(kept)
+    _f6 = draw(full)
+    d = apart(kept, full)
+    if d > 0 { return 7000000 + d }
+    alter(kept, seed, 0, 2, 0)
+    alter(full, seed, 0, 2, 0)
+    _k7 = draw_damage(kept)
+    _f7 = draw(full)
+    d = apart(kept, full)
+    if d > 0 { return 8000000 + d }
+    // and what a damage that missed a change would leave is seen
+    alter(full, seed, 1, 2, 0)
+    _f8 = draw(full)
+    seen = apart(kept, full)
+    pixels.pixels_free(kept.px)
+    pixels.pixels_free(full.px)
+    if seen == 0 { return -1 }
+    return 0
+}
+
 main() {
     _f = vg.use_font("fonts/DejaVuSans-Bold.ttf")
     seeds = 40
@@ -161,7 +309,9 @@ main() {
         s1, _b2 = string.to_int(only)
         d = check(s1, 0)
         println("seed ${s1}: ${d} bytes differ")
-        if d > 0 { exit(1) }
+        dd = check_damage(s1)
+        println("seed ${s1}: by damage, step ${dd / 1000000}: ${dd % 1000000} bytes differ")
+        if d > 0 || dd > 0 { exit(1) }
         return
     }
     caught = 0
@@ -183,4 +333,22 @@ main() {
     println("  PASS: a shape left stale is seen (${caught} of ${seeds} scenes)")
     if bad > 0 { exit(1) }
     println("  PASS: ${seeds} scenes: kept, changed and drawn again is made anew, to the byte")
+    unseen = 0
+    for (s = 1; s <= seeds; s++) {
+        dd = check_damage(s)
+        if dd > 0 {
+            println("  FAIL: seed ${s}: drawn by its damage differs from drawn in full at step ${dd / 1000000} in ${dd % 1000000} bytes (PROPERTY_SEED=${s})")
+            bad = bad + 1
+        }
+        if dd < 0 { unseen = unseen + 1 }
+    }
+    if bad > 0 { exit(1) }
+    println("  PASS: ${seeds} scenes: drawn by their damage is drawn in full, to the byte, in both copies")
+    // The damage has to be less than everything, or the test is of drawing
+    // in full twice: one shape changed is a part in most scenes, and small.
+    println("        ${g_frames} frames by damage: ${g_parts} a part (${g_small} under a quarter of the buffer), ${g_nones} of ${seeds} unchanged ones found unchanged")
+    if g_nones != seeds { println("  FAIL: an unchanged frame was found changed"); exit(1) }
+    if g_small * 2 < seeds { println("  FAIL: one changed shape was a small damage in only ${g_small} of ${seeds} scenes"); exit(1) }
+    if unseen * 10 > seeds * 2 { println("  FAIL: a missed change was seen in only ${seeds - unseen} of ${seeds} scenes"); exit(1) }
+    println("  PASS: an unchanged frame is no damage, one changed shape is a small one")
 }

@@ -32,7 +32,7 @@
 
 import ui                                   // full — transitive canvas_* resolve
 import ui (window, vstack, hstack, text, enable_test_server)
-import vg.live (vg, vg_renderer_effective, canvas_region, video_region, region_set_animated)
+import vg.live (vg, vg_renderer_effective, vg_damage_frames, canvas_region, video_region, region_set_animated)
 import vg.region
 import vg                                    // full — vg.live uses vg.scene_new
 import vg (view_box, rect, circle, g, fill, opacity, defs, css, clip_path,
@@ -55,14 +55,22 @@ recolor_on_right(_ctx: ptr, color: string) {
     }
 }
 
-recolor_on_double(_ctx: ptr, color: string) {
+// (and says how many of the scene's frames so far redrew a part of it and
+// no more: by vg's own rasteriser the right click before this was one, by
+// the toolkit's canvas every frame is drawn in full)
+recolor_on_double(_ctx: ptr, color: string, said: Widget) {
     el = node_element(_ctx)
     if el == null { return }
     string_retain(color)
+    scene_root = _root_of(_ctx)
     on_double_click(_ctx) callback |x: float, y: float| {
         println("double click")
         _xy = x + y
         element_set_fill(el, color)
+        _none, part, _all = vg_damage_frames(scene_root)
+        how = "none"
+        if part > 0 { how = "some" }
+        ui.set_text(said, "vg paint, drawn by: ${vg_renderer_effective(scene_root)}, frames drawn in part: ${how}")
     }
 }
 
@@ -111,7 +119,7 @@ main() {
                 }
                 rect(110, 20, 80, 60) {
                     fill("#ff0000")
-                    recolor_on_double("#0000ff")
+                    recolor_on_double("#0000ff", said)
                 }
             }
             vg(view_box(0, 0, 200, 100), 200, 100) {

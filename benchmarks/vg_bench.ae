@@ -11,6 +11,15 @@
 // on the machine, and under a timeout: benchmarks/vg_bench.sh does both, and
 // benchmarks/vg_bench_results.md has what the lab machines gave.
 //
+// The page scene has three more lines a size, for drawing only what a frame
+// changes (pixels_damage_begin):
+//
+//   page+tracked   drawn in full with each op's number and box kept: what
+//                  keeping them costs
+//   page+same      a frame that changes nothing: measured, and not drawn
+//   page+poke      a frame in which one card changes colour: measured, and
+//                  the card's rectangle drawn
+//
 //   VG_BENCH_MS=300   the time given to each line (default 300)
 //   VG_BENCH_ONLY=text   only the scenes whose name contains it
 
@@ -18,24 +27,29 @@ import std.string
 import std.os (os_getenv)
 import std.longarr
 import vg
-import vg.test.scenes (scene_count, scene_name, surface, surface_draw)
+import vg.test.scenes (scene_count, scene_name, surface, surface_draw, surface_track, surface_draw_damage, surface_poke)
 
 extern os_now_monotonic_ns_raw() -> long
 extern longarr_get_raw(arr: ptr, i: int) -> long
 extern longarr_set_raw(arr: ptr, i: int, v: long)
 
-bench(i: int, scale: int, budget_ms: int) {
+// how: 0 drawn in full; 1 the same with tracking on; 2 by damage, nothing
+// changed; 3 by damage, one card changed each frame.
+bench(i: int, scale: int, budget_ms: int, how: int) {
     w = 400 * scale
     h = 300 * scale
     sf = surface(i, scale, 0, 0)
+    if how > 0 { surface_track(sf) }
     _warm = surface_draw(sf)
+    if how > 1 { _warm2 = surface_draw_damage(sf) }
     times, _e = longarr.new(4096)
     n = 0
     long spent = 0
     long budget = (budget_ms as long) * 1000000
     while n < 4096 && (n < 5 || spent < budget) {
+        if how == 3 { _k = surface_poke(n + 1) }
         t0 = os_now_monotonic_ns_raw()
-        _p = surface_draw(sf)
+        if how < 2 { _p = surface_draw(sf) } else { _d = surface_draw_damage(sf) }
         dt = os_now_monotonic_ns_raw() - t0
         longarr_set_raw(times, n, dt)
         spent = spent + dt
@@ -51,7 +65,11 @@ bench(i: int, scale: int, budget_ms: int) {
         }
         longarr_set_raw(times, b + 1, v)
     }
-    println("vgbench ${scene_name(i)} ${w}x${h} runs=${n} min_us=${longarr_get_raw(times, 0) / 1000} med_us=${longarr_get_raw(times, n / 2) / 1000}")
+    name = scene_name(i)
+    if how == 1 { name = "${name}+tracked" }
+    if how == 2 { name = "${name}+same" }
+    if how == 3 { name = "${name}+poke" }
+    println("vgbench ${name} ${w}x${h} runs=${n} min_us=${longarr_get_raw(times, 0) / 1000} med_us=${longarr_get_raw(times, n / 2) / 1000}")
 }
 
 main() {
@@ -62,8 +80,15 @@ main() {
     only = os_getenv("VG_BENCH_ONLY")
     for (i = 0; i < scene_count(); i++) {
         if only != null && string.length(only) > 0 && string.contains(scene_name(i), only) == 0 { continue }
-        bench(i, 1, ms)
-        bench(i, 2, ms)
-        bench(i, 4, ms)
+        bench(i, 1, ms, 0)
+        bench(i, 2, ms, 0)
+        bench(i, 4, ms, 0)
+        if string.equals(scene_name(i), "page") == 1 {
+            for (how = 1; how <= 3; how++) {
+                bench(i, 1, ms, how)
+                bench(i, 2, ms, how)
+                bench(i, 4, ms, how)
+            }
+        }
     }
 }

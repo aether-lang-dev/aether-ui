@@ -392,6 +392,10 @@ render_shadow_path(ctx: ptr, backend: ptr, kind: int,
     // The bytes themselves beside their base64: a backend that reads
     // "rawBytes" need not decode a picture it was given the last time too.
     if c.raw != null { _o6 = map.put(opts, "rawBytes", c.raw) }
+    // What the picture was made from, which is what this cache is kept by: a
+    // backend that wants to know whether it is the picture of the last draw
+    // (vg.backend.pixels' damage) reads this, not the megabyte of pixels.
+    _o7 = map.put(opts, "rawKey", "${c.key_w} ${c.key_h} ${c.key_sigma} ${c.key_scale} ${c.key_kind} ${c.key_color}")
     drawn = dispatch.dispatch_raster(backend, opts)
     map.free(opts)
     if drawn != null { }

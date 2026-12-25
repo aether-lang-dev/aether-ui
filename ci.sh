@@ -1174,8 +1174,12 @@ else
     # a11y_demo (roles, names, and a11y_announce through UIAccessibility),
     # vg_chart_demo (vg/chart's charts on UIKit's vg scenes),
     # glass_demo (a blurred backdrop, and a picture masked by a picture).
-    for SIM_EX in listbox_demo frametick_demo vg_image_demo vgpaint_demo spacercanvas_demo pixelated_demo submit_demo datagrid_demo a11y_demo vg_chart_demo scrollbar_demo secondary_demo typography_demo canvasinput_demo fillacross_demo fillnest_demo splitfill_demo splitcol_demo gridfill_demo splithold_demo shortcut_demo glass_demo vgicon_demo device_demo; do
+    # A name with ":own" is that example again with its vg scenes drawn by
+    # vg's own rasteriser (AETHER_UI_VG=own), as Phase 5 runs it on the desktop.
+    for SIM_EX in listbox_demo frametick_demo vg_image_demo vgpaint_demo vgpaint_demo:own spacercanvas_demo pixelated_demo submit_demo datagrid_demo a11y_demo vg_chart_demo scrollbar_demo secondary_demo typography_demo canvasinput_demo fillacross_demo fillnest_demo splitfill_demo splitcol_demo gridfill_demo splithold_demo shortcut_demo glass_demo vgicon_demo device_demo; do
         [ "$sim_fail" -eq 0 ] || break
+        SIM_VG=""
+        case "$SIM_EX" in *:own) SIM_VG=own; SIM_EX="${SIM_EX%:own}" ;; esac
         SIM_FRAME_SOURCE=""
         if [ "$SIM_EX" = frametick_demo ]; then SIM_FRAME_SOURCE=cadisplaylink; fi
         rm -f "$SIM_APP/AetherUIProbe"
@@ -1242,8 +1246,12 @@ else
             if curl -sf -o /dev/null "http://127.0.0.1:$PORT/widgets" 2>/dev/null; then
                 echo "  FAIL port $PORT already answering (stray app?)"
                 sim_fail=1
-            elif ! SIMCTL_CHILD_AETHER_UI_TEST_PORT="$PORT" \
+            # (the rasteriser is said on the launch alone: a SIMCTL_CHILD_
+            # variable in the environment of `simctl boot` stays with the
+            # simulator for every later launch)
+            elif ! env SIMCTL_CHILD_AETHER_UI_TEST_PORT="$PORT" \
                     SIMCTL_CHILD_AETHER_UI_NO_ANIMATION=1 \
+                    ${SIM_VG:+SIMCTL_CHILD_AETHER_UI_VG=$SIM_VG} \
                     xcrun simctl launch --stdout=/tmp/ci_ios_sim.app.log --stderr=/tmp/ci_ios_sim.app.err \
                         "$IOS_SIM_UDID" dev.aether.ui.simprobe > /tmp/ci_ios_sim_launch.log 2>&1; then
                 echo "  FAIL launch"
@@ -1259,9 +1267,9 @@ else
                     echo "  FAIL the app's driver server never answered from the simulator"
                     ios_sim_diagnose
                     sim_fail=1
-                elif AETHER_UI_EXPECT_FRAME_SOURCE="$SIM_FRAME_SOURCE" \
+                elif AETHER_UI_EXPECT_FRAME_SOURCE="$SIM_FRAME_SOURCE" AETHER_UI_VG="$SIM_VG" \
                         UI_SPEC="$SIM_EX/spec_$SIM_EX" "$SCRIPT_DIR/tests/run_spec.sh" "$PORT"; then
-                    echo "  OK   $SIM_EX spec passes on the iOS simulator"
+                    echo "  OK   $SIM_EX spec passes on the iOS simulator${SIM_VG:+ (vg: $SIM_VG)}"
                 else
                     echo "  FAIL $SIM_EX spec on the iOS simulator"
                     ios_sim_diagnose

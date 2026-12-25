@@ -25,13 +25,19 @@ Status 2026-12-25: tier 2 exists behind a flag; native stays the default.
 - `vg/test/test_pixels_invariants.ae`: drawn twice, the same bytes; moved by
   whole pixels, the pixels move; drawn at scale 2 by
   the backend, the picture of the scene laid out at 2.
+- `vg/test/test_pixels_property.ae`: scenes made from seeds (shapes, text,
+  shadows, gradients, groups at an opacity, clips). Kept, changed and drawn
+  again, a scene is the bytes of one made anew; and taken through a run of
+  changes with only the damage drawn each time, it is after each the bytes
+  of the scene drawn in full. Both were seen to fail against a rasteriser
+  broken on purpose.
 - `vg/test/svg-score-pixels.py`: the own rasteriser against librsvg
   (`vg/test/svg-scores-pixels.md`).
 - `tests/vgpaint_demo`: the same live scenes and the same pixels asked for,
   once drawn natively and once by the own rasteriser. `ci.sh` runs both on
-  macOS and Linux; run by hand on Windows and on the iPhone simulator
-  (2026-12-25, 13 of 13 both ways); not yet on Android, which cannot be built
-  on the lab machines.
+  macOS, Linux and the iPhone simulator; run by hand on Windows (2026-12-25,
+  12 of 12 both ways, before the last three checks were added); not yet on
+  Android, which cannot be built on the lab machines.
 - `benchmarks/vg_bench.sh`: what it costs (`benchmarks/vg_bench_results.md`).
 
 ## What own does not do as native does
@@ -41,7 +47,38 @@ Status 2026-12-25: tier 2 exists behind a flag; native stays the default.
   asked for by name, and there is no shaping or fallback. So text is not the
   same bytes from one OS to the next unless the program chooses its font
   (`use_font`), as the reference scenes do.
-- Each frame is the whole scene drawn again and the whole buffer blitted.
+- The whole buffer is handed to the canvas each frame, though only what
+  changed in it was drawn (below).
+
+## Drawing only what a frame changes
+
+A live scene of shapes alone, drawn by own, redraws the rectangle a frame
+changes and no more. `vg_damage_frames(node)` counts its frames that changed
+nothing, a part, and everything.
+
+How: every op that reaches `vg.backend.pixels` gets a number made of its kind
+and all its options (`vgcore.damage`), and the box of pixels it touched is
+kept beside it. The next frame's ops are held against those, place by place.
+One with the same number drew the same pixels; one with another number
+damages its old box and its new. The damage is cleared and the ops that reach
+into it are drawn again, kept to it. A shape that reaches into the damage has
+its coverage worked out as it would be were it drawn whole, and only the
+painting of it keeps to the rectangle: that is why the result is to the byte
+what a full draw leaves, and not merely close.
+
+What it does not do:
+
+- One rectangle. Two changes far apart damage everything between them.
+- Ops are matched by place: one more or one fewer in the middle of a scene
+  and every op after it counts as changed.
+- A changed clip or group opacity, and any blurred backdrop in the scene, is
+  damage to everything.
+- A scene with live regions (a drawn region, a video's frames) is drawn in
+  full each frame: a region's draw callback is the program's and is run once
+  a frame, where this gives the ops twice.
+- The frames are given twice only while they change little. A scene whose
+  last frame changed half the buffer or more is drawn in full, once, and held
+  against the frame before as it goes.
 
 ## What the measurements say to do next, in order
 
@@ -63,8 +100,9 @@ Status 2026-12-25: tier 2 exists behind a flag; native stays the default.
    corner, and a scene moved by whole pixels moves to the byte. Even-odd
    goes through it too, the running sum folded.
 4. A cache of glyph masks is done (`vgcore.masks`; `test_pixels_property`
-   holds it and whatever cache comes next to made-anew, to the byte). Then
-   damage rectangles, then blending a span at
-   a time (large solid areas are now the blend's time, a pixel at a time).
+   holds it and whatever cache comes next to made-anew, to the byte).
+5. Damage rectangles are done (above). Then blending a span at a time
+   (large solid areas are now the blend's time, a pixel at a time), and
+   handing the canvas only the part of the buffer that changed.
 
 Whether own becomes the default anywhere is not decided here.

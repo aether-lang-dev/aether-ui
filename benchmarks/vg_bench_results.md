@@ -4,6 +4,38 @@
 with `vg.backend.pixels`, the pure-Aether rasteriser, on one thread, and gives
 the fastest of its runs. Milliseconds a frame; 16.7 is 60 a second.
 
+## 2026-12-25 (later): drawing only what a frame changes
+
+The page scene at 1600x1200, fastest run, milliseconds. "Tracked" is a full
+draw with each op's number and box kept for the next frame to be held
+against; "nothing changed" and "one card changed" are frames drawn by their
+damage (`pixels_damage_begin`): measured against the frame in the buffer, and
+only the difference drawn.
+
+| the page, 1600x1200 | Mac mini | Linux N100 | Windows 11 VM |
+|---|---|---|---|
+| drawn in full | 12.3 | 53.5 | 82 to 115 |
+| drawn in full, tracked | 12.3 | 53.5 | 82 to 115 |
+| a frame with nothing changed | 0.11 | 0.37 | 0.8 to 0.9 |
+| a frame with one card's colour changed | 1.35 | 7.0 | 16 to 17 |
+
+- Keeping track costs nothing that shows.
+- A frame that changes nothing costs its ops' options being read: a hundredth
+  of drawing it, and the same at any size (0.10 ms at 400x300 on the Mac).
+- One card of three changed is a ninth of the frame on the Mac and an eighth
+  on the N100: the card, its shadow, and the part of the ground under them.
+- The first version of this took 9.3 ms for the unchanged frame: it read a
+  shadow's mask byte by byte, twice (once as bytes, once as the base64 the
+  toolkit canvas takes), to see whether it was the same shadow. A shadow now
+  says what it was made from (`rawKey`) and is known by that.
+- The Windows machine was not steady when this was run: its full draws took
+  half as long again as on the 24th. The commit before this work and the one
+  after, built and run turn about on it, took the same time (rects 53 and 53
+  ms, strokes 50 and 51), so the slowness is the machine's on the day.
+- The other scenes are as they were at 514f7562 on the Mac and the N100,
+  within 2%, after the fill moved into `vgcore` (the page on the N100 is 6%
+  slower, 50.2 to 53.5, and its cause was not looked for).
+
 ## 2026-12-25, aether-ui 514f7562
 
 Before → now, the same machines and build flags. Before is the first table

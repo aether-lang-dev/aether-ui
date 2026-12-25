@@ -1,0 +1,291 @@
+// vgcore/damage.ae — which part of a picture a new frame changes.
+//
+// A frame is a run of drawing steps. For each the caller gives a number
+// made of everything the step's pixels depend on (the hash_ functions) and
+// the box of pixels it touches. Held against the frame before, step by step
+// in order, a step with the same number has drawn the same pixels; one with
+// another number damages its old box and its new one. What comes out is
+// nothing, one rectangle, or everything.
+//
+//   d = damage.damage_new()
+//   damage.damage_begin(d)                       // a new frame
+//   for each step:
+//       h = damage.hash_string(damage.hash_start(kind), text)  …
+//       if damage.damage_same(d, h) == 0 {       // not what was there
+//           … work out its box …
+//           damage.damage_add(d, h, x0, y0, x1, y1, 0)
+//       }
+//   kind = damage.damage_end(d, w, h)            // NONE, PART or ALL
+//   damage.damage_x0(d) …                        // the rectangle of PART
+//   damage.damage_touches(d, i)                  // does step i reach into it
+//
+// Steps are matched by their place in the run alone: one added or taken
+// away in the middle changes the place of all after it, and they count as
+// changed. That is more damage than there need be, never less.
+//
+// A step given `whole` 1 is one whose change has no box (a clip, a layer's
+// opacity): if it differs, the damage is everything.
+//
+// Nothing of the toolkit and nothing of vg (ci.sh keeps it so).
+
+exports ( damage_new, damage_free, damage_begin, damage_forget, damage_count, damage_same, damage_add, damage_all, damage_end, damage_x0, damage_y0, damage_x1, damage_y1, damage_touches, hash_start, hash_long, hash_float, hash_string, hash_bytes, hash_floats, hash_join, NONE, PART, ALL )
+
+import std.mem
+import std.bits
+import std.hash
+import std.string
+import std.floatarr
+
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+
+const NONE: int = 0
+const PART: int = 1
+const ALL: int = 2
+
+// A step: its number (8 bytes), its box (4 ints), whole (an int), and 4 spare.
+const STEP: int = 32
+
+struct Damage {
+    prev: ptr
+    prev_n: int
+    prev_cap: int
+    cur: ptr
+    cur_n: int
+    cur_cap: int
+    x0: int       // the damage so far; nothing while x0 >= x1
+    y0: int
+    x1: int
+    y1: int
+    all: int
+    forgot: int   // the frame before is not in the picture: the next frame's damage is everything
+}
+
+damage_new() -> ptr {
+    d = malloc(sizeof(Damage)) as *Damage
+    d.prev_cap = 64
+    d.prev = malloc(d.prev_cap * STEP)
+    d.prev_n = 0
+    d.cur_cap = 64
+    d.cur = malloc(d.cur_cap * STEP)
+    d.cur_n = 0
+    d.x0 = 0
+    d.y0 = 0
+    d.x1 = 0
+    d.y1 = 0
+    d.all = 0
+    d.forgot = 0
+    return d as ptr
+}
+
+damage_free(p: ptr) {
+    if p == null { return }
+    d = p as *Damage
+    free(d.prev)
+    free(d.cur)
+    free(p)
+}
+
+// A new frame: the one just described is the one to hold it against.
+damage_begin(p: ptr) {
+    d = p as *Damage
+    t = d.prev
+    tc = d.prev_cap
+    d.prev = d.cur
+    d.prev_cap = d.cur_cap
+    d.prev_n = d.cur_n
+    d.cur = t
+    d.cur_cap = tc
+    d.cur_n = 0
+    d.x0 = 0
+    d.y0 = 0
+    d.x1 = 0
+    d.y1 = 0
+    d.all = d.forgot
+    d.forgot = 0
+}
+
+// The picture the frames described is gone (a new buffer): the next frame
+// has nothing to be held against, and all of it is damage.
+damage_forget(p: ptr) {
+    d = p as *Damage
+    d.prev_n = 0
+    d.cur_n = 0
+    d.forgot = 1
+}
+
+// Steps described in this frame so far.
+damage_count(p: ptr) -> int { d = p as *Damage; return d.cur_n }
+
+// Is the next step, with number `h`, the step that was at its place in the
+// frame before? 1: it is, and it is taken as described, box and all.
+damage_same(p: ptr, h: long) -> int {
+    d = p as *Damage
+    i = d.cur_n
+    if i >= d.prev_n { return 0 }
+    if mem.get_long_unchecked(d.prev, i * STEP) != h { return 0 }
+    _room(d)
+    _c = mem.copy_at(d.cur, (i * STEP) as long, d.prev, (i * STEP) as long, STEP as long)
+    d.cur_n = i + 1
+    return 1
+}
+
+_room(d: *Damage) {
+    if d.cur_n < d.cur_cap { return }
+    cap = d.cur_cap * 2
+    n = malloc(cap * STEP)
+    _c = mem.copy(n, d.cur, (d.cur_n * STEP) as long)
+    free(d.cur)
+    d.cur = n
+    d.cur_cap = cap
+}
+
+// The next step, which damage_same did not know: its number and its box
+// (x0, y0 inside; x1, y1 one past; x0 >= x1 for a step that touches
+// nothing). The box, and the box of the step that was at its place, are
+// damage.
+damage_add(p: ptr, h: long, x0: int, y0: int, x1: int, y1: int, whole: int) {
+    d = p as *Damage
+    i = d.cur_n
+    if i < d.prev_n {
+        o = i * STEP
+        if mem.get_long_unchecked(d.prev, o) != h {
+            _grow(d, mem.get_int_unchecked(d.prev, o + 8), mem.get_int_unchecked(d.prev, o + 12),
+                  mem.get_int_unchecked(d.prev, o + 16), mem.get_int_unchecked(d.prev, o + 20))
+            if mem.get_int_unchecked(d.prev, o + 24) == 1 || whole == 1 { d.all = 1 }
+            _grow(d, x0, y0, x1, y1)
+        }
+    } else {
+        _grow(d, x0, y0, x1, y1)
+        if whole == 1 { d.all = 1 }
+    }
+    _room(d)
+    o = i * STEP
+    _1 = mem.set_long_unchecked(d.cur, o, h)
+    _2 = mem.set_int_unchecked(d.cur, o + 8, x0)
+    _3 = mem.set_int_unchecked(d.cur, o + 12, y0)
+    _4 = mem.set_int_unchecked(d.cur, o + 16, x1)
+    _5 = mem.set_int_unchecked(d.cur, o + 20, y1)
+    _6 = mem.set_int_unchecked(d.cur, o + 24, whole)
+    d.cur_n = i + 1
+}
+
+// This frame's damage is everything, whatever its steps say.
+damage_all(p: ptr) { d = p as *Damage; d.all = 1 }
+
+_grow(d: *Damage, x0: int, y0: int, x1: int, y1: int) {
+    if x0 >= x1 || y0 >= y1 { return }
+    if d.x0 >= d.x1 {
+        d.x0 = x0
+        d.y0 = y0
+        d.x1 = x1
+        d.y1 = y1
+        return
+    }
+    if x0 < d.x0 { d.x0 = x0 }
+    if y0 < d.y0 { d.y0 = y0 }
+    if x1 > d.x1 { d.x1 = x1 }
+    if y1 > d.y1 { d.y1 = y1 }
+}
+
+// The frame is described. Steps the frame before had past this one's last
+// are damage too. The damage is cut to the w x h picture.
+damage_end(p: ptr, w: int, h: int) -> int {
+    d = p as *Damage
+    for (i = d.cur_n; i < d.prev_n; i++) {
+        o = i * STEP
+        _grow(d, mem.get_int_unchecked(d.prev, o + 8), mem.get_int_unchecked(d.prev, o + 12),
+              mem.get_int_unchecked(d.prev, o + 16), mem.get_int_unchecked(d.prev, o + 20))
+        if mem.get_int_unchecked(d.prev, o + 24) == 1 { d.all = 1 }
+    }
+    if d.all == 1 {
+        d.x0 = 0
+        d.y0 = 0
+        d.x1 = w
+        d.y1 = h
+        return ALL
+    }
+    if d.x0 < 0 { d.x0 = 0 }
+    if d.y0 < 0 { d.y0 = 0 }
+    if d.x1 > w { d.x1 = w }
+    if d.y1 > h { d.y1 = h }
+    if d.x0 >= d.x1 || d.y0 >= d.y1 {
+        d.x0 = 0
+        d.y0 = 0
+        d.x1 = 0
+        d.y1 = 0
+        return NONE
+    }
+    return PART
+}
+
+damage_x0(p: ptr) -> int { d = p as *Damage; return d.x0 }
+damage_y0(p: ptr) -> int { d = p as *Damage; return d.y0 }
+damage_x1(p: ptr) -> int { d = p as *Damage; return d.x1 }
+damage_y1(p: ptr) -> int { d = p as *Damage; return d.y1 }
+
+// Does step `i` of this frame reach into the damage? (A `whole` step
+// always does.)
+damage_touches(p: ptr, i: int) -> int {
+    d = p as *Damage
+    if i < 0 || i >= d.cur_n { return 1 }
+    o = i * STEP
+    if mem.get_int_unchecked(d.cur, o + 24) == 1 { return 1 }
+    x0 = mem.get_int_unchecked(d.cur, o + 8)
+    y0 = mem.get_int_unchecked(d.cur, o + 12)
+    x1 = mem.get_int_unchecked(d.cur, o + 16)
+    y1 = mem.get_int_unchecked(d.cur, o + 20)
+    if x0 >= x1 || y0 >= y1 { return 0 }
+    if x1 <= d.x0 || x0 >= d.x1 || y1 <= d.y0 || y0 >= d.y1 { return 0 }
+    return 1
+}
+
+// ─── a step's number ─────────────────────────────────────────────
+//
+// FNV-1a's multiply, a value at a time. Two steps with one number are taken
+// for the same step, so everything a step's pixels depend on goes in.
+
+const PRIME: long = 0x100000001b3
+
+hash_start(kind: int) -> long {
+    long h = 0xcbf29ce484222325
+    return bits.wrapping_mul64(h ^ (kind as long), PRIME)
+}
+
+hash_long(h: long, v: long) -> long {
+    return bits.wrapping_mul64(h ^ v, PRIME)
+}
+
+// (the bits of it: two numbers that differ in their last place differ)
+hash_float(h: long, v: float) -> long {
+    return bits.wrapping_mul64(h ^ mem.bits_of_float(v), PRIME)
+}
+
+hash_string(h: long, s: string) -> long {
+    return bits.wrapping_mul64(h ^ hash.fnv64(string.bytes(s)), PRIME)
+}
+
+// `n` bytes at `p`, eight at a time.
+hash_bytes(h: long, p: ptr, n: int) -> long {
+    if p == null { return hash_long(h, 0) }
+    whole = n / 8
+    for (i = 0; i < whole; i++) {
+        h = bits.wrapping_mul64(h ^ mem.get_long_unchecked(p, i * 8), PRIME)
+    }
+    for (i = whole * 8; i < n; i++) {
+        h = bits.wrapping_mul64(h ^ (mem.get_byte_unchecked(p, i) as long), PRIME)
+    }
+    return bits.wrapping_mul64(h ^ (n as long), PRIME)
+}
+
+// The first `n` numbers of a floatarr.
+hash_floats(h: long, a: ptr, n: int) -> long {
+    for (i = 0; i < n; i++) {
+        h = bits.wrapping_mul64(h ^ mem.bits_of_float(floatarr.get_unchecked(a, i)), PRIME)
+    }
+    return bits.wrapping_mul64(h ^ (n as long), PRIME)
+}
+
+// Two numbers as one, whichever comes first: for parts that have no order
+// (the entries of a map).
+hash_join(a: long, b: long) -> long { return a ^ b }

@@ -15,7 +15,7 @@
 //
 // Nothing of the toolkit and nothing of vg (ci.sh keeps it so).
 
-exports ( paint_new, paint_free, paint_set_scale, paint_solid, paint_stops_clear, paint_stop, paint_linear, paint_radial, paint_kind, paint_at, paint_r, paint_g, paint_b, paint_a, paint_row, paint_mask_row, SOLID, LINEAR, RADIAL, SPREAD_PAD, SPREAD_REFLECT, SPREAD_REPEAT, MOST_STOPS )
+exports ( paint_new, paint_free, paint_set_scale, paint_solid, paint_stops_clear, paint_stop, paint_linear, paint_radial, paint_kind, paint_at, paint_r, paint_g, paint_b, paint_a, paint_row, paint_row_in, paint_mask_row, SOLID, LINEAR, RADIAL, SPREAD_PAD, SPREAD_REFLECT, SPREAD_REPEAT, MOST_STOPS )
 
 import std.floatarr
 import std.math
@@ -279,6 +279,32 @@ _stop_into(p: *Paint, i: int, j: int, f: float) {
 // past x1 with it.
 paint_row(pp: ptr, buf: ptr, w: int, y: int, x0: int, x1: int, cov: ptr, clip: ptr) {
     p = pp as *Paint
+    _row(p, buf, w, y, x0, x1, cov, clip, 0)
+}
+
+// The same, but only the pixels from `from` to `to` are painted: a row of
+// which a part is being drawn. The coverage is cleared all the way, x0 ..
+// x1 + 1, and what is painted is to the byte what paint_row paints there.
+paint_row_in(pp: ptr, buf: ptr, w: int, y: int, x0: int, x1: int, cov: ptr, clip: ptr, from: int, to: int) {
+    p = pp as *Paint
+    if from <= x0 && to >= x1 {
+        _row(p, buf, w, y, x0, x1, cov, clip, 0)
+        return
+    }
+    a = x0
+    if from > a { a = from }
+    z = x1
+    if to < z { z = to }
+    for (x = x0; x < a && x <= x1; x++) { floatarr.set_unchecked(cov, x, 0.0) }
+    for (x = z + 1; x <= x1 + 1; x++) { if x >= x0 { floatarr.set_unchecked(cov, x, 0.0) } }
+    if a > z { return }
+    _row(p, buf, w, y, a, z, cov, clip, a - x0)
+}
+
+// `skipped`: pixels of the row before x0 that are not being painted. A
+// gradient stepped along the row is stepped over them first, so that it is
+// at x0 exactly where it would have been.
+_row(p: *Paint, buf: ptr, w: int, y: int, x0: int, x1: int, cov: ptr, clip: ptr, skipped: int) {
     row = y * w
     if p.kind == SOLID && clip == null {
         // One colour, nothing to clip by: the common case, with the colour's
@@ -316,8 +342,9 @@ paint_row(pp: ptr, buf: ptr, w: int, y: int, x0: int, x1: int, cov: ptr, clip: p
         t = 0.0
         if l2 > 0.0 {
             step = gdx / l2 / p.s
-            t = (((x0 + 0.5) / p.s - p.gx1) * gdx + ((y + 0.5) / p.s - p.gy1) * gdy) / l2
+            t = (((x0 - skipped + 0.5) / p.s - p.gx1) * gdx + ((y + 0.5) / p.s - p.gy1) * gdy) / l2
         }
+        for (k = 0; k < skipped; k++) { t = t + step }
         for (x = x0; x <= x1; x++) {
             c = floatarr.get_unchecked(cov, x)
             if c > 0.0 {

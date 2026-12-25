@@ -42,7 +42,7 @@
 exports (
     pixels_backend_new, pixels_clear, pixels_width, pixels_height,
     pixels_premultiplied, pixels_straight, pixels_at, pixels_set_scale, pixels_scale, pixels_free, pixels_work
-)
+, pixels_track, pixels_tracked, pixels_damage_begin, pixels_damage_end, pixels_damage_rect, DAMAGE_NONE, DAMAGE_PART, DAMAGE_ALL )
 
 import std.string
 import std.map
@@ -66,6 +66,7 @@ import vgcore.paint
 import vgcore.surface
 import vgcore.flatten
 import vgcore.masks
+import vgcore.damage
 import vg.font
 
 extern malloc(size: int) -> ptr
@@ -104,6 +105,26 @@ struct PxBackend {
     glyphs: ptr      // vgcore.masks: glyphs kept between texts and draws
     faces: ptr       // the font handles those are of, GLYPH_FACES pointers
     n_faces: int
+    // What a frame changes (pixels_track, pixels_damage_begin):
+    track: int       // 1: each op's number and box are kept, frame against frame
+    dm: ptr          // vgcore.damage
+    mode: int        // 0 drawing all; 1 measuring, nothing drawn; 2 drawing the damage alone
+    opi: int         // in mode 2: which op of the frame this is
+    armed: int       // the next pixels_clear clears and keeps to the damage
+    owed: int        // a frame was measured and found changed, and is not drawn yet
+    rx0: int         // the rectangle drawing keeps to: the whole buffer, or the
+    ry0: int         //   damage (x0, y0 inside; x1, y1 one past)
+    rx1: int
+    ry1: int
+    ox0: int         // the box of the op at hand so far (nothing: ox0 >= ox1)
+    oy0: int
+    ox1: int
+    oy1: int
+    out_all: int     // pixels_straight's copy is behind the frame: all of it,
+    sx0: int         //   or this rectangle
+    sy0: int
+    sx1: int
+    sy1: int
 }
 
 struct PxLayer {
@@ -141,28 +162,171 @@ pixels_backend_new(w: int, h: int) -> ptr {
     b.glyphs = masks.masks_new(4194304)
     b.faces = malloc(GLYPH_FACES * 8)
     b.n_faces = 0
+    b.track = 0
+    b.dm = damage.damage_new()
+    b.mode = 0
+    b.opi = 0
+    b.armed = 0
+    b.owed = 0
+    b.rx0 = 0
+    b.ry0 = 0
+    b.rx1 = w
+    b.ry1 = h
+    b.ox0 = 0
+    b.oy0 = 0
+    b.ox1 = 0
+    b.oy1 = 0
+    b.out_all = 1
+    b.sx0 = 0
+    b.sy0 = 0
+    b.sx1 = 0
+    b.sy1 = 0
     id = transform.affine_identity()
     fw = w * 1.0
     fh = h * 1.0
     b.font_ctx = context.new_context(context.mapping_new(0.0, 0.0, fw, fh, fw, fh, 1.0, 0.0, 0.0, id))
     d = dispatch.backend_make(b) callback |be: ptr, op: int, opts: ptr| {
-        if op == 0 { return px_circle(be, opts) }
-        if op == 1 { return px_rectangle(be, opts) }
-        if op == 2 { return px_line(be, opts) }
-        if op == 3 { return px_path(be, opts) }
-        if op == 4 { return px_text(be, opts) }
-        if op == 7 { return px_group_begin(be) }
-        if op == 8 { return px_group_end(be, opts) }
-        if op == 9 { return px_clip(be, opts) }
-        if op == 10 { return px_backdrop_take(be, opts) }
-        if op == 11 { return px_backdrop(be) }
-        return px_raster(be, opts)
+        return _op(be, op, opts)
     }
     dispatch.backend_set_image(d) callback |be: ptr, opts: ptr, rgba: ptr, byte_len: int| {
-        px_image(be, opts, rgba, byte_len)
+        _op_image(be, opts, rgba, byte_len)
     }
     dispatch.backend_set_flat(d)
     return d
+}
+
+_do(be: ptr, op: int, opts: ptr) -> ptr {
+    if op == 0 { return px_circle(be, opts) }
+    if op == 1 { return px_rectangle(be, opts) }
+    if op == 2 { return px_line(be, opts) }
+    if op == 3 { return px_path(be, opts) }
+    if op == 4 { return px_text(be, opts) }
+    if op == 7 { return px_group_begin(be) }
+    if op == 8 { return px_group_end(be, opts) }
+    if op == 9 { return px_clip(be, opts) }
+    if op == 10 { return px_backdrop_take(be, opts) }
+    if op == 11 { return px_backdrop(be) }
+    return px_raster(be, opts)
+}
+
+// An op, by way of what a frame changes when that is being kept
+// (pixels_track): its number, its box, and whether it is drawn at all.
+_op(be: ptr, op: int, opts: ptr) -> ptr {
+    b = be as *PxBackend
+    if b.track == 0 { return _do(be, op, opts) }
+    // A layer, a clip: their change has no box. The blurred backdrop reads
+    // pixels other ops drew, which no box of its own says.
+    whole = 0
+    if op >= 7 && op <= 11 { whole = 1 }
+    if b.mode == 2 {
+        i = b.opi
+        b.opi = i + 1
+        if whole == 0 && damage.damage_touches(b.dm, i) == 0 { return _fresh() }
+        return _do(be, op, opts)
+    }
+    if op == 10 || op == 11 { damage.damage_all(b.dm) }
+    long h = _op_number(b, op, opts)
+    if b.mode == 1 {
+        if damage.damage_same(b.dm, h) == 1 { return _fresh() }
+        if whole == 1 {
+            damage.damage_add(b.dm, h, 0, 0, 0, 0, 1)
+            return _fresh()
+        }
+        _box_none(b)
+        r = _do(be, op, opts)
+        damage.damage_add(b.dm, h, b.ox0, b.oy0, b.ox1, b.oy1, 0)
+        return r
+    }
+    _box_none(b)
+    r = _do(be, op, opts)
+    damage.damage_add(b.dm, h, b.ox0, b.oy0, b.ox1, b.oy1, whole)
+    return r
+}
+
+_op_image(be: ptr, opts: ptr, rgba: ptr, byte_len: int) {
+    b = be as *PxBackend
+    if b.track == 0 { px_image(be, opts, rgba, byte_len); return }
+    if b.mode == 2 {
+        i = b.opi
+        b.opi = i + 1
+        if damage.damage_touches(b.dm, i) == 1 { px_image(be, opts, rgba, byte_len) }
+        return
+    }
+    long h = damage.hash_bytes(_op_number(b, 12, opts), rgba, byte_len)
+    if b.mode == 1 && damage.damage_same(b.dm, h) == 1 { return }
+    _box_none(b)
+    px_image(be, opts, rgba, byte_len)
+    damage.damage_add(b.dm, h, b.ox0, b.oy0, b.ox1, b.oy1, 0)
+}
+
+// An op's number: its kind and every option it carries, in whatever order
+// the map gives them. A path's points and a shadow's mask are options that
+// are not text: their numbers and bytes go in. Text is drawn in a face the
+// options do not name, so that goes in too.
+_op_number(b: *PxBackend, op: int, opts: ptr) -> long {
+    long h = damage.hash_start(op)
+    if op == 4 {
+        h = damage.hash_long(h, vg.font_chosen() as long)
+        h = damage.hash_long(h, mem.ptr_to_long(vg.outline_font()))
+    }
+    if opts == null { return h }
+    // A picture that says what it was made from ("rawKey", a shadow's) is
+    // known by that and by where its bytes are: they are made anew only when
+    // the key changes. One that does not is known by its bytes.
+    keyed = map.has(opts, "rawKey")
+    keys, _e = map.keys(opts)
+    n = map.keys_size(keys)
+    for (i = 0; i < n; i++) {
+        k = map.keys_get(keys, i)
+        long e = damage.hash_string(damage.hash_start(1), k)
+        // (the two that are not text are known by name: asking whether
+        // arbitrary bytes are a string is not a question to put to them)
+        if string.equals(k, "flat") == 1 {
+            pv, _h = map.get(opts, k)
+            e = damage.hash_floats(e, flatpath.flat_data(pv), flatpath.flat_count(pv) * 2)
+        } else {
+            if string.equals(k, "rawBytes") == 1 {
+                pr, _h2 = map.get(opts, k)
+                if keyed == 1 {
+                    e = damage.hash_long(e, mem.ptr_to_long(pr))
+                } else {
+                    e = damage.hash_bytes(e, pr, _oi(opts, "w", 0) * _oi(opts, "h", 0) * 4)
+                }
+            } else {
+                // (the same picture again as text: said once already)
+                if keyed == 0 || string.equals(k, "rawPixels") == 0 {
+                    v, err = map.get_string(opts, k)
+                    if err == "" { e = damage.hash_string(e, v) }
+                }
+            }
+        }
+        h = damage.hash_join(h, e)
+    }
+    map.keys_free(keys)
+    return h
+}
+
+_box_none(b: *PxBackend) {
+    b.ox0 = 0
+    b.oy0 = 0
+    b.ox1 = 0
+    b.oy1 = 0
+}
+
+// The op at hand touches these pixels (x1, y1 one past).
+_box(b: *PxBackend, x0: int, y0: int, x1: int, y1: int) {
+    if x0 >= x1 || y0 >= y1 { return }
+    if b.ox0 >= b.ox1 {
+        b.ox0 = x0
+        b.oy0 = y0
+        b.ox1 = x1
+        b.oy1 = y1
+        return
+    }
+    if x0 < b.ox0 { b.ox0 = x0 }
+    if y0 < b.oy0 { b.oy0 = y0 }
+    if x1 > b.ox1 { b.ox1 = x1 }
+    if y1 > b.oy1 { b.oy1 = y1 }
 }
 
 _px(d: ptr) -> *PxBackend {
@@ -195,6 +359,7 @@ pixels_free(d: ptr) {
     floatarr.floatarr_free(b.pts)
     floatarr.floatarr_free(b.subs)
     paint.paint_free(b.pt)
+    damage.damage_free(b.dm)
     cover.cover_free(b.cv)
     masks.masks_free(b.glyphs)
     free(b.faces)
@@ -217,11 +382,139 @@ pixels_clear(d: ptr) {
         b.clip = null
     }
     b.target = b.base
-    _z = mem.set(b.base, 0, b.w * b.h * 4)
+    if b.armed == 1 {
+        // The damage alone (pixels_damage_end found a part): cleared, and
+        // what follows keeps to it.
+        b.armed = 0
+        b.mode = 2
+        b.opi = 0
+        b.rx0 = damage.damage_x0(b.dm)
+        b.ry0 = damage.damage_y0(b.dm)
+        b.rx1 = damage.damage_x1(b.dm)
+        b.ry1 = damage.damage_y1(b.dm)
+        surface.surface_clear_in(b.base, b.w, b.rx0, b.ry0, b.rx1, b.ry1)
+        _stale(b, b.rx0, b.ry0, b.rx1, b.ry1)
+    } else {
+        // All of it. With tracking on, the ops that follow are held against
+        // the frame before as they are drawn, and are what the next is held
+        // against.
+        if b.track == 1 { damage.damage_begin(b.dm) }
+        b.mode = 0
+        b.rx0 = 0
+        b.ry0 = 0
+        b.rx1 = b.w
+        b.ry1 = b.h
+        _z = mem.set(b.base, 0, b.w * b.h * 4)
+        b.out_all = 1
+    }
+    b.owed = 0
     b.n_fills = 0
     b.n_edges_all = 0
     b.n_rows = 0
     b.n_px = 0
+}
+
+// pixels_straight's copy is behind the frame in this rectangle.
+_stale(b: *PxBackend, x0: int, y0: int, x1: int, y1: int) {
+    if b.out_all == 1 { return }
+    if b.sx0 >= b.sx1 {
+        b.sx0 = x0
+        b.sy0 = y0
+        b.sx1 = x1
+        b.sy1 = y1
+        return
+    }
+    if x0 < b.sx0 { b.sx0 = x0 }
+    if y0 < b.sy0 { b.sy0 = y0 }
+    if x1 > b.sx1 { b.sx1 = x1 }
+    if y1 > b.sy1 { b.sy1 = y1 }
+}
+
+// ─── drawing only what a frame changes ───────────────────────────
+//
+//   pixels.pixels_track(d, 1)                    // once
+//   // a frame:
+//   pixels.pixels_damage_begin(d)                // nothing is drawn from here …
+//   … the frame's ops …
+//   kind = pixels.pixels_damage_end(d)           // … to here: NONE, PART or ALL
+//   if kind != pixels.DAMAGE_NONE {
+//       pixels.pixels_clear(d)                   // the damage alone, if a part
+//       … the same ops again …                   // drawn where they reach into it
+//   }
+//
+// The ops are given twice: once to be held against the frame in the buffer,
+// once to be drawn. An op that is what it was costs its options being read;
+// one that is not costs its outline. After PART the buffer is to the byte
+// what clearing all of it and drawing every op would have left
+// (test_pixels_property), because a shape that reaches into the damage has
+// its coverage worked out as it would be whole, and only the painting of it
+// keeps to the damage.
+//
+// A caller that draws every frame in full (pixels_clear and the ops, as
+// ever) and wants to know what the frame changed calls pixels_damage_end
+// after it: the frame was held against the one before as it was drawn.
+//
+// Ops are matched by their place in the frame: one more or one fewer in the
+// middle and all after it count as changed. A layer's opacity, a clip, and
+// any blurred backdrop make the damage ALL.
+
+const DAMAGE_NONE: int = 0
+const DAMAGE_PART: int = 1
+const DAMAGE_ALL: int = 2
+
+// pixels_track(d, on) — keep (1) or stop keeping (0) each op's number and
+// box from frame to frame. Off, the backend does nothing it did not before.
+pixels_track(d: ptr, on: int) {
+    b = _px(d)
+    if b.track == on { return }
+    b.track = on
+    b.mode = 0
+    b.armed = 0
+    b.owed = 0
+    damage.damage_forget(b.dm)
+}
+
+pixels_tracked(d: ptr) -> int { b = _px(d); return b.track }
+
+// pixels_damage_begin(d) — the ops that follow are measured against the
+// frame in the buffer and not drawn. Tracking must be on.
+pixels_damage_begin(d: ptr) {
+    b = _px(d)
+    if b.track == 0 { return }
+    while list.size(b.layers) > 0 {
+        _ = px_group_end_alpha(b, 0.0)
+    }
+    // (a frame measured and never drawn is not the frame in the buffer)
+    if b.owed == 1 { damage.damage_forget(b.dm) }
+    b.owed = 0
+    damage.damage_begin(b.dm)
+    b.mode = 1
+    b.armed = 0
+}
+
+// pixels_damage_end(d) — what the frame just given changes. After a
+// measured frame and DAMAGE_PART, the next pixels_clear keeps to the damage.
+pixels_damage_end(d: ptr) -> int {
+    b = _px(d)
+    if b.track == 0 { return DAMAGE_ALL }
+    kind = damage.damage_end(b.dm, b.w, b.h)
+    if b.mode == 1 {
+        b.armed = 0
+        if kind == damage.PART { b.armed = 1 }
+        if kind == damage.NONE {
+            // nothing to draw: the frame in the buffer is this one
+            b.mode = 0
+        } else {
+            b.owed = 1
+        }
+    }
+    return kind
+}
+
+// The damage pixels_damage_end found: x0, y0 inside; x1, y1 one past.
+pixels_damage_rect(d: ptr) -> (int, int, int, int) {
+    b = _px(d)
+    return damage.damage_x0(b.dm), damage.damage_y0(b.dm), damage.damage_x1(b.dm), damage.damage_y1(b.dm)
 }
 
 // pixels_work(d) — what the frame since pixels_clear asked of the backend:
@@ -245,8 +538,20 @@ pixels_premultiplied(d: ptr) -> ptr {
 pixels_straight(d: ptr) -> ptr {
     b = _px(d)
     n = b.w * b.h
-    if b.out == null { b.out = malloc(n * 4) }
-    surface.surface_straight(b.base, b.out, n)
+    if b.out == null {
+        b.out = malloc(n * 4)
+        b.out_all = 1
+    }
+    if b.out_all == 1 {
+        surface.surface_straight(b.base, b.out, n)
+    } else {
+        surface.surface_straight_in(b.base, b.out, b.w, b.sx0, b.sy0, b.sx1, b.sy1)
+    }
+    b.out_all = 0
+    b.sx0 = 0
+    b.sy0 = 0
+    b.sx1 = 0
+    b.sy1 = 0
     return b.out
 }
 
@@ -469,9 +774,15 @@ _text_by_masks(b: *PxBackend, face: ptr, txt: string, x: float, y: float, size: 
         x1 = left + mw - 1
         if x1 > b.w - 1 { x1 = b.w - 1 }
         if x0 > x1 { continue }
+        if b.track == 1 && b.mode != 2 { _box(b, x0, top, x1 + 1, top + mh) }
+        if b.mode == 1 { continue }
+        // (drawing a part: one colour, so each pixel is its own)
+        if x0 < b.rx0 { x0 = b.rx0 }
+        if x1 > b.rx1 - 1 { x1 = b.rx1 - 1 }
+        if x0 > x1 { continue }
         for (r = 0; r < mh; r++) {
             ty = top + r
-            if ty < 0 || ty >= b.h { continue }
+            if ty < b.ry0 || ty >= b.ry1 { continue }
             any = 0
             for (tx = x0; tx <= x1; tx++) {
                 c = mem.get_byte_unchecked(data, r * mw + tx - left)
@@ -676,6 +987,11 @@ _fill(b: *PxBackend, evenodd: int) {
     if rx0 < 0 { rx0 = 0 }
     if rx1 > b.w - 1 { rx1 = b.w - 1 }
     if y0 >= y1 || rx0 > rx1 { outline.outline_reset(b.ol); return }
+    if b.track == 1 && b.mode != 2 { _box(b, rx0, y0, rx1 + 1, y1) }
+    if b.mode == 1 { outline.outline_reset(b.ol); return }      // measured, not drawn
+    if b.mode == 2 {
+        if rx0 >= b.rx1 || rx1 < b.rx0 || y0 >= b.ry1 || y1 <= b.ry0 { outline.outline_reset(b.ol); return }
+    }
     // Each pixel's exact covered area (vgcore.cover), over the box the shape
     // is in, under either rule.
     cover.cover_begin(b.cv, rx1 - rx0 + 1, y1 - y0)
@@ -686,6 +1002,9 @@ _fill(b: *PxBackend, evenodd: int) {
                          floatarr.get_unchecked(e, i * 4 + 2) - ox, floatarr.get_unchecked(e, i * 4 + 3) - oy)
     }
     for (y = y0; y < y1; y++) {
+        // (drawing a part: the coverage was worked out as for the whole
+        // shape, and the rows outside the part are let go unread)
+        if y < b.ry0 || y >= b.ry1 { cover.cover_row_drop(b.cv, y - y0); continue }
         if cover.cover_row_rule(b.cv, y - y0, b.cov, rx0, evenodd) == 1 {
             _composite_row(b, y, rx0 + cover.cover_row_first(b.cv), rx0 + cover.cover_row_last(b.cv))
         }
@@ -700,6 +1019,10 @@ _composite_row(b: *PxBackend, y: int, x0: int, x1: int) {
     b.n_px = b.n_px + x1 - x0 + 1
     if b.mask_mode == 1 {
         paint.paint_mask_row(b.mask, b.w, y, x0, x1, b.cov, b.clip)
+        return
+    }
+    if b.mode == 2 {
+        paint.paint_row_in(b.pt, b.target, b.w, y, x0, x1, b.cov, b.clip, b.rx0, b.rx1 - 1)
         return
     }
     paint.paint_row(b.pt, b.target, b.w, y, x0, x1, b.cov, b.clip)
@@ -921,7 +1244,11 @@ px_raster(p: ptr, opts: ptr) -> ptr {
         map.free(o)
         return _fresh()
     }
-    surface.surface_blit(b.target, b.w, b.h, b.clip, src, w, h, (_of(opts, "x", 0.0) + 0.5) as int, (_of(opts, "y", 0.0) + 0.5) as int)
+    bx = (_of(opts, "x", 0.0) + 0.5) as int
+    by = (_of(opts, "y", 0.0) + 0.5) as int
+    if b.track == 1 && b.mode != 2 { _box(b, bx, by, bx + w, by + h) }
+    if b.mode == 1 { return _fresh() }
+    surface.surface_blit(b.target, b.w, b.rx0, b.ry0, b.rx1, b.ry1, b.clip, src, w, h, bx, by)
     return _fresh()
 }
 
@@ -938,8 +1265,13 @@ _image(b: *PxBackend, opts: ptr, rgba: ptr, byte_len: int, k: float) {
     ph = _oi(opts, "ph", 0)
     if pw <= 0 || ph <= 0 || rgba == null { return }
     if byte_len < pw * ph * 4 { return }
-    surface.surface_image(b.target, b.w, b.h, b.clip, rgba, pw, ph,
-                          _of(opts, "x", 0.0) * k, _of(opts, "y", 0.0) * k, _of(opts, "w", 0.0) * k, _of(opts, "h", 0.0) * k,
+    dx = _of(opts, "x", 0.0) * k
+    dy = _of(opts, "y", 0.0) * k
+    dw = _of(opts, "w", 0.0) * k
+    dh = _of(opts, "h", 0.0) * k
+    if b.track == 1 && b.mode != 2 { _box(b, math.floor(dx) as int, math.floor(dy) as int, math.ceil(dx + dw) as int, math.ceil(dy + dh) as int) }
+    if b.mode == 1 { return }
+    surface.surface_image(b.target, b.w, b.rx0, b.ry0, b.rx1, b.ry1, b.clip, rgba, pw, ph, dx, dy, dw, dh,
                           _of(opts, "opacity", 1.0), _oi(opts, "pixelated", 0))
 }
 
@@ -1020,7 +1352,12 @@ px_group_begin(p: ptr) -> ptr {
     l.prev_clip = b.clip
     _ = list.add(b.layers, l)
     layer = malloc(b.w * b.h * 4)
-    _z = mem.set(layer, 0, b.w * b.h * 4)
+    if b.mode == 2 {
+        // (drawing a part: no other pixel of the layer is written or read)
+        surface.surface_clear_in(layer, b.w, b.rx0, b.ry0, b.rx1, b.ry1)
+    } else {
+        _z = mem.set(layer, 0, b.w * b.h * 4)
+    }
     b.target = layer
     return _fresh()
 }
@@ -1040,7 +1377,11 @@ px_group_end_alpha(b: *PxBackend, alpha: float) -> int {
     l = item as *PxLayer
     layer = b.target
     dst = l.prev_target
-    surface.surface_over(layer, dst, b.w * b.h, alpha)
+    if b.mode == 2 {
+        surface.surface_over_in(layer, dst, b.w, b.rx0, b.ry0, b.rx1, b.ry1, alpha)
+    } else {
+        surface.surface_over(layer, dst, b.w * b.h, alpha)
+    }
     free(layer)
     if b.clip != null && b.clip != l.prev_clip { free(b.clip) }
     b.clip = l.prev_clip

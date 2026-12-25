@@ -125,6 +125,36 @@ main() {
     paint.paint_row(p, buf, w, 2, 0, w - 1, cov, clip)
     is("nothing through a shut clip", chan(buf, w, 5, 2, 3), 0)
 
+    println("-- a part of a row --")
+    _c4 = mem.set(clip, 255, w * h)
+    _z4 = mem.set(buf, 0, w * h * 4)
+    for (x = 0; x < w; x++) { floatarr.set_unchecked(cov, x, 1.0) }
+    paint.paint_row(p, buf, w, 0, 0, w - 1, cov, null)
+    for (x = 0; x < w; x++) { floatarr.set_unchecked(cov, x, 1.0) }
+    floatarr.set_unchecked(cov, w, 0.5)
+    paint.paint_row_in(p, buf, w, 1, 0, w - 1, cov, null, 9, 20)
+    differ = 0
+    for (x = 9; x <= 20; x++) {
+        for (k = 0; k < 4; k++) { if chan(buf, w, x, 0, k) != chan(buf, w, x, 1, k) { differ = differ + 1 } }
+    }
+    is("a gradient's part is the bytes of the whole row's", differ, 0)
+    is("nothing before it", chan(buf, w, 8, 1, 3), 0)
+    is("nothing after it", chan(buf, w, 21, 1, 3), 0)
+    left = 0.0
+    for (x = 0; x <= w; x++) { left = left + floatarr.get_unchecked(cov, x) }
+    within("the coverage is cleared all the way, and one past", left, 0.0, 0.0)
+    for (x = 4; x < 12; x++) { floatarr.set_unchecked(cov, x, 1.0) }
+    paint.paint_row_in(p, buf, w, 2, 4, 11, cov, null, 20, 30)
+    is("a part that misses the row: nothing", chan(buf, w, 6, 2, 3), 0)
+    within("and the coverage cleared", floatarr.get_unchecked(cov, 6) + floatarr.get_unchecked(cov, 11), 0.0, 0.0)
+    paint.paint_solid(p, 10.0, 20.0, 30.0, 1.0)
+    for (x = 4; x < 12; x++) { floatarr.set_unchecked(cov, x, 1.0) }
+    paint.paint_row_in(p, buf, w, 3, 4, 11, cov, null, 0, 6)
+    is("one colour: the part", chan(buf, w, 6, 3, 2), 30)
+    is("not past it", chan(buf, w, 7, 3, 3), 0)
+    red_to_blue(p)
+    paint.paint_linear(p, 0.0, 0.0, 32.0, 0.0, paint.SPREAD_PAD)
+
     println("-- scale --")
     paint.paint_set_scale(p, 2.0)
     paint.paint_at(p, 32.0, 0.0)

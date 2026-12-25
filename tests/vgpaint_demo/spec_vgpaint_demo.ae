@@ -200,6 +200,15 @@ main() {
             uidriver.post_ok("/canvas/4/double_click?x=${px_x(4, 150.0)}&y=${px_y(4, 50.0)}", "POST canvas dblclick")
             spec.assert_true(wait_px(4, 150.0, 50.0, 0x0000ff) == 1, "the double click turned it blue")
         }
+        // The frame that drew the right click's green: by vg's own
+        // rasteriser it redrew the shape's rectangle and no more; by the
+        // toolkit's canvas every frame is the whole scene.
+        spec.it("the recoloured shape alone was redrawn, where the rasteriser can") callback {
+            want = "none"
+            e = os.os_getenv("AETHER_UI_VG")
+            if e != null && string.equals(e, "own") == 1 { want = "some" }
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "frames drawn in part: ${want}", 20), "frames drawn in part: ${want}")
+        }
     }
 
     spec.describe(fw, "a viewBox smaller than its canvas") {

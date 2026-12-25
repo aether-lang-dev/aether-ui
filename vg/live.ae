@@ -41,7 +41,7 @@
 // see example_vg.ae's 4-line preamble.
 
 exports ( vg, vg_px, vg_redraw, video_region, video_source, canvas_region, vg_flush_live, region_set_animated,
-          vg_renderer, vg_renderer_effective )
+          vg_renderer, vg_renderer_effective, vg_damage_frames )
 
 import ui
 import vg
@@ -79,6 +79,14 @@ extern aether_ui_string_ptr(s: string) -> ptr
 //   - text is in a face of the machine's for its weight and slant (DejaVu,
 //     Arial), or the one the program chose: not the platform's own UI face;
 //
+// A scene drawn by "own" that has no live regions redraws only what a frame
+// changes (vg.backend.pixels' damage): a frame the same as the last draws
+// nothing, one with a shape recoloured draws the rectangle that shape is in.
+// vg_damage_frames(node) counts the frames of each sort. A scene with live
+// regions is drawn in full each frame (a region's draw callback is the
+// program's, and is run once a frame, not twice), and so is every scene by
+// "native".
+//
 // vg_renderer_effective(node) says which one a scene is drawn by: ask it,
 // not what was asked for.
 
@@ -89,6 +97,12 @@ struct OwnScene {
     bw: int       // the buffer
     bh: int
     s: float      // buffer pixels to a canvas unit
+    eager: int    // 1: frames are drawn in full and held against the one
+                  //   before as they go; 0: measured first, and only what
+                  //   changed drawn. Whichever the last frame says is cheaper.
+    f_none: int   // frames since the scene was made that changed nothing,
+    f_part: int   //   a part of the buffer,
+    f_all: int    //   all of it (or were not held against the one before)
 }
 
 var g_vg_renderer = -1        // -1 not said (the environment's), 0 native, 1 own
@@ -119,6 +133,16 @@ vg_renderer_effective(node: ptr) -> string {
     return "native"
 }
 
+// vg_damage_frames(node) — how many of this scene's frames so far changed
+// nothing, a part of it, and all of it. By "native", and for a scene with
+// live regions, every frame is of the last sort.
+vg_damage_frames(node: ptr) -> (int, int, int) {
+    op = _own_of(vg.scene_canvas(vg.node_scene(node)))
+    if op == null { return 0, 0, 0 }
+    o = op as *OwnScene
+    return o.f_none, o.f_part, o.f_all
+}
+
 // A buffer for a w x h canvas at the scale of the screen it is on.
 _own_size(op: ptr, scene: ptr, canvas_id: int, w: int, h: int) {
     o = op as *OwnScene
@@ -134,6 +158,7 @@ _own_size(op: ptr, scene: ptr, canvas_id: int, w: int, h: int) {
     if o.px != null { pixels.pixels_free(o.px) }
     o.px = pixels.pixels_backend_new(bw, bh)
     pixels.pixels_set_scale(o.px, s)
+    o.eager = 1
     o.w = w
     o.h = h
     o.bw = bw
@@ -171,6 +196,10 @@ _vg_open(_ctx: ptr, vb: string, w: int, h: int, px: int) -> ptr {
         fresh.bw = 0
         fresh.bh = 0
         fresh.s = 0.0
+        fresh.eager = 1
+        fresh.f_none = 0
+        fresh.f_part = 0
+        fresh.f_all = 0
         own = fresh
         if g_vg_own == null { g_vg_own = intmap.new(0) }
         _put = intmap.put(g_vg_own, canvas_id as long, mem.ptr_to_long(own))
@@ -431,6 +460,41 @@ _own_clip_to_viewbox(scene: ptr, o: *OwnScene) {
     map.free(opts)
 }
 
+// A scene of shapes alone, by what the frame changes. Its ops are given to
+// the backend twice when the frames have been changing little (once to be
+// held against the frame in the buffer, once to draw what differs), and
+// once, drawn in full, when they have been changing much.
+_flush_own_shapes(scene: ptr, o: *OwnScene) {
+    pixels.pixels_track(o.px, 1)
+    kind = pixels.DAMAGE_ALL
+    if o.eager == 1 {
+        pixels.pixels_clear(o.px)
+        _own_clip_to_viewbox(scene, o)
+        vg.vg_flush(scene)
+        kind = pixels.pixels_damage_end(o.px)
+    } else {
+        pixels.pixels_damage_begin(o.px)
+        _own_clip_to_viewbox(scene, o)
+        vg.vg_flush(scene)
+        kind = pixels.pixels_damage_end(o.px)
+        if kind != pixels.DAMAGE_NONE {
+            pixels.pixels_clear(o.px)
+            _own_clip_to_viewbox(scene, o)
+            vg.vg_flush(scene)
+        }
+    }
+    much = 0
+    if kind == pixels.DAMAGE_ALL { much = 1 }
+    if kind == pixels.DAMAGE_PART {
+        x0, y0, x1, y1 = pixels.pixels_damage_rect(o.px)
+        if (x1 - x0) * (y1 - y0) * 2 >= o.bw * o.bh { much = 1 }
+    }
+    o.eager = much
+    if kind == pixels.DAMAGE_NONE { o.f_none = o.f_none + 1 }
+    if kind == pixels.DAMAGE_PART { o.f_part = o.f_part + 1 }
+    if kind == pixels.DAMAGE_ALL { o.f_all = o.f_all + 1 }
+}
+
 // The same frame by vg's own rasteriser: the shapes and the drawn regions
 // into the buffer, the buffer onto the canvas as one picture, and any video
 // frames over it. The callers cleared the canvas first, so the picture the
@@ -438,6 +502,17 @@ _own_clip_to_viewbox(scene: ptr, o: *OwnScene) {
 _flush_own(scene: ptr, canvas_id: int, o: *OwnScene, t: float) {
     // A window moved to a screen of another scale wants another buffer.
     _own_size(o, scene, canvas_id, o.w, o.h)
+    regions = vg.scene_live_regions(scene)
+    n = 0
+    if regions != null { n = list.size(regions) }
+    if n == 0 {
+        _flush_own_shapes(scene, o)
+        ui.canvas_draw_image_scaled_borrowed_ptr(canvas_id, 0.0, 0.0, o.w * 1.0, o.h * 1.0, o.bw, o.bh,
+                                                  pixels.pixels_straight(o.px), o.bw * o.bh * 4)
+        return
+    }
+    pixels.pixels_track(o.px, 0)
+    o.f_all = o.f_all + 1
     pixels.pixels_clear(o.px)
     _own_clip_to_viewbox(scene, o)
     vg.vg_flush(scene)
@@ -445,9 +520,6 @@ _flush_own(scene: ptr, canvas_id: int, o: *OwnScene, t: float) {
     // the order they were added breaking ties), as _render_live_z_ordered
     // puts them on the canvas: drawn ones as shapes, a video's frame as a
     // picture scaled to its rect.
-    regions = vg.scene_live_regions(scene)
-    n = 0
-    if regions != null { n = list.size(regions) }
     zmin = 0
     zmax = -1
     for (i = 0; i < n; i++) {
