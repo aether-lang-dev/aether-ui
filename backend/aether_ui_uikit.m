@@ -9394,6 +9394,9 @@ static void aeui_inject_banner(int root_handle) {
 
 static int uikit_test_server_started = 0;
 void aether_ui_enable_test_server_impl(int port, int root_handle) {
+    // A build with no driver in it is not under remote control: no banner,
+    // and nothing to start, whatever the environment says.
+    if (!aether_ui_test_server_linked()) return;
     if (uikit_test_server_started) return;   // idempotent (env + explicit call)
     uikit_test_server_started = 1;
     if ([NSThread isMainThread]) aeui_inject_banner(root_handle);

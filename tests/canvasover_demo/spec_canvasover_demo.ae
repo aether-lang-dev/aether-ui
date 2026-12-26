@@ -1,0 +1,92 @@
+// spec_canvasover_demo.ae — drives the canvasover_demo example: things over
+// and on an AeVG scene's canvas, as a drawing program has them.
+//
+// Both faults here were found by hand, with a real pointer on Windows, while
+// every driver spec passed:
+//   - an overlay's card was resized with the window's body at any resize, so
+//     it filled the window from where it stood (a menu bar attached while it
+//     was up did it);
+//   - on_secondary_click on a scene's canvas never heard a real right click:
+//     the canvas's own right-click hook (vg.live always has one) ended the
+//     message the widget's hook waits on. ?real=1 sends that message.
+//
+//   AETHER_UI_TEST_PORT=9222 ./build/canvasover_demo &
+//   UI_SPEC=canvasover_demo/spec_canvasover_demo tests/run_spec.sh
+import std.spec
+import uidriver
+import std.string
+
+toolkit() -> string {
+    b = uidriver.get_body("/system")
+    key = "\"toolkit\":\""
+    i = string.string_index_of(b, key)
+    if i < 0 { return "" }
+    rest = string.string_substring(b, i + string.length(key), string.length(b))
+    return string.string_substring(rest, 0, string.string_index_of(rest, "\""))
+}
+
+// The window's width, as the toolkit has it.
+win_w() -> int {
+    b = uidriver.get_body("/windows")
+    key = "\"w\":"
+    i = string.string_index_of(b, key)
+    if i < 0 { return -1 }
+    rest = string.string_substring(b, i + string.length(key), string.length(b))
+    v, _e = string.to_int(string.string_substring(rest, 0, string.string_index_of(rest, ",")))
+    return v
+}
+
+// The overlay's card: the root the "Properties of r1" text is in.
+card() -> int {
+    t = uidriver.widget_id_of("text", "Properties of r1")
+    inner = uidriver.widget_int_field_by_id(t, "parent")
+    return uidriver.widget_int_field_by_id(inner, "parent")
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "overlays and clicks over an AeVG canvas") {
+        spec.it("a secondary click on the canvas's widget is heard") callback {
+            cv = uidriver.canvas_widget_id()
+            uidriver.post_ok("/widget/${cv}/secondary_click?x=30&y=40", "secondary click")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "secondary 1 at 30,40", 20), "heard, where it was")
+        }
+
+        spec.it("a real right click on the canvas reaches the widget's hook too") callback {
+            // Win32's own message path; the others call the canvas's closure.
+            if toolkit() == "win32" {
+                uidriver.post_ok("/canvas/1/rightclick?x=50&y=60&real=1", "WM_RBUTTONUP on the canvas")
+                spec.assert_true(uidriver.wait_body_contains("/widgets", "secondary 2 at 50,60", 20), "the widget's on_secondary_click heard it")
+            }
+        }
+
+        spec.it("an overlay keeps its size when the window is resized, and follows its corner") callback {
+            uidriver.click_widget(uidriver.widget_id_of("button", "Properties"))
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "Properties of r1", 20), "the card is up")
+            c = card()
+            w0 = uidriver.widget_int_field_by_id(c, "w")
+            h0 = uidriver.widget_int_field_by_id(c, "h")
+            x0 = uidriver.widget_int_field_by_id(c, "x")
+            spec.assert_true(w0 > 100 && w0 < 500, "a card's width (${w0})")
+            ww0 = win_w()
+            _r = uidriver.resize_window(900, 520)
+            _moved = uidriver.wait_int_field_change(c, "x", x0, 30)
+            spec.assert_eq(uidriver.widget_int_field_by_id(c, "w"), w0, "as wide as it was")
+            spec.assert_eq(uidriver.widget_int_field_by_id(c, "h"), h0, "as tall as it was")
+            // As far right as the window's end went (a window under a bare X
+            // server may take less than it was asked).
+            spec.assert_eq(uidriver.widget_int_field_by_id(c, "x") - x0, win_w() - ww0, "it went with the window's end")
+        }
+
+        spec.it("a canvas in a tab's panel grows by what style_height asks") callback {
+            side = uidriver.widget_id_last_of("canvas", "")
+            h0 = uidriver.widget_int_field_by_id(side, "h")
+            uidriver.click_widget(uidriver.widget_id_of("button", "Taller"))
+            _c = uidriver.wait_int_field_change(side, "h", h0, 30)
+            spec.assert_eq(uidriver.widget_int_field_by_id(side, "h"), 335, "335 high (it was ${h0})")
+        }
+    }
+    return spec.run_summary(fw)
+}

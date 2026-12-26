@@ -3113,6 +3113,7 @@ static void w32_dark_menubar_underline(HWND hwnd) {
     ReleaseDC(hwnd, hdc);
 }
 
+static int w32_overlay_follows(HWND child, int W, int H);
 static LRESULT CALLBACK app_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_UAHDRAWMENU || msg == WM_UAHDRAWMENUITEM) {
         if (w32_dark_menubar_draw(hwnd, msg, wp, lp)) return 0;
@@ -3182,6 +3183,12 @@ static LRESULT CALLBACK app_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 int ch = handle_for_hwnd(c);
                 Widget* cw = widget_at(ch);
                 if (!cw) continue;
+                // An overlay's card is a root-level stack too, and is NOT
+                // the window's body: it keeps its own size and follows its
+                // anchor. Resized with the rest it filled the window from
+                // where it stood, over everything, at the first resize with
+                // it up (a menu bar attached, the window dragged wider).
+                if (w32_overlay_follows(c, r.right - r.left, r.bottom - r.top)) continue;
                 if (w32_is_stack(cw->kind) || cw->kind == WK_TABS
                     || cw->kind == WK_SPLITVIEW || cw->kind == WK_WRAP
                     || cw->kind == WK_SCRIM) {
@@ -10865,11 +10872,42 @@ typedef struct {
     // so "blur" degrades to "tint": a heavier, lighter-frost scrim. Effective:
     // "dim" | "tint" (never "blur"). NULL = "dim".
     char* material;
+    int anchor, dx, dy;   // as opened, to place it again when the window is resized
 } Win32OverlayEntry;
 
 static Win32OverlayEntry* w32_overlays = NULL;
 static int w32_overlay_count = 0;
 static int w32_overlay_capacity = 0;
+
+// Where an overlay of size cw x ch goes in a W x H window: anchor packs
+// halign in bits 0-1 (0 start, 1 centre, 2 end) and valign in bits 2-3;
+// dx and dy are signed insets (positive from start/top, negative from
+// end/bottom).
+static void w32_overlay_spot(int anchor, int dx, int dy, int W, int H, int cw, int ch, int* x, int* y) {
+    int h = anchor & 3, v = (anchor >> 2) & 3;
+    if (h == 0)      *x = dx > 0 ? dx : 0;
+    else if (h == 2) *x = W - cw + (dx < 0 ? dx : 0);
+    else             *x = (W - cw) / 2 + dx;
+    if (v == 0)      *y = dy > 0 ? dy : 0;
+    else if (v == 2) *y = H - ch + (dy < 0 ? dy : 0);
+    else             *y = (H - ch) / 2 + dy;
+}
+
+// The window was resized to W x H: 1 if `child` is a live overlay's card,
+// which is moved to where its anchor now is and keeps its size.
+static int w32_overlay_follows(HWND child, int W, int H) {
+    for (int i = 0; i < w32_overlay_count; i++) {
+        Win32OverlayEntry* e = &w32_overlays[i];
+        if (!e->live || e->content != child) continue;
+        if (e->exiting) return 1;   // its exit tween moves it
+        RECT r; GetWindowRect(child, &r);
+        int x, y;
+        w32_overlay_spot(e->anchor, e->dx, e->dy, W, H, r.right - r.left, r.bottom - r.top, &x, &y);
+        SetWindowPos(child, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        return 1;
+    }
+    return 0;
+}
 
 static Win32OverlayEntry* w32_overlay_at(int handle) {
     if (handle < 1 || handle > w32_overlay_count) return NULL;
@@ -11169,14 +11207,9 @@ int aether_ui_overlay_open_impl(int win_handle, int content_handle,
     if (ch < 24) ch = 24;
     if (cw > W) cw = W;
     if (ch > H) ch = H;
-    int h = anchor & 3, v = (anchor >> 2) & 3;
     int x, y;
-    if (h == 0)      x = dx > 0 ? dx : 0;
-    else if (h == 2) x = W - cw + (dx < 0 ? dx : 0);
-    else             x = (W - cw) / 2 + dx;
-    if (v == 0)      y = dy > 0 ? dy : 0;
-    else if (v == 2) y = H - ch + (dy < 0 ? dy : 0);
-    else             y = (H - ch) / 2 + dy;
+    w32_overlay_spot(anchor, dx, dy, W, H, cw, ch, &x, &y);
+    e->anchor = anchor; e->dx = dx; e->dy = dy;
 
     // Preserve the content's OWN visibility (its WS_VISIBLE bit — the same
     // flag hook_widget_visible reports) through the promotion. An app may
@@ -16864,7 +16897,14 @@ static LRESULT CALLBACK canvas_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
                     int y = (int)(short)HIWORD(lp);
                     ((void(*)(void*, double, double))cv->on_right_click->fn)(
                         cv->on_right_click->env, (double)x, (double)y);
-                    return 0;
+                    // Not the end of it: the canvas's WIDGET may have an
+                    // on_secondary_click or a context menu of its own, which
+                    // wait on the WM_CONTEXTMENU DefWindowProc makes of this
+                    // message. An AeVG scene always has a right-click hook
+                    // (vg.live), so returning here left every such canvas's
+                    // on_secondary_click deaf to a real right click, while
+                    // the driver, which calls the closure, passed. GTK4 tells
+                    // both too.
                 }
             }
             break;
@@ -17855,6 +17895,19 @@ static LRESULT CALLBACK driver_host_proc(HWND hwnd, UINT msg,
             // (result 3 = "no such handler wired", so a spec can tell a missed
             // click from an unwired canvas).
             ctx->result = 3;
+            if (ctx->action == AETHER_DRV_CANVAS_RIGHT_CLICK && aether_ui_driver_real_events_now
+                && ctx->handle >= 1 && ctx->handle <= canvas_count && canvases[ctx->handle - 1].hwnd) {
+                /* ?real=1: the button's release as Windows sends it, so what
+                   follows it follows too: the canvas's own hook, then the
+                   WM_CONTEXTMENU its widget's on_secondary_click and context
+                   menu wait on. Calling the closure tested neither. */
+                Canvas* cv = &canvases[ctx->handle - 1];
+                SendMessageW(cv->hwnd, WM_RBUTTONUP, 0,
+                             MAKELPARAM((WORD)(int)ctx->dval, (WORD)(int)ctx->dval2));
+                ctx->result = 0;
+                ctx->done = 1;
+                return 0;
+            }
             if (ctx->handle >= 1 && ctx->handle <= canvas_count
                 && aether_ui_driver_real_events_now
                 && (ctx->action == AETHER_DRV_CANVAS_KEY
@@ -18590,6 +18643,9 @@ static const AetherDriverHooks win32_driver_hooks = {
 
 static int test_server_started = 0;
 void aether_ui_enable_test_server_impl(int port, int root_handle) {
+    // A build with no driver in it is not under remote control: no banner,
+    // and nothing to start, whatever the environment says.
+    if (!aether_ui_test_server_linked()) return;
     // Idempotent — the env auto-start and an explicit app call must not
     // stack a second banner (seen as duplicate "Under Remote Control").
     if (test_server_started) return;

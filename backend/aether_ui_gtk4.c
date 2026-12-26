@@ -13916,6 +13916,9 @@ static const AetherDriverHooks gtk4_driver_hooks = {
 // same way).
 static int test_server_started = 0;
 void aether_ui_enable_test_server_impl(int port, int root_handle) {
+    // A build with no driver in it is not under remote control: no banner,
+    // and nothing to start, whatever the environment says.
+    if (!aether_ui_test_server_linked()) return;
     if (test_server_started) return;
     test_server_started = 1;
     test_server_port = port;

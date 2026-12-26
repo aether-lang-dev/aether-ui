@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`GET /system` names the toolkit** (`"toolkit":"win32"`, `gtk4`, `appkit`,
+  `uikit`, `android`), for a spec that holds one backend to its own event
+  path. `examples/canvasover_demo` and its spec: a menu bar, a popup of
+  buttons, a card of fields and a secondary click over AeVG scenes in a split
+  view, as a drawing program has them.
 - **AeVG's SVG loader draws `<image>`**: `vg.icon_open`, `load_svg` and
   everything on them (`ui.svg`, the icons) show an `<image>` whose `href` (or
   `xlink:href`) is a `data:` URI in base64 or a file's path (`file://` or
@@ -1012,6 +1017,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Win32: a real right click on an AeVG scene's canvas reaches
+  `on_secondary_click`.** The canvas's own right-click hook, which every
+  `live.vg` scene has, ended the `WM_RBUTTONUP` there, so the
+  `WM_CONTEXTMENU` its widget's `on_secondary_click` and context menu wait on
+  was never made. The driver calls the closure, so every spec passed.
+  `POST /canvas/{id}/rightclick?real=1` now sends the message itself on
+  Win32. (Found by hand on RexxAE's Vaector.)
+- **Win32: an overlay keeps its size when the window is resized.** Its card
+  is a root-level stack, and every root-level stack was resized to the client
+  area: at the first resize with one up (a menu bar attached, the window
+  dragged) the card filled the window from where it stood, over everything.
+  It now keeps its size and follows the corner it was anchored to, as on
+  GTK4. A modal's card too.
+- **No "Under Remote Control" banner on a build without the driver.** With
+  `AETHER_UI_TEST_PORT` in the environment a release build showed the banner
+  though nothing was listening, on every backend. The control surface says
+  whether it is the real one (`aether_ui_test_server_linked`).
+- **AppKit: a split view's pane can grow across the divider.** A pane's own
+  `style_height` (side by side; `style_width` one above the other) held the
+  whole split view at exactly that, so a size asked for in the other pane
+  had nowhere to come from: a canvas in a tab panel beside a 300 pt canvas,
+  set 95 taller, grew 24. A pane's own size across the divider is now its
+  minimum, as GtkPaned takes it, and a size changed inside a pane while the
+  window is up grows the window by what is short.
 - **GTK4: a canvas's pointer hooks hear a finger.** `canvas_on_click`,
   `canvas_on_release` and `canvas_on_double_click` passed button 1's press
   and release only, and `canvas_on_move` pointer motion only, so a canvas

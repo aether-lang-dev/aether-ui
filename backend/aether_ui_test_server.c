@@ -139,6 +139,26 @@ static char* nodes_copy(int canvas_id) {
     return r;
 }
 
+int aether_ui_test_server_linked(void) { return 1; }
+
+/* Which backend this is, for GET /system: a spec that holds one backend to
+ * its own event path (?real=1) asks. */
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+static const char* aeui_toolkit_name(void) {
+#if defined(_WIN32)
+    return "win32";
+#elif defined(__ANDROID__)
+    return "android";
+#elif defined(__APPLE__) && TARGET_OS_IPHONE
+    return "uikit";
+#elif defined(__APPLE__)
+    return "appkit";
+#else
+    return "gtk4";
+#endif
+}
 void aether_ui_test_server_set_banner(int handle) {
     banner_handle = handle;
 }
@@ -2420,8 +2440,9 @@ static void handle_request_inner(AeuiReply* out,
         if (method == 0) {
             char body[512];
             char* felt = aether_ui_haptics_log();
-            int n = snprintf(body, sizeof(body), "{\"screen_on\":%s,\"battery\":%d,\"plugged_in\":%s,\"haptics\":[",
-                             aether_ui_screen_kept_on() ? "true" : "false", aether_ui_battery_level(),
+            const char* toolkit = aeui_toolkit_name();
+            int n = snprintf(body, sizeof(body), "{\"toolkit\":\"%s\",\"screen_on\":%s,\"battery\":%d,\"plugged_in\":%s,\"haptics\":[",
+                             toolkit, aether_ui_screen_kept_on() ? "true" : "false", aether_ui_battery_level(),
                              aether_ui_plugged_in() ? "true" : "false");
             int first = 1;
             for (char* k = felt ? strtok(felt, ",") : NULL; k; k = strtok(NULL, ",")) {

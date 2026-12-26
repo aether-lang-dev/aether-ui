@@ -132,6 +132,7 @@ SUITES=(
   "stall|examples/stall_demo|stall_demo/spec_stall_demo|AETHER_UI_STALLS=100"
   "background|examples/background_demo|background_demo/spec_background_demo|"
   "canvasscroll|examples/canvasscroll_demo|canvasscroll_demo/spec_canvasscroll_demo|"
+  "canvasover|examples/canvasover_demo|canvasover_demo/spec_canvasover_demo|"
   "canvasinput|examples/canvasinput_demo|canvasinput_demo/spec_canvasinput_demo|"
   "gameinput|examples/gameinput_demo|gameinput_demo/spec_gameinput_demo|"
   "canvasclip|examples/canvasclip_demo|canvasclip_demo/spec_canvasclip_demo|"

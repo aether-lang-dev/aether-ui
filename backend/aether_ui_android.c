@@ -11205,6 +11205,9 @@ static void aeui_inject_banner(int root_handle) {
 static int android_test_server_started = 0;
 
 void aether_ui_enable_test_server_impl(int port, int root_handle) {
+    // A build with no driver in it is not under remote control: no banner,
+    // and nothing to start, whatever the environment says.
+    if (!aether_ui_test_server_linked()) return;
     if (android_test_server_started) return;   // idempotent (env + explicit call)
     android_test_server_started = 1;
     AEUI_LOGI("AetherUIDriver: starting on 127.0.0.1:%d (adb forward tcp:%d tcp:%d)",

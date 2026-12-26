@@ -2953,6 +2953,102 @@ static void aeui_floor_size(NSView* v, const char* key, int px, int vertical) {
     [root layoutSubtreeIfNeeded];
 }
 
+// A pane is the size its split view gives it, and does not hold the split
+// view to its content (see the NSSplitView branch of add_child). Across the
+// divider that left a size asked for inside a pane with nowhere to come
+// from: a canvas in a tab panel beside the page, set 95 taller, grew by the
+// 6 pt the pane happened to have spare, where GtkPaned's minimum is its
+// taller child's and the window grows. So when a size is pinned inside a
+// pane, the split view is given a floor across its divider: the most either
+// pane's content needs. Not along the divider's axis, where the panes share
+// what there is.
+// A pane's own size ACROSS the divider is the least it may be, not what it
+// must be. NSSplitView pins a pane's top and bottom (side by side) to its
+// own, so a canvas that is a pane and was given style_height(300) held the
+// whole split view at exactly 300, whatever its other pane needed; GtkPaned
+// takes a child's size request as its minimum and gives it the pane.
+static void aeui_pane_cross_min(NSView* pane) {
+    if (![[pane superview] isKindOfClass:[NSSplitView class]]) return;
+    BOOL side_by_side = [(NSSplitView*)[pane superview] isVertical];
+    NSLayoutAttribute attr = side_by_side ? NSLayoutAttributeHeight : NSLayoutAttributeWidth;
+    NSString* ident = side_by_side ? @"aeui-height" : @"aeui-width";
+    for (NSLayoutConstraint* c in [[pane constraints] copy]) {
+        if (c.firstItem != pane || c.firstAttribute != attr || c.secondItem != nil
+            || c.relation != NSLayoutRelationEqual || ![[c identifier] isEqualToString:ident]) continue;
+        NSLayoutConstraint* least = side_by_side
+            ? [[pane heightAnchor] constraintGreaterThanOrEqualToConstant:c.constant]
+            : [[pane widthAnchor]  constraintGreaterThanOrEqualToConstant:c.constant];
+        [least setIdentifier:ident];
+        c.active = NO;
+        least.active = YES;
+    }
+}
+
+static void aeui_split_floor(NSSplitView* sv) {
+    BOOL side_by_side = [sv isVertical];
+    CGFloat need = 0;
+    for (NSView* pane in [sv subviews]) {
+        if ([pane isHidden]) continue;
+        // What its content needs, not what it has: a pane's frame is held
+        // by constraints made of its autoresizing mask, and its fitting
+        // size with those on is that frame.
+        BOOL framed = [pane translatesAutoresizingMaskIntoConstraints];
+        if (framed) [pane setTranslatesAutoresizingMaskIntoConstraints:NO];
+        NSSize f = [pane fittingSize];
+        if (framed) [pane setTranslatesAutoresizingMaskIntoConstraints:YES];
+        CGFloat n = side_by_side ? f.height : f.width;
+        if (n > need) need = n;
+    }
+    NSLayoutConstraint* c = objc_getAssociatedObject(sv, "aeui_split_floor");
+    if (c) {
+        c.constant = need;
+    } else {
+        c = side_by_side
+            ? [[sv heightAnchor] constraintGreaterThanOrEqualToConstant:need]
+            : [[sv widthAnchor]  constraintGreaterThanOrEqualToConstant:need];
+        c.priority = NSLayoutPriorityDefaultHigh;   /* 750: over the window's stay-put, under a pin */
+        [c setIdentifier:@"aeui-split-floor"];
+        c.active = YES;
+        objc_setAssociatedObject(sv, "aeui_split_floor", c, OBJC_ASSOCIATION_RETAIN);
+    }
+}
+
+// The split views `v` is in a pane of, each given its floor again: a size
+// inside the pane was changed while the window is up.
+static void aeui_split_floors_above(NSView* v) {
+    aeui_pane_cross_min(v);
+    if (![v window]) return;
+    for (NSView* a = v; [a superview]; a = [a superview]) {
+        if (![[a superview] isKindOfClass:[NSSplitView class]]) continue;
+        for (NSView* pane in [[a superview] subviews]) aeui_pane_cross_min(pane);
+        aeui_split_floor((NSSplitView*)[a superview]);
+    }
+    NSWindow* win = [v window];
+    [[win contentView] layoutSubtreeIfNeeded];
+    // The window's body is held to the window, not the window to its body,
+    // so a floor the body cannot meet is met by the window growing by what
+    // is short, as a GTK window grows to its content's minimum. Its top
+    // left stays where it is.
+    CGFloat more_w = 0, more_h = 0;
+    for (NSView* a = v; [a superview]; a = [a superview]) {
+        if (![[a superview] isKindOfClass:[NSSplitView class]]) continue;
+        NSSplitView* sv = (NSSplitView*)[a superview];
+        NSLayoutConstraint* c = objc_getAssociatedObject(sv, "aeui_split_floor");
+        if (!c) continue;
+        CGFloat short_by = c.constant - ([sv isVertical] ? sv.frame.size.height : sv.frame.size.width);
+        if ([sv isVertical]) { if (short_by > more_h) more_h = short_by; }
+        else if (short_by > more_w) more_w = short_by;
+    }
+    if (more_w > 0.5 || more_h > 0.5) {
+        NSRect f = [win frame];
+        f.size.width += ceil(more_w);
+        f.size.height += ceil(more_h);
+        f.origin.y -= ceil(more_h);
+        [win setFrame:f display:YES];
+        [[win contentView] layoutSubtreeIfNeeded];
+    }
+}
+
 static void aeui_pin_size(NSView* v, const char* key, int px, int vertical) {
     if (!v) return;
     NSLayoutConstraint* c = objc_getAssociatedObject(v, key);
@@ -2970,6 +3066,7 @@ static void aeui_pin_size(NSView* v, const char* key, int px, int vertical) {
     [v setNeedsLayout:YES];
     NSView* root = [v superview] ?: v;
     [root layoutSubtreeIfNeeded];
+    aeui_split_floors_above(v);
 }
 
 void aether_ui_set_width_impl(int handle, int px) {
@@ -5863,17 +5960,19 @@ void aether_ui_set_width(int handle, int width) {
                     && widget_weights[handle - 1] > 0);
     if (weighted) {
         NSLayoutConstraint* old = aeui_own_size(v, NSLayoutAttributeWidth, @"aeui-flexmin");
-        if (old) { old.constant = width; return; }
+        if (old) { old.constant = width; aeui_split_floors_above(v); return; }
         NSLayoutConstraint* mn =
             [v.widthAnchor constraintGreaterThanOrEqualToConstant:width];
         [mn setIdentifier:@"aeui-flexmin"];
         mn.active = YES;
+        aeui_split_floors_above(v);
     } else {
         NSLayoutConstraint* old = aeui_own_size(v, NSLayoutAttributeWidth, @"aeui-width");
-        if (old) { old.constant = width; return; }
+        if (old) { old.constant = width; aeui_split_floors_above(v); return; }
         NSLayoutConstraint* eq = [v.widthAnchor constraintEqualToConstant:width];
         [eq setIdentifier:@"aeui-width"];
         eq.active = YES;
+        aeui_split_floors_above(v);
     }
 }
 
@@ -5882,10 +5981,11 @@ void aether_ui_set_height(int handle, int height) {
     if (!v) return;
     [v setTranslatesAutoresizingMaskIntoConstraints:NO];
     NSLayoutConstraint* old = aeui_own_size(v, NSLayoutAttributeHeight, @"aeui-height");
-    if (old) { old.constant = height; return; }
+    if (old) { old.constant = height; aeui_split_floors_above(v); return; }
     NSLayoutConstraint* eq = [v.heightAnchor constraintEqualToConstant:height];
     [eq setIdentifier:@"aeui-height"];
     eq.active = YES;
+    aeui_split_floors_above(v);
 }
 
 // Implicit-transition lookups — defined with apply_css, which records them.
@@ -11763,6 +11863,7 @@ void aether_ui_widget_add_child_ctx(void* parent_ctx, int child_handle) {
         // to its panes; both panes alike, so they still share a resize, and
         // split_set_position's pin (751) still outranks it.
         [sv setHoldingPriority:149 forSubviewAtIndex:(NSInteger)[[sv subviews] count] - 1];
+        aeui_pane_cross_min(child);   // a size it was given before it was a pane
         return;
     }
 
@@ -13480,6 +13581,9 @@ static void inject_remote_control_banner(int root_handle) {
 
 static int test_server_started = 0;
 void aether_ui_enable_test_server_impl(int port, int root_handle) {
+    // A build with no driver in it is not under remote control: no banner,
+    // and nothing to start, whatever the environment says.
+    if (!aether_ui_test_server_linked()) return;
     // Idempotent: the env auto-start and an explicit app call must not stack
     // a second banner (it shows up as a duplicate "Under Remote Control").
     if (test_server_started) return;

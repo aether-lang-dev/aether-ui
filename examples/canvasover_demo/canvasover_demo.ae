@@ -1,0 +1,155 @@
+// Aether UI example: things over and on canvases, as a drawing program has
+// them. A menu bar, a strip of buttons that open a popup of buttons
+// (overlay_beside), a card of fields over the canvases (overlay), and a
+// secondary click on a canvas's widget. Each was wrong on Win32 with a real
+// pointer and a real screen while the driver's specs passed:
+//   - on_secondary_click on a canvas's widget heard no real right click;
+//   - an overlay over canvases was painted under them;
+//   - a popup's buttons did not all repaint after being covered;
+//   - a grey line crossed the canvas under an attached menu bar.
+//
+//   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server (9222).
+
+import ui
+import ui (NO_WIDGET, text, btn, hstack, vstack, grid, spacer, root_vstack, canvas_create,
+    canvas_widget, on_secondary_click, overlay, overlay_beside, dismiss_overlay,
+    menu_bar, menu, menu_item, menu_bar_add, attach_menu_bar, menu_item_set_checked,
+    ui_state_s, ui_set_s, ui_state_i, ui_get_i, ui_set_i, bind_text, enable_test_server_root)
+import vg
+import vg.live
+import std.os (os_getenv)
+
+extern malloc(size: int) -> ptr
+
+struct Scenes {
+    page: ptr
+    side: ptr
+}
+
+main() {
+    rights = 0
+    picks = 0
+    grid_on = 0
+    righted = ui_state_s("secondary 0")
+    picked = ui_state_s("picked nothing")
+    view_btn = ui_state_i(0)
+    popup = 0
+    sheet = 0
+    page = 0
+    side = 0
+    split = NO_WIDGET
+    // Held by a struct: the buttons' closures are made before the scenes are.
+    sc = malloc(sizeof(Scenes)) as *Scenes
+    sc.page = null
+    sc.side = null
+    view_menu = 0
+
+    ui.window("Canvas over demo", 700, 470) {
+        vstack(4) {
+            hstack(8) {
+                ui_set_i(view_btn, btn("View") callback {
+                    if popup != 0 { dismiss_overlay(popup); popup = 0 } else {
+                        card = root_vstack(0) {
+                            ui.bg_color(0.96, 0.97, 0.99, 1.0)
+                            grid(2, 4, 6) {
+                                ui.margin(8, 8, 8, 8)
+                                for (i = 1; i <= 8; i++) {
+                                    n = i
+                                    btn("Command ${n}") callback {
+                                        picks = picks + 1
+                                        ui_set_s(picked, "picked ${n}, ${picks} in all")
+                                    }
+                                }
+                            }
+                        }
+                        popup = overlay_beside(0, card, ui_get_i(view_btn) as ui.Widget, "bottom", "start")
+                    }
+                } as int)
+                btn("Properties") callback {
+                    if sheet != 0 { dismiss_overlay(sheet); sheet = 0 } else {
+                        card = root_vstack(0) {
+                            ui.bg_color(0.96, 0.97, 0.99, 1.0)
+                            vstack(4) {
+                                ui.margin(8, 10, 8, 10)
+                                text("Properties of r1")
+                                grid(2, 2, 8) {
+                                    text("fill")
+                                    ui.textfield("fill") callback |_v: string| { }
+                                    text("stroke")
+                                    ui.textfield("stroke") callback |_v: string| { }
+                                }
+                                btn("Close properties") callback { dismiss_overlay(sheet); sheet = 0 }
+                            }
+                        }
+                        sheet = overlay(0, card, "top-end", -40, 60)
+                        // A drawing program repaints its canvases when what is
+                        // selected changes: the card must stay over them.
+                        if sc.page != null { vg.scene_refresh(sc.page) }
+                        if sc.side != null { vg.scene_refresh(sc.side) }
+                    }
+                }
+                bind_text(text(""), righted)
+                bind_text(text(""), picked)
+            }
+            split = ui.splitview("h") {
+                // The page: an AeVG scene, as a drawing program's is. live.vg
+                // has a right-click hook of its own on the canvas.
+                live.vg(vg.view_box(0.0, 0.0, 420.0, 300.0), 420, 300) {
+                    anchor = vg.rect(0.0, 0.0, 0.0, 0.0)
+                    root_node = vg.vg_root(vg.node_scene(anchor))
+                    sc.page = vg.node_scene(root_node)
+                    page = vg.scene_canvas(sc.page)
+                    ui.style_width(canvas_widget(page), 420)
+                    ui.style_height(canvas_widget(page), 300)
+                    region = live.canvas_region(root_node, 0.0, 0.0, 420.0, 300.0) callback |node: ptr, _t: float| {
+                        vg.rect(node, 0.0, 0.0, 420.0, 300.0) { vg.fill("#ffffff") }
+                        vg.rect(node, 20.0, 20.0, 80.0, 50.0) { vg.fill("#3366cc") }
+                    }
+                    live.region_set_animated(region, 0)
+                    ui.on_drag(canvas_widget(page)) callback |_phase: int, _ox: float, _oy: float| { }
+                    on_secondary_click(canvas_widget(page)) callback |x: float, y: float| {
+                        rights = rights + 1
+                        ui_set_s(righted, "secondary ${rights} at ${x as int},${y as int}")
+                    }
+                }
+                vstack(4) {
+                    ui.tabs() {
+                        ui.tab("Objects") {
+                            live.vg(vg.view_box(0.0, 0.0, 220.0, 240.0), 220, 240) {
+                                anchor = vg.rect(0.0, 0.0, 0.0, 0.0)
+                                tree_root = vg.vg_root(vg.node_scene(anchor))
+                                sc.side = vg.node_scene(tree_root)
+                                side = vg.scene_canvas(sc.side)
+                                rows = live.canvas_region(tree_root, 0.0, 0.0, 220.0, 240.0) callback |node: ptr, _t: float| {
+                                    vg.rect(node, 0.0, 0.0, 220.0, 240.0) { vg.fill("#eef2fa") }
+                                    vg.rect(node, 10.0, 10.0, 120.0, 20.0) { vg.fill("#99aacc") }
+                                }
+                                live.region_set_animated(rows, 0)
+                            }
+                        }
+                        ui.tab("Script") { text("a script") }
+                    }
+                    hstack(6) {
+                        btn("Copy") callback { }
+                        // Bigger targets, for touch: the panel's canvas is
+                        // asked to be 95 taller.
+                        btn("Taller") callback {
+                            if sc.side != null { ui.style_height(canvas_widget(vg.scene_canvas(sc.side)), 335) }
+                        }
+                    }
+                }
+            }
+            text("status")
+        }
+
+        bar = menu_bar()
+        view_menu = menu("View")
+        menu_item(view_menu, "Grid") callback {
+            grid_on = 1 - grid_on
+            menu_item_set_checked(view_menu, "Grid", grid_on)
+        }
+        menu_bar_add(bar, view_menu)
+        attach_menu_bar(0, bar)
+        if os_getenv("AETHER_UI_TEST_PORT") != null { ui.enable_test_server(9222) }
+    }
+}

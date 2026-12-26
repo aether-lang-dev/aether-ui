@@ -266,6 +266,10 @@ void aether_ui_canvas_nodes_publish(int canvas_id, const char* json);
 // Banner + seal management. Implemented in aether_ui_test_server.c and
 // callable from backends that need to query sealed state (e.g., when
 // walking a subtree to seal it recursively).
+/* 1 when the control server is in this build, 0 for the no-control stand-in:
+ * a build with no driver shows no "Under Remote Control" banner, whatever
+ * AETHER_UI_TEST_PORT says. */
+int  aether_ui_test_server_linked(void);
 void aether_ui_test_server_set_banner(int handle);
 int  aether_ui_test_server_banner_handle(void);
 void aether_ui_test_server_seal_widget(int handle);

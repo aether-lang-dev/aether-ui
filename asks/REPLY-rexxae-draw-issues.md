@@ -117,3 +117,61 @@ once for a drawing, not at every paint. Nothing is fetched over the network.
 Not done: `clip-path` and filters on an image, alignments other than the
 middle, and `<image>` in the transpiler. Draw's empty box can go, and a
 "place an image" command would now be seen.
+
+---
+
+# Third round: "Win32 differences found by Vaector's hand checks" (2026-12-26)
+
+Each was tried with real input (SendInput) and real screenshots on a Windows
+11 desktop, on aether-ui 4ca103c, with Vaector itself (RexxAE 87e5c26) and
+with `examples/canvasover_demo`, which has Vaector's structure.
+
+| Item | Result |
+|---|---|
+| `on_secondary_click` on a canvas's widget, real right click | Reproduced, fixed |
+| An overlay over canvases does not paint | Not reproduced as described; a related fault found and fixed |
+| A popup's buttons do not all repaint after being covered | Not reproduced |
+| "Under Remote Control" on a build without the driver | Reproduced, fixed (every backend) |
+| A grey line across the canvas with a menu bar | Vaector's own page outline |
+| A menu item shows no check mark | aether-ui has it: `menu_item_set_checked` |
+| AppKit: a canvas in a tab panel grows 6 px, not 95 | Reproduced, fixed |
+
+**Right click.** Your reading was right but for where it is lost: `live.vg`
+gives every scene's canvas a right-click hook, and `canvas_wnd_proc` returned
+after calling it, so `DefWindowProc` never made the `WM_CONTEXTMENU`. It no
+longer returns there. Vaector's own `canvas_on_right_click` beside
+`on_secondary_click` now means `canvas_hold` runs twice for one click on
+Win32 (as on GTK4); one of the two can go.
+
+**Overlay.** On 4ca103c the properties card painted over the canvas and the
+Objects panel here, before and after another window covered it, with the
+menu bar and without. What did go wrong: with the card up, switching "Use a
+menu bar" resized the window's client area, and the card was resized with
+the window's body, so it filled the window from its top left corner over
+everything. Any resize did it. Fixed: an overlay keeps its size and follows
+its anchor. If what you saw was something else, a screenshot would help.
+
+**Popup repaint.** The View popup repainted whole after the Command Prompt
+covered and uncovered it. Not reproduced; nothing changed for it.
+
+**The grey line** is `paint.ae`'s page outline (`vg.stroke(page, "#cbd5e1",
+1.0)`), whose top edge is on the canvas's first row. It shows with the menu
+bar because the canvas then sits on a whole pixel (the pane is 510 high, the
+canvas 420, 45 above); without the bar the pane is 501 high, the canvas
+starts on a half pixel and its first row is lost. The left edge shows either
+way.
+
+**Check marks.** `menu_item_set_checked(menu, label, 0|1)`, or
+`command_bind_checked(cmd, state)` for a command's items, on GTK4, AppKit and
+Win32; `GET /menus` lists them under "checked".
+
+**AppKit canvas height.** The page canvas is itself the split view's first
+pane, and its `style_height` held the split view at exactly that height, so
+the Objects canvas had only the pane's spare 6 pt to grow into. A pane's own
+size across the divider is now a minimum, and the window grows by what is
+short. In the demo a 240 pt canvas asked to be 335 is 335 (it was 266).
+
+Checked: `canvasover_demo`'s spec on macOS, Linux and Windows; it fails on
+the previous Win32 backend (the right click and the overlay). The right click
+and the overlay were also seen fixed with a real pointer on the Windows
+desktop, the overlay in Vaector itself.
