@@ -10036,13 +10036,14 @@ int aether_ui_fire_scroll(int container_handle, int dy) {
 // ---------------------------------------------------------------------------
 // System services: alert, file open, clipboard, timer, open URL, dark mode.
 // ---------------------------------------------------------------------------
+static HWND w32_dialog_owner(void);
 void aether_ui_alert_impl(const char* title, const char* message) {
     if (aeui_is_headless()) {  // MessageBox would block indefinitely: record it
         free(aether_ui_prompt_headless(AEUI_PROMPT_ALERT, title, message));
         return;
     }
     ensure_win_init();
-    MessageBoxW(NULL, utf8_to_wide(message), utf8_to_wide(title),
+    MessageBoxW(w32_dialog_owner(), utf8_to_wide(message), utf8_to_wide(title),
                 MB_OK | MB_ICONINFORMATION);
 }
 
@@ -10092,9 +10093,20 @@ static int w32_type_ext(const char* types, int chosen, char* exts, int cap) {
 // These dialogs leave the process in the folder the person looked at last, so
 // an app's own relative paths would stop working after one. (The flag against
 // it, OFN_NOCHANGEDIR, does nothing for GetOpenFileName.)
+// The window a native dialog belongs to: the one in use, if it is this
+// program's, else the first application window. A dialog with no owner is not
+// modal to anything: the window behind an open file dialog still took clicks
+// (a canvas drew under one), and the dialog could go behind it.
+static HWND w32_dialog_owner(void) {
+    HWND a = GetActiveWindow();
+    if (a && IsWindowVisible(a)) return a;
+    return (app_count > 0 && apps[0].hwnd && IsWindowVisible(apps[0].hwnd)) ? apps[0].hwnd : NULL;
+}
+
 static BOOL w32_file_dialog(BOOL (WINAPI *ask)(LPOPENFILENAMEW), OPENFILENAMEW* ofn) {
     wchar_t was[1024];
     DWORD n = GetCurrentDirectoryW(1024, was);
+    if (!ofn->hwndOwner) ofn->hwndOwner = w32_dialog_owner();
     BOOL ok = ask(ofn);
     if (n > 0 && n < 1024) SetCurrentDirectoryW(was);
     return ok;
@@ -10163,6 +10175,7 @@ char* aether_ui_file_pick_folder(const char* title, const char* start_dir) {
     ensure_win_init();
     BROWSEINFOW bi;
     memset(&bi, 0, sizeof(bi));
+    bi.hwndOwner = w32_dialog_owner();
     bi.lpszTitle = utf8_to_wide(title ? title : "Choose Folder");
     bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
     // The start folder arrives through the callback: BROWSEINFO has no

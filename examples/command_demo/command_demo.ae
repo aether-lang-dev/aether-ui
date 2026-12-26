@@ -96,7 +96,10 @@ main() {
             edit = menu("Edit")
             menu_item_command(edit, copy)
             menu_bar_add(bar, edit)
-            attach_menu_bar(0, bar)
+            // COMMAND_DEMO_NO_BAR: start with no bar, so that "Show menu bar"
+            // is the first time the window is given one (a bar attached to
+            // a window already up was not drawn on GTK4).
+            if os_getenv("COMMAND_DEMO_NO_BAR") == null { attach_menu_bar(0, bar) }
             keymap_attach(km)
             _rb = btn("Rebind copy") callback {
                 _u = keymap_unbind(km, "Ctrl+Shift+C")

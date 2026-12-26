@@ -1017,6 +1017,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **GTK4: a menu bar first attached with the window already up is drawn.**
+  A GtkApplicationWindow takes the application's menubar when it is realized
+  and not again, so `attach_menu_bar(0, bar)` on a showing window that had
+  none put the bar in the model and nothing on the screen, and
+  `menu_bar_shown` said it was there. The window is now made to take it, and
+  `menu_bar_shown` reads the bar the window draws.
+  `tests/command_demo/late_bar.py`. (Found by hand on RexxAE's Vaector.)
+- **Win32: the native file, folder and alert dialogs belong to the app's
+  window.** They had no owner, so they were not modal: the window behind an
+  open file dialog still took clicks, and the dialog could go behind it.
 - **Win32: overlays show in a program that cannot have layered child
   windows.** Windows lets a child window be layered only in a program whose
   manifest names Windows 8 or later, and Aether's own manifest (linked in

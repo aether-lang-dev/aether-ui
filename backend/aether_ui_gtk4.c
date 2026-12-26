@@ -14535,6 +14535,7 @@ void aether_ui_menu_bar_detach(int app_handle) {
     aether_ui_menu_bar_detach_window(1);
 }
 
+static GtkWidget* aeui_window_drawn_app_bar(GtkWindow* win);
 int aether_ui_menu_bar_shown(int win_handle) {
     GtkWindow* win = aeui_menu_window(win_handle);
     if (!win) return 0;
@@ -14545,9 +14546,44 @@ int aether_ui_menu_bar_shown(int win_handle) {
     if (win_handle != 1 || !app) return 0;
     GMenuModel* m = gtk_application_get_menubar(app);
     if (!m || !gtk_application_window_get_show_menubar(GTK_APPLICATION_WINDOW(win))) return 0;
+    // What is drawn, not what was asked: a realized window with no menubar
+    // widget shows none, whatever the model holds.
+    if (gtk_widget_get_realized(GTK_WIDGET(win)) && !aeui_window_drawn_app_bar(win)) {
+        gboolean by_shell = FALSE;
+        GtkSettings* st = gtk_widget_get_settings(GTK_WIDGET(win));
+        if (st) g_object_get(st, "gtk-shell-shows-menubar", &by_shell, NULL);
+        if (!by_shell) return 0;
+    }
     for (int i = 0; i < gtk_menu_count; i++)
         if (G_MENU_MODEL(gtk_menus[i].model) == m) return i + 1;
     return 0;
+}
+
+// A GtkApplicationWindow copies the application's menubar into its own when
+// it is realized, and again only when the desktop's "the shell shows the
+// menubar" setting changes: a bar given to the application with the window
+// already up, and none before, was in the model and never on the screen
+// (menu_bar_shown said it was; nothing drew). So for a realized window the
+// setting is turned over and back, which is the one thing that makes the
+// window take the application's bar again. Where the shell does show the
+// menubar (the setting already on), the shell has it and nothing is done.
+static void aeui_window_takes_app_menubar(GtkWindow* window) {
+    if (!window || !gtk_widget_get_realized(GTK_WIDGET(window))) return;
+    GtkSettings* st = gtk_widget_get_settings(GTK_WIDGET(window));
+    gboolean by_shell = FALSE;
+    if (!st) return;
+    g_object_get(st, "gtk-shell-shows-menubar", &by_shell, NULL);
+    if (by_shell) return;
+    g_object_set(st, "gtk-shell-shows-menubar", TRUE, NULL);
+    g_object_set(st, "gtk-shell-shows-menubar", FALSE, NULL);
+}
+
+// The menubar the window draws for the application, or NULL: its own
+// GtkPopoverMenuBar child, shown.
+static GtkWidget* aeui_window_drawn_app_bar(GtkWindow* win) {
+    for (GtkWidget* c = gtk_widget_get_first_child(GTK_WIDGET(win)); c; c = gtk_widget_get_next_sibling(c))
+        if (GTK_IS_POPOVER_MENU_BAR(c) && gtk_widget_get_visible(c)) return c;
+    return NULL;
 }
 
 // Register the queued item actions on the app and set the menubar. Called from
@@ -14558,6 +14594,7 @@ static void aeui_attach_pending_menus(GtkApplication* app, GtkWindow* window) {
         gtk_application_set_menubar(app, G_MENU_MODEL(gtk_pending_menubar));
         gtk_application_window_set_show_menubar(
             GTK_APPLICATION_WINDOW(window), TRUE);
+        aeui_window_takes_app_menubar(window);
     }
 }
 

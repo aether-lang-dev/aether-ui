@@ -199,6 +199,18 @@ fades.
 push the pane. Fixed; Vaector's window test passes whole on Windows (117
 checks, 3 starts), the real right click among them.
 
-Still open here, from round 6: the GTK4 menu bar attached after the window
-is up, the driver's screenshot leaving a menu bar out, the Win32 file dialog
-that is not modal, the AppKit tab labels.
+**The GTK4 menu bar attached after the window is up:** reproduced and fixed.
+A GtkApplicationWindow takes the application's menubar only when it is
+realized. `menu_bar_shown` now reads the bar the window draws, so Vaector's
+window test would have seen it; the attach-at-start-and-detach-in-a-timer
+workaround can go.
+
+**The Win32 file dialog:** it had no owner. It, the folder picker and the
+alert are now owned by the app's window: with Vaector's Open dialog up the
+window is disabled and a click on the Objects table does nothing.
+
+Still open: the driver's screenshot leaves a menu bar out of a GTK4 window
+that was never presented (it draws the window's content, since an unmapped
+window has no frame), and the AppKit tab labels. The blank tab strip shows in
+the driver's screenshot of aether-ui's own demo too; whether a real screen
+shows it has not been looked at.

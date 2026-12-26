@@ -2722,6 +2722,11 @@ if [ "$SPEC_OK" -eq 1 ]; then
     UI_SPEC=command_demo/spec_command_demo \
     run_server_test "$(EX_BIN command_demo)" \
                     "$SCRIPT_DIR/tests/run_spec.sh" command_demo || FAIL=$((FAIL + 1))
+    # A menu bar first attached with the window already up (GTK4 drew none).
+    if [ "$LAUNCH_PREFIX" != "SKIP_RUNTIME" ]; then
+        # shellcheck disable=SC2086
+        $LAUNCH_PREFIX python3 "$SCRIPT_DIR/tests/command_demo/late_bar.py" "$(EX_BIN command_demo)" 9394 || FAIL=$((FAIL + 1))
+    fi
     # The command palette over every command() (toolkit-envy T1).
     UI_SPEC=palette_demo/spec_palette_demo \
     run_server_test "$(EX_BIN palette_demo)" \
