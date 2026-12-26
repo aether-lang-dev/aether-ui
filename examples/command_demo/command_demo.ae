@@ -23,10 +23,16 @@ import ui (NO_WIDGET, window, vstack, hstack, text, btn, divider,
     command, command_set_enabled, command_enabled, btn_command,
     commands, action, does, on_button, command_group_set_enabled,
     menu_bar, menu, menu_bar_add, attach_menu_bar, menu_item_command,
+    detach_menu_bar, menu_bar_shown, ui_state_s, ui_set_s, bind_text,
     keymap, keymap_register, keymap_bind, keymap_unbind, keymap_attach,
     enable_test_server)
 import std.os (os_getenv)
 
+
+bar_words() -> string {
+    if menu_bar_shown(1) > 0 { return "menu bar: shown" }
+    return "menu bar: none"
+}
 
 main() {
     fires = 0
@@ -34,8 +40,9 @@ main() {
     status = NO_WIDGET
     counter = NO_WIDGET
     copied = NO_WIDGET
+    barred = ui_state_s("menu bar: not looked at")
 
-    window("command demo", 460, 300) {
+    window("command demo", 460, 360) {
         vstack(10) {
             status = text("save: enabled")
             counter = text("fired: 0")
@@ -94,6 +101,20 @@ main() {
             _rb = btn("Rebind copy") callback {
                 _u = keymap_unbind(km, "Ctrl+Shift+C")
                 keymap_bind(km, "Ctrl+Shift+Y", "edit.copy")
+            }
+
+            // The bar itself can come off and go back on while the window
+            // is up. The label says what the window shows, not what was asked.
+            hstack(8) {
+                btn("Hide menu bar") callback {
+                    detach_menu_bar(0)
+                    ui_set_s(barred, bar_words())
+                }
+                btn("Show menu bar") callback {
+                    attach_menu_bar(0, bar)
+                    ui_set_s(barred, bar_words())
+                }
+                bind_text(text(""), barred)
             }
 
             divider()

@@ -32,7 +32,7 @@ exports (svg_image, svg_image_sized)
 
 import ui (NO_WIDGET, canvas_create, canvas_widget, style_width, style_height, Widget)
 import vg.svg.loader
-import vg.backend.gtk
+import vg.backend.canvas
 import std.fs (read)
 import std.string
 import std.os
@@ -71,7 +71,7 @@ svg_image_sized(_ctx: ptr, path: string, w: int, h: int) -> Widget {
     if h < 1 { return NO_WIDGET }
 
     cid = canvas_create(_ctx, w, h)
-    backend = gtk.gtk_backend_new(cid)
+    backend = canvas.canvas_backend_new(cid)
     _scene = loader.load_svg(backend, svg, _i_to_f(w), _i_to_f(h))
 
     wh = canvas_widget(cid)

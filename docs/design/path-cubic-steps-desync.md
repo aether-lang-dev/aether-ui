@@ -150,7 +150,7 @@ That leaves the cairo path state itself: with ~800 commands the path being
 filled is evidently not the one being built. Next place to look is whether
 anything between the last `line_to` and the `cairo_fill` disturbs the path —
 notably that `apply_gradient` is called AFTER `replay_path` in
-`vg/backend/gtk.ae:canvas_path`, and each of the fill/stroke branches calls
+`vg/backend/canvas.ae:canvas_path`, and each of the fill/stroke branches calls
 `replay_path` again.
 
 ## Reproduction

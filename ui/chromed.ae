@@ -20,7 +20,7 @@ import ui (NO_WIDGET, canvas_widget, button_set_content, Widget)
 import ui.chrome (chrome_tokens, chrome_measure, chrome_control,
                   chrome_toggle, chrome_toggle_measure, CHROME_NORMAL)
 import vg (scene_new, vg_root, scene_set_deferred, vg_flush, scene_free_recording)
-import vg.backend.gtk (gtk_backend_new)
+import vg.backend.canvas (canvas_backend_new)
 import vg.grammar.factories
 import std.string
 
@@ -44,7 +44,7 @@ _face(cv: int, label: string, w: float, h: float) {
     factories.opts_set_width(opts, w)
     factories.opts_set_height(opts, h)
     ctx = factories.create_aevg_context(opts)
-    sc = scene_new(ctx, gtk_backend_new(cv))
+    sc = scene_new(ctx, canvas_backend_new(cv))
     scene_set_deferred(sc, 1)
     root = vg_root(sc)
     t = chrome_tokens()
@@ -101,7 +101,7 @@ _toggle_render(tf: *ToggleFace) {
     factories.opts_set_width(opts, w)
     factories.opts_set_height(opts, h)
     ctx = factories.create_aevg_context(opts)
-    sc = scene_new(ctx, gtk_backend_new(tf.cv))
+    sc = scene_new(ctx, canvas_backend_new(tf.cv))
     scene_set_deferred(sc, 1)
     root = vg_root(sc)
     _n, _w2, _h2 = chrome_toggle(root, 0.0, 0.0, tf.label, on, t, CHROME_NORMAL, 0)

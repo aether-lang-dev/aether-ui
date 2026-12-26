@@ -9,7 +9,7 @@
 // A is present, the text is what breaks the following draw.
 
 import ui
-import vg.backend.gtk
+import vg.backend.canvas
 import vg.svg.loader
 import vg.region
 import std.string
@@ -20,7 +20,7 @@ cat(a: string, b: string) -> string { return string.concat(a, b) }
 main() {
     root = ui.root_vstack(0) {
         c = ui.canvas_create(240, 160)
-        backend = gtk.gtk_backend_new(c)
+        backend = canvas.canvas_backend_new(c)
 
         svg = "<svg viewBox='0 0 240 160'>"
         svg = cat(svg, "<rect x='0' y='0' width='240' height='160' fill='#ffffff'/>")

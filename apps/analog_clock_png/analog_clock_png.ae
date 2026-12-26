@@ -6,7 +6,7 @@ import apps.analog_clock.analog_clock (clock_face, hour_marker, hour_hand,
                                       minute_hand, second_hand, centre_pin)
 import ui
 import vg
-import vg.backend.gtk
+import vg.backend.canvas
 import vg.grammar.factories
 import std.os (os_getenv)
 import std.string
@@ -26,7 +26,7 @@ main() {
     factories.opts_set_view_box(opts, vg.view_box(0, 0, 200, 200))
     factories.opts_set_width(opts, 250.0)
     factories.opts_set_height(opts, 250.0)
-    scene = vg.scene_new(factories.create_aevg_context(opts), gtk.gtk_backend_new(cid))
+    scene = vg.scene_new(factories.create_aevg_context(opts), canvas.canvas_backend_new(cid))
     vg.scene_set_canvas(scene, cid)
     vg.scene_set_deferred(scene, 1)
 

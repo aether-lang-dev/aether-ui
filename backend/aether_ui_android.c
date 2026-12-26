@@ -5716,6 +5716,7 @@ typedef struct {
     char* title;
     int w, h;            // dp asked for
     int live;            // shown and not closed
+    int bar;             // the menu bar its row shows, 0 for none
 } AeuiWinRec;
 static AeuiWinRec* wrecs = NULL;   // extra windows: id = index + 2
 static int nwrecs = 0;
@@ -7077,9 +7078,40 @@ void aether_ui_menu_bar_attach_window(int win_handle, int bar_handle) {
             jobject lp = JNEW(M_FP_init3, (jint)LP_MATCH_PARENT, (jint)LP_WRAP_CONTENT, (jint)GRAV_TOP);
             JV(r->host, M_VG_addView, row, lp);
             r->menubar = (*env)->NewGlobalRef(env, row);
+            r->bar = bar_handle;
         }
     }
     aeui_unframe(env);
+}
+
+// The bar comes off: the activity's options menu is built again with none,
+// a dialog window loses its row of buttons. Either attach puts one back.
+void aether_ui_menu_bar_detach_window(int win_handle) {
+    if (win_handle <= 1) {
+        g_window1_bar = 0;
+        aeui_refresh_options_menu();
+        return;
+    }
+    AeuiWinRec* r = win_rec(win_handle);
+    if (!r || !r->menubar) return;
+    JNIEnv* env = aeui_frame(8);
+    if (!env) return;
+    if (r->host) JV(r->host, M_VG_removeView, r->menubar);
+    (*env)->DeleteGlobalRef(env, r->menubar);
+    r->menubar = NULL;
+    r->bar = 0;
+    aeui_unframe(env);
+}
+
+void aether_ui_menu_bar_detach(int app_handle) {
+    (void)app_handle;
+    aether_ui_menu_bar_detach_window(1);
+}
+
+int aether_ui_menu_bar_shown(int win_handle) {
+    if (win_handle <= 1) return menu_rec(g_window1_bar) ? g_window1_bar : 0;
+    AeuiWinRec* r = win_rec(win_handle);
+    return (r && r->menubar) ? r->bar : 0;
 }
 
 static void aeui_popup_menu(JNIEnv* env, int menu_handle, jobject anchor) {

@@ -171,6 +171,37 @@ main() {
                 spec.assert_true(ok, "the native item still runs the command")
             }
         }
+
+        // attach_menu_bar(0, bar) ran inside the window { } block, before
+        // any application existed: Win32 dropped it there. /menubar is what
+        // the window shows, from the toolkit.
+        spec.it("the bar attached inside the window block is on the window") callback {
+            ok = uidriver.wait_body_contains("/menubar?window=1", "\"bar\":", 20)
+            spec.assert_true(ok, "/menubar answers")
+            spec.assert_eq(string.contains(uidriver.get_body("/menubar?window=1"), "\"bar\":0"), 0,
+                "window 1 shows a bar")
+        }
+
+        spec.it("detach_menu_bar takes it off while the window is up") callback {
+            uidriver.click_widget(uidriver.widget_id_by_text("Hide menu bar"))
+            ok = uidriver.wait_body_contains("/menubar?window=1", "\"bar\":0", 20)
+            spec.assert_true(ok, "window 1 shows none")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "menu bar: none", 20), "and the app reads the same")
+        }
+
+        spec.it("attach_menu_bar puts it back") callback {
+            uidriver.click_widget(uidriver.widget_id_by_text("Show menu bar"))
+            ok = uidriver.wait_body_contains("/widgets", "menu bar: shown", 20)
+            spec.assert_true(ok, "the app reads a bar")
+            spec.assert_eq(string.contains(uidriver.get_body("/menubar?window=1"), "\"bar\":0"), 0,
+                "window 1 shows a bar again")
+            h = uidriver.menu_handle_with("Copy  Ctrl+Shift+Y")
+            st = uidriver.menu_native_activate(h, "Copy  Ctrl+Shift+Y")
+            if st != -1 {
+                spec.assert_eq(st, 200, "its item still runs natively")
+                spec.assert_true(uidriver.wait_body_contains("/widgets", "copied: 4", 20), "and runs the command")
+            }
+        }
     }
     return spec.run_summary(fw)
 }

@@ -571,7 +571,7 @@ geometry and paint state, the backend only draws it. Concretely:
 
    * **FONT FAMILY — the big one, and the same shape as gradientTransform.**
      `canvas_fill_text` / `canvas_stroke_text` carry `font_flags: int`, which
-     is THREE BITS: mono, bold, italic (`vg/backend/gtk.ae:499-502`). The
+     is THREE BITS: mono, bold, italic (`vg/backend/canvas.ae:499-502`). The
      actual `font-family` IS read upstream — `shapes.ae:999` does
      `ff = style_get(style, "font-family")` — and then immediately reduced to
      `is_monospace(ff)`, discarding the name. So every backend substitutes

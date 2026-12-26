@@ -143,6 +143,16 @@ main() {
     assert_opt_near("use: cy-r = 25",     bk9, 0, "y",  25.0)
     assert_opt_near("use: cy+r = 35",     bk9, 0, "y2", 35.0)
 
+    // ─── <use> with x/y and a transform: the offset is inside it ──
+    // scale(2) doubles the offset as well as the circle: centre (40, 60), r 10.
+    bk9b = record.backend_new()
+    svg9b = "<svg viewBox='0 0 100 100' width='100' height='100'><defs><circle id='dot' cx='0' cy='0' r='5'/></defs><use href='#dot' x='20' y='30' transform='scale(2)'/></svg>"
+    _ctx9b = loader.load_svg(bk9b, svg9b, 100.0, 100.0)
+    assert_opt_near("use, transform and x/y: x",  bk9b, 0, "x",  30.0)
+    assert_opt_near("use, transform and x/y: x2", bk9b, 0, "x2", 50.0)
+    assert_opt_near("use, transform and x/y: y",  bk9b, 0, "y",  50.0)
+    assert_opt_near("use, transform and x/y: y2", bk9b, 0, "y2", 70.0)
+
     // ─── Multiple <use> reusing the same template ────────────────
     bk10 = record.backend_new()
     svg10 = "<svg viewBox='0 0 100 100' width='100' height='100'><defs><circle id='c' cx='0' cy='0' r='2'/></defs><use href='#c' x='10' y='10'/><use href='#c' x='90' y='90'/></svg>"

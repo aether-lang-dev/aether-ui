@@ -231,11 +231,9 @@ walk_defs_children(ctx: ptr, backend: ptr, node_h: ptr) {
 // ─── <use href="#id" x=".." y=".."> ──────────────────────────────
 //
 // Look up the referenced node by id (from ctx.nodes_by_id, which
-// index_nodes populates before the walk). If found, push a
-// translate(x, y) onto the transform stack, push the use's style
-// attrs, walk the referenced node, then pop. Matches TS source's
-// behaviour; the implicit translate from x/y is composed with any
-// existing transform attr.
+// index_nodes populates before the walk). If found, push the use's
+// transform with translate(x, y) after it, push the use's style
+// attrs, walk the referenced node, then pop.
 walk_use(ctx: ptr, backend: ptr, node_h: ptr, attrs: ptr) {
     // Get href (try xlink:href first, then plain href).
     href, _ = map.get_string(attrs, "xlink:href")
@@ -252,9 +250,9 @@ walk_use(ctx: ptr, backend: ptr, node_h: ptr, attrs: ptr) {
     ref_node = context.get_node(ctx, ref_id)
     if ref_node == null { return }
 
-    // Build the composed transform string: if use has both x/y and
-    // transform=, prepend "translate(x y) ". If only x/y, emit
-    // "translate(x y)". If only transform, use it as-is.
+    // The use's own transform: its transform= with translate(x y) after it,
+    // which is where SVG puts the offset (inside the transform, so a
+    // scale(2) doubles x and y too).
     ux = 0.0
     uy = 0.0
     has_xy = 0
@@ -271,19 +269,13 @@ walk_use(ctx: ptr, backend: ptr, node_h: ptr, attrs: ptr) {
     existing_xform, _ = map.get_string(attrs, "transform")
 
     composed_xform = ""
+    if existing_xform != null { composed_xform = existing_xform }
     if has_xy == 1 {
-        // Build "translate(ux uy)" string and prepend.
-        composed_xform = string.concat("translate(",
-                            string.concat(string.from_float(ux),
-                                string.concat(" ",
-                                    string.concat(string.from_float(uy), ")"))))
-        if existing_xform != null {
-            composed_xform = string.concat(composed_xform,
-                                string.concat(" ", existing_xform))
-        }
-    } else {
-        if existing_xform != null {
-            composed_xform = existing_xform
+        tr = "translate(${ux} ${uy})"
+        if string.length(composed_xform) > 0 {
+            composed_xform = "${composed_xform} ${tr}"
+        } else {
+            composed_xform = tr
         }
     }
 
@@ -378,6 +370,8 @@ clone_attrs_replacing_points(attrs: ptr, d: string) -> ptr {
     copy_if_present(out, attrs, "stroke-width")
     copy_if_present(out, attrs, "stroke-linecap")
     copy_if_present(out, attrs, "stroke-linejoin")
+    copy_if_present(out, attrs, "stroke-dasharray")
+    copy_if_present(out, attrs, "stroke-dashoffset")
     copy_if_present(out, attrs, "stroke-opacity")
     copy_if_present(out, attrs, "fill-opacity")
     copy_if_present(out, attrs, "fill-rule")
@@ -631,6 +625,8 @@ seed_root_style(ctx: ptr, root: ptr) {
     seed_one(base, root, "stroke-width")
     seed_one(base, root, "stroke-linecap")
     seed_one(base, root, "stroke-linejoin")
+    seed_one(base, root, "stroke-dasharray")
+    seed_one(base, root, "stroke-dashoffset")
     seed_one(base, root, "stroke-opacity")
     seed_one(base, root, "fill-opacity")
     seed_one(base, root, "fill-rule")

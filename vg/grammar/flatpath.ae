@@ -22,7 +22,7 @@
 exports (
     path_flat, path_flat_done, ctx_keep_paths, paths_kept, paths_kept_bytes,
     flat_data, flat_count, flat_has_points, flat_min_x, flat_min_y, flat_max_x, flat_max_y,
-    flat_points_string, FLAT_MARK, KEEP_BYTES
+    flat_points_string, flat_dashed, FLAT_MARK, KEEP_BYTES
 )
 
 import std.string
@@ -30,6 +30,7 @@ import std.map
 import std.list
 import std.floatarr
 import std.intarr
+import std.math
 import vgcore.flatten
 import std.strbuilder
 import vg.grammar.context
@@ -41,6 +42,8 @@ extern malloc(size: int) -> ptr
 extern free(p: ptr)
 extern string_array_size(arr: ptr) -> int
 extern string_array_get(arr: ptr, i: int) -> string
+extern string_split(s: string, sep: string) -> ptr
+extern string_array_free(arr: ptr)
 
 const FLAT_MARK: float = 1.0e300
 
@@ -374,4 +377,274 @@ flat_points_string(h: ptr) -> string {
         }
     }
     return strbuilder.finish(sb)
+}
+
+// ─── dashes ──────────────────────────────────────────────────────
+//
+// flat_dashed(h, pattern, offset) — the path cut into its dashes: a new
+// path of open pieces, the caller's to give to path_flat_done. null when the
+// pattern asks for a solid stroke ("none", nothing, a negative length, all
+// zeros, anything that is not a number).
+//
+// The pattern is SVG's stroke-dasharray: lengths of dash and gap in turn,
+// in the shape's own units, so they are measured before the mapping the
+// points went through (a path scaled by three has dashes three times as
+// long, and one scaled unevenly has them longer one way than the other, as
+// SVG has it). Every sub-path starts the pattern again at `offset`. Where a
+// closed sub-path ends inside a dash it began with, the two are one piece.
+// A dash of no length is a piece a hundredth of a pixel long, which a round
+// or a square cap makes a dot of.
+
+struct Grow {
+    data: ptr
+    n: int          // floats in it
+    cap: int
+}
+
+_grow_put(g: *Grow, x: float, y: float) {
+    if g.n + 2 > g.cap {
+        bigger, _ = floatarr.new(g.cap * 2)
+        for (i = 0; i < g.n; i++) {
+            floatarr.set_unchecked(bigger, i, floatarr.get_unchecked(g.data, i))
+        }
+        floatarr.free(g.data)
+        g.data = bigger
+        g.cap = g.cap * 2
+    }
+    floatarr.set_unchecked(g.data, g.n, x)
+    floatarr.set_unchecked(g.data, g.n + 1, y)
+    g.n = g.n + 2
+}
+
+// The pattern's numbers, an odd count taken twice. null for a solid stroke.
+_dash_lengths(pattern: string) -> ptr {
+    sb = strbuilder.new(32)
+    for (i = 0; i < string.length(pattern); i++) {
+        c = string.char_at(pattern, i)
+        if c == 44 || c == 9 || c == 10 || c == 13 { c = 32 }
+        _ = strbuilder.append_byte(sb, c)
+    }
+    toks = string_split(strbuilder.finish(sb), " ")
+    nt = string_array_size(toks)
+    vals, _ = floatarr.new(nt * 2 + 2)
+    n = 0
+    bad = 0
+    total = 0.0
+    for (k = 0; k < nt; k++) {
+        t = string_array_get(toks, k)
+        if string.length(t) == 0 { continue }
+        if string.ends_with(t, "px") == 1 { t = string.substring(t, 0, string.length(t) - 2) }
+        v, err = string.to_float(t)
+        if string.length(err) > 0 || v != v || v < 0.0 || v > 1.0e12 { bad = 1; break }
+        floatarr.set_unchecked(vals, n, v)
+        n = n + 1
+        total = total + v
+    }
+    string_array_free(toks)
+    if bad == 1 || n == 0 || total <= 0.0 {
+        floatarr.free(vals)
+        return null
+    }
+    if n % 2 == 1 {
+        for (k2 = 0; k2 < n; k2++) {
+            floatarr.set_unchecked(vals, n + k2, floatarr.get_unchecked(vals, k2))
+        }
+        n = n * 2
+    }
+    floatarr.set_unchecked(vals, n, -1.0)        // the end of them
+    return vals
+}
+
+flat_dashed(h: ptr, pattern: string, offset: float) -> ptr {
+    p = h as *FlatPath
+    if string.equals(string.trim(pattern), "none") == 1 { return null }
+    det = p.a * p.d - p.b * p.c
+    if det == 0.0 { return null }
+    pat = _dash_lengths(pattern)
+    if pat == null { return null }
+    np = 0
+    total = 0.0
+    while floatarr.get_unchecked(pat, np) >= 0.0 {
+        total = total + floatarr.get_unchecked(pat, np)
+        np = np + 1
+    }
+    // Where in the pattern a sub-path starts.
+    off = offset - math.floor(offset / total) * total
+    if off < 0.0 || off >= total { off = 0.0 }
+    idx0 = 0
+    while off >= floatarr.get_unchecked(pat, idx0) && idx0 < np - 1 {
+        off = off - floatarr.get_unchecked(pat, idx0)
+        idx0 = idx0 + 1
+    }
+    rem0 = floatarr.get_unchecked(pat, idx0) - off
+    if rem0 < 0.0 { rem0 = 0.0 }
+
+    room = p.n * 4 + 16
+    out = malloc(sizeof(Grow)) as *Grow
+    first, _ = floatarr.new(room)
+    out.data = first
+    out.n = 0
+    out.cap = room
+
+    // One sub-path at a time: its points are data[2*from .. 2*to), closed
+    // when a (MARK, 1) follows them.
+    i = 0
+    sx = 0.0; sy = 0.0                             // where the last one began
+    have_start = 0
+    while i < p.n {
+        x = floatarr.get_unchecked(p.data, 2 * i)
+        y = floatarr.get_unchecked(p.data, 2 * i + 1)
+        from = i
+        seeded = 0                                 // points after a Z go on from its start
+        if x == FLAT_MARK {
+            if y == 1.0 { i = i + 1; continue }
+            from = i + 1
+        } else {
+            seeded = have_start
+        }
+        to = from
+        while to < p.n && floatarr.get_unchecked(p.data, 2 * to) != FLAT_MARK { to = to + 1 }
+        closed = 0
+        if to < p.n && floatarr.get_unchecked(p.data, 2 * to + 1) == 1.0 { closed = 1 }
+        count = to - from
+        if count >= 1 {
+            if seeded == 0 {
+                sx = floatarr.get_unchecked(p.data, 2 * from)
+                sy = floatarr.get_unchecked(p.data, 2 * from + 1)
+                have_start = 1
+            }
+            _dash_sub(p, from, to, seeded, sx, sy, closed, pat, np, idx0, rem0, det, out)
+        }
+        i = to
+        if closed == 1 { i = to + 1 }
+    }
+    floatarr.free(pat)
+
+    v = malloc(sizeof(FlatPath)) as *FlatPath
+    v.data = out.data
+    v.n = out.n / 2
+    v.a = p.a; v.b = p.b; v.c = p.c; v.d = p.d; v.e = p.e; v.f = p.f
+    v.kept = 0
+    v.next = null
+    v.has_pt = 0
+    v.mnx = 0.0; v.mny = 0.0; v.mxx = 0.0; v.mxy = 0.0
+    for (k = 0; k < v.n; k++) {
+        px = floatarr.get_unchecked(v.data, 2 * k)
+        py = floatarr.get_unchecked(v.data, 2 * k + 1)
+        if px == FLAT_MARK { continue }
+        if v.has_pt == 0 {
+            v.mnx = px; v.mny = py; v.mxx = px; v.mxy = py
+            v.has_pt = 1
+        } else {
+            if px < v.mnx { v.mnx = px }
+            if py < v.mny { v.mny = py }
+            if px > v.mxx { v.mxx = px }
+            if py > v.mxy { v.mxy = py }
+        }
+    }
+    free(out)
+    return v
+}
+
+// One sub-path's dashes, added to `out`. Its points are p.data's pairs
+// from..to, after (sx, sy) when `seeded`, and back to (sx, sy) when closed.
+_dash_sub(p: *FlatPath, from: int, to: int, seeded: int, sx: float, sy: float, closed: int,
+          pat: ptr, np: int, idx0: int, rem0: float, det: float, out: *Grow) {
+    idx = idx0
+    rem = rem0
+    on = 0
+    if idx % 2 == 0 { on = 1 }
+    began_on = on
+    begin = out.n                                  // this sub-path's first float
+    first_end = -1                                 // where its first piece ends
+    last_start = -1                                // where its last piece starts
+    pieces = 0
+
+    ax = sx; ay = sy
+    at = from
+    if seeded == 0 { at = from + 1 }
+    if on == 1 {
+        _grow_put(out, FLAT_MARK, 0.0)
+        _grow_put(out, ax, ay)
+        last_start = begin
+        pieces = 1
+    }
+    more = 1
+    while more == 1 {
+        bx = 0.0; by = 0.0
+        if at < to {
+            bx = floatarr.get_unchecked(p.data, 2 * at)
+            by = floatarr.get_unchecked(p.data, 2 * at + 1)
+            at = at + 1
+        } else {
+            if closed == 0 { break }
+            bx = sx; by = sy
+            more = 0
+        }
+        vx = bx - ax; vy = by - ay
+        // the segment's length in the shape's own units
+        ux = (p.d * vx - p.c * vy) / det
+        uy = (p.a * vy - p.b * vx) / det
+        len = math.sqrt(ux * ux + uy * uy)
+        if len <= 0.0 { continue }
+        seg = math.sqrt(vx * vx + vy * vy)
+        pos = 0.0
+        while len - pos > rem {
+            pos = pos + rem
+            t = pos / len
+            cx = ax + vx * t; cy = ay + vy * t
+            if on == 1 {
+                // (not again where the dash ends on a corner already there)
+                if floatarr.get_unchecked(out.data, out.n - 2) != cx ||
+                   floatarr.get_unchecked(out.data, out.n - 1) != cy {
+                    _grow_put(out, cx, cy)
+                }
+                if first_end < 0 { first_end = out.n }
+                on = 0
+            } else {
+                last_start = out.n
+                _grow_put(out, FLAT_MARK, 0.0)
+                _grow_put(out, cx, cy)
+                pieces = pieces + 1
+                on = 1
+            }
+            idx = (idx + 1) % np
+            rem = floatarr.get_unchecked(pat, idx)
+            if on == 1 && rem <= 0.0 {
+                // a dash of no length: a hundredth of a pixel along the way
+                _grow_put(out, cx + vx / seg * 0.01, cy + vy / seg * 0.01)
+                if first_end < 0 { first_end = out.n }
+                on = 0
+                idx = (idx + 1) % np
+                rem = floatarr.get_unchecked(pat, idx)
+            }
+        }
+        rem = rem - (len - pos)
+        if on == 1 { _grow_put(out, bx, by) }
+        ax = bx; ay = by
+    }
+    if closed == 0 || on == 0 || began_on == 0 { return }
+    if pieces == 1 {
+        // one dash the whole way round: a closed outline, joined at the seam
+        _grow_put(out, FLAT_MARK, 1.0)
+        return
+    }
+    // It ends inside the dash it began with: the first piece goes on the end
+    // of the last (without its mark, or its first point, which is where the
+    // last piece stopped), and its place at the front is given up.
+    if first_end < 0 { return }
+    moved = first_end - begin                      // floats in the first piece
+    keep, _ = floatarr.new(moved)
+    for (k = 0; k < moved; k++) {
+        floatarr.set_unchecked(keep, k, floatarr.get_unchecked(out.data, begin + k))
+    }
+    rest = out.n - first_end
+    for (k2 = 0; k2 < rest; k2++) {
+        floatarr.set_unchecked(out.data, begin + k2, floatarr.get_unchecked(out.data, first_end + k2))
+    }
+    out.n = begin + rest
+    for (k3 = 4; k3 < moved; k3 = k3 + 2) {
+        _grow_put(out, floatarr.get_unchecked(keep, k3), floatarr.get_unchecked(keep, k3 + 1))
+    }
+    floatarr.free(keep)
 }

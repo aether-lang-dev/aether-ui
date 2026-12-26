@@ -1,0 +1,768 @@
+// vg/backend/canvas.ae — the backend that draws with the platform's own 2D
+// drawing, through aether-ui's canvas.
+//
+// One adapter, and no OS in it: it calls the canvas ABI of
+// backend/aether_ui_backend.h (aether_ui_canvas_*), which each platform's
+// backend implements with what it has: Cairo on GTK4, Core Graphics on
+// AppKit and UIKit, GDI+ on Win32, android.graphics.Canvas on Android. Only
+// the one for the target is compiled in. (This file was gtk.ae, from when
+// GTK4 was the only backend; vg/backend/gtk.ae keeps the old names.)
+//
+// Presents the same 7-entry-point API as the recording stub
+// (record.ae) but forwards each shape dispatch to the real
+// aether_ui canvas primitives (GTK4 / AppKit / Win32). This is the
+// bridge that turns AeVG's headless shape factories into live pixels.
+//
+// The recording stub stores opts and lets tests inspect them; this
+// adapter instead translates each opts map into immediate-mode
+// canvas calls:
+//
+//   canvas_circle    → canvas_arc (full circle) + fill + stroke
+//   canvas_rectangle → fill_rect (fill) + 4-segment stroke outline
+//   canvas_line      → begin_path + move/line + stroke
+//   canvas_path      → replay mapped polyline (move/line/close) + fill/stroke
+//   canvas_text      → fill_text at baseline
+//   canvas_raster    → base64-decode rawPixels → canvas_draw_image blit
+//   canvas_tappable_raster → same as raster
+//   image (backend_set_image) → canvas_draw_image_scaled_ptr: the vg.image
+//                      element's RGBA pixels, scaled to its dest rect
+//
+// Shape factories emit canvas-space bounding boxes (x, y, x2, y2)
+// plus fillColor / strokeColor / strokeWidth (and for text: text,
+// x, y, color, textSize). The adapter recovers circle center/radius
+// from the bbox: cx = (x+x2)/2, cy = (y+y2)/2, r = (x2-x)/2.
+//
+// Colors are parsed via rasterize.parse_color_to_rgba (→ 0..255
+// ints) and scaled to the 0..1 floats the canvas wants. Empty
+// color string means "no fill"/"no stroke" — that branch is skipped.
+//
+// The backend handle wraps the integer canvas id. canvas_* return a
+// fresh ptr (a unique heap cell) for AevgElement.underlying, same
+// contract as the stub — the real widget identity lives in the
+// canvas-id + draw order, which this immediate-mode API doesn't
+// expose per-shape.
+
+exports (
+    canvas_backend_new, canvas_backend_canvas_id, canvas_backend_redraw
+)
+
+import std.string
+import std.map
+import std.math
+// NO `import ui`: this module used to consume ui's canvas_* wrappers, which
+// made ui -> vg.backend.canvas -> ui a circular import the moment ui itself
+// wanted to render (the chrome-drawn faces, phase 2). The wrappers are
+// pure pass-throughs, so the backend speaks the shared C canvas ABI
+// directly — same commands, no cycle.
+import vgcore.pixmap
+import vg.raster.rasterize
+import vg.backend.dispatch
+import vg.grammar.flatpath
+import vg.grammar.utils
+import std.floatarr
+
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+extern aether_ui_canvas_begin_path_impl(canvas_id: int)
+extern aether_ui_canvas_move_to_impl(canvas_id: int, x: float, y: float)
+extern aether_ui_canvas_line_to_impl(canvas_id: int, x: float, y: float)
+extern aether_ui_canvas_arc_impl(canvas_id: int, cx: float, cy: float,
+                                 radius: float, start_angle: float, end_angle: float)
+extern aether_ui_canvas_close_path_impl(canvas_id: int)
+extern aether_ui_canvas_fill_impl(canvas_id: int, r: float, g: float, b: float, a: float, even_odd: int)
+extern aether_ui_canvas_stroke_impl(canvas_id: int, r: float, g: float, b: float,
+                               a: float, line_width: float, cap: int, join: int)
+extern aether_ui_canvas_fill_rect_impl(canvas_id: int, x: float, y: float,
+                                  w: float, h: float,
+                                  r: float, g: float, b: float, a: float)
+extern aether_ui_canvas_fill_text_impl(canvas_id: int, text: string,
+                                       x: float, y: float, font_size: float,
+                                       font_flags: int, font_family: string,
+                                       r: float, g: float, b: float, a: float)
+extern aether_ui_canvas_stroke_text_impl(canvas_id: int, text: string,
+                                         x: float, y: float, font_size: float,
+                                         line_width: float, font_flags: int,
+                                         font_family: string,
+                                         r: float, g: float, b: float, a: float)
+extern aether_ui_canvas_draw_image_impl(canvas_id: int, x: float, y: float,
+                                        iw: int, ih: int,
+                                        rgba: string, byte_len: int)
+extern aether_ui_canvas_image_smoothing_impl(canvas_id: int, on: int)
+extern aether_ui_canvas_draw_image_scaled_impl_ptr(canvas_id: int, x: float, y: float,
+                                                   dw: float, dh: float, iw: int, ih: int,
+                                                   rgba: ptr, byte_len: int)
+extern aether_ui_canvas_fill_linear_gradient_impl(canvas_id: int,
+        x1: float, y1: float, x2: float, y2: float,
+        n_stops: int, offsets: ptr, rgba: ptr, line_width: float, extend: int,
+        cap: int, join: int)
+extern aether_ui_canvas_fill_radial_gradient_impl(canvas_id: int,
+        cx: float, cy: float, radius: float, fx: float, fy: float,
+        n_stops: int, offsets: ptr, rgba: ptr, line_width: float, extend: int,
+        cap: int, join: int, rx: float, ry: float, rot_deg: float)
+extern aether_ui_canvas_group_begin_impl(canvas_id: int)
+extern aether_ui_canvas_group_end_impl(canvas_id: int, alpha: float)
+extern aether_ui_canvas_clip_path_impl(canvas_id: int, even_odd: int)
+extern aether_ui_canvas_redraw_impl(canvas_id: int)
+extern aether_ui_canvas_cmd_count_impl(canvas_id: int) -> int
+extern aether_ui_canvas_render_range_rgba_impl(canvas_id: int, start: int, end: int,
+                                               ox: float, oy: float, w: int, h: int,
+                                               out: ptr, out_len: int) -> int
+
+// ─── Backend handle ──────────────────────────────────────────────
+
+struct CanvasBackend {
+    canvas_id: int       // aether_ui canvas id (from canvas_create)
+    raster_skipped: int  // count of skipped raster dispatches (telemetry)
+    glass: ptr           // the blurred backdrop last taken, or null
+    gx: int              // where it goes, in canvas px
+    gy: int
+    gcw: int             // its cells, and the px each covers
+    gch: int
+    gf: int
+}
+
+// Create an adapter backend around an existing aether_ui canvas id.
+// Callers make the canvas via aether_ui_canvas_create_impl(w, h) and pass
+// the returned id here. Returns a *dispatch.Dispatch the
+// shape factories dispatch through — the CanvasBackend handle is the
+// `be` threaded into the op-switch closure.
+canvas_backend_new(canvas_id: int) -> ptr {
+    b = malloc(sizeof(CanvasBackend)) as *CanvasBackend
+    b.canvas_id = canvas_id
+    b.raster_skipped = 0
+    b.glass = null
+    d = dispatch.backend_make(b) callback |be: ptr, op: int, opts: ptr| {
+        if op == 0 { return canvas_circle(be, opts) }
+        if op == 1 { return canvas_rectangle(be, opts) }
+        if op == 2 { return canvas_line(be, opts) }
+        if op == 3 { return canvas_path(be, opts) }
+        if op == 4 { return canvas_text(be, opts) }
+        if op == 5 { return canvas_raster(be, opts) }
+        if op == 7 { return canvas_group_begin_op(be) }
+        if op == 8 { return canvas_group_end_op(be, opts) }
+        if op == 9 { return canvas_clip_op(be, opts) }
+        if op == 10 { return canvas_backdrop_take(be, opts) }
+        if op == 11 { return canvas_backdrop(be) }
+        return canvas_tappable_raster(be, opts)
+    }
+    dispatch.backend_set_flat(d)
+    dispatch.backend_set_image(d) callback |be: ptr, opts: ptr, rgba: ptr, byte_len: int| {
+        canvas_image(be, opts, rgba, byte_len)
+    }
+    return d
+}
+
+// ─── image (vg.image) ────────────────────────────────────────────
+//
+// opts: x, y, w, h (canvas-px dest rect), pw, ph (the buffer's pixel dims);
+// rgba is pw*ph*4 bytes of straight RGBA8. The OWNING scaled blit: the
+// canvas copies the pixels into its command, so a page may free or resize
+// its buffer the moment this returns, and an expose between two flushes
+// replays a buffer the canvas still holds. (The borrowed blit would be a
+// use-after-free the first time a page reallocated its raster.)
+canvas_image(p: ptr, opts: ptr, rgba: ptr, byte_len: int) {
+    b = p as *CanvasBackend
+    pw = opt_i(opts, "pw", 0)
+    ph = opt_i(opts, "ph", 0)
+    if pw <= 0 { return }
+    if ph <= 0 { return }
+    if byte_len < pw * ph * 4 { return }
+    if rgba == null { return }
+    // opacity(v) on an image: the blit composited through a group at alpha
+    // (the same offscreen pass group_begin/group_end use), since the blit
+    // itself takes no alpha.
+    alpha = opt_f(opts, "opacity", 1.0)
+    if alpha < 1.0 { aether_ui_canvas_group_begin_impl(b.canvas_id) }
+    // image_rendering("pixelated"): this blit only, unsmoothed.
+    pixelated = opt_i(opts, "pixelated", 0)
+    if pixelated == 1 { aether_ui_canvas_image_smoothing_impl(b.canvas_id, 0) }
+    aether_ui_canvas_draw_image_scaled_impl_ptr(b.canvas_id,
+        opt_f(opts, "x", 0.0), opt_f(opts, "y", 0.0),
+        opt_f(opts, "w", 0.0), opt_f(opts, "h", 0.0), pw, ph, rgba, byte_len)
+    if pixelated == 1 { aether_ui_canvas_image_smoothing_impl(b.canvas_id, 1) }
+    if alpha < 1.0 { aether_ui_canvas_group_end_impl(b.canvas_id, alpha) }
+}
+
+// Group-opacity pair: composite following commands offscreen, paint once at
+// alpha at group_end (cairo push/pop group — overlaps don't double-darken).
+canvas_group_begin_op(p: ptr) -> ptr {
+    b = p as *CanvasBackend
+    aether_ui_canvas_group_begin_impl(b.canvas_id)
+    return fresh_handle()
+}
+canvas_group_end_op(p: ptr, opts: ptr) -> ptr {
+    b = p as *CanvasBackend
+    aether_ui_canvas_group_end_impl(b.canvas_id, opt_f(opts, "alpha", 1.0))
+    return fresh_handle()
+}
+
+// Clip to an outline (vg clip-path): the path, then canvas_clip_path. An empty
+// outline still clips -- to nothing, as an empty <clipPath> does in SVG.
+canvas_clip_op(p: ptr, opts: ptr) -> ptr {
+    b = p as *CanvasBackend
+    pts = opt_s(opts, "points")
+    if string.length(pts) > 0 {
+        replay_path(b.canvas_id, pts)
+    } else {
+        aether_ui_canvas_begin_path_impl(b.canvas_id)
+    }
+    eo = 0
+    if string.equals(opt_s(opts, "clipRule"), "evenodd") == 1 { eo = 1 }
+    aether_ui_canvas_clip_path_impl(b.canvas_id, eo)
+    return fresh_handle()
+}
+
+// Take the blurred picture of what the canvas holds so far: the commands up
+// to here, rendered off the screen. A backend that cannot (the plain GDI
+// renderer on Windows) gives none, and the shape is drawn over what is
+// behind it as if it had no backdrop_blur.
+canvas_backdrop_take(p: ptr, opts: ptr) -> ptr {
+    b = p as *CanvasBackend
+    if b.glass != null { free(b.glass) }
+    b.glass = null
+    n = aether_ui_canvas_cmd_count_impl(b.canvas_id)
+    if n <= 0 { return null }
+    sigma = opt_f(opts, "sigma", 0.0)
+    a = pixmap.backdrop_area(opt_f(opts, "x", 0.0), opt_f(opts, "y", 0.0), opt_f(opts, "w", 0.0), opt_f(opts, "h", 0.0),
+                             sigma, opt_i(opts, "canvasW", 0), opt_i(opts, "canvasH", 0)) as *pixmap.Area
+    if a.cw > 0 {
+        need = a.w * a.h * 4
+        px = malloc(need)
+        got = aether_ui_canvas_render_range_rgba_impl(b.canvas_id, 0, n, a.x * 1.0, a.y * 1.0, a.w, a.h, px, need)
+        if got == need {
+            b.glass = pixmap.blurred(px, a.w, a.h, a.x, a.y, a.x0, a.y0, a.cw, a.ch, a.f, sigma)
+            b.gx = a.x0
+            b.gy = a.y0
+            b.gcw = a.cw
+            b.gch = a.ch
+            b.gf = a.f
+        }
+        free(px)
+    }
+    free(a as ptr)
+    return null
+}
+
+canvas_backdrop(p: ptr) -> ptr {
+    b = p as *CanvasBackend
+    if b.glass == null { return null }
+    // 2: smooth when enlarging too, which Windows otherwise does not.
+    aether_ui_canvas_image_smoothing_impl(b.canvas_id, 2)
+    aether_ui_canvas_draw_image_scaled_impl_ptr(b.canvas_id, b.gx * 1.0, b.gy * 1.0,
+        b.gcw * b.gf * 1.0, b.gch * b.gf * 1.0, b.gcw, b.gch, b.glass, b.gcw * b.gch * 4)
+    aether_ui_canvas_image_smoothing_impl(b.canvas_id, 1)
+    free(b.glass)
+    b.glass = null
+    return null
+}
+
+// The canvas id / redraw helpers unwrap the dispatch ptr back to the
+// CanvasBackend handle.
+canvas_backend_canvas_id(p: ptr) -> int {
+    b = dispatch.backend_self(p) as *CanvasBackend
+    return b.canvas_id
+}
+
+canvas_backend_redraw(p: ptr) {
+    b = dispatch.backend_self(p) as *CanvasBackend
+    aether_ui_canvas_redraw_impl(b.canvas_id)
+}
+
+// ─── opts helpers ────────────────────────────────────────────────
+
+opt_f(opts: ptr, key: string, dflt: float) -> float {
+    v, _ = map.get_string(opts, key)
+    if v == null { return dflt }
+    if string.length(v) == 0 { return dflt }
+    parsed, e = string.to_float(v)
+    if e != "" { return dflt }
+    return parsed
+}
+
+opt_s(opts: ptr, key: string) -> string {
+    v, _ = map.get_string(opts, key)
+    if v == null { return "" }
+    return v
+}
+
+opt_i(opts: ptr, key: string, dflt: int) -> int {
+    v, _ = map.get_string(opts, key)
+    if v == null { return dflt }
+    if string.length(v) == 0 { return dflt }
+    parsed, e = string.to_int(v)
+    if e != "" { return dflt }
+    return parsed
+}
+
+// What a dispatch gives for AevgElement.underlying. The immediate-mode
+// canvas has no per-shape widget handle, and nothing tells two of these
+// apart, so there is one cell for all: one a dispatch was a leak a shape, at
+// every repaint.
+var _shape_handle: ptr = null
+fresh_handle() -> ptr {
+    if _shape_handle == null { _shape_handle = malloc(8) }
+    return _shape_handle
+}
+
+// ─── Color parsing ──────────────────────────────────────────────
+//
+// parse_color_to_rgba returns 0..255 ints; the canvas takes 0..1
+// floats. We return them packed into a small struct-free tuple-ish
+// via four out-reads. Empty/none colors → caller checks length first.
+
+// Dividing an int by a float literal promotes to float in Aether
+// (verified: `200 / 255.0` → 0.784). That's the int→float path here.
+color_r01(css: string) -> float {
+    rgba = rasterize.parse_color_to_rgba(css)
+    v = rasterize.rgba_r(rgba) / 255.0
+    free(rgba as ptr)
+    return v
+}
+color_g01(css: string) -> float {
+    rgba = rasterize.parse_color_to_rgba(css)
+    v = rasterize.rgba_g(rgba) / 255.0
+    free(rgba as ptr)
+    return v
+}
+color_b01(css: string) -> float {
+    rgba = rasterize.parse_color_to_rgba(css)
+    v = rasterize.rgba_b(rgba) / 255.0
+    free(rgba as ptr)
+    return v
+}
+color_a01(css: string) -> float {
+    rgba = rasterize.parse_color_to_rgba(css)
+    v = rasterize.rgba_a(rgba) / 255.0
+    free(rgba as ptr)
+    return v
+}
+
+// ─── canvas_circle ───────────────────────────────────────────────
+//
+// opts: x, y, x2, y2 (bbox), fillColor, strokeColor, strokeWidth.
+// Recover center + radius from the bbox.
+
+canvas_circle(p: ptr, opts: ptr) -> ptr {
+    b = p as *CanvasBackend
+    cid = b.canvas_id
+
+    x  = opt_f(opts, "x",  0.0)
+    y  = opt_f(opts, "y",  0.0)
+    x2 = opt_f(opts, "x2", 0.0)
+    y2 = opt_f(opts, "y2", 0.0)
+    cx = (x + x2) / 2.0
+    cy = (y + y2) / 2.0
+
+    fill = opt_s(opts, "fillColor")
+    stroke = opt_s(opts, "strokeColor")
+    sw = opt_f(opts, "strokeWidth", 1.0)
+
+    // The opts bbox (x..x2) INCLUDES the stroke (shape_circle emits
+    // x = cx - r - sw/2). The stroke path radius is the GEOMETRIC radius, so
+    // subtract half the stroke width back out — otherwise a stroked circle
+    // draws at r + sw/2 (too big; mars.svg's ring was inflated by half a
+    // stroke). Fill uses the same geometric radius (the bbox half-width minus
+    // the stroke padding).
+    r = (x2 - x) / 2.0 - sw / 2.0
+    if r < 0.0 { r = (x2 - x) / 2.0 }
+
+    two_pi = math.tau()
+
+    // Fill: build the circle path, fill it.
+    if string.length(fill) > 0 {
+        aether_ui_canvas_begin_path_impl(cid)
+        aether_ui_canvas_arc_impl(cid, cx, cy, r, 0.0, two_pi)
+        // A lone circle has no self-overlap, so the rule cannot matter; pass
+        // nonzero (the SVG default).
+        aether_ui_canvas_fill_impl(cid, color_r01(fill), color_g01(fill),
+                                   color_b01(fill), color_a01(fill), 0)
+    }
+    // Stroke: rebuild the path, stroke it.
+    if string.length(stroke) > 0 {
+        aether_ui_canvas_begin_path_impl(cid)
+        aether_ui_canvas_arc_impl(cid, cx, cy, r, 0.0, two_pi)
+        stroke_path(cid, stroke, sw, opts)
+    }
+    return fresh_handle()
+}
+
+// ─── canvas_rectangle ────────────────────────────────────────────
+
+canvas_rectangle(p: ptr, opts: ptr) -> ptr {
+    b = p as *CanvasBackend
+    cid = b.canvas_id
+
+    x  = opt_f(opts, "x",  0.0)
+    y  = opt_f(opts, "y",  0.0)
+    x2 = opt_f(opts, "x2", 0.0)
+    y2 = opt_f(opts, "y2", 0.0)
+    w  = x2 - x
+    h  = y2 - y
+
+    fill = opt_s(opts, "fillColor")
+    stroke = opt_s(opts, "strokeColor")
+    sw = opt_f(opts, "strokeWidth", 1.0)
+
+    if string.length(fill) > 0 {
+        aether_ui_canvas_fill_rect_impl(cid, x, y, w, h,
+            color_r01(fill), color_g01(fill), color_b01(fill), color_a01(fill))
+    }
+    if string.length(stroke) > 0 {
+        // Outline: a closed 4-segment polyline.
+        aether_ui_canvas_begin_path_impl(cid)
+        aether_ui_canvas_move_to_impl(cid, x, y)
+        aether_ui_canvas_line_to_impl(cid, x2, y)
+        aether_ui_canvas_line_to_impl(cid, x2, y2)
+        aether_ui_canvas_line_to_impl(cid, x, y2)
+        aether_ui_canvas_close_path_impl(cid)
+        stroke_path(cid, stroke, sw, opts)
+    }
+    return fresh_handle()
+}
+
+// ─── canvas_line ─────────────────────────────────────────────────
+
+canvas_line(p: ptr, opts: ptr) -> ptr {
+    b = p as *CanvasBackend
+    cid = b.canvas_id
+
+    x1 = opt_f(opts, "x1", 0.0)
+    y1 = opt_f(opts, "y1", 0.0)
+    x2 = opt_f(opts, "x2", 0.0)
+    y2 = opt_f(opts, "y2", 0.0)
+    stroke = opt_s(opts, "strokeColor")
+    sw = opt_f(opts, "strokeWidth", 1.0)
+
+    if string.length(stroke) > 0 {
+        aether_ui_canvas_begin_path_impl(cid)
+        aether_ui_canvas_move_to_impl(cid, x1, y1)
+        aether_ui_canvas_line_to_impl(cid, x2, y2)
+        stroke_path(cid, stroke, sw, opts)
+    }
+    return fresh_handle()
+}
+
+// ─── canvas_path ─────────────────────────────────────────────────
+//
+// The 'd' string would need flattening to line segments (the
+// normalizer + a cubic flattener already exist in Tier A/B). For the
+// initial adapter we stroke nothing and return a handle — path
+// flattening to canvas segments is the next adapter increment.
+// Logged so the gap is visible rather than silent.
+
+// opts: "flat" — the *FlatPath shape_path made, its points in canvas space
+// (flatpath.ae). Plus fillColor / strokeColor / strokeWidth.
+//
+// Fill and stroke each replay all of it (fill first so
+// the stroke sits on top), because the canvas command buffer's
+// fill/stroke consume the accumulated path.
+
+canvas_path(p: ptr, opts: ptr) -> ptr {
+    b = p as *CanvasBackend
+    cid = b.canvas_id
+
+    flat, _ = map.get(opts, "flat")
+    if flat == null { return fresh_handle() }
+    if flatpath.flat_count(flat) == 0 { return fresh_handle() }
+
+    fill = opt_s(opts, "fillColor")
+    stroke = opt_s(opts, "strokeColor")
+    grad_type = opt_s(opts, "gradType")
+    stroke_grad_type = opt_s(opts, "strokeGradType")
+    sw = opt_f(opts, "strokeWidth", 1.0)
+
+    // Gradient fill (if a gradType opt was emitted) takes precedence
+    // over a solid fill color.
+    if string.length(grad_type) > 0 {
+        replay_flat(cid, flat)
+        apply_gradient(cid, opts, "grad", grad_type, 0.0)
+    } else {
+        if string.length(fill) > 0 {
+            replay_flat(cid, flat)
+            aether_ui_canvas_fill_impl(cid, color_r01(fill), color_g01(fill),
+                                       color_b01(fill), color_a01(fill),
+                                       fillrule_evenodd(opts))
+        }
+    }
+    // Stroke: gradient stroke takes precedence over a solid stroke.
+    if string.length(stroke_grad_type) > 0 {
+        replay_flat(cid, flat)
+        apply_gradient(cid, opts, "strokeGrad", stroke_grad_type, sw)
+    } else {
+        if string.length(stroke) > 0 {
+            replay_flat(cid, flat)
+            stroke_path(cid, stroke, sw, opts)
+        }
+    }
+    return fresh_handle()
+}
+
+// Parse the {prefix}Stops opt + geometry and invoke the canvas
+// gradient primitive. The current path must already be on the canvas
+// (the caller replays it first). Stops are "off,r,g,b,a ..." with
+// rgba in 0..255; built into floatarrs of offsets + colours (0..1).
+// line_width = 0 fills the path; > 0 strokes it at that width.
+apply_gradient(cid: int, opts: ptr, prefix: string, grad_type: string, line_width: float) {
+    // Cap/join matter only for the stroke case, but they have to travel with
+    // the gradient command: unlike stroke_path() below, the gradient
+    // primitive is the ONLY thing dispatched, so there is no canvas_stroke_cj
+    // carrying them. Dropping them meant every gradient stroke got a butt cap.
+    cap = linecap_code(opts)
+    join = linejoin_code(opts)
+    stops_s = opt_s(opts, string.concat(prefix, "Stops"))
+    if string.length(stops_s) == 0 { return }
+    toks = string_split(stops_s, " ")
+    n = string_array_size(toks)
+    if n == 0 { return }
+
+    offsets, _ = floatarr.new(n)
+    rgba, _ = floatarr.new(n * 4)
+    valid = 0
+    i = 0
+    while i < n {
+        tok = string_array_get(toks, i)
+        if string.length(tok) > 0 {
+            parts = string_split(tok, ",")
+            if string_array_size(parts) >= 5 {
+                off, _  = string.to_float(string_array_get(parts, 0))
+                rr, _   = string.to_float(string_array_get(parts, 1))
+                gg, _   = string.to_float(string_array_get(parts, 2))
+                bb, _   = string.to_float(string_array_get(parts, 3))
+                aa, _   = string.to_float(string_array_get(parts, 4))
+                floatarr.set_unchecked(offsets, valid, off)
+                floatarr.set_unchecked(rgba, valid * 4 + 0, rr / 255.0)
+                floatarr.set_unchecked(rgba, valid * 4 + 1, gg / 255.0)
+                floatarr.set_unchecked(rgba, valid * 4 + 2, bb / 255.0)
+                floatarr.set_unchecked(rgba, valid * 4 + 3, aa / 255.0)
+                valid = valid + 1
+            }
+            string_array_free(parts)
+        }
+        i = i + 1
+    }
+    string_array_free(toks)
+    if valid == 0 {
+        floatarr.free(offsets)
+        floatarr.free(rgba)
+        return
+    }
+
+    extend = spread_to_extend(opt_s(opts, string.concat(prefix, "Spread")))
+
+    if string.equals(grad_type, "radial") == 1 {
+        cx = opt_f(opts, string.concat(prefix, "CX"), 0.0)
+        cy = opt_f(opts, string.concat(prefix, "CY"), 0.0)
+        r  = opt_f(opts, string.concat(prefix, "R"),  0.0)
+        fx = opt_f(opts, string.concat(prefix, "FX"), cx)
+        fy = opt_f(opts, string.concat(prefix, "FY"), cy)
+        rx = opt_f(opts, string.concat(prefix, "RX"), 0.0)
+        ry = opt_f(opts, string.concat(prefix, "RY"), 0.0)
+        rot = opt_f(opts, string.concat(prefix, "ROT"), 0.0)
+        aether_ui_canvas_fill_radial_gradient_impl(cid, cx, cy, r, fx, fy, valid, offsets, rgba, line_width, extend, cap, join, rx, ry, rot)
+    } else {
+        x1 = opt_f(opts, string.concat(prefix, "X1"), 0.0)
+        y1 = opt_f(opts, string.concat(prefix, "Y1"), 0.0)
+        x2 = opt_f(opts, string.concat(prefix, "X2"), 0.0)
+        y2 = opt_f(opts, string.concat(prefix, "Y2"), 0.0)
+        aether_ui_canvas_fill_linear_gradient_impl(cid, x1, y1, x2, y2, valid, offsets, rgba, line_width, extend, cap, join)
+    }
+}
+
+// SVG spreadMethod string → cairo extend code (0=pad, 1=reflect, 2=repeat).
+spread_to_extend(spread: string) -> int {
+    if string.equals(spread, "reflect") == 1 { return 1 }
+    if string.equals(spread, "repeat") == 1 { return 2 }
+    return 0
+}
+
+// fill-rule → 1 for evenodd, 0 for nonzero (the SVG default). Both backends
+// used to hardcode a rule; neither choice is right for the whole corpus.
+fillrule_evenodd(opts: ptr) -> int {
+    v = opt_s(opts, "fillRule")
+    if string.equals(v, "evenodd") == 1 { return 1 }
+    return 0
+}
+
+// stroke-linecap → cap code (0=butt default, 1=round, 2=square).
+linecap_code(opts: ptr) -> int {
+    v = opt_s(opts, "strokeLinecap")
+    if string.equals(v, "round") == 1 { return 1 }
+    if string.equals(v, "square") == 1 { return 2 }
+    return 0
+}
+// stroke-linejoin → join code (0=miter default, 1=round, 2=bevel).
+linejoin_code(opts: ptr) -> int {
+    v = opt_s(opts, "strokeLinejoin")
+    if string.equals(v, "round") == 1 { return 1 }
+    if string.equals(v, "bevel") == 1 { return 2 }
+    return 0
+}
+
+// Stroke the current path with the resolved colour + width, honouring the
+// stroke-linecap/linejoin opts (SVG defaults butt/miter).
+stroke_path(cid: int, stroke: string, sw: float, opts: ptr) {
+    aether_ui_canvas_stroke_impl(cid, color_r01(stroke), color_g01(stroke),
+        color_b01(stroke), color_a01(stroke), sw,
+        linecap_code(opts), linejoin_code(opts))
+}
+
+// Lay a path's points (flatpath.ae) on the canvas as its current path. The
+// first point after a mark starts a sub-path. A coordinate that is not a
+// number draws nothing, as it did when points travelled as text.
+replay_flat(cid: int, flat: ptr) {
+    aether_ui_canvas_begin_path_impl(cid)
+    data = flatpath.flat_data(flat)
+    n = flatpath.flat_count(flat)
+    pen_down = 0
+    for (i = 0; i < n; i++) {
+        x = floatarr.get_unchecked(data, 2 * i)
+        y = floatarr.get_unchecked(data, 2 * i + 1)
+        if x == flatpath.FLAT_MARK {
+            if y == 1.0 { aether_ui_canvas_close_path_impl(cid) }
+            pen_down = 0
+            continue
+        }
+        if x != x || y != y { continue }
+        if pen_down == 0 {
+            aether_ui_canvas_move_to_impl(cid, x, y)
+            pen_down = 1
+        } else {
+            aether_ui_canvas_line_to_impl(cid, x, y)
+        }
+    }
+}
+
+// Replay a polyline token stream into the canvas as a path (no
+// fill/stroke — the caller does that). The first point of each
+// sub-path is a move_to; subsequent points are line_to; "M" forces
+// the next point to be a move_to; "Z" closes the sub-path.
+replay_path(cid: int, pts: string) {
+    aether_ui_canvas_begin_path_impl(cid)
+    toks = string_split(pts, " ")
+    n = string_array_size(toks)
+    pen_down = 0       // 0 = next coord is a move_to
+    i = 0
+    while i < n {
+        tok = string_array_get(toks, i)
+        if string.length(tok) == 0 {
+            i = i + 1
+            continue
+        }
+        if string.equals(tok, "M") == 1 {
+            pen_down = 0
+            i = i + 1
+            continue
+        }
+        if string.equals(tok, "Z") == 1 {
+            aether_ui_canvas_close_path_impl(cid)
+            pen_down = 0
+            i = i + 1
+            continue
+        }
+        // "x,y" coordinate token.
+        comma = string.index_of(tok, ",")
+        if comma > 0 {
+            xs = string.substring(tok, 0, comma)
+            ys = string.substring(tok, comma + 1, string.length(tok))
+            x, ex = string.to_float(xs)
+            y, ey = string.to_float(ys)
+            if ex == "" {
+                if ey == "" {
+                    if pen_down == 0 {
+                        aether_ui_canvas_move_to_impl(cid, x, y)
+                        pen_down = 1
+                    } else {
+                        aether_ui_canvas_line_to_impl(cid, x, y)
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    string_array_free(toks)
+}
+
+// ─── canvas_text ─────────────────────────────────────────────────
+//
+// opts: text, x, y, color, textSize. `y` is the SVG text baseline; the
+// canvas fill_text path (cairo_show_text) treats the origin as the
+// baseline-left point, so we pass y straight through — no correction
+// here or upstream (the old shape-factory offset was a double correction;
+// see briefs/typography.md).
+
+canvas_text(p: ptr, opts: ptr) -> ptr {
+    b = p as *CanvasBackend
+    cid = b.canvas_id
+
+    text = opt_s(opts, "text")
+    x = opt_f(opts, "x", 0.0)
+    y = opt_f(opts, "y", 0.0)
+    size = opt_f(opts, "textSize", 16.0)
+    color = opt_s(opts, "color")
+    if string.length(color) == 0 { color = "black" }
+
+    // Pack the toy-font flags: bit0 monospace, bit1 bold, bit2 italic. The
+    // shape factory sets these from font-family/weight/style; without them the
+    // backend always drew cairo's default sans (a fat "B" for a courier SVG).
+    fflags = 0
+    if opt_i(opts, "monospace", 0) == 1 { fflags = fflags + 1 }
+    if opt_i(opts, "bold", 0) == 1      { fflags = fflags + 2 }
+    if opt_i(opts, "italic", 0) == 1    { fflags = fflags + 4 }
+
+    ffam = opt_s(opts, "fontFamily")
+    aether_ui_canvas_fill_text_impl(cid, text, x, y, size, fflags, ffam,
+        color_r01(color), color_g01(color), color_b01(color), color_a01(color))
+
+    // Stroked text (SVG stroke on <text>): paint the outline over the fill.
+    sw = opt_f(opts, "strokeWidth", 0.0)
+    if sw > 0.0 {
+        sc = opt_s(opts, "strokeColor")
+        if string.length(sc) > 0 {
+            aether_ui_canvas_stroke_text_impl(cid, text, x, y, size, sw, fflags, ffam,
+                color_r01(sc), color_g01(sc), color_b01(sc), color_a01(sc))
+        }
+    }
+    return fresh_handle()
+}
+
+// ─── canvas_raster ───────────────────────────────────────────────
+//
+// opts: x, y (canvas-space top-left), w, h (pixel dims), rawPixels
+// (base64 of a w*h*4 RGBA8888 buffer, produced by render_as_raster).
+// Decode the base64 back to bytes and blit via canvas_draw_image.
+
+canvas_raster(p: ptr, opts: ptr) -> ptr {
+    b = p as *CanvasBackend
+    cid = b.canvas_id
+
+    raw_b64 = opt_s(opts, "rawPixels")
+    if string.length(raw_b64) == 0 { return fresh_handle() }
+
+    x = opt_f(opts, "x", 0.0)
+    y = opt_f(opts, "y", 0.0)
+    w = opt_i(opts, "w", 0)
+    h = opt_i(opts, "h", 0)
+    if w <= 0 { return fresh_handle() }
+    if h <= 0 { return fresh_handle() }
+
+    // base64_decode returns (bytes-as-string, length, err). Ours, not
+    // std.cryptography's — that one needs OpenSSL, absent on the
+    // winbaz MinGW libaether build.
+    pixels, n, e = utils.base64_decode(raw_b64)
+    if e != "" {
+        println("[aevg_canvas_backend] canvas_raster: base64 decode failed: ${e}")
+        return fresh_handle()
+    }
+    expected = w * h * 4
+    if n < expected {
+        println("[aevg_canvas_backend] canvas_raster: short buffer (${n} < ${expected}) — skipped")
+        return fresh_handle()
+    }
+
+    aether_ui_canvas_draw_image_impl(cid, x, y, w, h, pixels, n)
+    return fresh_handle()
+}
+
+canvas_tappable_raster(p: ptr, opts: ptr) -> ptr {
+    return canvas_raster(p, opts)
+}

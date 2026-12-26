@@ -100,6 +100,7 @@ exports (
     element_set_transform, element_last_transform,
     element_set_linecap, element_last_linecap,
     element_set_linejoin, element_last_linejoin,
+    element_set_dash, element_last_dash, element_set_dash_offset, element_last_dash_offset,
     element_set_clip, element_last_clip,
     element_set_class, element_last_class,
     element_set_id, element_last_id,
@@ -218,6 +219,8 @@ struct AevgElement {
     last_transform: string    // SVG transform string (e.g. "scale(0.1)"), "" if none
     last_linecap: string      // stroke-linecap ("round"/"square"/"butt"), "" if none
     last_linejoin: string     // stroke-linejoin ("round"/"bevel"/"miter"), "" if none
+    last_dash: string         // stroke-dasharray ("6 3"), "" if none
+    last_dash_offset: string  // stroke-dashoffset as text, "" if none
     last_clip: string         // clip-path reference ("url(#c)"), "" if none
     last_class: string        // CSS class list ("a b"), "" if none
     last_id: string           // CSS id (matched by `#id` rules), "" if none
@@ -332,6 +335,8 @@ element_new(underlying: @keep ptr) -> ptr {
     e.last_transform = ""
     e.last_linecap = ""
     e.last_linejoin = ""
+    e.last_dash = ""
+    e.last_dash_offset = ""
     e.last_clip = ""
     e.last_class = ""
     e.last_id = ""
@@ -691,6 +696,8 @@ element_release(p: ptr) {
     string_release(e.last_transform)
     string_release(e.last_linecap)
     string_release(e.last_linejoin)
+    string_release(e.last_dash)
+    string_release(e.last_dash_offset)
     string_release(e.last_clip)
     string_release(e.last_class)
     string_release(e.last_id)
@@ -852,6 +859,24 @@ element_set_linejoin(p: ptr, v: string) {
 element_last_linejoin(p: ptr) -> string {
     e = p as *AevgElement
     return e.last_linejoin
+}
+
+// stroke-dasharray / stroke-dashoffset caches, folded in the same way.
+element_set_dash(p: ptr, v: string) {
+    e = p as *AevgElement
+    e.last_dash = string.copy(v)
+}
+element_last_dash(p: ptr) -> string {
+    e = p as *AevgElement
+    return e.last_dash
+}
+element_set_dash_offset(p: ptr, v: string) {
+    e = p as *AevgElement
+    e.last_dash_offset = string.copy(v)
+}
+element_last_dash_offset(p: ptr) -> string {
+    e = p as *AevgElement
+    return e.last_dash_offset
 }
 
 // clip-path / class / id: presentation attributes the deferred flush folds

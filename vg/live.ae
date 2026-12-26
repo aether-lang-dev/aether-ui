@@ -46,7 +46,7 @@ exports ( vg, vg_px, vg_redraw, video_region, video_source, canvas_region, vg_fl
 import ui
 import vg
 import vg.grammar.factories
-import vg.backend.gtk
+import vg.backend.canvas
 import vg.backend.pixels
 import std.intmap
 import std.map
@@ -192,7 +192,7 @@ vg_px(_ctx: ptr, w: int, h: int) -> ptr {
 _vg_open(_ctx: ptr, vb: string, w: int, h: int, px: int) -> ptr {
     // Canvas attached to the enclosing surface container (_ctx).
     canvas_id = _canvas_create_attached(_ctx, w, h)
-    backend = gtk.gtk_backend_new(canvas_id)
+    backend = canvas.canvas_backend_new(canvas_id)
     ptr own = null
     if _own_wanted() == 1 {
         fresh = malloc(sizeof(OwnScene)) as *OwnScene

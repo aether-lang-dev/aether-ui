@@ -167,7 +167,7 @@ _COMBINED_HEADER = (
     'import vg\n'
     'import vg (view_box)\n'
     'import vg.grammar.factories\n'
-    'import vg.backend.gtk\n'
+    'import vg.backend.canvas\n'
     'import vg.svg.loader\n'
     'import std.string\n'
     'extern getenv(name: string) -> string\n'

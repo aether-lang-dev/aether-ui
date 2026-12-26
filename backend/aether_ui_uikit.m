@@ -7605,6 +7605,10 @@ void aether_ui_menu_item_set_checked(int menu_handle, const char* label, int che
 void aether_ui_menu_bar_add_menu(int bar_handle, int menu_handle) { (void)bar_handle; (void)menu_handle; }
 void aether_ui_menu_bar_attach(int app_handle, int bar_handle) { (void)app_handle; (void)bar_handle; }
 void aether_ui_menu_bar_attach_window(int win_handle, int bar_handle) { (void)win_handle; (void)bar_handle; }
+// No bar is ever shown here, so there is none to take away or to report.
+void aether_ui_menu_bar_detach(int app_handle) { (void)app_handle; }
+void aether_ui_menu_bar_detach_window(int win_handle) { (void)win_handle; }
+int  aether_ui_menu_bar_shown(int win_handle) { (void)win_handle; return 0; }
 
 static void aeui_menu_sheet(int menu_handle, UIView* anchor, CGRect at);
 

@@ -187,6 +187,7 @@ exports (
     menu_bar, menu, menu_item, menu_item_accel, menu_separator,
     menu_entry, menu_entry_accel, separator, menu_entry_command,
     menu_bar_add, attach_menu_bar, attach_menu_bar_to_window, menu_popup,
+    detach_menu_bar, detach_menu_bar_from_window, menu_bar_shown,
     menu_clear, menu_item_disabled, menu_add_menu, submenu,
     menu_item_set_checked, command_bind_checked, command_set_checked, command_checked, menu_popup_at, on_secondary_click, onsecondaryclick, on_middle_click, onmiddleclick, key_claim,
     root_grid, grid, grid_place, equal_cells,
@@ -744,6 +745,9 @@ extern aether_ui_menu_item_set_label(menu_handle: int, old_label: string, new_la
 extern aether_ui_menu_bar_add_menu(bar_handle: int, menu_handle: int)
 extern aether_ui_menu_bar_attach(app_handle: int, bar_handle: int)
 extern aether_ui_menu_bar_attach_window(win_handle: int, bar_handle: int)
+extern aether_ui_menu_bar_detach(app_handle: int)
+extern aether_ui_menu_bar_detach_window(win_handle: int)
+extern aether_ui_menu_bar_shown(win_handle: int) -> int
 extern aether_ui_window_set_title_impl(win_handle: int, title: string)
 extern aether_ui_menu_popup(menu_handle: int, anchor_widget: Widget)
 extern aether_ui_menu_clear(menu_handle: int)
@@ -14504,9 +14508,31 @@ menu_bar_add(bar_handle: int, menu_handle: int) {
     aether_ui_menu_bar_add_menu(bar_handle, menu_handle)
 }
 
-// Attach a menu bar to an app window. Call before app_run.
+// Attach a menu bar to the application's window: before the app starts
+// (inside a window { } block is fine) or while it is up. app_handle 0 means
+// "the application", on every backend.
 attach_menu_bar(app_handle: int, bar_handle: int) {
     aether_ui_menu_bar_attach(app_handle, bar_handle)
+}
+
+// detach_menu_bar(app_handle) — take the application's menu bar away, while
+// the window is up or before. The bar and its menus are kept: attach_menu_bar
+// puts it (or another) back. On macOS the main menu goes back to the bare
+// application menu, which the system always shows.
+detach_menu_bar(app_handle: int) {
+    aether_ui_menu_bar_detach(app_handle)
+}
+
+// detach_menu_bar_from_window(win_handle) — the per-window form. Window 1's
+// bar is the application's: either detach clears it.
+detach_menu_bar_from_window(win_handle: int) {
+    aether_ui_menu_bar_detach_window(win_handle)
+}
+
+// menu_bar_shown(win_handle) — the handle of the bar the window shows now,
+// as the toolkit has it, or 0 for none.
+menu_bar_shown(win_handle: int) -> int {
+    return aether_ui_menu_bar_shown(win_handle)
 }
 
 // attach_menu_bar_to_window(win_handle, bar_handle) — a per-window menu bar.

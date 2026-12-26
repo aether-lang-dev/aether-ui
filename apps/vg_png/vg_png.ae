@@ -45,9 +45,9 @@ main() {
 // Build a vg scene around an existing canvas id (no surface attach). Mirrors
 // live.vg's wiring but takes the canvas directly so it's window-free.
 import vg.grammar.factories
-import vg.backend.gtk
+import vg.backend.canvas
 vg_make_scene(cid: int) -> ptr {
-    backend = gtk.gtk_backend_new(cid)
+    backend = canvas.canvas_backend_new(cid)
     opts = factories.opts_new()
     factories.opts_set_view_box(opts, view_box(0.0, 0.0, 100.0, 100.0))
     factories.opts_set_width(opts, 400.0)

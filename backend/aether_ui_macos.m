@@ -13699,6 +13699,30 @@ void aether_ui_menu_bar_attach_window(int win_handle, int bar_handle) {
     [[NSApplication sharedApplication] setMainMenu:aeui_attached_bar];
 }
 
+// The one bar comes off: the main menu goes back to the bare application
+// menu (Quit), which macOS has whatever the app does.
+void aether_ui_menu_bar_detach(int app_handle) {
+    (void)app_handle;
+    aeui_attached_bar = nil;
+    NSMenu* bare = [[NSMenu alloc] init];
+    aeui_bar_with_app_menu(bare);
+    [[NSApplication sharedApplication] setMainMenu:bare];
+}
+
+void aether_ui_menu_bar_detach_window(int win_handle) {
+    (void)win_handle;
+    aether_ui_menu_bar_detach(0);
+}
+
+int aether_ui_menu_bar_shown(int win_handle) {
+    (void)win_handle;
+    NSMenu* m = [[NSApplication sharedApplication] mainMenu];
+    if (!m) return 0;
+    for (int i = 0; i < mac_menu_count; i++)
+        if (mac_menus[i].menu == m) return i + 1;
+    return 0;
+}
+
 // --- on_secondary_click: a right click on any widget, the closure kept in
 // aether_ui_secondary.h. AppKit sends a right click to the view under the
 // pointer, and a plain NSView passes it up to nothing we can hook, so one

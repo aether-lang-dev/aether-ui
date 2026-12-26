@@ -1,6 +1,6 @@
 // vg/backend/records.ae — a vg backend that keeps a scene as records.
 //
-// The fourth backend, beside record.ae (keeps the calls as text), gtk.ae
+// The fourth backend, beside record.ae (keeps the calls as text), canvas.ae
 // (the toolkit canvas) and pixels.ae (draws each op as it comes). This one
 // draws nothing as the ops come: it turns each into items of a vgcore.scene,
 // and a consumer of that scene draws afterwards. The one built in is
@@ -435,7 +435,7 @@ rec_circle(b: *RecBackend, opts: ptr) -> ptr {
     y2 = _of(opts, "y2", 0.0)
     sw = _of(opts, "strokeWidth", 1.0)
     stroke = _os(opts, "strokeColor")
-    // The bbox includes the stroke when there is one (gtk.ae's reading).
+    // The bbox includes the stroke when there is one (canvas.ae's reading).
     r = (x2 - x) / 2.0
     if string.length(stroke) > 0 && r - sw / 2.0 >= 0.0 { r = r - sw / 2.0 }
     cx = (x + x2) / 2.0

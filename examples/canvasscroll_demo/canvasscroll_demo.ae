@@ -28,6 +28,8 @@ main() {
     label = NO_WIDGET
     moved = NO_WIDGET
     keyed = NO_WIDGET
+    sideways = ui.ui_state_s("sideways 0")
+    side = 0
     cv = 0
 
     main_root = root_vstack(10) {
@@ -35,6 +37,7 @@ main() {
         label = text("in: 0 out: 0")
         moved = text("moves 0, keys 0")
         keyed = text("no key")
+        ui.bind_text(text(""), sideways)
         cv = canvas_create(240, 120)
     }
 
@@ -46,6 +49,11 @@ main() {
             zoom_out = zoom_out + 1
         }
         ui.set_text(label, "in: ${zoom_in} out: ${zoom_out}")
+        // dx > 0 is to the right, on every backend
+        if dx != 0.0 {
+            side = side + (dx as int)
+            ui.ui_set_s(sideways, "sideways ${side}")
+        }
         // what a page would move by: points as they are, a step as 16, the
         // way the user scrolls
         by = 0.0 - dy

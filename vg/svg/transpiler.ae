@@ -160,7 +160,7 @@ emit_harness_header(sb: ptr) {
     _ = strbuilder.append(sb, "import vg\n")
     _ = strbuilder.append(sb, "import vg (view_box)\n")
     _ = strbuilder.append(sb, "import vg.grammar.factories\n")
-    _ = strbuilder.append(sb, "import vg.backend.gtk\n")
+    _ = strbuilder.append(sb, "import vg.backend.canvas\n")
     _ = strbuilder.append(sb, "import vg.svg.loader\n")
     _ = strbuilder.append(sb, "import std.string\n")
     _ = strbuilder.append(sb, "extern getenv(name: string) -> string\n")
@@ -191,7 +191,7 @@ emit_render_body(sb: ptr, svg: string) {
     root = parser.parse_svg(svg)
     vb = root_view_box(root)
     _ = strbuilder.append(sb, "    cid = canvas_create(sz, sz)\n")
-    _ = strbuilder.append(sb, "    backend = gtk.gtk_backend_new(cid)\n")
+    _ = strbuilder.append(sb, "    backend = canvas.canvas_backend_new(cid)\n")
     _ = strbuilder.append(sb, "    opts = factories.opts_new()\n")
     _ = strbuilder.append(sb, "    factories.opts_set_view_box(opts, view_box(")
     emit_vb_args(sb, vb)
@@ -306,7 +306,9 @@ emit_kids_explicit(sb: ptr, node: ptr, indent: int, ctr: ptr) {
         root_attr_or(node, "stroke-width"),
         root_attr_or(node, "opacity"),
         root_attr_or(node, "stroke-linecap"),
-        root_attr_or(node, "stroke-linejoin"))
+        root_attr_or(node, "stroke-linejoin"),
+        root_attr_or(node, "stroke-dasharray"),
+        root_attr_or(node, "stroke-dashoffset"))
 }
 
 // The root <svg>'s presentation attr (or inline style), "" if absent.
@@ -316,12 +318,13 @@ root_attr_or(node: ptr, key: string) -> string {
 
 emit_kids_explicit_t(sb: ptr, node: ptr, indent: int, ctr: ptr,
                      in_tf: string, in_fill: string, in_stroke: string, in_sw: string,
-                     in_op: string, in_lc: string, in_lj: string) {
+                     in_op: string, in_lc: string, in_lj: string,
+                   in_da: string, in_do: string) {
     nch = parser.node_child_count(node)
     i = 0
     while i < nch {
         emit_node_explicit(sb, parser.node_child_at(node, i), indent, ctr,
-                           in_tf, in_fill, in_stroke, in_sw, in_op, in_lc, in_lj)
+                           in_tf, in_fill, in_stroke, in_sw, in_op, in_lc, in_lj, in_da, in_do)
         i = i + 1
     }
 }
@@ -333,7 +336,8 @@ struct VarCounter {
 
 emit_node_explicit(sb: ptr, node: ptr, indent: int, ctr: ptr,
                    in_tf: string, in_fill: string, in_stroke: string, in_sw: string,
-                   in_op: string, in_lc: string, in_lj: string) {
+                   in_op: string, in_lc: string, in_lj: string,
+                   in_da: string, in_do: string) {
     tag = parser.node_tag(node)
     if string.equals(tag, "desc") == 1 { return }
     if string.equals(tag, "title") == 1 { return }
@@ -352,7 +356,9 @@ emit_node_explicit(sb: ptr, node: ptr, indent: int, ctr: ptr,
             inherit_or(node, "stroke-width", in_sw),
             compose_opacity(in_op, node),
             inherit_or(node, "stroke-linecap", in_lc),
-            inherit_or(node, "stroke-linejoin", in_lj))
+            inherit_or(node, "stroke-linejoin", in_lj),
+            inherit_or(node, "stroke-dasharray", in_da),
+            inherit_or(node, "stroke-dashoffset", in_do))
         return
     }
     if string.equals(tag, "use") == 1 {
@@ -370,7 +376,9 @@ emit_node_explicit(sb: ptr, node: ptr, indent: int, ctr: ptr,
             inherit_or(node, "stroke-width", in_sw),
             compose_opacity(in_op, node),
             inherit_or(node, "stroke-linecap", in_lc),
-            inherit_or(node, "stroke-linejoin", in_lj))
+            inherit_or(node, "stroke-linejoin", in_lj),
+            inherit_or(node, "stroke-dasharray", in_da),
+            inherit_or(node, "stroke-dashoffset", in_do))
         return
     }
     is_shape = 0
@@ -383,7 +391,7 @@ emit_node_explicit(sb: ptr, node: ptr, indent: int, ctr: ptr,
     if string.equals(tag, "polygon") == 1 { is_shape = 1 }
     if string.equals(tag, "text") == 1 { is_shape = 1 }
     if is_shape == 0 {
-        emit_kids_explicit_t(sb, node, indent, ctr, in_tf, in_fill, in_stroke, in_sw, in_op, in_lc, in_lj)
+        emit_kids_explicit_t(sb, node, indent, ctr, in_tf, in_fill, in_stroke, in_sw, in_op, in_lc, in_lj, in_da, in_do)
         return
     }
 
@@ -395,6 +403,8 @@ emit_node_explicit(sb: ptr, node: ptr, indent: int, ctr: ptr,
     eff_op = compose_opacity(in_op, node)
     eff_lc = inherit_or(node, "stroke-linecap", in_lc)
     eff_lj = inherit_or(node, "stroke-linejoin", in_lj)
+    eff_da = inherit_or(node, "stroke-dasharray", in_da)
+    eff_do = inherit_or(node, "stroke-dashoffset", in_do)
 
     any = 0
     if string.length(eff_tf) > 0 { any = 1 }
@@ -459,7 +469,7 @@ emit_node_explicit(sb: ptr, node: ptr, indent: int, ctr: ptr,
     }
 
     if any == 1 {
-        emit_eff_style_explicit(sb, indent, vn, eff_fill, eff_stroke, eff_sw, eff_op, eff_tf, eff_lc, eff_lj)
+        emit_eff_style_explicit(sb, indent, vn, eff_fill, eff_stroke, eff_sw, eff_op, eff_tf, eff_lc, eff_lj, eff_da, eff_do)
     }
 }
 
@@ -576,7 +586,8 @@ emit_geom_args_explicit(sb: ptr, node: ptr, tag: string) {
 // values (shape's own, cascaded under any flattened ancestor <g>s).
 emit_eff_style_explicit(sb: ptr, indent: int, vn: string,
                         fillv: string, strokev: string, sw_in: string,
-                        opv: string, eff_tf: string, eff_lc: string, eff_lj: string) {
+                        opv: string, eff_tf: string, eff_lc: string, eff_lj: string,
+                        eff_da: string, eff_do: string) {
     if string.length(fillv) > 0 {
         pad(sb, indent)
         _ = strbuilder.append(sb, "vg.fill(")
@@ -632,6 +643,23 @@ emit_eff_style_explicit(sb: ptr, indent: int, vn: string,
             _ = strbuilder.append(sb, ", \"")
             _ = strbuilder.append(sb, escape_str(eff_lj))
             _ = strbuilder.append(sb, "\")\n")
+        }
+        // Dashes: the pattern as SVG writes it, and where in it to start.
+        if string.length(eff_da) > 0 && string.equals(string.trim(eff_da), "none") == 0 {
+            pad(sb, indent)
+            _ = strbuilder.append(sb, "vg.dash(")
+            _ = strbuilder.append(sb, vn)
+            _ = strbuilder.append(sb, ", \"")
+            _ = strbuilder.append(sb, escape_str(eff_da))
+            _ = strbuilder.append(sb, "\")\n")
+            if string.length(eff_do) > 0 && is_numeric(eff_do) == 1 {
+                pad(sb, indent)
+                _ = strbuilder.append(sb, "vg.dash_offset(")
+                _ = strbuilder.append(sb, vn)
+                _ = strbuilder.append(sb, ", ")
+                _ = strbuilder.append(sb, as_float_literal(eff_do))
+                _ = strbuilder.append(sb, ")\n")
+            }
         }
     }
 }
@@ -1151,8 +1179,9 @@ compose_opacity(inherited: string, node: ptr) -> string {
 //
 // A <use href="#id" x y transform> draws the referenced element. We resolve
 // the href to its target node (searched from root by id) and inline it,
-// composing the use's own transform — which is translate(x y) prepended to
-// any transform= per SVG (the x/y offset applies first/outermost).
+// composing the use's own transform: its transform= with translate(x y)
+// after it, per SVG (the offset is inside the transform, so a scale(2)
+// doubles x and y too).
 
 resolve_use(use_node: ptr, root: @keep ptr) -> ptr {
     href = ""
@@ -1172,8 +1201,8 @@ resolve_use(use_node: ptr, root: @keep ptr) -> ptr {
     return find_by_id(root, ref_id)
 }
 
-// The use's effective own transform: translate(x y) (if x/y present) with
-// any transform= appended (x/y is the outer offset). "" if neither.
+// The use's effective own transform: any transform=, then translate(x y)
+// (if x/y present), which is the inner of the two. "" if neither.
 use_transform(use_node: ptr) -> string {
     tx = "0"
     ty = "0"
@@ -1190,7 +1219,7 @@ use_transform(use_node: ptr) -> string {
     if has_xy == 0 { return own }
     tr = string.concat("translate(", string.concat(tx, string.concat(" ", string.concat(ty, ")"))))
     if string.length(own) == 0 { return tr }
-    return string.concat(tr, string.concat(" ", own))
+    return string.concat(own, string.concat(" ", tr))
 }
 
 // Depth-first search for a node whose id attribute equals `id`.

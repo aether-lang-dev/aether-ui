@@ -10,7 +10,7 @@
 //
 // Two concrete backends register into this table:
 //   - record.ae      (recording stub, Phase 0 / headless)
-//   - gtk.ae  (real GTK4/AppKit/Win32 adapter, Phase 1)
+//   - canvas.ae  (real GTK4/AppKit/Win32 adapter, Phase 1)
 //
 // Each builds its own handle then calls backend_make(be) with a
 // trailing closure that switches on `op`. No import cycle: this

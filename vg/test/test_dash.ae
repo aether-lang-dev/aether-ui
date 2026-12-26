@@ -1,0 +1,187 @@
+// vg/test/test_dash.ae — dashed strokes: vg.dash, SVG's stroke-dasharray.
+//
+// The dashes are cut once, from the flattened path (flatpath.flat_dashed),
+// so what the record backend is given is what every backend draws. Checked
+// here: where the cuts fall (in the shape's own units, whatever it is
+// scaled by), the offset, the seam of a closed outline, what is not a
+// pattern, a fill beside a dashed stroke, and the pixels themselves on the
+// pixel backend and on the one that keeps records.
+
+import vg
+import vg (line, rect, circle, path, fill, stroke, dash, dash_offset, linecap)
+import vg.svg.loader
+import vg.backend.record
+import vg.backend.pixels
+import vg.backend.records
+import vg.grammar.factories
+import vg.grammar.context
+import std.string
+import std.mem
+
+extern exit(code: int)
+
+var failed = 0
+var checks = 0
+
+is(label: string, got: int, want: int) {
+    checks = checks + 1
+    if got == want { println("  PASS: ${label} (${got})") }
+    else { println("  FAIL: ${label}: got ${got} want ${want}"); failed = failed + 1 }
+}
+is_s(label: string, got: string, want: string) {
+    checks = checks + 1
+    if string.equals(got, want) == 1 { println("  PASS: ${label}") }
+    else { println("  FAIL: ${label}: got '${got}' want '${want}'"); failed = failed + 1 }
+}
+has(label: string, hay: string, needle: string) {
+    checks = checks + 1
+    if string.contains(hay, needle) == 1 { println("  PASS: ${label}") }
+    else { println("  FAIL: ${label}: '${needle}' not in '${hay}'"); failed = failed + 1 }
+}
+
+// How many pieces (sub-paths) the points have.
+pieces(pts: string) -> int {
+    n = 0
+    for (i = 0; i + 1 < string.length(pts); i++) {
+        if string.char_at(pts, i) == 32 && string.char_at(pts, i + 1) == 77 { n = n + 1 }
+    }
+    return n
+}
+
+svg_of(inner: string) -> string {
+    return "<svg viewBox='0 0 100 100' width='100' height='100'>${inner}</svg>"
+}
+
+_root(sc: @keep ptr) -> ptr { return vg.vg_root(sc) }
+
+picture(_ctx: ptr) {
+    line(10.0, 10.0, 90.0, 10.0) { stroke("#000000", 4.0); dash("10 10") }
+    line(10.0, 20.0, 90.0, 20.0) { stroke("#000000", 4.0); dash("10 10"); dash_offset(10.0) }
+    rect(10.0, 30.0, 40.0, 20.0) { fill("#ff0000"); stroke("#0000ff", 2.0); dash("6 3") }
+    circle(75.0, 42.0, 9.0) { fill("none"); stroke("#008000", 2.0); dash("0 4"); linecap("round") }
+    path("M 10 56 C 30 50 60 62 90 56") { fill("none"); stroke("#000000", 2.0); dash("5 2 1 2") }
+}
+
+alpha(px: ptr, w: int, x: int, y: int) -> int {
+    return mem.get_byte_unchecked(px, (y * w + x) * 4 + 3)
+}
+
+main() {
+    println("=== test_dash ===")
+
+    println("-- where the cuts fall --")
+    b1 = record.backend_new()
+    _c1 = loader.load_svg(b1, svg_of("<path d='M0 50 L100 50' fill='none' stroke='black' stroke-dasharray='10 5'/>"), 100.0, 100.0)
+    is("a dashed path is one call", record.backend_call_count(b1), 1)
+    p1 = record.backend_opt_get(b1, 0, "points")
+    is("100 long, 10 on and 5 off: 7 dashes", pieces(p1), 7)
+    has("the first is 0 to 10", p1, " M 0,50 10,50 M 15,50 25,50")
+    has("the last ends with the path", p1, " M 90,50 100,50")
+    is_s("the pattern travels with it", record.backend_opt_get(b1, 0, "strokeDasharray"), "10 5")
+
+    b2 = record.backend_new()
+    _c2 = loader.load_svg(b2, svg_of("<path d='M0 50 L100 50' fill='none' stroke='black' stroke-dasharray='10,5'/>"), 200.0, 200.0)
+    has("drawn twice the size, the dashes are twice as long", record.backend_opt_get(b2, 0, "points"), " M 0,100 20,100 M 30,100 50,100")
+
+    b3 = record.backend_new()
+    _c3 = loader.load_svg(b3, svg_of("<path d='M0 50 L100 50' fill='none' stroke='black' stroke-dasharray='10 5' stroke-dashoffset='5'/>"), 100.0, 100.0)
+    has("an offset of 5 starts half way through a dash", record.backend_opt_get(b3, 0, "points"), " M 0,50 5,50 M 10,50 20,50")
+
+    b3b = record.backend_new()
+    _c3b = loader.load_svg(b3b, svg_of("<path d='M0 50 L100 50' fill='none' stroke='black' stroke-dasharray='10 5' stroke-dashoffset='-5'/>"), 100.0, 100.0)
+    has("a negative one starts in the gap before", record.backend_opt_get(b3b, 0, "points"), " M 5,50 15,50")
+
+    b4 = record.backend_new()
+    _c4 = loader.load_svg(b4, svg_of("<path d='M0 50 L100 50' fill='none' stroke='black' stroke-dasharray='20'/>"), 100.0, 100.0)
+    is("one number is dash and gap alike", pieces(record.backend_opt_get(b4, 0, "points")), 3)
+
+    b5 = record.backend_new()
+    _c5 = loader.load_svg(b5, svg_of("<path d='M0 20 L50 20 M0 60 L50 60' fill='none' stroke='black' stroke-dasharray='30 30'/>"), 100.0, 100.0)
+    has("each sub-path starts the pattern again", record.backend_opt_get(b5, 0, "points"), " M 0,20 30,20 M 0,60 30,60")
+
+    b6 = record.backend_new()
+    _c6 = loader.load_svg(b6, svg_of("<g transform='scale(2 1)'><path d='M0 50 L40 50 L40 90' fill='none' stroke='black' stroke-dasharray='40 10'/></g>"), 100.0, 100.0)
+    has("an uneven scale: measured in the shape's units, each way", record.backend_opt_get(b6, 0, "points"), " M 0,50 80,50 M 80,60 80,90")
+
+    println("-- a closed outline --")
+    b7 = record.backend_new()
+    _c7 = loader.load_svg(b7, svg_of("<path d='M0 0 L40 0 L40 40 L0 40 Z' fill='none' fill='none' stroke='black' stroke-dasharray='50 10'/>"), 100.0, 100.0)
+    p7 = record.backend_opt_get(b7, 0, "points")
+    is("ending inside the dash it began with: one piece over the seam", pieces(p7), 2)
+    has("which runs through the start", p7, " 0,40 0,0 40,0 40,10")
+    b8 = record.backend_new()
+    _c8 = loader.load_svg(b8, svg_of("<path d='M0 0 L40 0 L40 40 L0 40 Z' fill='none' fill='none' stroke='black' stroke-dasharray='500 10'/>"), 100.0, 100.0)
+    p8 = record.backend_opt_get(b8, 0, "points")
+    has("a dash longer than the outline is the closed outline", p8, " Z")
+
+    println("-- a fill beside it, and other shapes --")
+    b9 = record.backend_new()
+    _c9 = loader.load_svg(b9, svg_of("<rect x='10' y='10' width='40' height='40' fill='red' stroke='blue' stroke-dasharray='8 4'/>"), 100.0, 100.0)
+    is("a filled, dashed rect is two calls", record.backend_call_count(b9), 2)
+    is_s("the fill, with no stroke", "${record.backend_opt_get(b9, 0, "fillColor")}/${record.backend_opt_get(b9, 0, "strokeColor")}", "red/")
+    is_s("then the dashes, with no fill", "${record.backend_opt_get(b9, 1, "fillColor")}/${record.backend_opt_get(b9, 1, "strokeColor")}", "/blue")
+    is("160 round, 8 on and 4 off: 13 dashes and the seam's", pieces(record.backend_opt_get(b9, 1, "points")), 13)
+    b10 = record.backend_new()
+    _c10 = loader.load_svg(b10, svg_of("<g stroke-dasharray='10 10'><line x1='0' y1='5' x2='100' y2='5' stroke='black'/><circle cx='50' cy='50' r='20' fill='none' stroke='black'/></g>"), 100.0, 100.0)
+    is_s("a line inherits its group's dashes and is drawn as a path", record.backend_kind(b10, 0), "path")
+    is("in 5 dashes", pieces(record.backend_opt_get(b10, 0, "points")), 5)
+    is_s("a circle too", record.backend_kind(b10, 1), "path")
+    is("about 125.7 round: 7 pieces (the seam's is one)", pieces(record.backend_opt_get(b10, 1, "points")), 6)
+
+    println("-- what is not a pattern is a solid stroke --")
+    solid = "none|0 0|-4 2|4 x|"
+    parts = string.split(solid, "|")
+    for (k = 0; k < 4; k++) {
+        v = string.array_get(parts, k)
+        bn = record.backend_new()
+        _cn = loader.load_svg(bn, svg_of("<path d='M0 50 L100 50' fill='none' stroke='black' stroke-dasharray='${v}'/>"), 100.0, 100.0)
+        is("'${v}': one piece", pieces(record.backend_opt_get(bn, 0, "points")), 1)
+    }
+    bz = record.backend_new()
+    _cz = loader.load_svg(bz, svg_of("<path d='M0 50 L100 50' fill='none' stroke-dasharray='5 5'/>"), 100.0, 100.0)
+    is_s("with no stroke there is nothing to dash", record.backend_opt_get(bz, 0, "strokeDasharray"), "")
+
+    println("-- the pixels, by the DSL --")
+    w = 100; h = 64
+    px = pixels.pixels_backend_new(w, h)
+    fo = factories.opts_new()
+    factories.opts_set_view_box(fo, "0 0 100 64")
+    factories.opts_set_width(fo, 100.0)
+    factories.opts_set_height(fo, 64.0)
+    sc = vg.scene_new(factories.create_aevg_context(fo), px)
+    vg.scene_set_deferred(sc, 1)
+    _r = _root(sc) { picture() }
+    pixels.pixels_clear(px)
+    vg.vg_flush(sc)
+    got = pixels.pixels_premultiplied(px)
+    is("in a dash", alpha(got, w, 15, 10), 255)
+    is("in a gap", alpha(got, w, 25, 10), 0)
+    is("in the next dash", alpha(got, w, 35, 10), 255)
+    is("offset by a dash: the gap comes first", alpha(got, w, 15, 20), 0)
+    is("and the dash after", alpha(got, w, 25, 20), 255)
+    is("the rect is still filled", alpha(got, w, 30, 40), 255)
+    is("a dot of the dotted circle, at its right", alpha(got, w, 84, 42), 255)
+    is("the middle of the circle is empty", alpha(got, w, 75, 42), 0)
+
+    rb = records.records_backend_new(w, h)
+    fo2 = factories.opts_new()
+    factories.opts_set_view_box(fo2, "0 0 100 64")
+    factories.opts_set_width(fo2, 100.0)
+    factories.opts_set_height(fo2, 64.0)
+    sc2 = vg.scene_new(factories.create_aevg_context(fo2), rb)
+    vg.scene_set_deferred(sc2, 1)
+    _r2 = _root(sc2) { picture() }
+    records.records_begin(rb)
+    vg.vg_flush(sc2)
+    records.records_end(rb)
+    _k = records.records_draw(rb)
+    other = records.records_pixels(rb)
+    differ = 0
+    for (i = 0; i < w * h * 4; i++) {
+        if mem.get_byte_unchecked(got, i) != mem.get_byte_unchecked(other, i) { differ = differ + 1 }
+    }
+    is("the backend that keeps records draws the same bytes", differ, 0)
+
+    if failed > 0 { println("=== test_dash: ${failed} of ${checks} FAILED ==="); exit(1) }
+    println("=== test_dash passed (${checks} checks) ===")
+}

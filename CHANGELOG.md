@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Dashed strokes in AeVG**: `dash("6 3")` and `dash_offset(2.0)` in a
+  shape's block (`vg.dash(node, "6 3")` by handle), and SVG's
+  `stroke-dasharray` and `stroke-dashoffset` in the loader, the transpiler
+  and the style cascade, inherited from a group as SVG has it. The pattern is
+  SVG's: lengths of dash and gap in turn in the shape's own units, an odd
+  count taken twice, each sub-path starting it again, a dash of 0 with a
+  round cap a dot, a closed outline that ends in the dash it began with
+  joined over its seam. The dashes are cut once in vg, from the flattened
+  path (`flatpath.flat_dashed`), measured before the shape's transform, so
+  the canvas, pixel, record and records backends are given the same pieces
+  and no backend's ABI changed. A dashed circle, rectangle or line is drawn
+  as a path; a filled, dashed shape is two calls (the fill, then the
+  dashes). `vg/test/test_dash.ae`. (RexxAE's Draw asked.)
+- **A menu bar can be taken away**: `detach_menu_bar(app)` and
+  `detach_menu_bar_from_window(win)`, while the window is up, on GTK4,
+  AppKit, Win32 and Android; `attach_menu_bar` puts one back, and now works
+  with the window up on GTK4 too (it only took effect before the app
+  started). `menu_bar_shown(win)` is the bar the window shows, read from the
+  toolkit, and `GET /menubar?window=N` is the driver's reading of the same.
+  On macOS the main menu goes back to the bare application menu, which the
+  system always shows. (RexxAE's Draw asked.)
+
 - **A GPU consumer of the scene records** (`vgcore/gpu.ae`), built to be
   run like the format it reads. It turns a scene into instances, one quad
   each, and asks nine operations of a device: `vgcore.gl` is that device on
@@ -872,6 +894,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`vg/backend/gtk.ae` is `vg/backend/canvas.ae`** (`canvas_backend_new`,
+  `canvas_backend_canvas_id`, `canvas_backend_redraw`). It was never GTK's
+  alone: it is the one adapter from vg to aether-ui's canvas, which each
+  platform's backend implements with its own 2D drawing (Cairo, Core
+  Graphics, GDI+, Android's canvas). `vg/backend/gtk.ae` stays, as the old
+  three names forwarding to the new, so code that imports it still builds.
+
 - **`weight(n)`, `width(px)` and `height(px)` are in-block words; by handle
   they are `style_weight`, `style_width` and `style_height`.** Inside a
   block they act on the element the block is of, as `bg_color`, `font_size`
@@ -961,6 +990,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gone and `asks/aether-closure-drain-through-fn-store.md` is RESOLVED.
 
 ### Fixed
+
+- **`attach_menu_bar(0, bar)` in a `window { }` block did nothing on Win32.**
+  The block runs before any application exists and the backend returned for
+  an application it did not know; GTK4 and AppKit ignore the handle. 0 now
+  means "the application" on every backend: Win32 keeps the bar and puts it
+  on the window when it is made. `command_demo`'s spec reads the bar back
+  from the window (`/menubar`).
+- **A `<use>` with both `transform` and `x`/`y` was placed wrongly** by the
+  SVG loader and the transpiler: they put `translate(x y)` outside the
+  transform, where SVG has it inside (a `scale(2)` doubles the offset).
+- **The sideways wheel never reached a canvas on Win32.** The canvas took
+  `WM_MOUSEWHEEL` and not `WM_MOUSEHWHEEL`, so `canvas_on_scroll`'s dx was
+  always 0 there. The driver's `/canvas/N/scroll?dx=..&real=1` sends the
+  sideways message as well.
 
 - **A key typed with a sheet up no longer reaches the window behind it when
   nothing is shown** (`AETHER_UI_HEADLESS`): AppKit, GTK4 and Win32 each

@@ -10,7 +10,7 @@
 // display.
 
 import ui
-import vg.backend.gtk
+import vg.backend.canvas
 import vg.raster.render_as_raster
 import vg.grammar.context
 import vg.raster.rasterize
@@ -35,7 +35,7 @@ main() {
         ui.divider()
 
         c = ui.canvas_create(200, 200)
-        backend = gtk.gtk_backend_new(c)
+        backend = canvas.canvas_backend_new(c)
         ctx = mk_ctx()
 
         // Pre-render a 60×60 filled blue rect at (40,40) into an RGBA

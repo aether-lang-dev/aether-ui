@@ -100,6 +100,16 @@ main() {
             spec.assert_str_eq(moves(), "16, keys 0", "let go after")
         }
 
+        // The sideways wheel is its own message on Win32 (WM_MOUSEHWHEEL),
+        // which the canvas did not take: dx was always 0 there. real=1 sends
+        // the platform's own event where the backend can make one.
+        spec.it("a sideways turn arrives as dx, right being positive") callback {
+            uidriver.post_ok("/canvas/1/scroll?dx=2&dy=0&real=1", "two steps to the right")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "sideways 2", 20), "dx = 2")
+            uidriver.post_ok("/canvas/1/scroll?dx=-3&dy=0&real=1", "three to the left")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "sideways -1", 20), "dx = -3")
+        }
+
         // modifiers() in a key handler: the press's own, as the handler's
         // second argument has them. held_key_x11.py is the other half: what a
         // person holds on the real keyboard is not the driver's.

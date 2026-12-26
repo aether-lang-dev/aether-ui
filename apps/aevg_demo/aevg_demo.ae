@@ -6,7 +6,7 @@
 // the adapter links against the real backend and renders live.
 
 import ui
-import vg.backend.gtk
+import vg.backend.canvas
 import vg.svg.loader
 import std.string
 
@@ -23,7 +23,7 @@ main() {
 
         // Real canvas + AeVG adapter backend around its id.
         c = ui.canvas_create(400, 300)
-        backend = gtk.gtk_backend_new(c)
+        backend = canvas.canvas_backend_new(c)
 
         svg = "<svg viewBox='0 0 400 300'>"
         svg = string_concat3(svg, "<defs>")

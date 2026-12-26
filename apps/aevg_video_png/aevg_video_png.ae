@@ -14,7 +14,7 @@ import vg
 import vg (view_box)
 import vg.grammar.factories
 import vg.grammar.factories (opts_new, opts_set_view_box, opts_set_width, opts_set_height, create_aevg_context)
-import vg.backend.gtk
+import vg.backend.canvas
 import vg.region
 import std.string
 import std.os
@@ -86,7 +86,7 @@ main() {
     opts_set_view_box(opts, view_box(0.0, 0.0, 100.0, 100.0))
     opts_set_width(opts, 200.0)
     opts_set_height(opts, 200.0)
-    scene = vg.scene_new(create_aevg_context(opts), gtk.gtk_backend_new(cid))
+    scene = vg.scene_new(create_aevg_context(opts), canvas.canvas_backend_new(cid))
     vg.scene_set_canvas(scene, cid)
     vg.scene_set_deferred(scene, 1)
     root = vg.vg_root(scene)

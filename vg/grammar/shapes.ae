@@ -119,6 +119,18 @@ emit_stroke_caps(opts: ptr, style: ptr) {
     if string.length(fr) > 0 { _ = map.put(opts, "fillRule", fr) }
 }
 
+// Does the resolved style ask for a dashed stroke? Dashes are cut from the
+// flattened path (flatpath.flat_dashed), so a dashed circle, rectangle or
+// line is drawn as a path.
+style_dashed(style: ptr) -> int {
+    da = string.trim(style.style_get(style, "stroke-dasharray"))
+    if string.length(da) == 0 { return 0 }
+    if string.equals(da, "none") == 1 { return 0 }
+    if string.length(utils.resolve_stroke_color(style)) == 0 &&
+       string.length(style_grad_id_of(style, "stroke")) == 0 { return 0 }
+    return 1
+}
+
 // ─── Transform-push helper (push only if attrs has transform) ────
 
 maybe_push_transform(ctx: ptr, attrs: ptr) -> int {
@@ -360,7 +372,7 @@ shape_circle(ctx: ptr, backend: ptr, attrs: ptr) -> ptr {
     // Gradient fill → delegate to shape_path (only it emits gradient opts; the
     // direct-circle dispatch below emits a solid fillColor). A circle is an
     // ellipse with rx==ry, so reuse ellipse_to_path. Mirrors rect_via_path.
-    if string.length(style_grad_id_of(style, "fill")) > 0 {
+    if string.length(style_grad_id_of(style, "fill")) > 0 || style_dashed(style) == 1 {
         elv = circle_via_path(ctx, backend, attrs, style, cx_raw, cy_raw, r_raw, did_push)
         map.free(style)
         return elv
@@ -464,6 +476,7 @@ shape_rectangle(ctx: ptr, backend: ptr, attrs: ptr) -> ptr {
     if has_grad == 1 { needs_path = 1 }
     if has_round == 1 { needs_path = 1 }
     if has_rot == 1 { needs_path = 1 }
+    if style_dashed(style) == 1 { needs_path = 1 }
     if needs_path == 1 {
         elv = rect_via_path(ctx, backend, attrs, style, px, py, pw, ph, rx, ry, did_push)
         map.free(style)
@@ -614,6 +627,8 @@ copy_resolved_paint(pa: ptr, style: ptr, attrs: ptr) {
     copy_style_prop(pa, style, "fill-rule")
     copy_style_prop(pa, style, "stroke-linecap")
     copy_style_prop(pa, style, "stroke-linejoin")
+    copy_style_prop(pa, style, "stroke-dasharray")
+    copy_style_prop(pa, style, "stroke-dashoffset")
     clv = attr_str_or(attrs, "class", "")
     if string.length(clv) > 0 { _ = map.put(pa, "class", clv) }
 }
@@ -677,6 +692,26 @@ shape_line(ctx: ptr, backend: ptr, attrs: ptr) -> ptr {
     y1_raw = rendering.parse_len_y(ctx, attr_str_or(attrs, "y1", "0"))
     x2_raw = rendering.parse_len_x(ctx, attr_str_or(attrs, "x2", "0"))
     y2_raw = rendering.parse_len_y(ctx, attr_str_or(attrs, "y2", "0"))
+
+    if style_dashed(style) == 1 {
+        // A dashed line is the path M x1 y1 L x2 y2 (the transform is on the
+        // context already, so it is not handed on).
+        sbd = strbuilder.new(64)
+        _ = strbuilder.append(sbd, "M ")
+        append_xy(sbd, x1_raw, y1_raw)
+        _ = strbuilder.append(sbd, " L ")
+        append_xy(sbd, x2_raw, y2_raw)
+        pa = map.new()
+        _ = map.put(pa, "d", strbuilder.finish(sbd))
+        copy_resolved_paint(pa, style, attrs)
+        _ = map.put(pa, "fill", "none")
+        eld = shape_path(ctx, backend, pa)
+        maybe_pop_transform(ctx, did_push)
+        element.element_set_shape_line(eld, x1_raw, y1_raw, x2_raw, y2_raw)
+        map.free(pa)
+        map.free(style)
+        return eld
+    }
 
     p1_x, p1_y = rendering.map_xy(ctx, x1_raw, y1_raw)
     p2_x, p2_y = rendering.map_xy(ctx, x2_raw, y2_raw)
@@ -765,31 +800,29 @@ shape_path(ctx: ptr, backend: ptr, attrs: ptr) -> ptr {
         }
     }
 
-    opts = map.new()
-    opt_set_s(opts, "d", d)                          // raw, for reference
-    // The mapped polyline: as numbers to a backend that takes them, else as
-    // the text encoding.
-    if dispatch.backend_takes_flat(backend) == 1 {
-        _ = map.put(opts, "flat", flat)
-    } else {
-        opt_set_s(opts, "points", flatpath.flat_points_string(flat))
+    // A dashed stroke is its own path of pieces, drawn after the fill.
+    dflat = null
+    if sw > 0.0 && style_dashed(style) == 1 {
+        doff = utils.style_num_default(style, "stroke-dashoffset", 0.0)
+        dflat = flatpath.flat_dashed(flat, style.style_get(style, "stroke-dasharray"), doff)
     }
-    opt_set_f(opts, "strokeWidth", sw)
-    emit_stroke_caps(opts, style)
-    // Gradient fill takes precedence over a solid fill color; gradient
-    // stroke over a solid stroke color. Bbox drives objectBoundingBox.
-    if has_pt == 1 {
-        is_grad = emit_gradient_opts(ctx, style, opts, mnx, mny, mxx - mnx, mxy - mny)
-        if is_grad == 0 { opt_set_s(opts, "fillColor", fill_color) }
-        is_sgrad = emit_gradient_for(ctx, style, opts, "stroke", "strokeGrad",
-                                     mnx, mny, mxx - mnx, mxy - mny)
-        if is_sgrad == 0 { opt_set_s(opts, "strokeColor", stroke_color) }
+    underlying = null
+    if dflat == null {
+        opts = path_opts(ctx, backend, style, d, flat, flat, sw, 1, 1)
+        underlying = dispatch.dispatch_path(backend, opts)
+        map.free(opts)
     } else {
-        opt_set_s(opts, "fillColor", fill_color)
-        opt_set_s(opts, "strokeColor", stroke_color)
+        if string.length(fill_color) > 0 || string.length(style_grad_id_of(style, "fill")) > 0 {
+            fopts = path_opts(ctx, backend, style, d, flat, flat, 0.0, 1, 0)
+            underlying = dispatch.dispatch_path(backend, fopts)
+            map.free(fopts)
+        }
+        sopts = path_opts(ctx, backend, style, d, dflat, flat, sw, 0, 1)
+        opt_set_s(sopts, "strokeDasharray", style.style_get(style, "stroke-dasharray"))
+        underlying = dispatch.dispatch_path(backend, sopts)
+        map.free(sopts)
+        flatpath.path_flat_done(dflat)
     }
-
-    underlying = dispatch.dispatch_path(backend, opts)
     flatpath.path_flat_done(flat)
 
     maybe_pop_transform(ctx, did_push)
@@ -798,9 +831,60 @@ shape_path(ctx: ptr, backend: ptr, attrs: ptr) -> ptr {
     if has_pt == 1 {
         element.element_set_bounds(el, mnx, mny, mxx - mnx, mxy - mny)
     }
-    map.free(opts)
     map.free(style)
     return el
+}
+
+// The opts of one path dispatch: the points of `pts`, painted with the
+// style's fill (with_fill) and its stroke (with_stroke) at width sw. `box`
+// is the path the paints are fitted to: the whole outline, where `pts` may
+// be only its dashes.
+path_opts(ctx: ptr, backend: ptr, style: ptr, d: string, pts: @keep ptr, box: ptr,
+          sw: float, with_fill: int, with_stroke: int) -> ptr {
+    fill_color = ""
+    if with_fill == 1 { fill_color = utils.resolve_fill_color(style) }
+    stroke_color = ""
+    if with_stroke == 1 {
+        stroke_color = utils.resolve_stroke_color(style)
+        if string.length(stroke_color) > 0 {
+            sw_raw = utils.style_num_default(style, "stroke-width", 1.0)
+            smap = rendering.map_stroke_width(ctx, sw_raw)
+            op = rendering.stroke_opacity_factor(smap)
+            free(smap)
+            if op < 1.0 { stroke_color = utils.apply_opacity_to_color(stroke_color, op) }
+        }
+    }
+    mnx = flatpath.flat_min_x(box); mny = flatpath.flat_min_y(box)
+    mxx = flatpath.flat_max_x(box); mxy = flatpath.flat_max_y(box)
+
+    opts = map.new()
+    opt_set_s(opts, "d", d)                          // raw, for reference
+    // The mapped polyline: as numbers to a backend that takes them, else as
+    // the text encoding.
+    if dispatch.backend_takes_flat(backend) == 1 {
+        _ = map.put(opts, "flat", pts)
+    } else {
+        opt_set_s(opts, "points", flatpath.flat_points_string(pts))
+    }
+    opt_set_f(opts, "strokeWidth", sw)
+    emit_stroke_caps(opts, style)
+    // Gradient fill takes precedence over a solid fill color; gradient
+    // stroke over a solid stroke color. Bbox drives objectBoundingBox.
+    if flatpath.flat_has_points(box) == 1 {
+        is_grad = 0
+        if with_fill == 1 { is_grad = emit_gradient_opts(ctx, style, opts, mnx, mny, mxx - mnx, mxy - mny) }
+        if is_grad == 0 { opt_set_s(opts, "fillColor", fill_color) }
+        is_sgrad = 0
+        if with_stroke == 1 {
+            is_sgrad = emit_gradient_for(ctx, style, opts, "stroke", "strokeGrad",
+                                         mnx, mny, mxx - mnx, mxy - mny)
+        }
+        if is_sgrad == 0 { opt_set_s(opts, "strokeColor", stroke_color) }
+    } else {
+        opt_set_s(opts, "fillColor", fill_color)
+        opt_set_s(opts, "strokeColor", stroke_color)
+    }
+    return opts
 }
 
 // mapped_points(ctx, d) — SVG path data flattened and mapped to canvas

@@ -537,6 +537,12 @@ static void widget_hash_insert(HWND h, int handle) {
 
 static void mark_subtree_dead(HWND hwnd);
 static void w32_drain_graveyard(void);
+// The bar attached before any application exists, which is where a
+// window { } block runs: attach_menu_bar(0, bar) means "the application's",
+// as it does on GTK4 and AppKit, which have one application and ignore the
+// handle. Shown when the first application's window is made.
+static HMENU w32_pending_bar = NULL;
+
 static HWND w32_primary_app_hwnd(void);
 static void w32_split_paint_sash(HWND hwnd, const Widget* w, HDC hdc, COLORREF ground);
 static RECT w32_split_band(HWND hwnd, const Widget* w);
@@ -3787,6 +3793,10 @@ void aether_ui_app_run_raw(int app_handle) {
 
     // Attach the menu bar (if one was registered via aether_ui_menu_bar_attach).
     // We defer this until here so the window exists.
+    if (!e->pending_menu && w32_pending_bar) {
+        e->pending_menu = w32_pending_bar;   // attached with no application yet
+        w32_pending_bar = NULL;
+    }
     if (e->pending_menu) {
         SetMenu(e->hwnd, e->pending_menu);
     }
@@ -12506,13 +12516,18 @@ void aether_ui_menu_bar_add_menu(int bar_handle, int menu_handle) {
 }
 
 void aether_ui_menu_bar_attach(int app_handle, int bar_handle) {
-    if (app_handle < 1 || app_handle > app_count) return;
     MenuEntry* bar = menu_at(bar_handle);
     if (!bar) return;
+    if (app_handle < 1 || app_handle > app_count) {
+        if (app_count < 1) { w32_pending_bar = bar->hmenu; return; }
+        app_handle = 1;
+    }
     AppEntry* e = &apps[app_handle - 1];
     // aether_ui_app_run_raw hasn't created the window yet in the common flow,
-    // so stash the menu bar and attach it at show-time.
+    // so stash the menu bar and attach it at show-time. With the window up
+    // it goes on at once.
     e->pending_menu = bar->hmenu;
+    if (e->hwnd) { SetMenu(e->hwnd, bar->hmenu); DrawMenuBar(e->hwnd); }
 }
 
 // Per-window menu bar: SetMenu on the target window's HWND (native, per-window).
@@ -12522,6 +12537,37 @@ void aether_ui_menu_bar_attach_window(int win_handle, int bar_handle) {
     if (!bar || win_handle < 1 || win_handle > w32_window_count) return;
     HWND hwnd = w32_windows[win_handle - 1].hwnd;
     if (hwnd) { SetMenu(hwnd, bar->hmenu); DrawMenuBar(hwnd); }
+}
+
+void aether_ui_menu_bar_detach_window(int win_handle) {
+    if (win_handle == 1) {
+        // window 1 is the application's: nothing left to put on at show-time
+        w32_pending_bar = NULL;
+        if (app_count > 0) apps[0].pending_menu = NULL;
+    }
+    if (win_handle < 1 || win_handle > w32_window_count) return;
+    HWND hwnd = w32_windows[win_handle - 1].hwnd;
+    // SetMenu(NULL) takes the bar off and leaves the HMENU alive, so the
+    // same bar can be attached again.
+    if (hwnd && GetMenu(hwnd)) { SetMenu(hwnd, NULL); DrawMenuBar(hwnd); }
+}
+
+void aether_ui_menu_bar_detach(int app_handle) {
+    (void)app_handle;
+    aether_ui_menu_bar_detach_window(1);
+    HWND hwnd = w32_primary_app_hwnd();   // should window 1 not be registered yet
+    if (hwnd && GetMenu(hwnd)) { SetMenu(hwnd, NULL); DrawMenuBar(hwnd); }
+}
+
+int aether_ui_menu_bar_shown(int win_handle) {
+    HWND hwnd = NULL;
+    if (win_handle >= 1 && win_handle <= w32_window_count) hwnd = w32_windows[win_handle - 1].hwnd;
+    if (!hwnd && win_handle == 1) hwnd = w32_primary_app_hwnd();
+    HMENU m = hwnd ? GetMenu(hwnd) : NULL;
+    if (!m) return 0;
+    for (int i = 0; i < menu_count; i++)
+        if (menus[i].is_menu_bar && menus[i].hmenu == m) return i + 1;
+    return 0;
 }
 
 static void w32_menu_track(int menu_handle, int anchor_widget, const POINT* at);
@@ -16679,6 +16725,23 @@ static LRESULT CALLBACK canvas_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             }
             return DefWindowProcW(hwnd, msg, wp, lp);
         }
+        case WM_MOUSEHWHEEL: {
+            /* The sideways wheel (a tilt wheel, a two-finger swipe across a
+               precision touchpad) is its own message. Its delta is already the
+               DSL's way round: positive is to the right, as dx > 0 is. */
+            int cid = canvas_id_for_hwnd(hwnd);
+            if (cid >= 1) {
+                Canvas* cv = &canvases[cid - 1];
+                if (cv->on_canvas_scroll && cv->on_canvas_scroll->fn) {
+                    double notches =
+                        (double)GET_WHEEL_DELTA_WPARAM(wp) / (double)WHEEL_DELTA;
+                    ((void(*)(void*, double, double))cv->on_canvas_scroll->fn)(
+                        cv->on_canvas_scroll->env, notches, 0.0);
+                    return 0;
+                }
+            }
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        }
         case WM_MOUSELEAVE: {
             int cid = canvas_id_for_hwnd(hwnd);
             if (cid >= 1) {
@@ -17807,8 +17870,15 @@ static LRESULT CALLBACK driver_host_proc(HWND hwnd, UINT msg,
                     ClientToScreen(ch, &pt);
                     /* the DSL's dy < 0 is a push away, WM_MOUSEWHEEL's > 0 */
                     short delta = (short)(-ctx->dval2 * WHEEL_DELTA);
-                    SendMessageW(ch, WM_MOUSEWHEEL, MAKEWPARAM(0, (WORD)delta),
-                                 MAKELPARAM((WORD)pt.x, (WORD)pt.y));
+                    short side = (short)(ctx->dval * WHEEL_DELTA);
+                    /* a turn with no movement at all is still a message: a
+                       canvas with no handler has to survive one (#213) */
+                    if (delta != 0 || side == 0)
+                        SendMessageW(ch, WM_MOUSEWHEEL, MAKEWPARAM(0, (WORD)delta),
+                                     MAKELPARAM((WORD)pt.x, (WORD)pt.y));
+                    if (side != 0)
+                        SendMessageW(ch, WM_MOUSEHWHEEL, MAKEWPARAM(0, (WORD)side),
+                                     MAKELPARAM((WORD)pt.x, (WORD)pt.y));
                     ctx->result = wired ? 0 : 3;
                 } else if (ctx->action == AETHER_DRV_CANVAS_TEXT) {
                     int wired = cv->on_text && cv->on_text->fn;

@@ -1203,6 +1203,17 @@ void aether_ui_menu_bar_add_menu(int bar_handle, int menu_handle);
 void aether_ui_menu_bar_attach(int app_handle, int bar_handle);
 /* Per-window menu bar (win_handle: 1=primary, 2..=extras). */
 void aether_ui_menu_bar_attach_window(int win_handle, int bar_handle);
+/* Take the bar away again, while the window is up or before it is: the
+   application's (app_handle as menu_bar_attach takes it, 0 for "the
+   application") or one window's. The bar and its menus are kept, and either
+   attach puts one back. The application's bar is window 1's: either detach
+   clears window 1 however its bar was attached. */
+void aether_ui_menu_bar_detach(int app_handle);
+void aether_ui_menu_bar_detach_window(int win_handle);
+/* The bar a window SHOWS now, read from the toolkit (GetMenu, the main menu,
+   the application's menubar or the window's own bar): its handle, 0 for none.
+   Before the window exists it shows none. */
+int  aether_ui_menu_bar_shown(int win_handle);
 /* A menu inside a menu: `child` becomes an item of `parent`, under its own
    label, that opens it. Its items may change before or after. Clearing the
    parent takes the item off and leaves the child as it was. */

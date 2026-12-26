@@ -14316,7 +14316,11 @@ void aether_ui_menu_bar_add_menu(int bar_handle, int menu_handle) {
 void aether_ui_menu_bar_attach(int app_handle, int bar_handle) {
     (void)app_handle;
     GtkMenuEntry* bar = gtk_menu_at(bar_handle);
-    if (bar) gtk_pending_menubar = bar->model;
+    if (!bar) return;
+    gtk_pending_menubar = bar->model;
+    // With the window up it goes on at once (on_activate does it otherwise).
+    GtkApplication* app = (app_count > 0) ? apps[0].gtk_app : NULL;
+    if (app && primary_window) aeui_attach_pending_menus(app, primary_window);
 }
 
 // Menu items' accelerators (menu_item_accel): Primary is Ctrl here.
@@ -14392,11 +14396,22 @@ void aether_ui_menu_bar_attach_window(int win_handle, int bar_handle) {
     GtkApplication* app = (app_count > 0) ? apps[0].gtk_app : NULL;
     aeui_register_menu_actions(app);
 
+    // A window that had a bar before (detached since, or being replaced)
+    // keeps its bar widget: it takes the new model and shows again.
+    GtkWidget* child = gtk_window_get_child(win);
+    GtkWidget* had = child ? g_object_get_data(G_OBJECT(child), "aeui-menubar") : NULL;
+    if (had) {
+        gtk_popover_menu_bar_set_menu_model(GTK_POPOVER_MENU_BAR(had), G_MENU_MODEL(bar->model));
+        g_object_set_data(G_OBJECT(had), "aeui-bar-handle", GINT_TO_POINTER(bar_handle));
+        gtk_widget_set_visible(had, TRUE);
+        return;
+    }
     GtkWidget* menubar = gtk_popover_menu_bar_new_from_model(
         G_MENU_MODEL(bar->model));
     aether_ui_register_widget(menubar);  // driver visibility (type:menubar, window:N)
-    GtkWidget* child = gtk_window_get_child(win);
+    g_object_set_data(G_OBJECT(menubar), "aeui-bar-handle", GINT_TO_POINTER(bar_handle));
     GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    g_object_set_data(G_OBJECT(box), "aeui-menubar", menubar);
     gtk_box_append(GTK_BOX(box), menubar);
     if (child) {
         g_object_ref(child);
@@ -14406,6 +14421,55 @@ void aether_ui_menu_bar_attach_window(int win_handle, int bar_handle) {
         g_object_unref(child);
     }
     gtk_window_set_child(win, box);
+}
+
+static GtkWindow* aeui_menu_window(int win_handle) {
+    if (win_handle == 1) return primary_window;
+    if (win_handle - 2 >= 0 && win_handle - 2 < extra_window_count)
+        return extra_windows[win_handle - 2].window;
+    return NULL;
+}
+
+// The window's own bar widget (attach_window's), shown or not; NULL for none.
+static GtkWidget* aeui_window_own_bar(GtkWindow* win) {
+    GtkWidget* child = win ? gtk_window_get_child(win) : NULL;
+    return child ? g_object_get_data(G_OBJECT(child), "aeui-menubar") : NULL;
+}
+
+void aether_ui_menu_bar_detach_window(int win_handle) {
+    GtkWindow* win = aeui_menu_window(win_handle);
+    // The bar widget stays where it is, hidden: its handle stays good and a
+    // later attach shows it again.
+    GtkWidget* own = aeui_window_own_bar(win);
+    if (own) gtk_widget_set_visible(own, FALSE);
+    if (win_handle != 1) return;
+    // Window 1 also shows the application's bar.
+    gtk_pending_menubar = NULL;
+    GtkApplication* app = (app_count > 0) ? apps[0].gtk_app : NULL;
+    if (app && primary_window) {
+        gtk_application_window_set_show_menubar(GTK_APPLICATION_WINDOW(primary_window), FALSE);
+        gtk_application_set_menubar(app, NULL);
+    }
+}
+
+void aether_ui_menu_bar_detach(int app_handle) {
+    (void)app_handle;
+    aether_ui_menu_bar_detach_window(1);
+}
+
+int aether_ui_menu_bar_shown(int win_handle) {
+    GtkWindow* win = aeui_menu_window(win_handle);
+    if (!win) return 0;
+    GtkWidget* own = aeui_window_own_bar(win);
+    if (own && gtk_widget_get_visible(own))
+        return GPOINTER_TO_INT(g_object_get_data(G_OBJECT(own), "aeui-bar-handle"));
+    GtkApplication* app = (app_count > 0) ? apps[0].gtk_app : NULL;
+    if (win_handle != 1 || !app) return 0;
+    GMenuModel* m = gtk_application_get_menubar(app);
+    if (!m || !gtk_application_window_get_show_menubar(GTK_APPLICATION_WINDOW(win))) return 0;
+    for (int i = 0; i < gtk_menu_count; i++)
+        if (G_MENU_MODEL(gtk_menus[i].model) == m) return i + 1;
+    return 0;
 }
 
 // Register the queued item actions on the app and set the menubar. Called from

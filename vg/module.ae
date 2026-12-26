@@ -49,7 +49,7 @@ exports (
     use_font, typeface, outline_font, text_paths, text_paths_width, text_paths_ascent, text_paths_descent,
     font_open, text_paths_in, text_path_in, text_paths_width_in, text_paths_ascent_in, text_paths_descent_in, text_path, text_path_anchored,
     text_polypath, text_polypath_in, text_polypath_chords, text_polypath_chords_in, font_chosen, system_face, system_face_of,
-    fill, stroke, opacity, transform, linecap, linejoin,
+    fill, stroke, opacity, transform, linecap, linejoin, dash, dash_offset,
     // Definitions and CSS for the scene; a shape's clip path, class and id.
     defs, css, clip_path, clip_rect, css_class, css_id,
     // Interaction modifiers (attach a handler to the shape's element).
@@ -1679,6 +1679,27 @@ linejoin(_ctx: ptr, v: string) {
     }
 }
 
+// dash("6 3") — a dashed stroke: lengths of dash and gap in turn, in the
+// shape's own units, as SVG's stroke-dasharray writes them ("6 3", "6,3",
+// "1 2 5": an odd count is taken twice over). Each sub-path starts the
+// pattern again, each dash gets the stroke's linecap, and a dash of 0 with a
+// round cap is a dot. dash("none") or dash("") is a solid stroke again.
+// The dashes are cut in vg, from the flattened path, so the canvas, pixel
+// and record backends all draw the same ones.
+dash(_ctx: ptr, pattern: string) {
+    el = node_payload(_ctx)
+    if el != null {
+        element.element_set_dash(el, pattern)
+    }
+}
+// dash_offset(4.0) — how far into the pattern the stroke starts.
+dash_offset(_ctx: ptr, by: float) {
+    el = node_payload(_ctx)
+    if el != null {
+        element.element_set_dash_offset(el, string.from_float(by))
+    }
+}
+
 // clip_path("url(#c)") — clip this shape to a <clipPath> registered with
 // defs(): only the part of the shape inside the clip path paints. On a g()
 // node it clips every shape the group's block makes. A bare id ("c") is
@@ -3049,6 +3070,12 @@ apply_cached_style(a: ptr, el: ptr) {
     lj = element.element_last_linejoin(el)
     if string.length(lj) > 0 {
         _ = map.put(a, "stroke-linejoin", lj)
+    }
+    da = element.element_last_dash(el)
+    if string.length(da) > 0 {
+        _ = map.put(a, "stroke-dasharray", da)
+        dof = element.element_last_dash_offset(el)
+        if string.length(dof) > 0 { _ = map.put(a, "stroke-dashoffset", dof) }
     }
     // (clip-path is NOT folded in: the shape factories would take their
     // raster route for it. The live flush clips with a vector layer instead,

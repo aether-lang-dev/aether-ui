@@ -2103,6 +2103,15 @@ static void handle_request_inner(AeuiReply* out,
         int id = extract_id_from_path(path, "/window/");
         aether_ui_close_window_by_handle_impl(id);
         send_http(out, 200, "OK", "application/json", "{\"ok\":true}");
+    } else if (method == 0 && strncmp(path, "/menubar", 8) == 0
+               && (path[8] == 0 || path[8] == '?')) {
+        // GET /menubar?window=N: the bar window N shows now (its handle, 0
+        // for none), from the toolkit and not from what was asked for.
+        const char* wq = extract_query_param(path, "window");
+        int win = wq ? atoi(wq) : 1;
+        char body[64];
+        snprintf(body, sizeof(body), "{\"window\":%d,\"bar\":%d}", win, aether_ui_menu_bar_shown(win));
+        send_http(out, 200, "OK", "application/json", body);
     } else if (method == 0 && strcmp(path, "/menus") == 0) {
         int handles[64];
         int nh = aether_ui_menu_handles(handles, 64);

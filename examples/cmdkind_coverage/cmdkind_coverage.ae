@@ -22,7 +22,7 @@
 // aevg_demo proves works end to end), with the driver enabled.
 
 import ui
-import vg.backend.gtk
+import vg.backend.canvas
 import vg.svg.loader
 import vg.region
 import std.string
@@ -38,7 +38,7 @@ cat(a: string, b: string) -> string {
 main() {
     root = ui.root_vstack(0) {
         c = ui.canvas_create(CW, CH)
-        backend = gtk.gtk_backend_new(c)
+        backend = canvas.canvas_backend_new(c)
 
         svg = "<svg viewBox='0 0 240 160'>"
         svg = cat(svg, "<defs>")

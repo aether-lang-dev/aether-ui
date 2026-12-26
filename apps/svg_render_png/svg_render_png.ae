@@ -19,7 +19,7 @@
 import ui
 import ui (canvas_create, canvas_write_png)
 import vg.svg.loader
-import vg.backend.gtk
+import vg.backend.canvas
 import std.string
 import std.os
 import std.os (args_count, args_get)
@@ -76,7 +76,7 @@ main() {
 
     // Headless canvas + GTK backend; loader dispatches the whole scene.
     cid = canvas_create(cw, ch)
-    backend = gtk.gtk_backend_new(cid)
+    backend = canvas.canvas_backend_new(cid)
     _ctx = loader.load_svg(backend, svg, int_to_f(cw), int_to_f(ch))
 
     ok2 = canvas_write_png(cid, out_path, cw, ch)
