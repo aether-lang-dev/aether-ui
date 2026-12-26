@@ -1,0 +1,58 @@
+// apps/svg_bake — an SVG baked into Aether source that needs only ae2d.
+//
+//   ./build.sh apps/svg_bake/svg_bake.ae build/svg_bake
+//   ./build/svg_bake <in.svg> <name> <out.ae> [size]
+//
+// The SVG is read by AeVG's loader here, into scene records (vg.backend
+// .records), and the records are written out by ae2d.scenecode as a module
+// `name` whose one function appends the picture to any ae2d scene:
+//
+//   import tiger
+//   tiger.tiger(s, under)          // s: an ae2d scene; under: a transform, or 0
+//
+// So a program with no SVG loader and no toolkit (a game on ae3d) draws the
+// picture: the loader stays in aether-ui, and what leaves it is plain Aether
+// that imports ae2d.scene. Curves are flattened for `size` (default 400, the
+// picture's longer side in pixels): bake at the largest size it will be
+// shown at. Text and embedded pictures are not carried (they name fonts and
+// images of this process); the tool says how many items were left out.
+
+import ui
+import vg.svg.loader
+import vg.backend.records
+import ae2d.scene
+import ae2d.scenecode
+import std.string
+import std.os (args_count, args_get)
+import std.fs
+
+extern exit(code: int)
+
+main() {
+    if args_count() < 4 {
+        println("usage: svg_bake <in.svg> <name> <out.ae> [size]")
+        exit(2)
+    }
+    size = 400
+    if args_count() > 4 {
+        v, e = string.to_int(args_get(4))
+        if e == "" && v > 0 { size = v }
+    }
+    svg, err = fs.read(args_get(1))
+    if err != "" {
+        println("svg_bake: cannot read ${args_get(1)}: ${err}")
+        exit(1)
+    }
+    be = records.records_backend_new(size, size)
+    records.records_begin(be)
+    _ctx = loader.load_svg(be, svg, size as float, size as float)
+    records.records_end(be)
+    s = records.records_scene(be)
+    text = scenecode.scene_code(s, args_get(2), args_get(1))
+    werr = fs.write(args_get(3), text)
+    if werr != "" {
+        println("svg_bake: cannot write ${args_get(3)}: ${werr}")
+        exit(1)
+    }
+    println("svg_bake: ${args_get(3)}: ${scene.scene_count(s)} items, ${string.length(text)} bytes of source")
+}

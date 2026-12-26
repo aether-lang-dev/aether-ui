@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`apps/svg_bake`: an SVG baked into Aether source that needs only ae2d.**
+  The SVG is read by AeVG's loader into scene records and written out by
+  `ae2d.scenecode` as a module whose one function appends the picture to any
+  ae2d scene, under any transform. A program with no SVG loader and no
+  toolkit (a game on ae3d) then draws it; the loader stays here. Text and
+  embedded pictures are not carried, and the tool says how many items it
+  left out. ae2d's `tests/gpl/tiger.ae` (the Ghostscript tiger, 305 records)
+  was made with it.
 - **`GET /system` names the toolkit** (`"toolkit":"win32"`, `gtk4`, `appkit`,
   `uikit`, `android`), for a spec that holds one backend to its own event
   path. `examples/canvasover_demo` and its spec: a menu bar, a popup of
