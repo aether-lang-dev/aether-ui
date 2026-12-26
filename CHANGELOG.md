@@ -1037,6 +1037,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Win32: an item chosen from a popped menu runs.** `menu_popup` and
+  `menu_popup_at` gave the menu the anchor's parent, a stack, as its owner,
+  and a stack's window procedure takes `WM_COMMAND` for its child controls'
+  notifications alone: the menu showed, an item was clicked, the menu closed
+  and nothing ran, while the same item in the menu bar did. The owner is the
+  top-level window and the chosen item comes back from `TrackPopupMenu`
+  itself. (Found by hand on RexxAE's Vaector.)
+- **The driver: a click whose handler pops a menu is answered (AppKit,
+  Win32).** There, a menu popped while the driver runs one of its actions is
+  recorded (`GET /popup`) and not shown; GTK4's popups do not block, and it
+  still shows them. That was so for a secondary click only: a
+  plain click on a button that opens a menu showed it, and AppKit's and
+  Win32's popups run a loop of their own, so that reply and every request
+  after it waited for a person to close a menu.
 - **GTK4: a menu bar first attached with the window already up is drawn.**
   A GtkApplicationWindow takes the application's menubar when it is realized
   and not again, so `attach_menu_bar(0, bar)` on a showing window that had

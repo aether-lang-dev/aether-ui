@@ -1254,6 +1254,7 @@ extern int aether_ui_last_popup_menu, aether_ui_last_popup_anchor;
 extern int aether_ui_last_popup_placed;
 extern double aether_ui_last_popup_x, aether_ui_last_popup_y;
 extern int aether_ui_secondary_from_driver;
+extern int aether_ui_driver_acting;   /* an action of the driver's is running: menus are recorded */
 
 // Grid layout (Group 3b) — 2D layout container.
 // Children are placed with aether_ui_grid_place() at (row, col) with

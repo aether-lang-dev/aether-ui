@@ -12802,12 +12802,22 @@ static void w32_menu_track(int menu_handle, int anchor_widget, const POINT* at) 
     MenuEntry* m = menu_at(menu_handle);
     Widget* w = widget_at(anchor_widget);
     if (!m || !w || !w->hwnd) return;
-    HWND owner = GetParent(w->hwnd);
+    // The menu's owner is the top-level window, and the item chosen comes
+    // back from the call. The owner used to be the anchor's parent, a stack,
+    // and the choice was left to WM_COMMAND: a stack's window procedure
+    // takes that message for its child controls' notifications alone, so an
+    // item picked from a popped menu closed the menu and ran nothing, where
+    // the same item in the menu bar (whose owner is the window) ran.
+    HWND owner = GetAncestor(w->hwnd, GA_ROOT);
     if (!owner || !IsWindowVisible(owner)) return;
     POINT pt;
     if (at) pt = *at; else GetCursorPos(&pt);
-    TrackPopupMenu(m->hmenu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_LEFTBUTTON,
-                   pt.x, pt.y, 0, owner, NULL);
+    SetForegroundWindow(owner);   // or a click elsewhere does not dismiss it
+    UINT id = (UINT)TrackPopupMenu(m->hmenu,
+                                   TPM_LEFTALIGN | TPM_TOPALIGN | TPM_LEFTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+                                   pt.x, pt.y, 0, owner, NULL);
+    PostMessageW(owner, WM_NULL, 0, 0);
+    if (id != 0) menu_dispatch_command(id);
 }
 
 // ---------------------------------------------------------------------------

@@ -214,3 +214,28 @@ that was never presented (it draws the window's content, since an unmapped
 window has no frame), and the AppKit tab labels. The blank tab strip shows in
 the driver's screenshot of aether-ui's own demo too; whether a real screen
 shows it has not been looked at.
+
+---
+
+# Fifth round: the collaborator's round 7 (2026-12-26)
+
+| Item | Result |
+|---|---|
+| Win32: an item chosen from a menu popped with `menu_popup_at` does nothing | Reproduced on a real desktop, fixed |
+| AppKit, Win32: a driven click whose closure calls `menu_popup` never answers | Reproduced on AppKit, fixed |
+| Win32 overlays still do not paint on 155d688 | Fixed in 6144b139 (the fourth round) |
+| The driver's `/screenshot` with a menu bar is offset | Not done |
+| GTK4: a bar attached and detached before the window shows, then attached live | Not tested here; the live attach is fixed (67828820), try it |
+
+**Popped menus on Win32.** As read: the menu's owner was the anchor's parent
+stack, whose window procedure does not pass a menu's `WM_COMMAND` on. The
+owner is now the top-level window, and the id comes back from
+`TrackPopupMenu` (`TPM_RETURNCMD`) and is dispatched there. Seen with a real
+pointer on Windows 11: "Row menu 0" clicked, "Rebuild row" chosen, and the
+row is rebuilt. Vaector can show its popup menus as popups on Windows again.
+
+**A driven click that pops a menu.** On AppKit and Win32 any menu popped
+while the driver is running an action is recorded and not shown, whichever
+route the action came by; GTK4's popups do not block and are still shown. On AppKit the click used to time out; it answers, `GET /popup` names the
+menu and the button, and the next request is served. Vaector's window test
+need not avoid that click.

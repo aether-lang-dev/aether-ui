@@ -141,6 +141,15 @@ static char* nodes_copy(int canvas_id) {
 
 int aether_ui_test_server_linked(void) { return 1; }
 
+/* Every action goes through here, so that what it runs knows it is the
+ * driver's (aether_ui_driver_acting: where a popup blocks, a popped menu is
+ * recorded, not shown). */
+static void aeui_drv_act(const AetherDriverHooks* h, AetherDriverActionCtx* ctx) {
+    aether_ui_driver_acting++;
+    h->dispatch_action(ctx);
+    aether_ui_driver_acting--;
+}
+
 /* Which backend this is, for GET /system: a spec that holds one backend to
  * its own event path (?real=1) asks. */
 #if defined(__APPLE__)
@@ -724,7 +733,7 @@ static int activate_on_ui_thread(const AetherDriverHooks* h,
     if (label) {
         snprintf(ctx.sval, sizeof(ctx.sval), "%s", label);
     }
-    h->dispatch_action(&ctx);
+    aeui_drv_act(h, &ctx);
     return ctx.retval;
 }
 
@@ -745,7 +754,7 @@ static void dispatch_and_reply(AeuiReply* out,
                   "{\"error\":\"no action dispatcher on this backend\"}");
         return;
     }
-    h->dispatch_action(ctx);
+    aeui_drv_act(h, ctx);
     // Reply in the same JSON shape as the GTK driver (gtk4.c) so the shared
     // AetherUIDriver harness (test_automation.sh) passes identically on both
     // backends: success → {"ok":true}; seal/banner/not-found → {"error":...}.
@@ -1480,7 +1489,7 @@ static void handle_request_inner(AeuiReply* out,
         if (!h->dispatch_action) {
             send_http(out, 404, "Not Found", "application/json", "{\"error\":\"no action dispatcher\"}");
         } else {
-            h->dispatch_action(&ctx);
+            aeui_drv_act(h, &ctx);
             if (ctx.result == 3) {
                 send_http(out, 404, "Not Found", "application/json", "{\"error\":\"not a textarea\"}");
             } else {
@@ -1512,7 +1521,7 @@ static void handle_request_inner(AeuiReply* out,
         if (!h->dispatch_action) {
             send_http(out, 404, "Not Found", "application/json", "{\"error\":\"no action dispatcher\"}");
         } else {
-            h->dispatch_action(&ctx);
+            aeui_drv_act(h, &ctx);
             char body[96];
             snprintf(body, sizeof(body), "{\"fired\":%s,\"popup\":%d}",
                      ctx.retval ? "true" : "false", ctx.retval ? aether_ui_last_popup_menu : 0);
@@ -1528,7 +1537,7 @@ static void handle_request_inner(AeuiReply* out,
         ctx.action = AETHER_DRV_SECONDARY;
         ctx.ival = 2;
         ctx.dval = dir && strncmp(dir, "forward", 7) == 0 ? 1 : -1;
-        if (h->dispatch_action) h->dispatch_action(&ctx);
+        if (h->dispatch_action) aeui_drv_act(h, &ctx);
         send_http(out, ctx.retval ? 200 : 404, ctx.retval ? "OK" : "Not Found", "application/json",
                   ctx.retval ? "{\"fired\":true}" : "{\"fired\":false}");
     } else if (method == 1 && strcmp(path, "/window/front") == 0) {
@@ -1537,7 +1546,7 @@ static void handle_request_inner(AeuiReply* out,
         // with keys (AppKit) differs from what an inactive one does.
         AetherDriverActionCtx ctx = {0};
         ctx.action = AETHER_DRV_WIN_FRONT;
-        if (h->dispatch_action) h->dispatch_action(&ctx);
+        if (h->dispatch_action) aeui_drv_act(h, &ctx);
         char body[64];
         snprintf(body, sizeof(body), "{\"key\":%s,\"active\":%s}", ctx.retval >= 1 ? "true" : "false", ctx.retval >= 2 ? "true" : "false");
         send_http(out, 200, "OK", "application/json", body);
@@ -1633,7 +1642,7 @@ static void handle_request_inner(AeuiReply* out,
         AetherDriverActionCtx ctx = {0};
         ctx.action = AETHER_DRV_CTX_MENU;
         ctx.handle = id;
-        h->dispatch_action(&ctx);
+        aeui_drv_act(h, &ctx);
         int mapped = ctx.retval;
 
         if (!idx_s) {
@@ -1646,7 +1655,7 @@ static void handle_request_inner(AeuiReply* out,
             act.action = AETHER_DRV_CTX_ACTIVATE;
             act.handle = id;
             act.ival = idx;
-            h->dispatch_action(&act);
+            aeui_drv_act(h, &act);
             if (!act.retval) {
                 send_http(out, 404, "Not Found", "application/json",
                           "{\"error\":\"no such context menu item\"}");
@@ -1667,7 +1676,7 @@ static void handle_request_inner(AeuiReply* out,
         ctx.handle = extract_id_from_path(path, "/widget/");
         const char* px = extract_query_param(path, "px");
         ctx.ival = px ? atoi(px) : -1;
-        h->dispatch_action(&ctx);
+        aeui_drv_act(h, &ctx);
         char body[64];
         snprintf(body, sizeof(body), "{\"ok\":true,\"position\":%d}", ctx.retval);
         send_http(out, 200, "OK", "application/json", body);
@@ -1703,7 +1712,7 @@ static void handle_request_inner(AeuiReply* out,
         ctx.handle = extract_id_from_path(path, "/widget/");
         const char* i = extract_query_param(path, "i");
         ctx.ival = i ? atoi(i) : -1;
-        h->dispatch_action(&ctx);
+        aeui_drv_act(h, &ctx);
         char body[64];
         snprintf(body, sizeof(body), "{\"ok\":true,\"tabSelected\":%d}", ctx.retval);
         send_http(out, 200, "OK", "application/json", body);
@@ -1738,7 +1747,7 @@ static void handle_request_inner(AeuiReply* out,
             send_http(out, 404, "Not Found", "application/json",
                       "{\"error\":\"focus order not wired on this backend\"}");
         } else {
-            h->dispatch_action(&ctx);
+            aeui_drv_act(h, &ctx);
             if (ctx.result == 3) {
                 send_http(out, 404, "Not Found", "application/json",
                           "{\"error\":\"focus order not wired on this backend\"}");
@@ -1778,7 +1787,7 @@ static void handle_request_inner(AeuiReply* out,
         const char* ds = extract_query_param(path, "drag");
         ctx.dval = (ds && atoi(ds)) ? 1.0 : 0.0;
         if (ctx.ival > 0 && ctx.ival2 > 0) {
-            h->dispatch_action(&ctx);
+            aeui_drv_act(h, &ctx);
             // Nothing here is a server failure, so no 5xx: the window took
             // the size (200), there is no window to size (404), or the
             // platform sizes it itself, as iOS does (409, with the size it
@@ -1810,7 +1819,7 @@ static void handle_request_inner(AeuiReply* out,
         query_param_decoded(path, "combo", ctx.sval, sizeof(ctx.sval), 0);
         const char* rk = extract_query_param(path, "real");
         aether_ui_driver_real_events_now = rk && atoi(rk) ? 1 : 0;   // as /click's
-        h->dispatch_action(&ctx);
+        aeui_drv_act(h, &ctx);
         aether_ui_driver_real_events_now = 0;
         char body[64];
         snprintf(body, sizeof(body), "{\"fired\":%s}",
@@ -1827,7 +1836,7 @@ static void handle_request_inner(AeuiReply* out,
         const char* ys = extract_query_param(path, "y");
         ctx.ival = xs ? atoi(xs) : 0;
         ctx.ival2 = ys ? atoi(ys) : 0;
-        h->dispatch_action(&ctx);
+        aeui_drv_act(h, &ctx);
         if (ctx.result == 3) {
             send_http(out, 404, "Not Found", "application/json",
                       "{\"error\":\"window pick not wired on this backend\"}");
@@ -2003,7 +2012,7 @@ static void handle_request_inner(AeuiReply* out,
             aether_ui_last_popup_anchor = 0;
             aether_ui_secondary_from_driver = 1;
         }
-        h->dispatch_action(&ctx);
+        aeui_drv_act(h, &ctx);
         aether_ui_driver_real_events_now = 0;
         if (ctx.action == AETHER_DRV_CANVAS_SCROLL) aeui_scroll_note(0, 0);
         if (right) aether_ui_secondary_from_driver = 0;
@@ -2027,7 +2036,7 @@ static void handle_request_inner(AeuiReply* out,
         send_http(out, 200, "OK", "application/json", "{\"ok\":true}");
         AetherDriverActionCtx ctx = {0};
         ctx.action = AETHER_DRV_SHUTDOWN;
-        h->dispatch_action(&ctx);
+        aeui_drv_act(h, &ctx);
         return;
     } else if (method == 0 && strncmp(path, "/state/", 7) == 0) {
         int id = extract_id_from_path(path, "/state/");
@@ -2080,7 +2089,7 @@ static void handle_request_inner(AeuiReply* out,
         ctx.handle = extract_id_from_path(path, "/state/");
         if (query_param_decoded(path, "v", ctx.sval, sizeof(ctx.sval), 1))
             ctx.dval = atof(ctx.sval);
-        h->dispatch_action(&ctx);
+        aeui_drv_act(h, &ctx);
         send_http(out, 200, "OK", "application/json", "{\"ok\":true}");
 
     // --- /menus ---
@@ -2200,7 +2209,7 @@ static void handle_request_inner(AeuiReply* out,
         ctx.handle = extract_id_from_path(path, "/menu/");
         query_param_decoded(path, "label", ctx.sval, sizeof(ctx.sval), 1);
         if (!h->dispatch_action) ctx.result = 3;
-        else h->dispatch_action(&ctx);
+        else aeui_drv_act(h, &ctx);
         if (ctx.result == 4)
             send_http(out, 409, "Conflict", "text/plain",
                       "no menu bar on this platform");

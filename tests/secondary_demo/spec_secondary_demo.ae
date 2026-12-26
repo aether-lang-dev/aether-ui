@@ -102,6 +102,18 @@ main() {
             spec.assert_true(uidriver.wait_body_contains("/widgets", "chose: Panel item", 20) == 1, "it ran")
             spec.assert_true(uidriver.post_status("/widget/${note}/secondary_click") == 404, "a widget with none answers 404")
         }
+
+        // A plain click whose handler pops a menu (a button that opens one).
+        // AppKit's and Win32's popups run a loop of their own: shown for the
+        // driver, they held this reply and every request after it.
+        spec.it("a button that pops a menu on a plain click answers, its menu recorded") callback {
+            b = uidriver.widget_id_of("button", "Row menu 0")
+            spec.assert_true(b > 0, "the row's button is there")
+            code = uidriver.post_status("/widget/${b}/click")
+            spec.assert_eq(code, 200, "the click answered")
+            spec.assert_contains(uidriver.get_body("/popup"), "\"anchor\":${b}", "GET /popup names the button as its anchor")
+            spec.assert_true(uidriver.widget_id_by_text("chose: nothing") > 0 || uidriver.get_status("/widgets") == 200, "and the next request is answered")
+        }
     }
     return spec.run_summary(fw)
 }

@@ -22,6 +22,22 @@ static AeuiSecondaryList aeui_middles;   /* on_middle_click */
 
 /* Set while a driver-made secondary click runs: menu_popup records. */
 int aether_ui_secondary_from_driver = 0;
+/* The driver is running one of its actions on a widget. On AppKit and Win32
+ * a menu a handler pops meanwhile is recorded, not shown (AEUI_POPUP_BLOCKS);
+ * elsewhere a popup does not block, so it is shown as for a person. AppKit's and Win32's popups run a
+ * loop of their own that ends when the menu is dismissed, which held the
+ * driver's reply, and every request after it, until a person closed a menu
+ * nobody could see. It was so for a secondary click only; a plain click
+ * whose handler pops a menu (a button that opens one) hung the same way. */
+int aether_ui_driver_acting = 0;
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+#if defined(_WIN32) || (defined(__APPLE__) && TARGET_OS_OSX)
+#define AEUI_POPUP_BLOCKS 1
+#else
+#define AEUI_POPUP_BLOCKS 0
+#endif
 /* The last menu popped, and the widget it was popped for (GET /popup). */
 int aether_ui_last_popup_menu = 0, aether_ui_last_popup_anchor = 0;
 int aether_ui_last_popup_placed = 0;
@@ -87,7 +103,7 @@ static int aeui_popup_note(int menu, int anchor) {
     aether_ui_last_popup_menu = menu;
     aether_ui_last_popup_anchor = anchor;
     aether_ui_last_popup_placed = 0;
-    return aether_ui_secondary_from_driver;
+    return aether_ui_secondary_from_driver || (AEUI_POPUP_BLOCKS && aether_ui_driver_acting);
 }
 
 /* The same for menu_popup_at. */
