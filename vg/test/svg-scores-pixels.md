@@ -18,6 +18,33 @@ with librsvg 2.63.4; many of the files have text, drawn in a font of the
 machine's, so another machine's librsvg will differ by more than the slack on
 those (`--slack`).
 
+## The two renderers side by side (2026-12-26)
+
+`svg-compare-aevg.py --own --firefox`, on the lab's Linux machine (under
+`xvfb-run`: the canvas wants a display), over the W3C tests. Each is scored
+against librsvg; `svg-conformance-aevg.csv` has every file.
+
+| | canvas (cairo) | own | Firefox |
+|---|---|---|---|
+| good (< 20) | 187 | 185 | 213 |
+| under 5 | 90 | 90 | 184 |
+| mean | 14.47 | 14.59 | 5.50 |
+
+Of 228, librsvg draws 227 and each of ours 226. Against librsvg the two are
+level. Against each other they are not the same: the mean difference is 8.2.
+The 24 files furthest apart, looked at, show:
+
+- text: own sets it wider, in its own choice of face, and the canvas heavier;
+- the canvas draws some stroked rectangles too large (`painting-stroke-01-t`,
+  `-02-t`) and the stops of `pservers-grad-16-b` wrong; own has both right;
+- patterns, `clipPathUnits`, masks, `currentColor` on a fill and gradients on
+  text are wrong in both alike, which points at the loader they share.
+
+The score is a mean over a mostly white page, so "good" can hide a missing
+picture: look at the page the script writes. And the scores above it in this
+file are of a build with no image decoder in it (`text_metrics_stub.c`), so
+the few tests with a JPEG or PNG score worse there than own draws them.
+
 ## The 208-file corpus (retired)
 
 `svg-corpus-pixels.csv`, 2026-12-25, with the exact-area fill under both
