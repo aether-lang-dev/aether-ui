@@ -36,11 +36,13 @@ Usage:
 
 import sys
 import os
+import re
 import base64
 import html as html_mod
 import argparse
 import subprocess
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from PIL import Image, ImageChops, ImageStat
 
@@ -139,34 +141,78 @@ def render_own(exe: Path, svg_path: Path, output_path: Path) -> bool:
     return True
 
 
-def render_firefox(svgs, out: Path) -> None:
-    """<stem>_firefox.png for each SVG that has a reference, all in one page:
-    a frame each, the size of its reference, photographed once and cut up."""
-    cols = 12
-    todo = [s for s in svgs if (out / f'{s.stem}_ref.png').exists()]
+def _natural_size(svg: Path):
+    """The width and height in px the file's root gives itself, or None."""
+    root = re.search(r'<svg\b[^>]*>', svg.read_text(encoding='utf-8', errors='replace'), re.S)
+    got = []
+    for name in ('width', 'height'):
+        m = root and re.search(r'\s' + name + r'\s*=\s*["\']\s*([0-9.]+)\s*(px|pt|pc|mm|cm|in)?\s*["\']', root.group(0))
+        if not m or float(m.group(1)) <= 0:
+            return None
+        got.append(float(m.group(1)) * {'pt': 4 / 3, 'pc': 16, 'mm': 96 / 25.4, 'cm': 96 / 2.54, 'in': 96}.get(m.group(2), 1))
+    return got
+
+
+def _firefox_frame(svg: Path, x: int, y: int, w: int, h: int) -> str:
+    """A file that says its own size is shown at that size, scaled to the
+    reference's as rsvg-convert scales it; any other fills the frame."""
+    n = _natural_size(svg)
+    fw, fh, scale = (n[0], n[1], f'transform-origin:0 0;transform:scale({w / n[0]},{h / n[1]})') if n else (w, h, '')
+    return (f'<div style="left:{x}px;top:{y}px;width:{w}px;height:{h}px">'
+            f'<iframe scrolling="no" src="{html_mod.escape(svg.resolve().as_uri())}" '
+            f'style="width:{fw}px;height:{fh}px;{scale}"></iframe></div>')
+
+
+def _firefox_sheet(svgs, out: Path, tag: str) -> None:
+    """The files in one page, a frame each the size of its reference,
+    photographed once and cut up. One file that never finishes loading holds
+    up the whole page: then each half is tried, and that file alone is left
+    without a picture."""
+    cols = 6
     cells = []
-    for i, svg in enumerate(todo):
+    for i, svg in enumerate(svgs):
         w, h = Image.open(out / f'{svg.stem}_ref.png').size
-        x, y = (i % cols) * SIZE, (i // cols) * SIZE
-        cells.append((svg, x, y, w, h))
-    page = out / 'firefox.html'
+        cells.append((svg, (i % cols) * SIZE, (i // cols) * SIZE, w, h))
+    page = out / f'firefox-{tag}.html'
     page.write_text(
         '<!DOCTYPE html><meta charset="utf-8"><style>body{margin:0;background:#fff}'
-        'iframe{position:absolute;border:0;overflow:hidden}</style>'
-        + ''.join(f'<iframe scrolling="no" src="{s.resolve().as_uri()}" '
-                  f'style="left:{x}px;top:{y}px;width:{w}px;height:{h}px"></iframe>'
-                  for s, x, y, w, h in cells))
-    shot = out / 'firefox-sheet.png'
+        'div{position:absolute;overflow:hidden}iframe{border:0;display:block}</style>'
+        + ''.join(_firefox_frame(*c) for c in cells))
+    shot = out / f'firefox-{tag}.png'
     shot.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory() as profile:
-        subprocess.run(
-            ['firefox', '--headless', '--no-remote', '--profile', profile,
-             '--window-size', f'{cols * SIZE},{((len(todo) + cols - 1) // cols) * SIZE}',
-             '--screenshot', str(shot.resolve()), page.resolve().as_uri()],
-            check=True, capture_output=True, timeout=300)
+        # No network: some files name pictures on hosts long gone.
+        Path(profile, 'user.js').write_text(
+            'user_pref("network.proxy.type", 1);\n'
+            'user_pref("network.proxy.http", "127.0.0.1");\nuser_pref("network.proxy.http_port", 9);\n'
+            'user_pref("network.proxy.ssl", "127.0.0.1");\nuser_pref("network.proxy.ssl_port", 9);\n')
+        try:
+            subprocess.run(
+                ['firefox', '--headless', '--no-remote', '--profile', profile,
+                 '--window-size', f'{cols * SIZE},{((len(svgs) + cols - 1) // cols) * SIZE}',
+                 '--screenshot', str(shot.resolve()), page.resolve().as_uri()],
+                capture_output=True, timeout=25)
+        except subprocess.TimeoutExpired:
+            pass
+    if not shot.exists():
+        if len(svgs) == 1:
+            print(f'  Firefox: no picture of {svgs[0].name}')
+            return
+        half = len(svgs) // 2
+        _firefox_sheet(svgs[:half], out, tag + 'a')
+        _firefox_sheet(svgs[half:], out, tag + 'b')
+        return
     sheet = Image.open(shot).convert('RGB')
     for svg, x, y, w, h in cells:
         sheet.crop((x, y, x + w, y + h)).save(out / f'{svg.stem}_firefox.png')
+
+
+def render_firefox(svgs, out: Path) -> None:
+    """<stem>_firefox.png for each SVG that has a reference."""
+    todo = [s for s in svgs if (out / f'{s.stem}_ref.png').exists()]
+    parts = [todo[i:i + 24] for i in range(0, len(todo), 24)]
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(lambda p: _firefox_sheet(p[1], out, str(p[0])), enumerate(parts)))
 
 
 # Tools for the transpiled column. Post-re-namespace (2026-07) these are aeb
@@ -562,20 +608,33 @@ def main():
 
     own_exe = build_own() if args.own else None
 
+    # Every picture first, a few files at once: each is a program run to its
+    # end. What went wrong with a reference is kept to be said in its turn.
+    def draw(svg):
+        ref_err = None
+        try:
+            render_reference(svg, out / f'{svg.stem}_ref.png')
+        except Exception as e:
+            ref_err = e
+        loader_ok = render_loader(svg, out / f'{svg.stem}_loader.png')
+        own_ok = bool(own_exe) and render_own(own_exe, svg, out / f'{svg.stem}_own.png')
+        return ref_err, loader_ok, own_ok
+    with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
+        drawn = list(pool.map(draw, svgs))
+
     results = []
     for i, svg in enumerate(svgs):
+        ref_err, loader_ok, own_ok = drawn[i]
         name = svg.name
         print(f'[{i+1}/{len(svgs)}] {name}', end=' ', flush=True)
         ref = out / f'{svg.stem}_ref.png'
-        try:
-            render_reference(svg, ref)
-        except Exception as e:
-            print(f'ref FAIL: {e}'); continue
+        if ref_err:
+            print(f'ref FAIL: {ref_err}'); continue
 
         loader_uri = None
         loader_mae = -1.0
         lpng = out / f'{svg.stem}_loader.png'
-        if render_loader(svg, lpng):
+        if loader_ok:
             loader_uri = png_to_data_uri(lpng)
             try:
                 loader_mae = pixel_mae(ref, _composite_white(lpng))
@@ -584,7 +643,7 @@ def main():
 
         own_uri, own_mae, own_loader_mae = None, -1.0, -1.0
         opng = out / f'{svg.stem}_own.png'
-        if own_exe and render_own(own_exe, svg, opng):
+        if own_ok:
             own_uri = png_to_data_uri(opng)
             own_mae = pixel_mae(ref, _composite_white(opng))
             if loader_uri:

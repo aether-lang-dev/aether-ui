@@ -55,6 +55,17 @@ the W3C tests above took its place on 2026-12-26. These are its last scores.
 
     python3 vg/test/svg-score-pixels.py --svg-dir DIR --csv vg/test/svg-corpus-pixels.csv
 
+192 of the 208 are also at
+https://dev.w3.org/SVG/tools/svgweb/samples/svg-files/, the samples of SVG Web,
+where they can be had by hand. Scored again on 2026-12-26, all four ways
+(`svg-compare-aevg.py --own --firefox --svg-dir DIR`): canvas 195 good, mean
+3.56; own 196 good, mean 3.91; Firefox 202 good, mean 2.57; canvas and own
+apart by 1.90 on average, and by less than 1.0 on 164 files. Both draw the
+brushed metal of AJ_Digital_Camera.svg as stripes and helloworld.svg's outline
+black; own puts bloglines.svg's white outline outside a black letter. tiger.svg
+and circles1.svg give no size of their own, so each program frames them its own
+way and their scores say nothing.
+
 | | own rasteriser (now) | toolkit canvas, cairo (`svg-conformance-aevg.csv`, 2026-07) |
 |---|---|---|
 | good (< 20) | 196 | 198 |

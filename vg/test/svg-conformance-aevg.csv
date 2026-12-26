@@ -6,7 +6,7 @@ color-prop-03-t.svg,5.1,good,5.5,4.5,1.1
 color-prop-04-t.svg,2.7,good,3.0,4.3,188.9
 color-prop-05-t.svg,13.8,good,14.1,4.4,0.9
 coords-coord-01-t.svg,2.5,good,3.0,4.1,0.9
-coords-coord-02-t.svg,2.5,good,2.9,4.0,0.9
+coords-coord-02-t.svg,2.5,good,2.9,4.0,0.8
 coords-trans-01-b.svg,5.3,good,6.8,8.0,2.1
 coords-trans-02-t.svg,7.7,good,7.5,8.3,1.3
 coords-trans-03-t.svg,5.8,good,6.7,8.0,1.3
@@ -26,10 +26,10 @@ coords-transformattr-02-f.svg,2.7,good,3.0,4.3,0.9
 coords-transformattr-03-f.svg,2.5,good,2.9,4.1,0.9
 coords-transformattr-04-f.svg,2.4,good,2.9,4.0,0.9
 coords-transformattr-05-f.svg,2.7,good,3.0,4.3,1.0
-coords-units-01-b.svg,16.4,good,17.2,13.3,4.3
+coords-units-01-b.svg,16.4,good,17.2,13.3,4.4
 coords-units-02-b.svg,15.1,good,15.9,16.7,2.9
 coords-units-03-b.svg,8.8,good,12.3,13.4,2.9
-coords-viewattr-01-b.svg,22.9,ok,21.5,11.5,2.4
+coords-viewattr-01-b.svg,22.9,ok,21.5,11.5,2.3
 coords-viewattr-02-b.svg,12.4,good,12.6,10.5,2.8
 coords-viewattr-03-b.svg,46.6,diff,48.3,13.6,4.0
 coords-viewattr-04-f.svg,8.2,good,7.2,10.3,19.7
@@ -126,7 +126,7 @@ pservers-grad-24-f.svg,3.6,good,4.6,6.4,1.2
 pservers-grad-stops-01-f.svg,3.1,good,3.4,5.0,0.9
 pservers-pattern-01-b.svg,58.6,diff,63.6,20.2,4.4
 pservers-pattern-02-f.svg,168.0,diff,168.0,0.0,1.2
-pservers-pattern-03-f.svg,3.4,good,3.6,5.0,0.9
+pservers-pattern-03-f.svg,3.4,good,3.6,5.0,0.8
 pservers-pattern-04-f.svg,56.5,diff,56.9,4.1,0.9
 pservers-pattern-05-f.svg,13.0,good,13.3,4.9,0.9
 pservers-pattern-06-f.svg,3.2,good,3.4,5.1,0.9
@@ -147,7 +147,7 @@ shapes-ellipse-01-t.svg,2.8,good,3.1,4.3,1.1
 shapes-ellipse-02-t.svg,2.7,good,3.1,4.3,1.0
 shapes-ellipse-03-f.svg,2.8,good,3.1,4.4,1.1
 shapes-grammar-01-f.svg,2.6,good,3.0,4.3,0.9
-shapes-intro-01-t.svg,6.5,good,4.5,8.3,1.2
+shapes-intro-01-t.svg,6.5,good,4.5,8.3,1.6
 shapes-intro-02-f.svg,2.6,good,2.8,4.1,1.1
 shapes-line-01-t.svg,2.7,good,3.0,4.3,1.0
 shapes-line-02-f.svg,2.7,good,2.9,4.3,0.9
