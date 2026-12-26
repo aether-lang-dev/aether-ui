@@ -69,7 +69,7 @@ rm -rf "$OUT"; mkdir -p "$OUT"
 cp "$ROOT/examples/counter/counter.ae" "$OUT/app.ae"
 for mode in prod driver; do
     d=(); [ "$mode" = driver ] && d=(-DAETHER_UI_WITH_DRIVER)
-    if ( cd "$OUT" && ae build app.ae --lib "$ROOT" ${d[@]+"${d[@]}"} -o "$OUT/app_$mode" ) > "$OUT/build_$mode.log" 2>&1; then
+    if ( cd "$OUT" && ae build app.ae --lib "$ROOT" --lib "$ROOT/deps/ae2d" ${d[@]+"${d[@]}"} -o "$OUT/app_$mode" ) > "$OUT/build_$mode.log" 2>&1; then
         echo "  OK   plain ae build, import ui alone ($mode)"
     else
         fail "plain ae build, import ui alone ($mode)"

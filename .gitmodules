@@ -1,0 +1,3 @@
+[submodule "deps/ae2d"]
+	path = deps/ae2d
+	url = https://github.com/aether-lang-dev/ae2d.git

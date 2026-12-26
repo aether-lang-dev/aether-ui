@@ -54,7 +54,7 @@ import std.math
 // wanted to render (the chrome-drawn faces, phase 2). The wrappers are
 // pure pass-throughs, so the backend speaks the shared C canvas ABI
 // directly — same commands, no cycle.
-import vgcore.pixmap
+import ae2d.pixmap
 import vg.raster.rasterize
 import vg.backend.dispatch
 import vg.grammar.flatpath

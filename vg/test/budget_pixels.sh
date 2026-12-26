@@ -14,7 +14,7 @@ cd "$(dirname "$0")/../.."
 mode="${1:-check}"
 out="${TRACE_OUT:-build}"
 mkdir -p "$out"
-aetherc --lib . vg/test/trace_pixels.ae "$out/budget_pixels.c" > "$out/budget_pixels.log" 2>&1 || { cat "$out/budget_pixels.log"; exit 1; }
+aetherc --lib . --lib deps/ae2d vg/test/trace_pixels.ae "$out/budget_pixels.c" > "$out/budget_pixels.log" 2>&1 || { cat "$out/budget_pixels.log"; exit 1; }
 # shellcheck disable=SC2046
 ${CC:-cc} -w -O2 "$out/budget_pixels.c" vg/test/text_metrics_stub.c $(ae cflags) -o "$out/budget_pixels" >> "$out/budget_pixels.log" 2>&1 || { tail -20 "$out/budget_pixels.log"; exit 1; }
 TRACE_BUDGET=1 "$out/budget_pixels" | tr -d '\r' > "$out/budget_pixels.txt"

@@ -23,7 +23,7 @@
 //                       enclosing group ends
 //   backdrop            the frame so far, blurred, inside the clip
 //
-// Anti-aliasing: each pixel's exact covered area (vgcore.cover), under
+// Anti-aliasing: each pixel's exact covered area (ae2d.cover), under
 // either fill rule. Strokes become polygons (each segment a quad, joins miter / round /
 // bevel with SVG's miter limit 4, caps butt / round / square) filled nonzero,
 // all of one orientation so overlaps union instead of cancelling.
@@ -52,7 +52,7 @@ import std.list
 import std.floatarr
 import vg
 import vg.raster.rasterize
-import vgcore.pixmap
+import ae2d.pixmap
 import vg.backend.dispatch
 import vg.grammar.utils
 import vg.grammar.shapes
@@ -60,13 +60,13 @@ import vg.grammar.context
 import vg.geom.transform
 import vg.geom.polypath
 import vg.grammar.flatpath
-import vgcore.cover
-import vgcore.outline
-import vgcore.paint
-import vgcore.surface
-import vgcore.flatten
-import vgcore.masks
-import vgcore.damage
+import ae2d.cover
+import ae2d.outline
+import ae2d.paint
+import ae2d.surface
+import ae2d.flatten
+import ae2d.masks
+import ae2d.damage
 import vg.font
 
 extern malloc(size: int) -> ptr
@@ -85,29 +85,29 @@ struct PxBackend {
     clip: ptr        // coverage mask w*h (0..255), or null for no clip
     layers: ptr      // std.list of *PxLayer, innermost last
     cov: ptr         // floatarr w+2: one pixel row's coverage
-    ol: ptr          // vgcore.outline: the lines of the shape at hand
+    ol: ptr          // ae2d.outline: the lines of the shape at hand
     pts: ptr         // floatarr: a parsed "points" polyline (x, y pairs)
     subs: ptr        // floatarr: subpaths of pts (start, count, closed)
     n_pts: int
     n_subs: int
-    pt: ptr          // vgcore.paint: the paint of the fill at hand
+    pt: ptr          // ae2d.paint: the paint of the fill at hand
     mask_mode: int   // 1 while a clip outline is being rasterized into `mask`
     mask: ptr        // the mask being built (mask_mode 1)
     glass: ptr       // the blurred backdrop last taken (vg.backdrop_blur), and its Area
     garea: ptr
     font_ctx: ptr    // identity context, for flattening glyph outlines
     s: float         // buffer pixels to one unit of the ops (pixels_set_scale); 1.0
-    cv: ptr          // vgcore.cover: the patch nonzero fills are worked out in
+    cv: ptr          // ae2d.cover: the patch nonzero fills are worked out in
     n_fills: int     // since pixels_clear: shapes filled,
     n_edges_all: int //   the edges they were made of,
     n_rows: int      //   rows composited,
     n_px: int        //   and pixels those rows looked at (pixels_work)
-    glyphs: ptr      // vgcore.masks: glyphs kept between texts and draws
+    glyphs: ptr      // ae2d.masks: glyphs kept between texts and draws
     faces: ptr       // the font handles those are of, GLYPH_FACES pointers
     n_faces: int
     // What a frame changes (pixels_track, pixels_damage_begin):
     track: int       // 1: each op's number and box are kept, frame against frame
-    dm: ptr          // vgcore.damage
+    dm: ptr          // ae2d.damage
     mode: int        // 0 drawing all; 1 measuring, nothing drawn; 2 drawing the damage alone
     opi: int         // in mode 2: which op of the frame this is
     armed: int       // the next pixels_clear clears and keeps to the damage
@@ -659,7 +659,7 @@ _set_gradient(b: *PxBackend, opts: ptr, prefix: string, grad_type: string) -> in
 
 // ─── edges ───────────────────────────────────────────────────────
 //
-// The lines of the shape at hand are vgcore.outline's (b.ol): polygons,
+// The lines of the shape at hand are ae2d.outline's (b.ol): polygons,
 // discs, fills and strokes of polylines.
 
 _grow(a: ptr, size: int) -> ptr {
@@ -715,7 +715,7 @@ _parse_points(b: *PxBackend, s: string) {
     string_array_free(toks)
 }
 
-// A filled text put down glyph by glyph from kept masks (vgcore.masks): each
+// A filled text put down glyph by glyph from kept masks (ae2d.masks): each
 // glyph of a face at a size is worked out once for each quarter of a pixel
 // its pen can sit at, and put down wherever it comes again. The baseline
 // sits on a whole pixel row. 1 when it drew the text; 0 for one this is not
@@ -947,7 +947,7 @@ _join_code(opts: ptr) -> int {
     return 0
 }
 
-// The parsed polyline's stroke: vgcore.outline's, a subpath at a time.
+// The parsed polyline's stroke: ae2d.outline's, a subpath at a time.
 _stroke_edges_from_pts(b: *PxBackend, sw: float, cap: int, join: int) {
     for (k = 0; k < b.n_subs; k++) {
         outline.outline_stroke(b.ol, b.pts, _sub_start(b, k), _sub_count(b, k), _sub_closed(b, k), sw, cap, join, PX_MITER_LIMIT)
@@ -992,7 +992,7 @@ _fill(b: *PxBackend, evenodd: int) {
     if b.mode == 2 {
         if rx0 >= b.rx1 || rx1 < b.rx0 || y0 >= b.ry1 || y1 <= b.ry0 { outline.outline_reset(b.ol); return }
     }
-    // Each pixel's exact covered area (vgcore.cover), over the box the shape
+    // Each pixel's exact covered area (ae2d.cover), over the box the shape
     // is in, under either rule.
     cover.cover_begin(b.cv, rx1 - rx0 + 1, y1 - y0)
     ox = rx0 * 1.0

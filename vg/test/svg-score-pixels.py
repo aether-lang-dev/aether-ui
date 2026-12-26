@@ -32,7 +32,7 @@ def build(out: Path) -> Path:
     """build/svg_pixels, by the same two steps ci.sh takes for vg's tests."""
     exe = out / 'svg_pixels'
     c = out / 'svg_pixels.c'
-    subprocess.run(['aetherc', '--lib', str(ROOT), str(ROOT / 'vg/test/svg_pixels.ae'), str(c)],
+    subprocess.run(['aetherc', '--lib', str(ROOT), '--lib', str(ROOT / 'deps/ae2d'), str(ROOT / 'vg/test/svg_pixels.ae'), str(c)],
                    check=True, capture_output=True, cwd=ROOT)
     flags = subprocess.run(['ae', 'cflags'], check=True, capture_output=True, text=True).stdout.split()
     subprocess.run(['cc', '-w', '-O2', str(c), str(ROOT / 'vg/test/text_metrics_stub.c'), *flags, '-o', str(exe)],

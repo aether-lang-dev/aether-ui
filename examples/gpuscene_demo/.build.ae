@@ -1,4 +1,4 @@
-// gpuscene_demo — a vg picture drawn by vgcore.gpu in a gpuview, built as
+// gpuscene_demo — a vg picture drawn by ae2d.gpu in a gpuview, built as
 // its own cached aeb node.
 import bldr
 import aether
@@ -13,7 +13,7 @@ main() {
             output("gpuscene_demo")
             no_closure_regen()
             ui_backend(root)
-            // The app calls no OpenGL. vgcore.gl does, and names what it
+            // The app calls no OpenGL. ae2d.gl does, and names what it
             // links a platform at a time (its `when target.platform` lines),
             // as `import ui` names the backend: nothing to add here.
         }

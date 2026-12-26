@@ -1,18 +1,18 @@
 // test_gpu_scenes.ae — vg's reference scenes on the GPU consumer.
 //
-// vg.backend.records turns a vg scene into vgcore.scene records. Here the
-// same records are drawn twice: by vgcore.draw (which test_records.ae
-// holds to vg.backend.pixels byte for byte) and by vgcore.gpu on the
+// vg.backend.records turns a vg scene into ae2d.scene records. Here the
+// same records are drawn twice: by ae2d.draw (which test_records.ae
+// holds to vg.backend.pixels byte for byte) and by ae2d.gpu on the
 // device that is plain memory. Real text, shadows, gradients, clips and
 // frosted glass, at one and two pixels to a unit.
 
 import std.mem
 import std.string
 import vg
-import vgcore.scene
-import vgcore.draw
-import vgcore.gpu
-import vgcore.gpusoft
+import ae2d.scene
+import ae2d.draw
+import ae2d.gpu
+import ae2d.gpusoft
 import vg.backend.records
 import vg.test.scenes (scene_count, scene_name, surface_poke,
                        surface_rec, surface_rec_of_scale, surface_rec_draw, surface_rec_give, surface_rec_kind, surface_rec_backend)

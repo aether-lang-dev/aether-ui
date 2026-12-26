@@ -13,7 +13,7 @@ import vg.grammar.context
 import vg.grammar.element
 import vg.grammar.rendering
 import vg.backend.dispatch
-import vgcore.pixmap
+import ae2d.pixmap
 
 extern malloc(size: int) -> ptr
 extern free(p: ptr)

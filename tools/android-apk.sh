@@ -124,7 +124,7 @@ done
 echo "[1/4] libapp.so  ($AE build --target=aarch64-linux-android --emit=lib)"
 AETHER_SYSROOT="$AETHER_SYSROOT" AETHER_ANDROID_API="$MIN_SDK" \
 "$AE" build "$GEN" --target=aarch64-linux-android --emit=lib --with=fs,net,os,extern \
-    --lib "$ROOT" --lib "$APP_DIR" ${DRIVER_DEF[@]+"${DRIVER_DEF[@]}"} \
+    --lib "$ROOT" --lib "$ROOT/deps/ae2d" --lib "$APP_DIR" ${DRIVER_DEF[@]+"${DRIVER_DEF[@]}"} \
     ${EXTRA_SRCS[@]+"${EXTRA_SRCS[@]}"} \
     -o "$STAGE/lib/arm64-v8a/libapp.so"
 

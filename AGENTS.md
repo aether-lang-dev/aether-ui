@@ -66,6 +66,15 @@ nobody looks. What replaces branch review is `./ci.sh` green BEFORE the push.
 - **Bootstrap**: If Aether is missing from `/usr/local/`, use `./bootstrap_aether.sh` to fetch and build it locally.
 
 ## Files/dirs worth knowing
+- `deps/ae2d`: **a git submodule** (`git submodule update --init`), the 2D
+  kernel vg draws with: scenes as records, the CPU rasteriser, the GPU
+  consumer. It was `vgcore/` here until 2026-12-26 and is a package of its own
+  (`aether-lang-dev/ae2d`) so that Ae3D can use it without this toolkit and
+  this toolkit never depends on Ae3D. Change it THERE, push, then move the
+  submodule here. Every compile that reaches vg needs its root on the module
+  path: `--lib <aether-ui> --lib <aether-ui>/deps/ae2d` (`build.sh`, `ci.sh`
+  and `aether.toml`'s `[patch]` do it; a downstream project names it itself,
+  since a dependency's manifest does not reach its consumer).
 - `ui/module.ae`: The Aether-facing surface (imports, DSL wrappers).
 - `backend/aether_ui_backend.h`: The backend ABI.
 - `backend/aether_ui_<platform>.c/m`: The native platform implementations.

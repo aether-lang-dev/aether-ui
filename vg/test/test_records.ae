@@ -1,8 +1,8 @@
 // test_records.ae — the scene format held against the rasteriser it would
 // take the place of.
 //
-// vg.backend.records turns a vg scene's ops into vgcore.scene records and
-// vgcore.draw draws those. For every reference scene, at each size and at a
+// vg.backend.records turns a vg scene's ops into ae2d.scene records and
+// ae2d.draw draws those. For every reference scene, at each size and at a
 // backend scale of 2, the picture is the one vg.backend.pixels draws, to
 // the byte. A frame that changes one card is drawn in part and is still
 // that picture; one that changes nothing draws nothing.
@@ -10,9 +10,9 @@
 import std.mem
 import std.string
 import vg
-import vgcore.scene
-import vgcore.draw
-import vgcore.batch
+import ae2d.scene
+import ae2d.draw
+import ae2d.batch
 import vg.backend.records
 import vg.test.scenes (scene_count, scene_name, surface, surface_of_scale, surface_draw, surface_poke, surface_width, surface_height,
                        surface_rec, surface_rec_of_scale, surface_rec_draw, surface_rec_kind, surface_rec_backend)

@@ -492,6 +492,8 @@ jobs:
             timeout: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true   # deps/ae2d, the 2D kernel vg draws with
 
       - name: Install GTK4 and a framebuffer
         if: runner.os == 'Linux'
@@ -632,6 +634,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true   # deps/ae2d, the 2D kernel vg draws with
 
       - name: Install the mingw-w64 cross-compiler
         env:

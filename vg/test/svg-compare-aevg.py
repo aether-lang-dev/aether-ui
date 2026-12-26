@@ -221,7 +221,7 @@ def _compile_combined_batch(idx: int, entries) -> Path:
         ae_cflags = subprocess.run(['ae', 'cflags'], capture_output=True, text=True).stdout.split()
         gtk_cflags = subprocess.run(['pkg-config', '--cflags', 'gtk4'], capture_output=True, text=True).stdout.split()
         gtk_libs = subprocess.run(['pkg-config', '--libs', 'gtk4'], capture_output=True, text=True).stdout.split()
-        c = subprocess.run(['aetherc', '--lib', str(AEVG_ROOT), str(gen_ae), str(gen_c)],
+        c = subprocess.run(['aetherc', '--lib', str(AEVG_ROOT), '--lib', str(AEVG_ROOT / 'deps/ae2d'), str(gen_ae), str(gen_c)],
                            cwd=str(AEVG_ROOT), capture_output=True, text=True, timeout=600)
         out, err = c.stdout, c.stderr
         if gen_c.exists():

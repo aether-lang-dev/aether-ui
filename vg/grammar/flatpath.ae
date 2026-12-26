@@ -31,7 +31,7 @@ import std.list
 import std.floatarr
 import std.intarr
 import std.math
-import vgcore.flatten
+import ae2d.flatten
 import std.strbuilder
 import vg.grammar.context
 import vg.grammar.rendering
@@ -56,7 +56,7 @@ const KEEP_BYTES: int = 8388608
 const KEEP_TRANSFORMS: int = 16
 
 // A cubic is cut into as many chords as its size on the canvas asks for
-// (vgcore.flatten): a few for an icon's stroke, dozens for a curve across a
+// (ae2d.flatten): a few for an icon's stroke, dozens for a curve across a
 // window. It was 16 whatever the size. The sampling divides by the same
 // number: t must reach exactly 1.0 at the last step, or the curve is
 // extrapolated past its end and a gradient-filled path floods the canvas

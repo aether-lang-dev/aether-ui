@@ -41,6 +41,10 @@ set -u
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$SCRIPT_DIR"
+# vg draws with ae2d, a package of its own under deps/ (a git submodule).
+# A compile here that names --lib names its root too; one that names none
+# (aetherc run from the root) finds it through AETHER_LIB_DIR.
+export AETHER_LIB_DIR="${AETHER_LIB_DIR:+$AETHER_LIB_DIR:}$ROOT/deps/ae2d"
 # The driver port: $1, else $AETHER_UI_TEST_PORT, else 9222 (a box whose 9222
 # is taken -- an `adb forward tcp:9222` to a phone -- picks another). Apps
 # bind the AETHER_UI_TEST_PORT they are launched with, whatever port they
@@ -458,7 +462,7 @@ for t in "${AEVG_TESTS[@]}"; do
     src="vg/test/${t}.ae"
     cfile="build/aevg_${t}.c"
     bin="build/aevg_${t}"
-    if ! aetherc --lib "$ROOT" "$src" "$cfile" > "/tmp/ci_aevg_${t}.log" 2>&1; then
+    if ! aetherc --lib "$ROOT" --lib "$ROOT/deps/ae2d" "$src" "$cfile" > "/tmp/ci_aevg_${t}.log" 2>&1; then
         echo "  FAIL $t (compile)"
         tail -15 "/tmp/ci_aevg_${t}.log" | sed 's/^/       /'
         FAIL=$((FAIL + 1))
@@ -483,34 +487,20 @@ for t in "${AEVG_TESTS[@]}"; do
     fi
 done
 
-# vgcore is the part of vg that stands by itself: nothing of the toolkit and
-# nothing of vg's scene in it, so that something else could use it. Kept so
-# here, and its own tests run with no stub and no backend linked.
-if grep -rnE "aether_ui_|^import (ui|vg)( |\.|$)" vgcore --include='*.ae' | grep -v "^vgcore/[a-z_/]*\.ae:[0-9]*: *//"; then
-    echo "  FAIL vgcore names the toolkit or vg (the lines above)"
+# ae2d (deps/ae2d, a git submodule) is the 2D kernel vg draws with: scenes as
+# records, the CPU rasteriser, the GPU consumer. It is a package of its own,
+# so that an engine can use it without this toolkit; its own ci.sh holds it
+# to standing by itself, runs its tests with nothing linked but libaether,
+# and runs ae2d.gl on this machine's OpenGL where there is one.
+if [ ! -f deps/ae2d/ae2d/scene.ae ]; then
+    echo "  FAIL deps/ae2d is empty: git submodule update --init"
     FAIL=$((FAIL + 1))
+elif ae2d_out="$(HOST_CC="$HOST_CC" sh deps/ae2d/ci.sh 2>&1)"; then
+    echo "$ae2d_out" | sed 's/^  /  /'
 else
-    echo "  OK   vgcore stands by itself"
+    echo "$ae2d_out"
+    FAIL=$((FAIL + 1))
 fi
-for t in vgcore/test/test_*.ae; do
-    name="$(basename "$t" .ae)"
-    if aetherc --lib "$ROOT" "$t" "build/vgcore_${name}.c" > "/tmp/ci_vgcore_${name}.log" 2>&1 \
-       && "$HOST_CC" "build/vgcore_${name}.c" $(ae cflags) -o "build/vgcore_${name}" >> "/tmp/ci_vgcore_${name}.log" 2>&1 \
-       && "build/vgcore_${name}" > "/tmp/ci_vgcore_${name}_run.log" 2>&1; then
-        echo "  OK   vgcore $name"
-    else
-        echo "  FAIL vgcore $name"
-        tail -15 "/tmp/ci_vgcore_${name}.log" "/tmp/ci_vgcore_${name}_run.log" 2>/dev/null | sed 's/^/       /'
-        FAIL=$((FAIL + 1))
-    fi
-done
-# vgcore.gl on this machine's OpenGL, with no window: held to the device in
-# memory and to the CPU's pictures (vgcore/gltest). It says SKIP where there
-# is no OpenGL to build against or no context to be had, so a green line
-# here always names the driver it ran on.
-gl_line="$(HOST_CC="$HOST_CC" sh vgcore/gltest/run.sh 2>&1)"
-echo "  $gl_line"
-case "$gl_line" in FAIL*) FAIL=$((FAIL + 1)) ;; esac
 
 # vg's own rasteriser draws the reference scenes to the same bytes whatever
 # the machine, the compiler or the optimisation level (trace_pixels.golden),
@@ -537,7 +527,7 @@ if [ "$score_rc" != 0 ] && [ "$score_rc" != 77 ]; then FAIL=$((FAIL + 1)); fi
 if pkg-config --exists gtk4 2>/dev/null; then
     for t in "${AEVG_GTK_TESTS[@]}"; do
         src="vg/test/${t}.ae"; cfile="build/aevg_${t}.c"; bin="build/aevg_${t}"
-        if ! aetherc --lib "$ROOT" "$src" "$cfile" > "/tmp/ci_aevg_${t}.log" 2>&1; then
+        if ! aetherc --lib "$ROOT" --lib "$ROOT/deps/ae2d" "$src" "$cfile" > "/tmp/ci_aevg_${t}.log" 2>&1; then
             echo "  FAIL $t (compile)"; tail -15 "/tmp/ci_aevg_${t}.log" | sed 's/^/       /'; FAIL=$((FAIL + 1)); continue
         fi
         # epoxy explicitly: gpuview (#92) calls GL from the GTK4 backend, and
@@ -581,7 +571,7 @@ echo
 echo "=== Phase 0: vg/chart unit tests (Chartist's specs, ported) ==="
 for t in "${CHART_TESTS[@]}"; do
     src="vg/chart/test/${t}.ae"; cfile="build/chart_${t}.c"; bin="build/chart_${t}"
-    if ! aetherc --lib "$ROOT" "$src" "$cfile" > "/tmp/ci_chart_${t}.log" 2>&1; then
+    if ! aetherc --lib "$ROOT" --lib "$ROOT/deps/ae2d" "$src" "$cfile" > "/tmp/ci_chart_${t}.log" 2>&1; then
         echo "  FAIL $t (compile)"; tail -15 "/tmp/ci_chart_${t}.log" | sed 's/^/       /'; FAIL=$((FAIL + 1)); continue
     fi
     if ! "$HOST_CC" "$cfile" vg/test/text_metrics_stub.c $(ae cflags) -o "$bin" >> "/tmp/ci_chart_${t}.log" 2>&1; then
@@ -603,7 +593,7 @@ echo
 echo "=== Phase 0: ui pure helpers (pagination, avatar, civildate, mdtext, motion, formrules, contrast, keys) ==="
 for t in "${PURE_HELPER_TESTS[@]}"; do
     src="tests/pure_helpers/${t}.ae"; cfile="build/ph_${t}.c"; bin="build/ph_${t}"
-    if ! aetherc --lib "$ROOT" "$src" "$cfile" > "/tmp/ci_ph_${t}.log" 2>&1; then
+    if ! aetherc --lib "$ROOT" --lib "$ROOT/deps/ae2d" "$src" "$cfile" > "/tmp/ci_ph_${t}.log" 2>&1; then
         echo "  FAIL $t (compile)"; tail -15 "/tmp/ci_ph_${t}.log" | sed 's/^/       /'; FAIL=$((FAIL + 1)); continue
     fi
     if ! "$HOST_CC" "$cfile" $(ae cflags) -o "$bin" >> "/tmp/ci_ph_${t}.log" 2>&1; then
@@ -883,12 +873,12 @@ for cc in x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc; do
 done
 if [ -n "$W32_CC" ]; then
     w32_fail=0
-    # (vgcore/gl_win32.c: what vgcore.gl calls of OpenGL past 1.1, asked of
+    # (deps/ae2d/ae2d/gl_win32.c: what ae2d.gl calls of OpenGL past 1.1, asked of
     # the driver by name. Nothing else compiles it on a machine here.)
     for src in backend/aether_ui_win32.c \
                backend/aether_ui_test_server.c \
                backend/aether_ui_system_extras.c \
-               vgcore/gl_win32.c; do
+               deps/ae2d/ae2d/gl_win32.c; do
         # -O2 -c, not -fsyntax-only: -Wformat-truncation and the unused-
         # function check need the optimiser's flow analysis, and the MSYS2
         # build on win11 has it (a truncating snprintf passed -fsyntax-only
@@ -2311,7 +2301,7 @@ if [ "$SPEC_OK" -eq 1 ]; then
     run_server_test "$(EX_BIN gpuview_demo)" \
                     "$SCRIPT_DIR/tests/run_spec.sh" gpuview_demo || FAIL=$((FAIL + 1))
 
-    echo "-- Phase 5e21-scene: a vg picture, kept as records, drawn by vgcore.gpu in a gpuview --"
+    echo "-- Phase 5e21-scene: a vg picture, kept as records, drawn by ae2d.gpu in a gpuview --"
     UI_SPEC=gpuscene_demo/spec_gpuscene_demo \
     run_server_test "$(EX_BIN gpuscene_demo)" \
                     "$SCRIPT_DIR/tests/run_spec.sh" gpuscene_demo || FAIL=$((FAIL + 1))

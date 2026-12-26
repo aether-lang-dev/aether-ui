@@ -33,14 +33,14 @@ only the difference drawn.
   after, built and run turn about on it, took the same time (rects 53 and 53
   ms, strokes 50 and 51), so the slowness is the machine's on the day.
 - The other scenes are as they were at 514f7562 on the Mac and the N100,
-  within 2%, after the fill moved into `vgcore` (the page on the N100 is 6%
+  within 2%, after the fill moved into `ae2d` (the page on the N100 is 6%
   slower, 50.2 to 53.5, and its cause was not looked for).
 
 ## 2026-12-25, aether-ui 514f7562
 
 Before → now, the same machines and build flags. Before is the first table
 below (aether-ui f37794e4). Since then: paths and glyph outlines handed over
-as numbers; every fill by `vgcore.cover`, even-odd too; curves cut into the
+as numbers; every fill by `ae2d.cover`, even-odd too; curves cut into the
 chords their size asks for; a shadow's mask handed over as bytes; one colour
 stored without a blend where it covers a pixel whole; glyphs kept as masks; a
 gradient's colours worked out once a fill.
@@ -141,7 +141,7 @@ sending geometry as text, and to keep what does not change between draws.
 ## A scene as records (2026-12-25)
 
 `benchmarks/scene_bench.sh`, each machine alone. What the lines mean and the
-table of them are in `vgcore/README.md`. Raw, fastest and median, in
+table of them are in `deps/ae2d/README.md`. Raw, fastest and median, in
 microseconds:
 
 ```
@@ -189,7 +189,7 @@ given.
 ## The GPU consumer (2026-12-25)
 
 `benchmarks/gpu_bench.sh`, each machine alone: the same records drawn by
-`vgcore.draw` and by `vgcore.gpu` on that machine's OpenGL, a context with
+`ae2d.draw` and by `ae2d.gpu` on that machine's OpenGL, a context with
 no window. Microseconds, fastest then median; each GPU line ends with
 `glFinish`.
 
@@ -235,7 +235,7 @@ the straight sides once; with no sampling at all they are 5.5, which is
 what a cheaper estimate of a curved edge would be worth there.
 
 One number does not agree with the section above: the page drawn whole by
-`vgcore.draw` on the N100 is 47.1 ms in this program and 36.9 in
+`ae2d.draw` on the N100 is 47.1 ms in this program and 36.9 in
 `scene_bench`, on the same day, repeatably. It is the same call on the same
 records; the cause was not looked for. On the Mac the two agree (11.1 and
 11.3).

@@ -1,7 +1,7 @@
 // spec_gpuscene_demo.ae — a vg picture reaches the screen through the GPU
-// consumer of vgcore.scene.
+// consumer of ae2d.scene.
 //
-// The app keeps a vg picture as records and vgcore.gpu draws them with
+// The app keeps a vg picture as records and ae2d.gpu draws them with
 // OpenGL in a gpuview. What is asserted is read off the GPU: the app's
 // Probe reads one pixel of the middle card back from the framebuffer. And
 // what a change cost is the consumer's own account of it: a card that
@@ -26,7 +26,7 @@ main() {
     fw = spec.init()
     uidriver.wait_server()
 
-    spec.describe(fw, "a vg picture drawn by vgcore.gpu") {
+    spec.describe(fw, "a vg picture drawn by ae2d.gpu") {
         spec.it("the picture is there, or the app says it cannot be") callback {
             body = uidriver.get_body("/widgets")
             spec.assert_true(has_gpu() == 1 || string.contains(body, "no GPU surface on this backend") == 1,

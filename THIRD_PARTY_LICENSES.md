@@ -4,7 +4,7 @@ Code here that began as someone else's, with the licence it came under.
 
 ## font-zy
 
-`vgcore/cover.ae` is a port to Aether of the rasteriser in font-zy's
+`deps/ae2d/ae2d/cover.ae` is a port to Aether of the rasteriser in font-zy's
 `src/raster.zig` (the signed-area accumulation fill, which font-zy has from
 font-rs), from https://github.com/Youssef-Afella/font-zy at 30d94e2.
 

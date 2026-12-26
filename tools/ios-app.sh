@@ -95,7 +95,7 @@ fi
 
 # --- 2. the app + backend objects -------------------------------------------
 echo "[2/4] $APP for $TGT (UIKit backend, $CONTROL)"
-( cd "$ROOT" && "$AETHERC" "$SRC" "$OUT/obj/$APP.c" > "$OUT/aetherc.log" 2>&1 ) \
+( cd "$ROOT" && AETHER_LIB_DIR="${AETHER_LIB_DIR:+$AETHER_LIB_DIR:}$ROOT/deps/ae2d" "$AETHERC" "$SRC" "$OUT/obj/$APP.c" > "$OUT/aetherc.log" 2>&1 ) \
     || { tail -20 "$OUT/aetherc.log" >&2; exit 1; }
 INCS="$("$AE" cflags | tr ' ' '\n' | awk 'p{print;p=0;next} /^-idirafter$/{print;p=1;next} /^-I/{print}' | tr '\n' ' ')"
 OBJS=()

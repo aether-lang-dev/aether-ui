@@ -1,7 +1,7 @@
 // gpuscene_demo — a vg picture drawn by the GPU.
 //
 // The picture is ordinary vg: rectangles, shadows, text. It is kept as
-// records (vg.backend.records, vgcore.scene), and vgcore.gpu draws those
+// records (vg.backend.records, ae2d.scene), and ae2d.gpu draws those
 // records with OpenGL into a gpuview, with native labels and buttons beside
 // it. Nothing here calls OpenGL: the app says what the picture is, and the
 // consumer says what that cost.
@@ -22,9 +22,9 @@ import vg (rect, rrect, circle, text_anchored, fill, shadow)
 import vg.backend.records
 import vg.grammar.factories
 import vg.grammar.context
-import vgcore.scene
-import vgcore.gpu
-import vgcore.gl
+import ae2d.scene
+import ae2d.gpu
+import ae2d.gl
 import std.os (os_getenv)
 import std.string
 
@@ -62,8 +62,8 @@ struct Stage {
     h: int
     be: ptr        // vg.backend.records
     page: ptr      // the vg scene
-    g: ptr         // vgcore.gpu
-    dev: ptr       // vgcore.gl
+    g: ptr         // ae2d.gpu
+    dev: ptr       // ae2d.gl
 }
 
 // (the block after it builds into the scene)
@@ -162,7 +162,7 @@ main() {
 
                 vstack(8) {
                     width(250)
-                    text("vg, kept as records, drawn by vgcore.gpu")
+                    text("vg, kept as records, drawn by ae2d.gpu")
                     bind_text(text(""), cost)
                     bind_text(text(""), quads)
                     bind_text(text(""), sent)

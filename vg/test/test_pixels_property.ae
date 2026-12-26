@@ -27,7 +27,7 @@ import vg (rect, rrect, circle, line, path, text_anchored, g, fill, stroke, opac
            element_set_fill, element_set_opacity, element_set_text, node_element)
 import vg.backend.pixels
 import vg.backend.records
-import vgcore.draw as vgdraw
+import ae2d.draw as vgdraw
 import vg.grammar.factories
 import vg.grammar.element
 

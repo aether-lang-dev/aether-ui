@@ -13,7 +13,7 @@ import vg.geom.transform
 import std.string
 import std.map
 import std.math
-import vgcore.flatten
+import ae2d.flatten
 
 extern exit(code: int)
 extern malloc(size: int) -> ptr
@@ -235,7 +235,7 @@ main() {
     // ─── Cubic path flattens to what its size asks for ──────────
     // A single cubic from (0,0) to (30,0). The flattener emits an M
     // for the leading move + as many sampled line points as
-    // vgcore.flatten says this curve needs at this size (it was 16
+    // ae2d.flatten says this curve needs at this size (it was 16
     // whatever the size). So the points token stream has: empty, "M",
     // "0,0", then that many coords.
     a_cubic = map.new()

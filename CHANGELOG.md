@@ -57,15 +57,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   On macOS the main menu goes back to the bare application menu, which the
   system always shows. (RexxAE's Draw asked.)
 
-- **A GPU consumer of the scene records** (`vgcore/gpu.ae`), built to be
+- **A GPU consumer of the scene records** (`deps/ae2d/ae2d/gpu.ae`), built to be
   run like the format it reads. It turns a scene into instances, one quad
-  each, and asks nine operations of a device: `vgcore.gl` is that device on
+  each, and asks nine operations of a device: `ae2d.gl` is that device on
   OpenGL 3.3 core or ES 3.0, in a context the host has current, and
-  `vgcore.gpusoft` is it in plain memory, for a machine with no GPU and as
+  `ae2d.gpusoft` is it in plain memory, for a machine with no GPU and as
   the statement of what the shader works out. Rectangles (rounded or not),
   discs and rings are worked out in the shader, so one that moves, turns or
   changes colour costs its 112 bytes; paths, strokes, glyphs, gradients and
-  pictures are tiles drawn by `vgcore.draw` and kept by what they are a
+  pictures are tiles drawn by `ae2d.draw` and kept by what they are a
   picture of, so a frame after the first uploads nothing for what did not
   change shape. One program draws every kind: a run of items is one draw
   call. The device's picture is kept, so a frame is drawn by the scene's
@@ -74,25 +74,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `examples/gpuscene_demo` is a vg picture drawn this way in a `gpuview`.
   On the device in memory it is within 2 in 255 of the CPU's picture where
   tiles are used and within 17 on the curved edges the shader works out;
-  `vgcore/README.md` has the bounds, the numbers (the page at 1600 x 1200
+  `deps/ae2d/README.md` has the bounds, the numbers (the page at 1600 x 1200
   with its tiles kept: 0.49 ms against the CPU's 11.1 on the Mac, 3.6
   against 47.1 on an N100) and what is not written: a backdrop's blur is
   still read back and done on the CPU, and no device but OpenGL exists.
-  `vgcore.scene` gains `scene_shape_hash`, `scene_path_hash` and
-  `scene_paint_hash`; `vgcore.draw` gains `draw_tile` and `draw_clip_tile`;
+  `ae2d.scene` gains `scene_shape_hash`, `scene_path_hash` and
+  `scene_paint_hash`; `ae2d.draw` gains `draw_tile` and `draw_clip_tile`;
   `vg.backend.records` gains `records_glyphs`. vg's canvases are drawn as
   they were.
-- **A scene as records** (`vgcore/scene.ae`), a proposal built to be run:
+- **A scene as records** (`deps/ae2d/ae2d/scene.ae`), a proposal built to be run:
   what to draw held as flat arrays (items of 64 bytes, with transforms,
   paints, clips and resources by index) that several consumers read.
-  `vgcore.draw` draws them on the CPU, whole or only where the scene says it
-  changed; `vgcore.batch` gives the sequence and the runs a GPU would draw;
-  `vgcore.scenedump` prints them. Items are found by id from frame to frame,
+  `ae2d.draw` draws them on the CPU, whole or only where the scene says it
+  changed; `ae2d.batch` gives the sequence and the runs a GPU would draw;
+  `ae2d.scenedump` prints them. Items are found by id from frame to frame,
   the damage is up to 8 rectangles, a group moves by one transform written,
   and `scene_at` finds the item under a point. `vg.backend.records` is a vg
   backend that keeps a scene this way, held byte for byte against
   `vg.backend.pixels`, which is untouched and still what vg draws with.
-  `benchmarks/scene_bench.sh`; the trade-offs are in `vgcore/README.md`.
+  `benchmarks/scene_bench.sh`; the trade-offs are in `deps/ae2d/README.md`.
 
 - **A stall journal**: `ui.stall_watch(over_ms)`, or `AETHER_UI_STALLS=<ms>`
   with the driver, keeps the last 64 pieces of work that held the UI thread
@@ -126,14 +126,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   itself. `examples/clock_demo` and its spec run both ways.
 - **A live scene drawn by vg's own rasteriser redraws only what a frame
   changes.** Each drawing op's hash and pixel box are held against the frame
-  before (`vgcore.damage`, `pixels_damage_begin`); the rectangle that differs
+  before (`ae2d.damage`, `pixels_damage_begin`); the rectangle that differs
   is cleared and the ops reaching into it drawn again, to the byte what a
   full draw leaves (`test_pixels_property`). `vg_damage_frames(node)` counts
   a scene's frames that changed nothing, a part, everything. The page at
   1600x1200 on the Mac: 12.3 ms in full, 0.11 ms for a frame that changes
   nothing, 1.35 ms with one card recoloured. Scenes with live regions, and
   every scene by the toolkit's canvas, are drawn in full as before.
-- **`vgcore` holds the whole of filling a shape**: `outline` (a polyline's
+- **`ae2d` holds the whole of filling a shape**: `outline` (a polyline's
   fill and stroke, caps and joints), `paint` (one colour, linear and radial
   gradients, a row at a time), `surface` (premultiplied buffers, layers,
   pictures), `blur`, `pixmap` and `damage` beside `cover`, `flatten` and
@@ -180,7 +180,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not yet drawn, and are skipped when every shape has been.
 - **vg's own rasteriser keeps glyphs.** A filled text of ordinary size is put
   down glyph by glyph from masks made once for a face, a size and each quarter
-  of a pixel its pen can sit at (`vgcore.masks`: found by a number, kept in two
+  of a pixel its pen can sit at (`ae2d.masks`: found by a number, kept in two
   generations within 4 MB), in place of outlining and filling every glyph at
   every draw. A page of text at 400x300 is 2.4 times faster on a Mac mini. Its
   baseline now sits on a whole pixel row and each glyph on a quarter of a pixel
@@ -204,7 +204,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   kept by its element as base64 and decoded on every draw. A page with a few
   cards at 1600x1200 took 42 ms on a Mac mini and takes 19; the pixels are
   the same.
-- **A curve is cut into the chords its size asks for** (`vgcore.flatten`),
+- **A curve is cut into the chords its size asks for** (`ae2d.flatten`),
   on the toolkit's canvas and in vg's own rasteriser alike: a handful for an
   icon, dozens for a curve across a window, none further than a tenth of a
   pixel from the curve. It was 16 for every cubic and 4 for every curve of a
@@ -212,9 +212,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   can say how many pixels a backend draws to a unit (`ctx_set_drawn_scale`),
   which the own rasteriser's live scenes do, so a screen of scale 2 gets the
   chords of its pixels.
-- **`vgcore/`: the part of vg that stands by itself**, with nothing of the
+- **`deps/ae2d/ae2d/`: the part of vg that stands by itself**, with nothing of the
   toolkit or of vg's scene in it (`ci.sh` keeps it so). Its first module,
-  `vgcore.cover`, gives each pixel's exact covered area under the nonzero
+  `ae2d.cover`, gives each pixel's exact covered area under the nonzero
   rule: a port of font-zy's rasteriser (MIT, `THIRD_PARTY_LICENSES.md`).
   `vg.backend.pixels` fills with it in place of four sub-scanlines a row:
   strokes two to three times faster, edges exact, and a scene moved by whole
@@ -920,6 +920,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`vgcore/` is now `ae2d`, a package of its own** (`aether-lang-dev/ae2d`),
+  here as the git submodule `deps/ae2d`: the modules are `ae2d.scene`,
+  `ae2d.draw`, `ae2d.gpu` and the rest, with their history. It is a separate
+  repository so that a 3D engine can draw the same scenes without depending
+  on this toolkit, and this toolkit never depends on an engine.
+  **What a project built on aether-ui does:** `git submodule update --init`
+  in its aether-ui checkout, and add ae2d's root to the module path wherever
+  it gives aether-ui's: `--lib <aether-ui> --lib <aether-ui>/deps/ae2d`, or in
+  its own `aether.toml` `[dependencies]` and `[patch]` as aether-ui's has
+  them (a dependency's manifest does not reach its consumer, aether#2335).
+  `build.sh` adds it itself. Anything that imported `vgcore.x` imports
+  `ae2d.x`; there is no forwarding module.
 - **`vg/backend/gtk.ae` is `vg/backend/canvas.ae`** (`canvas_backend_new`,
   `canvas_backend_canvas_id`, `canvas_backend_redraw`). It was never GTK's
   alone: it is the one adapter from vg to aether-ui's canvas, which each

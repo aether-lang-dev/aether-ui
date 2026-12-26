@@ -1,0 +1,18 @@
+# aether-ui as the Aether toolchain sees it. What a program needs to link
+# comes from the modules it imports (ui/module.ae names the backend's sources
+# and libraries per platform), not from here.
+[package]
+name = "aether-ui"
+description = "A declarative widget toolkit for Aether: GTK4, AppKit, Win32, UIKit, Android"
+modules = "."
+
+# ae2d: the 2D kernel vg draws with, from the submodule under deps/
+# (git submodule update --init). A package of its own so that an engine can
+# use it without this toolkit. A dependency's manifest does not reach its
+# consumer (aether#2335): a project that builds on aether-ui names ae2d
+# itself, or adds --lib <aether-ui>/deps/ae2d.
+[dependencies]
+"github.com/aether-lang-dev/ae2d" = "0.1.0"
+
+[patch]
+"github.com/aether-lang-dev/ae2d" = "deps/ae2d"

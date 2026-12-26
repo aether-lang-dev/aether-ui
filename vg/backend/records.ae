@@ -2,9 +2,9 @@
 //
 // The fourth backend, beside record.ae (keeps the calls as text), canvas.ae
 // (the toolkit canvas) and pixels.ae (draws each op as it comes). This one
-// draws nothing as the ops come: it turns each into items of a vgcore.scene,
+// draws nothing as the ops come: it turns each into items of a ae2d.scene,
 // and a consumer of that scene draws afterwards. The one built in is
-// vgcore.draw, on the CPU.
+// ae2d.draw, on the CPU.
 //
 //   d = records.records_backend_new(w, h)
 //   sc = vg.scene_new(cx, d) …                  // as with any backend
@@ -47,11 +47,11 @@ import vg.backend.dispatch
 import vg.grammar.utils
 import vg.geom.polypath
 import vg.grammar.flatpath
-import vgcore.scene
-import vgcore.draw
-import vgcore.paint
-import vgcore.flatten
-import vgcore.damage
+import ae2d.scene
+import ae2d.draw
+import ae2d.paint
+import ae2d.flatten
+import ae2d.damage
 import vg.font
 
 extern malloc(size: int) -> ptr
@@ -63,9 +63,9 @@ const MITER_LIMIT: float = 4.0
 const GLYPH_MOST_EM: float = 64.0
 const GLYPH_FACES: int = 16
 
-// records_glyphs(drawer) — a vgcore.draw gets its glyph outlines from vg's
+// records_glyphs(drawer) — a ae2d.draw gets its glyph outlines from vg's
 // font module from now on: this backend's own drawer, and any other
-// consumer's that draws this backend's scene (vgcore.gpu's, which makes its
+// consumer's that draws this backend's scene (ae2d.gpu's, which makes its
 // tiles with one: records_glyphs(gpu.gpu_drawer(g))).
 records_glyphs(drawer: ptr) {
     draw.draw_glyph_source(drawer) callback |sink: ptr, face: ptr, gid: int, chords: int| {
@@ -84,8 +84,8 @@ records_glyphs(drawer: ptr) {
 struct RecBackend {
     w: int
     h: int
-    sc: ptr          // vgcore.scene
-    dr: ptr          // vgcore.draw
+    sc: ptr          // ae2d.scene
+    dr: ptr          // ae2d.draw
     disp: ptr        // the dispatch table this is behind (whose shape an op is)
     s: float         // device pixels to a unit of the ops
     pts: ptr         // floatarr: a parsed polyline (x, y pairs)

@@ -64,14 +64,14 @@ if grep -rqs "import contrib.avcodec" "$(dirname "$SOURCE")"; then
     # so all four are needed together.
     CONTRIB_LIBS="$CONTRIB_LIBS -laether_avcodec -lavcodec -lavformat -lavutil -lswscale -lswresample"
 fi
-# vgcore.gl calls OpenGL, and says what that links in its own `when
+# ae2d.gl calls OpenGL, and says what that links in its own `when
 # target.platform` lines, which `ae build` and aeb read and this script does
 # not. macOS already has it (the backend links the OpenGL framework); Windows
-# also needs the functions its opengl32 does not export (vgcore/gl_win32.c).
-if grep -rqs "import vgcore.gl" "$(dirname "$SOURCE")"; then
+# also needs the functions its opengl32 does not export (deps/ae2d/ae2d/gl_win32.c).
+if grep -rqs "import ae2d.gl" "$(dirname "$SOURCE")"; then
     case "$(uname -s)" in
         Darwin) ;;
-        MINGW*|MSYS*|CYGWIN*) CONTRIB_LIBS="$CONTRIB_LIBS $SCRIPT_DIR/vgcore/gl_win32.c -lopengl32" ;;
+        MINGW*|MSYS*|CYGWIN*) CONTRIB_LIBS="$CONTRIB_LIBS $SCRIPT_DIR/deps/ae2d/ae2d/gl_win32.c -lopengl32" ;;
         *) CONTRIB_LIBS="$CONTRIB_LIBS -lGL" ;;
     esac
 fi
@@ -107,7 +107,13 @@ case "$SOURCE" in
         C_FILE="$SOURCE"; EXTRA_INCLUDES="-I$SCRIPT_DIR/tests" ;;
     *)
         echo "Compiling $SOURCE -> $C_FILE"
-        "$AETHERC" "$SOURCE" "$C_FILE" ;;
+        # vg draws with ae2d, a package of its own under deps/ (a git
+        # submodule): its root joins the module search path.
+        if [ ! -f "$SCRIPT_DIR/deps/ae2d/ae2d/scene.ae" ]; then
+            echo "aether-ui: deps/ae2d is empty; run: git -C $SCRIPT_DIR submodule update --init" >&2
+            exit 1
+        fi
+        AETHER_LIB_DIR="${AETHER_LIB_DIR:+$AETHER_LIB_DIR:}$SCRIPT_DIR/deps/ae2d" "$AETHERC" "$SOURCE" "$C_FILE" ;;
 esac
 EXTRA_INCLUDES="${EXTRA_INCLUDES:-}"
 

@@ -5,8 +5,8 @@
 // glFinish, so it is the time until the picture is there, not until the
 // commands were handed over.
 //
-//   vg's page scene at 1600 x 1200 as records: drawn whole by vgcore.draw;
-//   by vgcore.gpu with every tile to make and upload (a first frame), and
+//   vg's page scene at 1600 x 1200 as records: drawn whole by ae2d.draw;
+//   by ae2d.gpu with every tile to make and upload (a first frame), and
 //   with its tiles kept (every frame after); one card's colour changed;
 //   nothing changed.
 //
@@ -21,10 +21,10 @@ import std.os (os_getenv)
 import std.longarr
 import std.mem
 import vg
-import vgcore.scene
-import vgcore.draw
-import vgcore.gpu
-import vgcore.gl
+import ae2d.scene
+import ae2d.draw
+import ae2d.gpu
+import ae2d.gl
 import vg.backend.records
 import vg.test.scenes (surface_poke, surface_rec, surface_rec_draw, surface_rec_give, surface_rec_backend)
 

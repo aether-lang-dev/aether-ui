@@ -18,7 +18,7 @@ cd "$(dirname "$0")/../.."
 mode="${1:-check}"
 out="${TRACE_OUT:-build}"
 mkdir -p "$out"
-aetherc --lib . vg/test/trace_pixels.ae "$out/trace_pixels.c" > "$out/trace_pixels.log" 2>&1 || { cat "$out/trace_pixels.log"; exit 1; }
+aetherc --lib . --lib deps/ae2d vg/test/trace_pixels.ae "$out/trace_pixels.c" > "$out/trace_pixels.log" 2>&1 || { cat "$out/trace_pixels.log"; exit 1; }
 # shellcheck disable=SC2046
 ${CC:-cc} -w ${TRACE_CFLAGS:--O2} "$out/trace_pixels.c" vg/test/text_metrics_stub.c $(ae cflags) -o "$out/trace_pixels" >> "$out/trace_pixels.log" 2>&1 || { tail -20 "$out/trace_pixels.log"; exit 1; }
 "$out/trace_pixels" | tr -d '\r' > "$out/trace_pixels.txt"

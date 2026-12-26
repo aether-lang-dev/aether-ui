@@ -49,7 +49,7 @@ import vg.grammar.rendering
 import vg.grammar.utils
 import vg.grammar.defs
 import vg.raster.rasterize
-import vgcore.blur
+import ae2d.blur
 import vg.geom.transform
 import vg.backend.dispatch
 

@@ -3,10 +3,10 @@
 // Two halves, each line "scenebench <what> … min_us= med_us=":
 //
 //   vg's page scene at 1600 x 1200, drawn by vg.backend.pixels (each op as
-//   it comes) and by vg.backend.records (ops into vgcore.scene records,
-//   then vgcore.draw): whole, with nothing changed, with one card changed.
+//   it comes) and by vg.backend.records (ops into ae2d.scene records,
+//   then ae2d.draw): whole, with nothing changed, with one card changed.
 //
-//   vgcore alone, a kept scene of 10,000 rounded rectangles in 100 groups,
+//   ae2d alone, a kept scene of 10,000 rounded rectangles in 100 groups,
 //   each group under a transform: made, settled, drawn, one group moved,
 //   one colour changed, a point looked up, sorted into a GPU's runs.
 //
@@ -18,9 +18,9 @@ import std.os (os_getenv)
 import std.longarr
 import std.mem
 import vg
-import vgcore.scene
-import vgcore.draw
-import vgcore.batch
+import ae2d.scene
+import ae2d.draw
+import ae2d.batch
 import vg.backend.records
 import vg.test.scenes (surface, surface_draw, surface_track, surface_draw_damage, surface_poke,
                        surface_rec, surface_rec_draw, surface_rec_backend)
