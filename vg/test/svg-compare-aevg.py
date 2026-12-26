@@ -17,7 +17,7 @@ For each SVG in the corpus, renders three ways and reports per-pixel MAE
 Produces a self-contained HTML report (sortable, worst-first) + CSVs.
 
 Adapted from cosyne/test/svg-compare.py (the TS CVG harness). The corpus is the
-same 208-file W3C/CVG set; default location is the cosyne test/svg dir.
+W3C SVG 1.1 tests in vg/test/w3c-svg11-testsuite.
 
 Usage:
   python3 aevg/test/svg-compare-aevg.py                 # all SVGs, loader only
@@ -49,7 +49,6 @@ RENDER_BIN = (_RENDER_DIR / 'svg_render_png.exe') if (_RENDER_DIR / 'svg_render_
              else (_RENDER_DIR / 'svg_render_png')
 BUILD_SH = AEVG_ROOT / 'build.sh'      # only used by the --transpile path (removed; that path is stale)
 
-# Default corpus: the cosyne 208-file W3C/CVG set. Override with --svg-dir.
 # MSYS2's python defaults stdout to cp1252, which cannot encode the U+2713
 # tick this harness prints per file. The run then dies with UnicodeEncodeError
 # on the FIRST SUCCESSFUL render -- i.e. it crashes precisely because things
@@ -61,18 +60,8 @@ try:
 except Exception:
     pass
 
-def _default_svg_dir():
-    # Path.home() raises RuntimeError when HOME/USERPROFILE are unset, which is
-    # exactly the case in a non-interactive `ssh box 'cmd'` shell on MSYS2. It
-    # used to be evaluated at import time, so the harness died before argparse
-    # could even see a --svg-dir that made it irrelevant.
-    try:
-        base = Path.home()
-    except RuntimeError:
-        base = Path(os.environ.get('HOME') or os.environ.get('USERPROFILE') or '.')
-    return base / 'scm' / 'tsyne' / 'tsyne' / 'cosyne' / 'test' / 'svg'
-
-DEFAULT_SVG_DIR = _default_svg_dir()
+# The W3C's own tests, in this repository. Another set: --svg-dir.
+DEFAULT_SVG_DIR = SCRIPT_DIR / 'w3c-svg11-testsuite' / 'svg'
 DEFAULT_OUTPUT = SCRIPT_DIR / 'screenshots' / 'svg-compare-aevg'
 
 SIZE = 400

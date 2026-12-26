@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **228 of the W3C's own SVG 1.1 tests, in `vg/test/w3c-svg11-testsuite`**
+  (W3C's files under W3C's licences, unmodified; see its LICENSE.md). vg's
+  rasteriser is scored on each against librsvg and `ci.sh` holds each to its
+  score. They replace the 14 styling tests that were here and a set of 208
+  drawings kept in another project, which the comparison script no longer
+  looks for.
 - **`apps/svg_bake`: an SVG baked into Aether source that needs only ae2d.**
   The SVG is read by AeVG's loader into scene records and written out by
   `ae2d.scenecode` as a module whose one function appends the picture to any

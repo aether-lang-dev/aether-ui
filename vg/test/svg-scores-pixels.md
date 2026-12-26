@@ -8,20 +8,23 @@ under 40 ok.
 
 ## The vendored files (checked in ci.sh)
 
-`svg-scores-pixels.csv`: the 14 W3C styling tests and the 7 files of
-`vg/test/svg`. 18 good, 2 ok, 1 diff (styling-css-04-f, the specificity gap
-that the canvas path has too). `ci.sh` fails when a file scores more than 1.0
-worse than its line. Taken on the lab's Linux machine with librsvg 2.63.4; the
-W3C files are mostly text, drawn here in the one vendored bold font and by
-librsvg in the machine's own, so another machine's librsvg will differ by more
-than the slack on those (`--slack`).
+`svg-scores-pixels.csv`, 2026-12-26: the 228 W3C tests of
+`w3c-svg11-testsuite` and the 7 files of `vg/test/svg`. 190 good, 21 ok, 22
+diff, 2 not drawn; mean 14.59. `ci.sh` fails when a file scores more than 1.0
+worse than its line. The diffs are gaps, kept in sight and not looked into one
+by one: patterns, `switch`, `symbol`, some masks and images, and
+styling-css-04-f (specificity) are the worst. Taken on the lab's Linux machine
+with librsvg 2.63.4; many of the files have text, drawn in a font of the
+machine's, so another machine's librsvg will differ by more than the slack on
+those (`--slack`).
 
-## The 208-file corpus (by hand)
+## The 208-file corpus (retired)
 
 `svg-corpus-pixels.csv`, 2026-12-25, with the exact-area fill under both
 rules (the mean was 5.21 with sub-scanlines, the counts the same). The corpus is tsyne's
 `cosyne/test/svg`: W3C tests mixed with pictures from many hands under many
-licences, which is why it is not in this repository.
+licences, which is why it was never in this repository. It is no longer used:
+the W3C tests above took its place on 2026-12-26. These are its last scores.
 
     python3 vg/test/svg-score-pixels.py --svg-dir DIR --csv vg/test/svg-corpus-pixels.csv
 

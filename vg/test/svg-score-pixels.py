@@ -20,11 +20,12 @@ better score passes and says so; --update then keeps it. librsvg's own
 drawing differs a little between its versions, which is what the slack is for.
 
 Exit 0 pass, 1 fail, 77 skipped (no rsvg-convert or Pillow)."""
-import argparse, csv, shutil, subprocess, sys, tempfile
+import argparse, csv, os, shutil, subprocess, sys, tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-VENDORED = [ROOT / 'vg' / 'test' / 'w3c-styling', ROOT / 'vg' / 'test' / 'svg']
+VENDORED = [ROOT / 'vg' / 'test' / 'w3c-svg11-testsuite' / 'svg', ROOT / 'vg' / 'test' / 'svg']
 BASELINE = ROOT / 'vg' / 'test' / 'svg-scores-pixels.csv'
 
 
@@ -80,7 +81,13 @@ def main():
     with tempfile.TemporaryDirectory() as t:
         tmp = Path(t)
         exe = build(tmp)
-        got = {f.name: score(exe, f, a.size, tmp) for f in files}
+        def one(f):
+            own = tmp / f.stem      # its two pictures, apart from its neighbours'
+            own.mkdir()
+            return f.name, score(exe, f, a.size, own)
+        # A few at once: each is two programs run to their end.
+        with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
+            got = dict(pool.map(one, files))
     good = sum(1 for v in got.values() if 0 <= v < 20)
     ok = sum(1 for v in got.values() if 20 <= v < 40)
     none = sum(1 for v in got.values() if v < 0)

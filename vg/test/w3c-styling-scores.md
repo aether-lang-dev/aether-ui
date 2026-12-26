@@ -1,6 +1,6 @@
 # W3C styling chapter — baseline scores (2026-07-19)
 
-`AEVG_SIZE=400 python3 vg/test/svg-compare-aevg.py --svg-dir vg/test/w3c-styling`
+`AEVG_SIZE=400 python3 vg/test/svg-compare-aevg.py --svg-dir vg/test/w3c-styling` (those files are now in `vg/test/w3c-svg11-testsuite`)
 MAE vs librsvg; good <20, ok <40.
 
 | test | MAE | verdict |

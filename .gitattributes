@@ -7,3 +7,6 @@
 # The reader now tolerates either terminator, but pin these to LF so the
 # checkout matches the repo and a Windows working copy does not diverge.
 tests/goldens/**/*.sig -text eol=lf
+
+# W3C's tests are kept to the byte.
+vg/test/w3c-svg11-testsuite/** -text
