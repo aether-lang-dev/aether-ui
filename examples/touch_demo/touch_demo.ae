@@ -1,0 +1,74 @@
+// Aether UI touch example: a canvas's pointer hooks and on_drag, by a finger.
+//
+// canvas_on_click, canvas_on_release, canvas_on_double_click and
+// canvas_on_move hear a finger as they hear the primary button, and a drag
+// that a second finger calls off ends with phase 2 and drag_cancelled() 1.
+// Each label counts what its hook heard, so a spec (or a person with a touch
+// screen) can see which did.
+//
+//   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server (9222).
+
+import ui
+import ui (window, text, root_vstack, canvas_create, canvas_on_click, canvas_on_release,
+    canvas_on_double_click, canvas_on_move, canvas_widget, on_drag, drag_cancelled,
+    ui_state_s, ui_set_s, bind_text, enable_test_server_root)
+import std.os (os_getenv)
+
+main() {
+    presses = 0
+    releases = 0
+    doubles = 0
+    moves = 0
+    began = 0
+    ended = 0
+    called_off = 0
+    pressed = ui_state_s("presses 0")
+    released = ui_state_s("releases 0")
+    doubled = ui_state_s("doubles 0")
+    moved = ui_state_s("moves 0")
+    dragged = ui_state_s("drags began 0 ended 0 called off 0")
+    cv = 0
+    pad = 0
+
+    main_root = root_vstack(6) {
+        text("Touch demo")
+        bind_text(text(""), pressed)
+        bind_text(text(""), released)
+        bind_text(text(""), doubled)
+        bind_text(text(""), moved)
+        cv = canvas_create(300, 120)
+        bind_text(text(""), dragged)
+        pad = canvas_create(300, 120)
+    }
+
+    canvas_on_click(cv) callback |x: float, y: float| {
+        presses = presses + 1
+        ui_set_s(pressed, "presses ${presses} at ${x as int},${y as int}")
+    }
+    canvas_on_release(cv) callback |x: float, y: float| {
+        releases = releases + 1
+        ui_set_s(released, "releases ${releases} at ${x as int},${y as int}")
+    }
+    canvas_on_double_click(cv) callback |_x: float, _y: float| {
+        doubles = doubles + 1
+        ui_set_s(doubled, "doubles ${doubles}")
+    }
+    canvas_on_move(cv) callback |x: float, y: float| {
+        moves = moves + 1
+        ui_set_s(moved, "moves ${moves} at ${x as int},${y as int}")
+    }
+    on_drag(canvas_widget(pad)) callback |phase: int, _x: float, _y: float| {
+        if phase == 0 { began = began + 1 }
+        if phase == 2 {
+            ended = ended + 1
+            if drag_cancelled() == 1 { called_off = called_off + 1 }
+        }
+        ui_set_s(dragged, "drags began ${began} ended ${ended} called off ${called_off}")
+    }
+
+    app = ui.app_create("Touch demo", 340, 440)
+    if os_getenv("AETHER_UI_TEST_PORT") != null {
+        enable_test_server_root(9222, main_root)
+    }
+    ui.app_start(app, main_root)
+}

@@ -21,16 +21,29 @@ void* aether_ui_vgfont_get(void) { return g_aeui_vgfont; }
 void aether_ui_vgfont_set(void* f) { g_aeui_vgfont = f; }
 
 /* The vg image element's decoder and the string->ptr cast (vg.image_bytes).
- * A pure-vg test feeds pixels directly (image_pixels), never bytes, so the
- * decoder answers "not an image"; the cast is the same identity the shared
- * system_extras.c gives. */
+ * There is no PNG reader in a pure-vg test, so the decoder knows one format
+ * of its own, for the SVG loader's <image> (test_loader): "AEPX", a width
+ * and a height as a byte each, which it answers with that many opaque red
+ * pixels. Anything else is "not an image". The cast is the same identity
+ * the shared system_extras.c gives. */
 #include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+static int g_aeui_stub_decodes = 0;
+int aeui_stub_decode_count(void) { return g_aeui_stub_decodes; }
 unsigned char* aether_ui_image_decode_rgba_impl(const unsigned char* data, int length,
                                                 int* out_w, int* out_h) {
-    (void)data; (void)length;
     if (out_w) *out_w = 0;
     if (out_h) *out_h = 0;
-    return 0;
+    g_aeui_stub_decodes++;
+    if (!data || length < 6 || memcmp(data, "AEPX", 4) != 0) return 0;
+    int w = data[4], h = data[5];
+    if (w < 1 || h < 1) return 0;
+    unsigned char* px = malloc((size_t)w * h * 4);
+    for (int i = 0; i < w * h; i++) { px[i*4] = 255; px[i*4+1] = 0; px[i*4+2] = 0; px[i*4+3] = 255; }
+    if (out_w) *out_w = w;
+    if (out_h) *out_h = h;
+    return px;
 }
 void* aether_ui_string_ptr(const char* s) { return (void*)s; }
 

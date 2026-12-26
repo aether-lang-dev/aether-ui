@@ -46,9 +46,15 @@ import vg.geom.bbox
 import vg.grammar.css
 import vg.grammar.element
 import vg.geom.transform
+import vg.grammar.raster
+import std.mem
+import std.fs
+import std.encoding
 
 extern malloc(size: int) -> ptr
 extern free(p: ptr)
+extern aether_ui_image_decode_rgba_impl(data: ptr, length: int, out_w: ptr, out_h: ptr) -> ptr
+extern aether_ui_string_ptr(s: string) -> ptr
 
 extern malloc(size: int) -> ptr
 
@@ -189,6 +195,10 @@ walk_node(ctx: ptr, backend: ptr, node_h: ptr) {
     }
     if string.equals(tag, "ellipse") == 1 {
         emit_ellipse(ctx, backend, attrs)
+        return
+    }
+    if string.equals(tag, "image") == 1 {
+        emit_image(ctx, backend, node_h, attrs)
         return
     }
 
@@ -334,6 +344,105 @@ emit_poly(ctx: ptr, backend: ptr, attrs: ptr, closed: int) {
     fresh = clone_attrs_replacing_points(attrs, d)
     _drawn(shapes.shape_path(ctx, backend, fresh))
     map.free(fresh)
+}
+
+// <image href x y width height>: a picture in the box, decoded once by the
+// toolkit (PNG, JPEG, GIF, BMP) and kept with the context. The href is a
+// `data:` URI in base64, or a file's path (`file://` or bare; a relative one
+// is the process's, there being no document to be relative to). Nothing is
+// fetched: an http(s) href draws nothing. preserveAspectRatio: "none"
+// stretches, "... slice" covers, anything else (the default, xMidYMid meet)
+// fits inside, and all are centred, whatever alignment is named.
+// image-rendering "pixelated" (or crisp-edges, optimizeSpeed) is honoured,
+// and opacity, the element's with its groups'. A clip-path or a filter on it
+// is not applied.
+emit_image(ctx: ptr, backend: ptr, node_h: ptr, attrs: ptr) {
+    el = _image_element(ctx, node_h, attrs)
+    if element.element_raster_pixels(el) == null { return }
+    st = style.resolve_style(ctx, attrs, "image", _attr_or(attrs, "class", ""))
+    disp, _d = map.get_string(st, "display")
+    hidden = 0
+    if disp != null { if string.equals(disp, "none") == 1 { hidden = 1 } }
+    vis, _v = map.get_string(st, "visibility")
+    if vis != null { if string.equals(vis, "hidden") == 1 { hidden = 1 } }
+    op = utils.style_num_default(st, "opacity", 1.0)
+    map.free(st)
+    if hidden == 1 { return }
+    if op <= 0.0 { return }
+    element.element_set_opacity(el, op)
+    fit = element.RASTER_CONTAIN
+    par = _attr_or(attrs, "preserveAspectRatio", "")
+    if string.starts_with(string.trim(par), "none") == 1 { fit = element.RASTER_STRETCH }
+    if string.index_of(par, "slice") >= 0 { fit = element.RASTER_COVER }
+    element.element_set_raster_fit(el, fit)
+    ir = _attr_or(attrs, "image-rendering", "")
+    px = 0
+    if string.equals(ir, "pixelated") == 1 || string.equals(ir, "crisp-edges") == 1 || string.equals(ir, "optimizeSpeed") == 1 { px = 1 }
+    element.element_set_raster_pixelated(el, px)
+    a = map.new()
+    _1 = map.put(a, "x", string.from_float(rendering.parse_len_x(ctx, _attr_or(attrs, "x", "0"))))
+    _2 = map.put(a, "y", string.from_float(rendering.parse_len_y(ctx, _attr_or(attrs, "y", "0"))))
+    w = rendering.parse_len_x(ctx, _attr_or(attrs, "width", "0"))
+    h = rendering.parse_len_y(ctx, _attr_or(attrs, "height", "0"))
+    // No size given: the picture's own, as SVG 2 has it.
+    if w <= 0.0 { w = element.element_raster_w(el) * 1.0 }
+    if h <= 0.0 { h = element.element_raster_h(el) * 1.0 }
+    _3 = map.put(a, "width", string.from_float(w))
+    _4 = map.put(a, "height", string.from_float(h))
+    tf, _t = map.get_string(attrs, "transform")
+    if tf != null { _5 = map.put(a, "transform", tf) }
+    raster.draw_image_el(ctx, backend, a, el)
+    map.free(a)
+}
+
+_attr_or(attrs: ptr, key: string, otherwise: string) -> string {
+    v, _ = map.get_string(attrs, key)
+    if v == null { return otherwise }
+    return v
+}
+
+// The element holding a node's decoded picture: made at its first painting,
+// with no pixels when the href is not one this can read, so that it is not
+// tried again at every frame.
+_image_element(ctx: ptr, node_h: ptr, attrs: ptr) -> ptr {
+    key = string.from_long(mem.ptr_to_long(node_h))
+    kept, _k = map.get(context.ctx_rasters(ctx), key)
+    if kept != null { return kept }
+    el = element.element_new(null)
+    _p = map.put(context.ctx_rasters(ctx), key, el)
+    href = _attr_or(attrs, "href", _attr_or(attrs, "xlink:href", ""))
+    href = string.trim(href)
+    if string.length(href) == 0 { return el }
+    if string.starts_with(href, "data:") == 1 {
+        comma = string.index_of(href, ",")
+        if comma < 0 { return el }
+        if string.index_of(string.substring(href, 0, comma), ";base64") < 0 { return el }
+        bytes, err = encoding.base64_decode(string.substring(href, comma + 1, string.length(href)))
+        if err != "" { return el }
+        _image_decode_into(el, aether_ui_string_ptr(bytes), string.length(bytes))
+        return el
+    }
+    if string.starts_with(href, "http:") == 1 || string.starts_with(href, "https:") == 1 { return el }
+    path = href
+    if string.starts_with(path, "file://") == 1 { path = string.substring(path, 7, string.length(path)) }
+    data, len, ferr = fs.read_binary(path)
+    if ferr != "" { return el }
+    _image_decode_into(el, aether_ui_string_ptr(data), len)
+    return el
+}
+
+_image_decode_into(el: ptr, data: ptr, len: int) {
+    if data == null || len <= 0 { return }
+    wh = malloc(8)
+    mem.set_int(wh, 0, 0)
+    mem.set_int(wh, 4, 0)
+    pix = aether_ui_image_decode_rgba_impl(data, len, wh, mem.long_to_ptr(mem.ptr_to_long(wh) + 4))
+    w = mem.get_int(wh, 0)
+    h = mem.get_int(wh, 4)
+    free(wh)
+    if pix == null { return }
+    if w <= 0 || h <= 0 { free(pix); return }
+    element.element_set_raster(el, pix, w, h, 1)
 }
 
 // <ellipse cx cy rx ry> (and <ellipse>-as-circle) → a two-arc <path>, so it
@@ -715,9 +824,21 @@ drawing_open(svg: string) -> ptr {
 drawing_free(p: ptr) {
     if p == null { return }
     d = p as *Drawing
+    _release_rasters(d.ctx)
     context.ctx_free(d.ctx, |g: ptr| { defs.gradient_free(g) }, |f: ptr| { free(f) }, |c: ptr| { defs.clip_path_free(c) })
     parser.node_free(d.root)
     free(p)
+}
+
+_release_rasters(ctx: ptr) {
+    m = context.ctx_rasters(ctx)
+    ks, _ = map.keys(m)
+    for (i = 0; i < map.keys_size(ks); i++) {
+        el, _e = map.get(m, map.keys_get(ks, i))
+        if el != null { element.element_release(el) }
+    }
+    map.keys_free(ks)
+    map.clear(m)
 }
 
 drawing_w(p: ptr) -> float { d = p as *Drawing; return d.w }

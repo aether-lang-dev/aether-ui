@@ -28,7 +28,7 @@
 
 exports (
     // Construction
-    new_context, mapping_new, ctx_adopt_defs, ctx_swap_nodes, ctx_path_store, ctx_set_path_store, ctx_drawn_scale, ctx_set_drawn_scale,
+    new_context, mapping_new, ctx_adopt_defs, ctx_swap_nodes, ctx_path_store, ctx_set_path_store, ctx_rasters, ctx_drawn_scale, ctx_set_drawn_scale,
 
     // Mapping accessors
     mapping_canvas_width, mapping_canvas_height,
@@ -141,6 +141,7 @@ struct AevgContext {
     when_stack: ptr         // std.list of `fn` predicates (closures)
     binding_regions: ptr    // std.list of *BindingRegion ptrs (bind.ae)
     path_store: ptr         // paths kept between paints (flatpath.ae), or null
+    rasters: ptr            // std.map node key→*AevgElement: the loader's decoded <image>s
     defined: int            // 1: its definitions are all registered; pass by them
     one_colour: string      // what every paint but "none" is drawn in, "" for its own
     drawn_scale: float      // how many pixels a backend draws to one canvas unit (1.0):
@@ -163,6 +164,7 @@ new_context(mapping_handle: @keep ptr) -> ptr {
     c.when_stack = list.new()
     c.binding_regions = list.new()
     c.path_store = null
+    c.rasters = map.new()
     c.one_colour = ""
     c.defined = 0
     c.drawn_scale = 1.0
@@ -188,6 +190,9 @@ new_context(mapping_handle: @keep ptr) -> ptr {
 ctx_drawn_scale(c: ptr) -> float { x = c as *AevgContext; return x.drawn_scale }
 ctx_set_drawn_scale(c: ptr, s: float) { x = c as *AevgContext; if s > 0.0 { x.drawn_scale = s } }
 ctx_path_store(c: ptr) -> ptr { x = c as *AevgContext; return x.path_store }
+// The pictures the SVG loader has decoded, by node: whoever made them lets
+// them go (loader.drawing_free), the context only the map.
+ctx_rasters(c: ptr) -> ptr { x = c as *AevgContext; return x.rasters }
 ctx_set_path_store(c: ptr, s: @keep ptr) { x = c as *AevgContext; x.path_store = s }
 
 ctx_set_mapping(c: ptr, m: @keep ptr) { x = c as *AevgContext; x.mapping = m }
@@ -213,6 +218,7 @@ ctx_free(c: ptr, gradient: fn, filter: fn, clip: fn) {
     list.free(x.tracked_elements)
     list.free(x.when_stack)
     list.free(x.binding_regions)
+    map.free(x.rasters)
     string_release(x.one_colour)
     free(c)
 }
@@ -248,6 +254,7 @@ ctx_adopt_defs(dst: ptr, src: ptr) {
     d.clip_paths = s.clip_paths
     d.nodes_by_id = s.nodes_by_id
     d.css_rules = s.css_rules
+    if map.size(d.rasters) == 0 { map.free(d.rasters); d.rasters = s.rasters }
     // Paths kept are found by their transform as well, so they go along too.
     if d.path_store == null { d.path_store = s.path_store }
 }

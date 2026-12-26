@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **AeVG's SVG loader draws `<image>`**: `vg.icon_open`, `load_svg` and
+  everything on them (`ui.svg`, the icons) show an `<image>` whose `href` (or
+  `xlink:href`) is a `data:` URI in base64 or a file's path (`file://` or
+  bare), decoded by the toolkit (PNG, JPEG, GIF, BMP) once and kept with the
+  drawing. `preserveAspectRatio` fits it inside (the default), stretches it
+  (`none`) or covers the box (`slice`), centred; `image-rendering`,
+  `opacity`, `transform` and a missing `width`/`height` (the picture's own
+  size) are honoured. Nothing is fetched: an http(s) href draws nothing, as
+  does anything that is not a picture, and the rest of the drawing is drawn.
+  The drawing code for a raster element moved from `vg/module.ae` to
+  `vg/grammar/raster.ae`, which `vg.image` and the loader share. Not yet: a
+  `clip-path` or filter on the image, an alignment other than the middle, and
+  the transpiler. `vg/test/test_loader.ae`. (RexxAE's Draw asked.)
+- **`drag_cancelled()`**: in an `on_drag` callback's phase 2, 1 when the drag
+  was called off and not let go: a second finger coming down on a touch
+  screen (GTK4), the toolkit taking the touch away (GTK4's `cancel`, UIKit's
+  cancelled pan, Android's `ACTION_CANCEL`), or the mouse capture lost to a
+  dialog or Alt+Tab (Win32). Every drag that begins ends with one phase 2, as
+  before, so no existing handler changes; one that commits on release can now
+  leave a called-off drag undone. On GTK4 a touch taken away used to end the
+  drag with no phase 2 at all. (RexxAE's Draw asked.)
 - **Dashed strokes in AeVG**: `dash("6 3")` and `dash_offset(2.0)` in a
   shape's block (`vg.dash(node, "6 3")` by handle), and SVG's
   `stroke-dasharray` and `stroke-dashoffset` in the loader, the transpiler
@@ -991,6 +1012,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **GTK4: a canvas's pointer hooks hear a finger.** `canvas_on_click`,
+  `canvas_on_release` and `canvas_on_double_click` passed button 1's press
+  and release only, and `canvas_on_move` pointer motion only, so a canvas
+  drawn on with them was not drawn on by touch: GTK4 makes no button event of
+  a touch. They now hear `GDK_TOUCH_BEGIN`, `_UPDATE` and `_END` of the touch
+  that stands for the pointer (the first finger; a second is not a click).
+  `examples/touch_demo` and `tests/touch_demo/touch_broadway.py`, which runs
+  the app on GTK's Broadway backend and sends it the touch events a tablet's
+  browser would, since Xvfb has no touch screen: real GDK touch events, with
+  no screen to touch. (Found by RexxAE's Draw, by reading.)
 - **`attach_menu_bar(0, bar)` in a `window { }` block did nothing on Win32.**
   The block runs before any application exists and the backend returned for
   an application it did not know; GTK4 and AppKit ignore the handle. 0 now

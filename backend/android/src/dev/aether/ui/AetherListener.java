@@ -177,7 +177,10 @@ final class AetherListener implements View.OnClickListener, TextWatcher,
             } else if (a == MotionEvent.ACTION_MOVE) {
                 AetherActivity.nativeEvent(handle, WDRAG, 1, pack(e.getRawX() - downX, e.getRawY() - downY), null);
             } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
-                AetherActivity.nativeEvent(handle, WDRAG, 2, pack(e.getRawX() - downX, e.getRawY() - downY), null);
+                // 3: taken away (a parent's scroll, the system), which the
+                // native side ends as a drag called off.
+                AetherActivity.nativeEvent(handle, WDRAG, a == MotionEvent.ACTION_UP ? 2 : 3,
+                                           pack(e.getRawX() - downX, e.getRawY() - downY), null);
             }
             return true;
         }

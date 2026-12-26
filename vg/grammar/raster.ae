@@ -1,0 +1,294 @@
+// vg/grammar/raster.ae — drawing a raster element: its box through the
+// transform, the fit of its pixels into it, its mask, and the blit, straight
+// or turned. vg.image draws with it, and so does the SVG loader's <image>.
+
+exports ( draw_image_el, box_bounds, crop_rgba )
+
+import std.string
+import std.math
+import std.map
+import std.mem
+import std.floatarr
+import vg.grammar.context
+import vg.grammar.element
+import vg.grammar.rendering
+import vg.backend.dispatch
+import vgcore.pixmap
+
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+extern lrint(x: float) -> long
+
+attr_f(a: ptr, key: string) -> float {
+    v, _af = map.get_string(a, key)
+    if v == null { return 0.0 }
+    parsed, e = string.to_float(v)
+    if e != "" { return 0.0 }
+    return parsed
+}
+
+put_f(m: ptr, k: string, v: float) {
+    _ = map.put(m, k, string.from_float(v))
+}
+
+// The canvas px a box element (an image, an icon) takes through the current
+// transform and its own, given to it for hit-testing.
+box_bounds(ctx: ptr, a: ptr, el: ptr) -> (float, float, float, float) {
+    tf, _tfe = map.get_string(a, "transform")
+    did_push = 0
+    if tf != null { rendering.push_transform_str(ctx, tf); did_push = 1 }
+    x = attr_f(a, "x")
+    y = attr_f(a, "y")
+    w = attr_f(a, "width")
+    h = attr_f(a, "height")
+    // The box's four corners through the transform, then their bounds.
+    p1_x, p1_y = rendering.map_xy(ctx, x, y)
+    p2_x, p2_y = rendering.map_xy(ctx, x + w, y)
+    p3_x, p3_y = rendering.map_xy(ctx, x, y + h)
+    p4_x, p4_y = rendering.map_xy(ctx, x + w, y + h)
+    min_x = p1_x; max_x = min_x
+    min_y = p1_y; max_y = min_y
+    cx = p2_x; cy = p2_y
+    if cx < min_x { min_x = cx }
+    if cx > max_x { max_x = cx }
+    if cy < min_y { min_y = cy }
+    if cy > max_y { max_y = cy }
+    cx = p3_x; cy = p3_y
+    if cx < min_x { min_x = cx }
+    if cx > max_x { max_x = cx }
+    if cy < min_y { min_y = cy }
+    if cy > max_y { max_y = cy }
+    cx = p4_x; cy = p4_y
+    if cx < min_x { min_x = cx }
+    if cx > max_x { max_x = cx }
+    if cy < min_y { min_y = cy }
+    if cy > max_y { max_y = cy }
+    if did_push == 1 { rendering.pop_transform(ctx) }
+    bx = min_x
+    by = min_y
+    bw = max_x - min_x
+    bh = max_y - min_y
+    element.element_set_bounds(el, bx, by, bw, bh)
+    if element.element_shape_type(el) == element.SHAPE_NONE {
+        element.element_set_shape_rect(el, x, y, w, h)
+    }
+    return bx, by, bw, bh
+}
+
+// draw_image_el(ctx, be, attrs, el) — map the box through the current
+// transform, fit the pixels into it, blit, and give the element the box's
+// canvas bounds for hit-testing. Shared by the eager verb and the flush.
+draw_image_el(ctx: ptr, be: ptr, a: ptr, el: ptr) {
+    bx, by, bw, bh = box_bounds(ctx, a, el)
+    // Turned, mirrored or slanted: fitted into a box of its own size standing
+    // straight at (0, 0), then drawn by where that box's corners are (at).
+    at = _turned_corners(ctx, a)
+    if at != null {
+        bx = 0.0
+        by = 0.0
+        bw = _length(floatarr.get_unchecked(at, 2), floatarr.get_unchecked(at, 3))
+        bh = _length(floatarr.get_unchecked(at, 4), floatarr.get_unchecked(at, 5))
+    }
+    _draw_image_in(ctx, be, el, bx, by, bw, bh, at)
+    if at != null { floatarr.free(at) }
+}
+
+_length(x: float, y: float) -> float { return math.sqrt(x * x + y * y) }
+
+// Where a box is on the canvas when its sides are not along it, or it is
+// mirrored: its top left, then the way along its top and down its left side,
+// as x and y. null for one that stands straight.
+_turned_corners(ctx: ptr, a: ptr) -> ptr {
+    tf, _e = map.get_string(a, "transform")
+    if tf != null { rendering.push_transform_str(ctx, tf) }
+    x = attr_f(a, "x")
+    y = attr_f(a, "y")
+    p1_x, p1_y = rendering.map_xy(ctx, x, y)
+    p2_x, p2_y = rendering.map_xy(ctx, x + attr_f(a, "width"), y)
+    p3_x, p3_y = rendering.map_xy(ctx, x, y + attr_f(a, "height"))
+    if tf != null { rendering.pop_transform(ctx) }
+    if math.abs_float(p2_y - p1_y) < 0.01 && math.abs_float(p3_x - p1_x) < 0.01 && p2_x >= p1_x && p3_y >= p1_y { return null }
+    at, _ = floatarr.new(6)
+    floatarr.set_unchecked(at, 0, p1_x)
+    floatarr.set_unchecked(at, 1, p1_y)
+    floatarr.set_unchecked(at, 2, p2_x - p1_x)
+    floatarr.set_unchecked(at, 3, p2_y - p1_y)
+    floatarr.set_unchecked(at, 4, p3_x - p1_x)
+    floatarr.set_unchecked(at, 5, p3_y - p1_y)
+    return at
+}
+
+// Draw the sw x sh window at (sx, sy) of `src` (pw x ph) where opts' x, y, w
+// and h put it: as they say, or turned with the box `at` tells of, bw x bh.
+_blit(ctx: ptr, be: ptr, el: ptr, opts: ptr, src: ptr, pw: int, ph: int,
+      sx: int, sy: int, sw: int, sh: int, at: ptr, bw: float, bh: float) {
+    if at == null {
+        _1 = map.put(opts, "pw", string.from_int(sw))
+        _2 = map.put(opts, "ph", string.from_int(sh))
+        if sw == pw && sh == ph {
+            _3 = dispatch.dispatch_image(be, opts, src, pw * ph * 4)
+            return
+        }
+        crop = crop_rgba(src, pw, sx, sy, sw, sh)
+        _4 = dispatch.dispatch_image(be, opts, crop, sw * sh * 4)
+        free(crop)
+        return
+    }
+    // One canvas px along the box's top, and one down its side.
+    ex = floatarr.get_unchecked(at, 2) / bw
+    ey = floatarr.get_unchecked(at, 3) / bw
+    fx = floatarr.get_unchecked(at, 4) / bh
+    fy = floatarr.get_unchecked(at, 5) / bh
+    dx = attr_f(opts, "x")
+    dy = attr_f(opts, "y")
+    dw = attr_f(opts, "w")
+    dh = attr_f(opts, "h")
+    ox = floatarr.get_unchecked(at, 0) + dx * ex + dy * fx
+    oy = floatarr.get_unchecked(at, 1) + dx * ey + dy * fy
+    // What of the canvas it is on.
+    x0 = math.floor(ox + _least(dw * ex) + _least(dh * fx)) as int
+    y0 = math.floor(oy + _least(dw * ey) + _least(dh * fy)) as int
+    x1 = math.ceil(ox + _most(dw * ex) + _most(dh * fx)) as int
+    y1 = math.ceil(oy + _most(dw * ey) + _most(dh * fy)) as int
+    m = context.ctx_mapping(ctx)
+    cw = math.ceil(context.mapping_canvas_width(m)) as int
+    ch = math.ceil(context.mapping_canvas_height(m)) as int
+    if x0 < 0 { x0 = 0 }
+    if y0 < 0 { y0 = 0 }
+    if x1 > cw { x1 = cw }
+    if y1 > ch { y1 = ch }
+    if x1 <= x0 || y1 <= y0 { return }
+    // Two pixels a canvas px, for a screen that has them, where the picture
+    // has as many to show.
+    f = 1
+    if sw / dw >= 1.5 || sh / dh >= 1.5 { f = 2 }
+    ow = (x1 - x0) * f
+    oh = (y1 - y0) * f
+    nearest = element.element_raster_pixelated(el)
+    key = "${pixmap.sum_bytes(src, pw * ph * 4)} ${pw} ${sx} ${sy} ${sw} ${sh} ${nearest} ${ox} ${oy} ${ex} ${ey} ${fx} ${fy} ${dw} ${dh} ${x0} ${y0} ${ow} ${oh}"
+    out = element.element_turned(el, key)
+    if out == null {
+        out = pixmap.turned(src, pw, sx, sy, sw, sh, nearest, (ox - x0) * f, (oy - y0) * f,
+            ex * dw / sw * f, ey * dw / sw * f, fx * dh / sh * f, fy * dh / sh * f, ow, oh)
+        if out == null { return }
+        element.element_set_turned(el, key, out)
+    }
+    put_f(opts, "x", x0 * 1.0)
+    put_f(opts, "y", y0 * 1.0)
+    put_f(opts, "w", (x1 - x0) * 1.0)
+    put_f(opts, "h", (y1 - y0) * 1.0)
+    _5 = map.put(opts, "pw", string.from_int(ow))
+    _6 = map.put(opts, "ph", string.from_int(oh))
+    _7 = map.put(opts, "pixelated", "0")
+    _8 = dispatch.dispatch_image(be, opts, out, ow * oh * 4)
+}
+_least(v: float) -> float { if v < 0.0 { return v }; return 0.0 }
+_most(v: float) -> float { if v > 0.0 { return v }; return 0.0 }
+
+// Fit the image's pixels into the box (bx, by, bw, bh) and draw them.
+_draw_image_in(ctx: ptr, be: ptr, el: ptr, bx: float, by: float, bw: float, bh: float, at: ptr) {
+    pix = element.element_raster_pixels(el)
+    pw = element.element_raster_w(el)
+    ph = element.element_raster_h(el)
+    if pix == null { return }
+    if pw <= 0 || ph <= 0 { return }
+    if bw <= 0.0 || bh <= 0.0 { return }
+    // Fit: the dest rect (dx, dy, dw, dh) and the source rect (sx, sy, sw, sh)
+    // in pixels; a source rect smaller than the buffer is cropped out first.
+    fit = element.element_raster_fit(el)
+    dx = bx; dy = by; dw = bw; dh = bh
+    sx = 0; sy = 0; sw = pw; sh = ph
+    fpw = pw / 1.0
+    fph = ph / 1.0
+    if fit == element.RASTER_CONTAIN {
+        sc = bw / fpw
+        if bh / fph < sc { sc = bh / fph }
+        dw = fpw * sc
+        dh = fph * sc
+        dx = bx + (bw - dw) / 2.0
+        dy = by + (bh - dh) / 2.0
+    }
+    if fit == element.RASTER_COVER {
+        sc = bw / fpw
+        if bh / fph > sc { sc = bh / fph }
+        sw = lrint(bw / sc) as int
+        sh = lrint(bh / sc) as int
+        if sw > pw { sw = pw }
+        if sh > ph { sh = ph }
+        if sw < 1 { sw = 1 }
+        if sh < 1 { sh = 1 }
+        sx = (pw - sw) / 2
+        sy = (ph - sh) / 2
+    }
+    if fit == element.RASTER_ORIGINAL {
+        if fpw <= bw {
+            dw = fpw
+            dx = bx + (bw - fpw) / 2.0
+        } else {
+            sw = lrint(bw) as int
+            if sw < 1 { sw = 1 }
+            sx = (pw - sw) / 2
+            dw = sw / 1.0
+        }
+        if fph <= bh {
+            dh = fph
+            dy = by + (bh - fph) / 2.0
+        } else {
+            sh = lrint(bh) as int
+            if sh < 1 { sh = 1 }
+            sy = (ph - sh) / 2
+            dh = sh / 1.0
+        }
+    }
+    opts = map.new()
+    put_f(opts, "x", dx)
+    put_f(opts, "y", dy)
+    put_f(opts, "w", dw)
+    put_f(opts, "h", dh)
+    ov = element.element_last_opacity(el)
+    if element.element_has_opacity(el) == 1 { if ov < 1.0 { put_f(opts, "opacity", ov) } }
+    if element.element_raster_pixelated(el) == 1 { _o3 = map.put(opts, "pixelated", "1") }
+    mask = element.element_mask_pixels(el)
+    if mask != null && element.element_mask_w(el) > 0 && element.element_mask_h(el) > 0 {
+        _draw_masked(ctx, be, el, opts, sx, sy, sw, sh, (dx - bx) / bw, (dy - by) / bh, (dx + dw - bx) / bw, (dy + dh - by) / bh, dw, dh, at, bw, bh)
+        map.free(opts)
+        return
+    }
+    _blit(ctx, be, el, opts, pix, pw, ph, sx, sy, sw, sh, at, bw, bh)
+    map.free(opts)
+}
+
+// Draw an image through its mask: the window (sx, sy, sw, sh) of its pixels,
+// which goes in the part (u0, v0)-(u1, v1) of its box, dw x dh canvas px. The
+// result is kept until the pixels, the mask or the sizes change.
+_draw_masked(ctx: ptr, be: ptr, el: ptr, opts: ptr, sx: int, sy: int, sw: int, sh: int,
+             u0: float, v0: float, u1: float, v1: float, dw: float, dh: float,
+             at: ptr, bw: float, bh: float) {
+    pix = element.element_raster_pixels(el)
+    pw = element.element_raster_w(el)
+    ph = element.element_raster_h(el)
+    mask = element.element_mask_pixels(el)
+    mw = element.element_mask_w(el)
+    mh = element.element_mask_h(el)
+    ow = pixmap.masked_size(sw, mw * (u1 - u0), dw)
+    oh = pixmap.masked_size(sh, mh * (v1 - v0), dh)
+    key = "${pixmap.sum_bytes(pix, pw * ph * 4)} ${pixmap.sum_bytes(mask, mw * mh * 4)} ${pw} ${ph} ${mw} ${mh} ${sx} ${sy} ${sw} ${sh} ${ow} ${oh} ${u0} ${v0} ${u1} ${v1} ${element.element_raster_pixelated(el)}"
+    out = element.element_masked(el, key)
+    if out == null {
+        out = pixmap.masked(pix, pw, sx, sy, sw, sh, element.element_raster_pixelated(el), mask, mw, mh, u0, v0, u1, v1, ow, oh)
+        element.element_set_masked(el, key, out)
+    }
+    _blit(ctx, be, el, opts, out, ow, oh, 0, 0, ow, oh, at, bw, bh)
+}
+
+// A sw x sh window of a pw-wide RGBA8 buffer, at (sx, sy), as a new buffer.
+crop_rgba(src: ptr, pw: int, sx: int, sy: int, sw: int, sh: int) -> ptr {
+    out = malloc(sw * sh * 4)
+    row = 0
+    while row < sh {
+        _c = mem.copy_at(out, (row * sw * 4) as long, src, (((sy + row) * pw + sx) * 4) as long, (sw * 4) as long)
+        row = row + 1
+    }
+    return out
+}
+

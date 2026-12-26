@@ -2544,7 +2544,9 @@ static LRESULT CALLBACK stack_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             // where the pointer is.
             if (g_drag_target && hwnd == g_drag_hwnd && (HWND)lp != hwnd) {
                 POINT s; GetCursorPos(&s);
+                aether_ui_drag_end_called_off(1);
                 w32_drag_track(hwnd, s, 2);
+                aether_ui_drag_end_called_off(0);
             }
             w32_reorder_capture_lost(hwnd, (HWND)lp);
             return DefWindowProcW(hwnd, msg, wp, lp);
@@ -9451,7 +9453,9 @@ static LRESULT CALLBACK w32_wdrag_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
         case WM_CAPTURECHANGED:
             if (g_drag_target && hwnd == g_drag_hwnd && (HWND)lp != hwnd) {
                 POINT s; GetCursorPos(&s);
+                aether_ui_drag_end_called_off(1);
                 w32_drag_track(hwnd, s, 2);
+                aether_ui_drag_end_called_off(0);
             }
             break;
         default: break;

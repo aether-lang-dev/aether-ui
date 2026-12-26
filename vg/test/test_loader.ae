@@ -12,8 +12,11 @@ import vg.backend.record
 import vg.grammar.context
 import std.string
 import std.math
+import std.fs
+import std.encoding
 
 extern exit(code: int)
+extern aeui_stub_decode_count() -> int
 
 assert_eq_int(label: string, got: int, want: int) {
     if got == want { println("  PASS: ${label} (${got})") }
@@ -183,6 +186,74 @@ main() {
     // The use silently no-ops; the rect still renders.
     assert_eq_int("missing ref: 1 call (rect)", record.backend_call_count(bk12), 1)
     assert_eq_str("missing ref: kind=rect",     record.backend_kind(bk12, 0), "rectangle")
+
+    // ─── <image>: a picture in its box ───────────────────────────
+    // The stub decoder (text_metrics_stub.c) reads "AEPX" w h: here 4x2.
+    // The default preserveAspectRatio fits it inside the 40x40 box, centred:
+    // 40 wide, 20 high, 10 down.
+    px = "data:application/x-aepx;base64,QUVQWAQC"
+    bk13 = record.backend_new()
+    svg13 = "<svg viewBox='0 0 100 100' width='100' height='100'><image href='${px}' x='10' y='20' width='40' height='40'/></svg>"
+    before = aeui_stub_decode_count()
+    _ctx13 = loader.load_svg(bk13, svg13, 100.0, 100.0)
+    assert_eq_int("image: 1 call", record.backend_call_count(bk13), 1)
+    assert_eq_str("image: kind", record.backend_kind(bk13, 0), "image")
+    assert_opt_near("image x", bk13, 0, "x", 10.0)
+    assert_opt_near("image y", bk13, 0, "y", 30.0)
+    assert_opt_near("image w", bk13, 0, "w", 40.0)
+    assert_opt_near("image h", bk13, 0, "h", 20.0)
+    assert_eq_str("image pw", record.backend_opt_get(bk13, 0, "pw"), "4")
+    assert_eq_str("image ph", record.backend_opt_get(bk13, 0, "ph"), "2")
+    assert_eq_int("image: decoded once", aeui_stub_decode_count() - before, 1)
+
+    // preserveAspectRatio none fills the box; slice crops to its shape
+    // (a 2x2 window of the 4x2 picture); opacity and a transform go along.
+    bk14 = record.backend_new()
+    svg14 = "<svg viewBox='0 0 100 100' width='100' height='100'><image xlink:href='${px}' x='10' y='20' width='40' height='40' preserveAspectRatio='none' opacity='0.5'/><g transform='translate(50 0)'><image href='${px}' x='0' y='0' width='40' height='40' preserveAspectRatio='xMidYMid slice'/></g></svg>"
+    _ctx14 = loader.load_svg(bk14, svg14, 100.0, 100.0)
+    assert_eq_int("image none+slice: 2 calls", record.backend_call_count(bk14), 2)
+    assert_opt_near("none y", bk14, 0, "y", 20.0)
+    assert_opt_near("none h", bk14, 0, "h", 40.0)
+    assert_opt_near("none opacity", bk14, 0, "opacity", 0.5)
+    assert_opt_near("slice x", bk14, 1, "x", 50.0)
+    assert_opt_near("slice w", bk14, 1, "w", 40.0)
+    assert_opt_near("slice h", bk14, 1, "h", 40.0)
+    assert_eq_str("slice pw", record.backend_opt_get(bk14, 1, "pw"), "2")
+    assert_eq_str("slice ph", record.backend_opt_get(bk14, 1, "ph"), "2")
+
+    // No width or height: the picture's own size. A file's path is read.
+    bk15 = record.backend_new()
+    raw, _re = encoding.base64_decode("QUVQWAQC")
+    _wrote = fs.write("/tmp/aeui_test_loader.aepx", raw)
+    svg15 = "<svg viewBox='0 0 100 100' width='100' height='100'><image href='${px}' x='1' y='1'/><image href='file:///tmp/aeui_test_loader.aepx' x='20' y='20' width='8' height='4'/></svg>"
+    _ctx15 = loader.load_svg(bk15, svg15, 100.0, 100.0)
+    assert_eq_int("image own size + file: 2 calls", record.backend_call_count(bk15), 2)
+    assert_opt_near("own size w", bk15, 0, "w", 4.0)
+    assert_opt_near("own size h", bk15, 0, "h", 2.0)
+    assert_opt_near("file x", bk15, 1, "x", 20.0)
+    assert_opt_near("file w", bk15, 1, "w", 8.0)
+
+    // What cannot be read draws nothing, and the rest of the drawing is
+    // drawn: a remote href (nothing is fetched), bytes that are no picture,
+    // base64 that is not, no href at all.
+    bk16 = record.backend_new()
+    svg16 = "<svg viewBox='0 0 100 100' width='100' height='100'><image href='https://example.com/a.png' width='10' height='10'/><image href='data:image/png;base64,QUJDRA==' width='10' height='10'/><image href='data:image/png;base64,!!!' width='10' height='10'/><image width='10' height='10'/><image href='/no/such/file.png' width='10' height='10'/><rect x='0' y='0' width='5' height='5'/></svg>"
+    _ctx16 = loader.load_svg(bk16, svg16, 100.0, 100.0)
+    assert_eq_int("unreadable images: 1 call (rect)", record.backend_call_count(bk16), 1)
+    assert_eq_str("unreadable images: kind=rectangle", record.backend_kind(bk16, 0), "rectangle")
+
+    // A drawing painted twice decodes its picture once.
+    dr = loader.drawing_open("<svg viewBox='0 0 10 10'><image href='${px}' width='10' height='10'/></svg>")
+    bk17 = record.backend_new()
+    sc17 = _ctx13
+    before = aeui_stub_decode_count()
+    loader.drawing_paint(dr, sc17, bk17, 0.0, 0.0, 50.0, 50.0, "")
+    loader.drawing_paint(dr, sc17, bk17, 0.0, 0.0, 50.0, 50.0, "")
+    assert_eq_int("drawing painted twice: 2 calls", record.backend_call_count(bk17), 2)
+    assert_eq_int("drawing painted twice: decoded once", aeui_stub_decode_count() - before, 1)
+    assert_opt_near("drawing image w", bk17, 0, "w", 50.0)
+    assert_opt_near("drawing image h", bk17, 0, "h", 25.0)
+    loader.drawing_free(dr)
 
     println("=== test_loader passed ===")
 }

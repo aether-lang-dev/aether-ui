@@ -11582,7 +11582,9 @@ static void JNICALL native_event(JNIEnv* env, jclass cls, jint handle, jint kind
             break;
         case AEUI_EV_WDRAG: {
             double px = (double)(short)((unsigned)b >> 16), py = (double)(short)(b & 0xFFFF);
-            aeui_drag_call(w->wdrag, a, aeui_px_to_dp(px), aeui_px_to_dp(py));
+            if (a == 3) aether_ui_drag_end_called_off(1);
+            aeui_drag_call(w->wdrag, a == 3 ? 2 : a, aeui_px_to_dp(px), aeui_px_to_dp(py));
+            aether_ui_drag_end_called_off(0);
             break;
         }
         case AEUI_EV_SURFACE:

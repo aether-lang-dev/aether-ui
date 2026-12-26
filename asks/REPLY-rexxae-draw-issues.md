@@ -73,3 +73,47 @@ What it does, so Draw need not find out by trying:
   calls: the fill, then the dashes (which carry a `strokeDasharray` opt).
 - Not dashed: the stroke of text, and a shape drawn through a filter or a
   raster clip.
+
+---
+
+# Second round: the two open issues as of RexxAE e7826df (2026-12-26)
+
+**Status:** RESOLVED, both.
+
+## A canvas's pointer hooks hear a mouse only (GTK4)
+
+Confirmed and fixed. Your reading was right: with real `GDK_TOUCH_*` events
+the old hooks heard nothing (`presses 0`, `releases 0`, `moves 0`), and a
+second finger ended an `on_drag` as if the first had been lifted.
+
+- `canvas_on_click`, `canvas_on_release` and `canvas_on_double_click` hear a
+  finger as they hear button 1, and `canvas_on_move` hears it moving. Only the
+  touch that stands for the pointer (the first finger down) is a click; a
+  second finger is left to `on_pinch`. Hover has no finger, as you say.
+- A drag called off: not a phase 3 but `drag_cancelled()`, read in the phase 2
+  callback. A phase 3 in place of the 2 would leave every handler written as
+  `if phase == 2 { ... }` with a drag that never ends, in aether-ui's own
+  datagrid headers and in every application. So a drag that begins always
+  ends with one phase 2, and `drag_cancelled()` is 1 there when a second
+  finger came down or GTK cancelled the gesture. Pointer.ae need not infer it
+  from the pinch that follows.
+
+Checked with real touch events, on cachyos (GTK 4.24): `examples/touch_demo`
+on GTK's Broadway backend, with `tests/touch_demo/touch_broadway.py` as the
+browser sending a tablet's touch events. It fails on eb17c47 and passes now;
+`ci.sh` runs it where `gtk4-broadwayd` is installed. Not run: a finger on a
+real screen, and GTK's `cancel` signal itself (Broadway has no touch cancel
+to send), which is the same code as the second-finger case but for where it
+is called from.
+
+## AeVG's SVG loader draws no `<image>`
+
+Fixed: the loader makes a picture of `<image href="data:image/png;base64,...">`
+and of a file's path, through the same drawing `vg.image` uses, so it is
+turned, scaled and faded as one. `preserveAspectRatio` none / meet / slice
+(centred whatever alignment is named), `image-rendering`, `opacity`,
+`transform`; no `width`/`height` is the picture's own size. It is decoded
+once for a drawing, not at every paint. Nothing is fetched over the network.
+Not done: `clip-path` and filters on an image, alignments other than the
+middle, and `<image>` in the transpiler. Draw's empty box can go, and a
+"place an image" command would now be seen.

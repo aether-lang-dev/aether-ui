@@ -435,6 +435,7 @@ node_bounds(node: ptr, parent_t: ptr) -> *Bounds {
     if string.equals(tag, "circle")   == 1 { return circle_bounds(node, local_t, sw) }
     if string.equals(tag, "ellipse")  == 1 { return ellipse_bounds(node, local_t, sw) }
     if string.equals(tag, "rect")     == 1 { return rect_bounds(node, local_t, sw) }
+    if string.equals(tag, "image")    == 1 { return rect_bounds(node, local_t, 0.0) }
     if string.equals(tag, "line")     == 1 { return line_bounds(node, local_t, sw) }
     if string.equals(tag, "polyline") == 1 { return poly_bounds(node, local_t, sw) }
     if string.equals(tag, "polygon")  == 1 { return poly_bounds(node, local_t, sw) }

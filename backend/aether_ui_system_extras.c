@@ -752,6 +752,11 @@ void aether_ui_on_pinch(int handle, void* boxed) {
 
 int aether_ui_pinch_wants(int handle) { return pinch_of(handle) != NULL; }
 
+/* on_drag: whether the phase 2 being told is a drag called off. */
+static int g_aeui_drag_called_off = 0;
+int  aether_ui_drag_cancelled(void) { return g_aeui_drag_called_off; }
+void aether_ui_drag_end_called_off(int on) { g_aeui_drag_called_off = on ? 1 : 0; }
+
 int aether_ui_pinch_tell(int handle, double scale, double x, double y) {
     AeuiPinch* p = pinch_of(handle);
     AeClosureLocal* c = p ? (AeClosureLocal*)p->closure : NULL;

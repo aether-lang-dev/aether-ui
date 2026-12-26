@@ -6347,8 +6347,12 @@ static void aeui_drag_call(AeClosure* c, int phase, double x, double y) {
             aeui_drag_call(g.closure, 1, t.x, t.y);
             break;
         case UIGestureRecognizerStateEnded:
-        case UIGestureRecognizerStateCancelled:
             aeui_drag_call(g.closure, 2, t.x, t.y);
+            break;
+        case UIGestureRecognizerStateCancelled:   // a call coming in, the system's own gesture
+            aether_ui_drag_end_called_off(1);
+            aeui_drag_call(g.closure, 2, t.x, t.y);
+            aether_ui_drag_end_called_off(0);
             break;
         default:
             break;

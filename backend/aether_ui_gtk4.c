@@ -9743,8 +9743,19 @@ static gboolean on_canvas_button_legacy(GtkEventControllerLegacy* c,
     (void)c;
     CanvasButtonHook* hook = (CanvasButtonHook*)data;
     GdkEventType t = gdk_event_get_event_type(ev);
-    if (t != hook->fires_on) return FALSE;
-    if (gdk_button_event_get_button(ev) != (hook->button ? hook->button : 1)) return FALSE;
+    /* A finger is the primary button: GTK4 makes no button event of a touch,
+       so the hooks hear GDK_TOUCH_BEGIN and _END themselves, of the touch
+       that stands for the pointer (the first finger down; a second is a
+       pinch's, not a click). */
+    if (t == GDK_TOUCH_BEGIN || t == GDK_TOUCH_END) {
+        if ((hook->button ? hook->button : 1) != 1) return FALSE;
+        if (!gdk_touch_event_get_emulating_pointer(ev)) return FALSE;
+        t = t == GDK_TOUCH_BEGIN ? GDK_BUTTON_PRESS : GDK_BUTTON_RELEASE;
+        if (t != hook->fires_on) return FALSE;
+    } else {
+        if (t != hook->fires_on) return FALSE;
+        if (gdk_button_event_get_button(ev) != (hook->button ? hook->button : 1)) return FALSE;
+    }
     if (aeui_ctx_debug()) {
         GdkDevice* dev = gdk_event_get_device(ev);
         fprintf(stderr, "aeui: canvas btn1 %s dev=%s src=%d time=%u\n",
@@ -9759,6 +9770,8 @@ static gboolean on_canvas_button_legacy(GtkEventControllerLegacy* c,
         /* GTK4 events carry no click count (GDK_2BUTTON_PRESS is gone), so
            pair presses by the toolkit's own double-click time and distance. */
         guint32 now = gdk_event_get_time(ev);
+        if (now == 0) now = (guint32)(g_get_monotonic_time() / 1000);   // an event with no time of its own
+        if (now == 0) now = 1;
         int dbl_ms = 400, dbl_px = 5;
         GtkSettings* st = gtk_widget_get_settings(hook->widget);
         if (st) g_object_get(st, "gtk-double-click-time", &dbl_ms,
@@ -9904,6 +9917,21 @@ static void on_canvas_move(GtkEventControllerMotion* ctrl, double x, double y,
     }
 }
 
+static gboolean on_canvas_touch_move(GtkEventControllerLegacy* c, GdkEvent* ev, gpointer data) {
+    if (gdk_event_get_event_type(ev) != GDK_TOUCH_UPDATE) return FALSE;
+    if (!gdk_touch_event_get_emulating_pointer(ev)) return FALSE;
+    GtkWidget* w = GTK_WIDGET(data);
+    CanvasState* cs = NULL;
+    for (int i = 0; i < canvas_state_count && !cs; i++)
+        if (aether_ui_get_widget(canvas_states[i].widget_handle) == w) cs = &canvas_states[i];
+    (void)c;
+    if (!cs || !cs->on_move || !cs->on_move->fn) return FALSE;
+    double x = 0, y = 0;
+    event_widget_coords(w, ev, &x, &y);
+    ((void(*)(void*, double, double))cs->on_move->fn)(cs->on_move->env, x, y);
+    return FALSE;
+}
+
 // Register a pointer-move hook on a canvas. The boxed Aether closure takes
 // (x: float, y: float) in canvas-local pixels — fired on every motion event.
 // Used for hover hit-testing (e.g. a status line tracking the item under the
@@ -9917,6 +9945,11 @@ void aether_ui_canvas_on_move_impl(int canvas_id, void* boxed_closure) {
     GtkEventController* motion = gtk_event_controller_motion_new();
     g_signal_connect(motion, "motion", G_CALLBACK(on_canvas_move), boxed_closure);
     gtk_widget_add_controller(w, motion);
+    /* A finger moving on the canvas: the motion controller hears pointer
+       motion only, so a click, moves and a release by touch had no moves. */
+    GtkEventController* touch = gtk_event_controller_legacy_new();
+    g_signal_connect(touch, "event", G_CALLBACK(on_canvas_touch_move), w);
+    gtk_widget_add_controller(w, touch);
 }
 
 // Relative motion: each motion's distance from the last one. While the
@@ -10584,9 +10617,50 @@ static void aeui_wdrag_tell(GtkGestureDrag* g, gpointer d, int phase, double x, 
     aeui_drag_call((AeClosure*)d, phase, x, y);
     aeui_wdragging = NULL;
 }
-static void on_wdrag_begin(GtkGestureDrag* g, double x, double y, gpointer d) { aeui_wdrag_tell(g, d, 0, x, y); }
-static void on_wdrag_update(GtkGestureDrag* g, double x, double y, gpointer d) { aeui_wdrag_tell(g, d, 1, x, y); }
-static void on_wdrag_end(GtkGestureDrag* g, double x, double y, gpointer d) { aeui_wdrag_tell(g, d, 2, x, y); }
+// Every drag that begins is ended, once: by its release, or called off. GTK
+// ends the gesture when a second finger comes down (it is a one-point
+// gesture), and tells of "cancel" and no "drag-end" when the touch is taken
+// away (GDK_TOUCH_CANCEL, another gesture claiming the sequence, a grab
+// broken). Both are a phase 2 with aether_ui_drag_cancelled() 1, at the last
+// offset the drag had.
+#define AEUI_WDRAG_LIVE "aeui-wdrag-live"
+#define AEUI_WDRAG_X "aeui-wdrag-x"
+#define AEUI_WDRAG_Y "aeui-wdrag-y"
+static void aeui_wdrag_keep(GtkGestureDrag* g, double x, double y) {
+    double* at = g_object_get_data(G_OBJECT(g), AEUI_WDRAG_X);
+    if (!at) {
+        at = g_new0(double, 2);
+        g_object_set_data_full(G_OBJECT(g), AEUI_WDRAG_X, at, g_free);
+    }
+    at[0] = x; at[1] = y;
+}
+static void aeui_wdrag_finish(GtkGestureDrag* g, gpointer d, double x, double y, int called_off) {
+    if (!g_object_get_data(G_OBJECT(g), AEUI_WDRAG_LIVE)) return;
+    g_object_set_data(G_OBJECT(g), AEUI_WDRAG_LIVE, NULL);
+    aether_ui_drag_end_called_off(called_off);
+    aeui_wdrag_tell(g, d, 2, x, y);
+    aether_ui_drag_end_called_off(0);
+}
+static void on_wdrag_begin(GtkGestureDrag* g, double x, double y, gpointer d) {
+    g_object_set_data(G_OBJECT(g), AEUI_WDRAG_LIVE, GINT_TO_POINTER(1));
+    aeui_wdrag_keep(g, 0.0, 0.0);
+    aeui_wdrag_tell(g, d, 0, x, y);
+}
+static void on_wdrag_update(GtkGestureDrag* g, double x, double y, gpointer d) {
+    aeui_wdrag_keep(g, x, y);
+    aeui_wdrag_tell(g, d, 1, x, y);
+}
+static void on_wdrag_end(GtkGestureDrag* g, double x, double y, gpointer d) {
+    /* Ended by a finger coming down, not by one going up: called off. */
+    GdkEvent* ev = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(g));
+    int called_off = ev && gdk_event_get_event_type(ev) == GDK_TOUCH_BEGIN;
+    aeui_wdrag_finish(g, d, x, y, called_off);
+}
+static void on_wdrag_cancel(GtkGesture* g, GdkEventSequence* seq, gpointer d) {
+    (void)seq;
+    double* at = g_object_get_data(G_OBJECT(g), AEUI_WDRAG_X);
+    aeui_wdrag_finish(GTK_GESTURE_DRAG(g), d, at ? at[0] : 0.0, at ? at[1] : 0.0, 1);
+}
 
 static void on_files_drag_over(GdkDrag* drag, gpointer data) {
     (void)data;
@@ -10721,6 +10795,7 @@ void aether_ui_on_drag_impl(int handle, void* boxed_closure) {
     g_signal_connect(drag, "drag-begin",  G_CALLBACK(on_wdrag_begin), boxed_closure);
     g_signal_connect(drag, "drag-update", G_CALLBACK(on_wdrag_update), boxed_closure);
     g_signal_connect(drag, "drag-end",    G_CALLBACK(on_wdrag_end), boxed_closure);
+    g_signal_connect(drag, "cancel",      G_CALLBACK(on_wdrag_cancel), boxed_closure);
     gtk_widget_add_controller(w, GTK_EVENT_CONTROLLER(drag));
     g_object_set_data(G_OBJECT(w), "aeui-wdrag", boxed_closure);
 }

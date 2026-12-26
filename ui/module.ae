@@ -180,7 +180,7 @@ exports (
     canvas_fill_text_turned, canvas_stroke_text_turned, canvas_width, canvas_height,
     canvas_group_begin, canvas_group_end, canvas_read_pixel,
     canvas_draw_image, canvas_draw_image_scaled, canvas_fill_linear_gradient, canvas_fill_radial_gradient,
-    on_hover, on_double_click, on_click, on_drag, drag_files, on_pinch, ondrag, pointer_cursor, pointer_shape,
+    on_hover, on_double_click, on_click, on_drag, drag_cancelled, drag_files, on_pinch, ondrag, pointer_cursor, pointer_shape,
     on_focus_change, onfocuschange, key_text, text_measure, text_measure_height, text_lines,
     remove_child, clear_children,
     enable_test_server, enable_test_server_root, seal_widget, seal_subtree,
@@ -1214,6 +1214,7 @@ extern aether_ui_canvas_render_range_rgba_impl(canvas_id: int, start: int, end: 
 
 extern aether_ui_on_hover_impl(handle: Widget, boxed_closure: ptr)
 extern aether_ui_on_drag_impl(handle: Widget, boxed_closure: ptr)
+extern aether_ui_drag_cancelled() -> int
 extern aether_ui_set_cursor_impl(handle: Widget, name: string)
 extern aether_ui_on_focus_change_impl(handle: Widget, boxed_closure: ptr)
 extern aether_ui_text_measure_impl(handle: Widget, text: string) -> int
@@ -14081,10 +14082,21 @@ on_hover(handle: Widget, handler: fn) -> Widget {
 //   on_drag(edge) callback |phase: int, x: float, y: float| {
 //       if phase == 2 { set_panel_width(w0 + x) }
 //   }
+//
+// Every drag that begins ends with one phase 2, and drag_cancelled() says, in
+// that callback, whether it was let go (0) or called off (1): a second finger
+// coming down on a touch screen (the pinch that follows is not this drag's),
+// the toolkit taking the touch away, the mouse capture lost to a dialog or
+// Alt+Tab on Windows. An editor that draws on release leaves what a called-off
+// drag began undone:
+//   if phase == 2 { if drag_cancelled() == 1 { forget_stroke() } else { keep_stroke() } }
+// GTK4, Win32, UIKit and Android tell of one; a mouse on AppKit has none.
 on_drag(handle: Widget, handler: fn) -> Widget {
     aether_ui_on_drag_impl(handle, box_closure(handler))
     return handle
 }
+
+drag_cancelled() -> int { return aether_ui_drag_cancelled() }
 
 // drag_files(paths): inside an on_drag callback, make this drag one of files,
 // to be let go in Finder, Explorer, Files or any program that takes them (this

@@ -97,6 +97,13 @@ void aether_ui_pinch_arm_impl(int handle);
 int  aether_ui_pinch_wants(int handle);
 int  aether_ui_pinch_tell(int handle, double scale, double x, double y);
 void aether_ui_pinch_forget(int handle);
+/* From inside an on_drag callback at phase 2: 1 when the drag did not end by
+ * its own release but was called off (a second finger down on a touch screen,
+ * the toolkit's gesture cancelled, the mouse capture taken away). A backend
+ * ends such a drag with aether_ui_drag_end_called_off(1) set round the
+ * closure's phase 2, so every drag that begins still ends. */
+int  aether_ui_drag_cancelled(void);
+void aether_ui_drag_end_called_off(int on);
 /* From inside an on_drag callback: the drag becomes one of these files (one a
  * line), to any program that takes files. 1 when it did. Headless, and when
  * the drag is the driver's, it is recorded ("drag:PATH\nPATH" in
