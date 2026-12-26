@@ -175,3 +175,30 @@ Checked: `canvasover_demo`'s spec on macOS, Linux and Windows; it fails on
 the previous Win32 backend (the right click and the overlay). The right click
 and the overlay were also seen fixed with a real pointer on the Windows
 desktop, the overlay in Vaector itself.
+
+---
+
+# Fourth round: the collaborator's round 6 (2026-12-26)
+
+**The overlay and the View popup that paint nothing on Win32: found, and it
+is not Vaector's or the collaborator's.** It is which Aether built the
+program. Built with 0.1034.0, as round 6 was, every aether-ui overlay, modal
+and toast is invisible on a real Windows screen; built with 0.1020.0, as my
+third-round runs were, they show, which is why I could not reproduce it.
+Windows allows a layered child window only to a program whose manifest names
+Windows 8 or later, and Aether's manifest names no version
+(`asks/aether-manifest-supported-os.md`). The reading in round 6 (siblings
+without `WS_CLIPSIBLINGS`) was the right remedy for the wrong cause: aether-ui
+now does exactly that where layered children cannot be had, and Vaector's
+properties card and View popup show on Windows 11 built with 0.1034.0.
+Until Aether's manifest is fixed a modal there has no dimming and nothing
+fades.
+
+**The touch check's two Win32 failures** (the Objects table 318 wide where
+375 was asked) were a Win32 gap: a size pinned inside a split pane did not
+push the pane. Fixed; Vaector's window test passes whole on Windows (117
+checks, 3 starts), the real right click among them.
+
+Still open here, from round 6: the GTK4 menu bar attached after the window
+is up, the driver's screenshot leaving a menu bar out, the Win32 file dialog
+that is not modal, the AppKit tab labels.

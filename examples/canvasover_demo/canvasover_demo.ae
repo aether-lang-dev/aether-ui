@@ -136,6 +136,9 @@ main() {
                         btn("Taller") callback {
                             if sc.side != null { ui.style_height(canvas_widget(vg.scene_canvas(sc.side)), 335) }
                         }
+                        btn("Wider") callback {
+                            if sc.side != null { ui.style_width(canvas_widget(vg.scene_canvas(sc.side)), 360) }
+                        }
                     }
                 }
             }

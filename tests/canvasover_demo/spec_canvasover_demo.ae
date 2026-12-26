@@ -62,6 +62,24 @@ main() {
             }
         }
 
+        // Along the divider's axis the pane has to make room: the divider
+        // gives way, or the window grows.
+        spec.it("a canvas in a tab's panel is as wide as style_width asks") callback {
+            side = uidriver.widget_id_last_of("canvas", "")
+            w0 = uidriver.widget_int_field_by_id(side, "w")
+            uidriver.click_widget(uidriver.widget_id_of("button", "Wider"))
+            _c = uidriver.wait_int_field_change(side, "w", w0, 30)
+            spec.assert_true(uidriver.widget_int_field_by_id(side, "w") >= 360, "at least 360 wide (it was ${w0}, is ${uidriver.widget_int_field_by_id(side, "w")})")
+        }
+
+        spec.it("a canvas in a tab's panel grows by what style_height asks") callback {
+            side = uidriver.widget_id_last_of("canvas", "")
+            h0 = uidriver.widget_int_field_by_id(side, "h")
+            uidriver.click_widget(uidriver.widget_id_of("button", "Taller"))
+            _c = uidriver.wait_int_field_change(side, "h", h0, 30)
+            spec.assert_eq(uidriver.widget_int_field_by_id(side, "h"), 335, "335 high (it was ${h0})")
+        }
+
         spec.it("an overlay keeps its size when the window is resized, and follows its corner") callback {
             uidriver.click_widget(uidriver.widget_id_of("button", "Properties"))
             spec.assert_true(uidriver.wait_body_contains("/widgets", "Properties of r1", 20), "the card is up")
@@ -78,14 +96,6 @@ main() {
             // As far right as the window's end went (a window under a bare X
             // server may take less than it was asked).
             spec.assert_eq(uidriver.widget_int_field_by_id(c, "x") - x0, win_w() - ww0, "it went with the window's end")
-        }
-
-        spec.it("a canvas in a tab's panel grows by what style_height asks") callback {
-            side = uidriver.widget_id_last_of("canvas", "")
-            h0 = uidriver.widget_int_field_by_id(side, "h")
-            uidriver.click_widget(uidriver.widget_id_of("button", "Taller"))
-            _c = uidriver.wait_int_field_change(side, "h", h0, 30)
-            spec.assert_eq(uidriver.widget_int_field_by_id(side, "h"), 335, "335 high (it was ${h0})")
         }
     }
     return spec.run_summary(fw)

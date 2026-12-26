@@ -1605,6 +1605,29 @@ static int w32_layout_stale(int h, unsigned gen) {
     return !w || w->dead || w->layout_gen != gen;
 }
 
+// A size pinned inside a split view's pane (style_width on a canvas in a tab
+// panel) is a size the pane must have along the divider's axis: GtkPaned
+// takes a child's size request as the least its side may be. The pane's
+// floor is then its natural size along that axis; a pane with nothing
+// pinned in it has none, and is whatever the divider gives it. What scrolls
+// pushes nothing out.
+static int w32_has_pin(HWND h, int vertical) {
+    Widget* w = widget_at(handle_for_hwnd(h));
+    if (!w || w->dead) return 0;
+    if ((vertical ? w->pref_height : w->pref_width) > 0) return 1;
+    if (w->kind == WK_SCROLLVIEW) return 0;
+    for (HWND c = GetWindow(h, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT))
+        if (w32_own_visible(c) && w32_has_pin(c, vertical)) return 1;
+    return 0;
+}
+static int w32_pane_floor(HWND pane, int vertical) {
+    Widget* w = widget_at(handle_for_hwnd(pane));
+    if (!w || !w32_has_pin(pane, vertical)) return 0;
+    int mw = 0, mh = 0;
+    measure_widget(w, &mw, &mh);
+    return vertical ? mh : mw;
+}
+
 static void stack_do_layout(HWND stack_hwnd) {
     int h = handle_for_hwnd(stack_hwnd);
     if (h == 0) return;
@@ -1779,6 +1802,13 @@ static void stack_do_layout(HWND stack_hwnd) {
             if (!pw) continue;
             int m = (orientation == 1) ? pw->min_height : pw->min_width;
             if (m <= 0) continue;
+            if (i == 0) { if (m > min_a) min_a = m; }
+            else        { if (m > min_b) min_b = m; }
+        }
+        // And what is pinned inside each (w32_pane_floor): Vaector's Objects
+        // canvas, asked to be 375 wide in a 318 px pane, stayed 318.
+        for (int i = 0; i < nchildren && i < 2; i++) {
+            int m = w32_pane_floor(children[i], orientation == 1);
             if (i == 0) { if (m > min_a) min_a = m; }
             else        { if (m > min_b) min_b = m; }
         }
@@ -3114,6 +3144,7 @@ static void w32_dark_menubar_underline(HWND hwnd) {
 }
 
 static int w32_overlay_follows(HWND child, int W, int H);
+static int w32_modal_click_outside(HWND host);
 static LRESULT CALLBACK app_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_UAHDRAWMENU || msg == WM_UAHDRAWMENUITEM) {
         if (w32_dark_menubar_draw(hwnd, msg, wp, lp)) return 0;
@@ -3124,6 +3155,9 @@ static LRESULT CALLBACK app_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         w32_dark_menubar_underline(hwnd);
         return r;
     }
+    // A click on the body under a modal that has no scrim (the body is
+    // switched off, so its clicks come here) is the click on the scrim.
+    if (msg == WM_LBUTTONDOWN && w32_modal_click_outside(hwnd)) return 0;
     switch (msg) {
         case WM_ERASEBKGND: {
             // What shows where no container does: the system ground, dark
@@ -8600,11 +8634,49 @@ static void w32_size_changed(Widget* w) {
     }
 }
 
+// A size changed inside a split view's pane, with the window up: if the two
+// panes' floors no longer fit the split view along its divider's axis, the
+// window grows by what is short, as a GTK window grows to its content's
+// minimum (and AppKit's, aeui_split_floors_above).
+static void w32_grow_for_pin(Widget* w, int vertical) {
+    if (!w->hwnd) return;
+    HWND top = GetAncestor(w->hwnd, GA_ROOT);
+    RECT laid;
+    if (!top || top == widget_holder || IsZoomed(top) || IsIconic(top)) return;
+    if (!GetClientRect(w->hwnd, &laid) || laid.right <= 0 || laid.bottom <= 0) return;   // not laid out yet
+    int more = 0;
+    for (HWND a = w->hwnd; a && a != top; a = GetParent(a)) {
+        HWND p = GetParent(a);
+        Widget* pw = widget_at(handle_for_hwnd(p));
+        if (!pw || pw->kind != WK_SPLITVIEW || (pw->stack.orientation == 1) != (vertical != 0)) continue;
+        int need = AEUI_SPLIT_DIV, panes = 0;
+        for (HWND c = GetWindow(p, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) {
+            if (!w32_own_visible(c)) continue;
+            int f = w32_pane_floor(c, vertical);
+            need += f > 24 ? f : 24;
+            panes++;
+        }
+        if (panes < 2) continue;
+        RECT cr;
+        GetClientRect(p, &cr);
+        int have = vertical ? cr.bottom - pw->stack.padding_top - pw->stack.padding_bottom
+                            : cr.right - pw->stack.padding_left - pw->stack.padding_right;
+        if (need - have > more) more = need - have;
+    }
+    if (more <= 0) return;
+    RECT r;
+    GetWindowRect(top, &r);
+    SetWindowPos(top, NULL, 0, 0, r.right - r.left + (vertical ? 0 : more),
+                 r.bottom - r.top + (vertical ? more : 0),
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 void aether_ui_set_width(int handle, int width) {
     Widget* w = widget_at(handle);
     if (!w || w->pref_width == width) return;
     w->pref_width = width;
     w32_size_changed(w);
+    w32_grow_for_pin(w, 0);
 }
 
 void aether_ui_set_height(int handle, int height) {
@@ -8612,6 +8684,7 @@ void aether_ui_set_height(int handle, int height) {
     if (!w || w->pref_height == height) return;
     w->pref_height = height;
     w32_size_changed(w);
+    w32_grow_for_pin(w, 1);
 }
 
 static void w32_apply_opacity(Widget* w, double v);
@@ -10893,6 +10966,12 @@ static void w32_overlay_spot(int anchor, int dx, int dy, int W, int H, int cw, i
     else             *y = (H - ch) / 2 + dy;
 }
 
+static int w32_is_overlay_card(HWND child) {
+    for (int i = 0; i < w32_overlay_count; i++)
+        if (w32_overlays[i].live && w32_overlays[i].content == child) return 1;
+    return 0;
+}
+
 // The window was resized to W x H: 1 if `child` is a live overlay's card,
 // which is moved to where its anchor now is and keeps its size.
 static int w32_overlay_follows(HWND child, int W, int H) {
@@ -10991,12 +11070,44 @@ int aether_ui_os_reduced_motion_check(void) {
     return on ? 0 : 1;
 }
 
+// Whether a CHILD window may be layered in this process. Windows allows it
+// only to a program whose manifest names Windows 8 or later as supported;
+// to any other, a layered child is a window that never shows. MinGW's
+// default manifest names them, and Aether's own (linked instead of it, for
+// UTF-8 paths) did not: every overlay, modal, scrim and toast of a program
+// built with it was there, took input and was invisible on a real screen,
+// with every driver spec passing. Asked of Windows once, by making one.
+static int w32_child_layers(void) {
+    static int known = -1;
+    if (known >= 0) return known;
+    ensure_win_init();
+    known = 0;
+    HWND probe = CreateWindowExW(WS_EX_LAYERED, L"STATIC", L"", WS_CHILD, 0, 0, 1, 1,
+                                 widget_holder, NULL, GetModuleHandleW(NULL), NULL);
+    if (probe) {
+        known = SetLayeredWindowAttributes(probe, 0, 255, LWA_ALPHA) ? 1 : 0;
+        DestroyWindow(probe);
+    }
+    if (getenv("AETHER_UI_DEBUG")) fprintf(stderr, "aeui: layered child windows: %s\n", known ? "yes" : "no");
+    return known;
+}
+static int w32_is_child(HWND h) { return (GetWindowLongW(h, GWL_STYLE) & WS_CHILD) != 0; }
+
 // Make a child HWND layered so SetLayeredWindowAttributes can fade its alpha.
 static void w32_make_layered(HWND h) {
     if (!h) return;
+    if (w32_is_child(h) && !w32_child_layers()) return;
     LONG ex = GetWindowLongW(h, GWL_EXSTYLE);
-    if (!(ex & WS_EX_LAYERED))
-        SetWindowLongW(h, GWL_EXSTYLE, ex | WS_EX_LAYERED);
+    if (ex & WS_EX_LAYERED) return;
+    SetWindowLongW(h, GWL_EXSTYLE, ex | WS_EX_LAYERED);
+    // A window that becomes layered gets a new, empty surface, and is not
+    // asked to paint it: it and everything in it has to be redrawn. In a
+    // program whose manifest names Windows 8 or later, where a child really
+    // is layered (Aether's has since 0.1021), an overlay's card and a popup
+    // of buttons were there, took clicks and typing, and showed nothing but
+    // the button the pointer was over. Without such a manifest the style is
+    // ignored on a child and nothing was lost, which is how this hid.
+    RedrawWindow(h, NULL, NULL, RDW_ERASE | RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
 }
 
 // Detach an overlay entry's windows for real (end state of a close, whether
@@ -11019,6 +11130,7 @@ static void w32_overlay_detach(Win32OverlayEntry* e) {
         DestroyWindow(e->scrim);
         e->scrim = NULL;
     }
+    HWND host = e->content ? GetParent(e->content) : NULL;
     if (e->content) {
         mark_subtree_dead(e->content);
         DestroyWindow(e->content);
@@ -11026,6 +11138,17 @@ static void w32_overlay_detach(Win32OverlayEntry* e) {
     }
     e->exiting = 0;
     e->live = 0;
+    // The body a scrimless modal switched off (no layered children) comes
+    // back when the last modal over it has gone.
+    if (host && e->modal && !w32_child_layers()) {
+        int still = 0;
+        for (int i = 0; i < w32_overlay_count; i++)
+            if (w32_overlays[i].live && w32_overlays[i].modal && w32_overlays[i].content
+                && GetParent(w32_overlays[i].content) == host) still = 1;
+        if (!still)
+            for (HWND sib = GetWindow(host, GW_CHILD); sib; sib = GetWindow(sib, GW_HWNDNEXT))
+                if (!w32_is_overlay_card(sib)) EnableWindow(sib, TRUE);
+    }
 }
 
 // WM_TIMER proc stepping an overlay's exit fade (content + scrim alpha) from
@@ -11173,7 +11296,7 @@ int aether_ui_overlay_open_impl(int win_handle, int content_handle,
     int W = cr.right - cr.left, H = cr.bottom - cr.top;
 
     // Scrim first so it sits BELOW the content in z-order.
-    if (modal) {
+    if (modal && w32_child_layers()) {
         HWND scrim = CreateWindowExW(WS_EX_LAYERED, SCRIM_CLASS, L"",
             WS_CHILD | WS_VISIBLE, 0, 0, W, H,
             host, NULL, GetModuleHandleW(NULL), NULL);
@@ -11231,7 +11354,23 @@ int aether_ui_overlay_open_impl(int win_handle, int content_handle,
     // every capture, however hard HWND_TOP tried. Layered siblings compose
     // in Z order. Owed until the window shows, like any other alpha
     // (w32_present_opacity).
-    w32_present_opacity(content, 1.0);
+    if (w32_child_layers()) {
+        w32_present_opacity(content, 1.0);
+    } else {
+        // No layered children in this process (w32_child_layers): the card
+        // is a plain child on top, and everything else at the window's root
+        // is told to keep off it, or the body paints over it at its next
+        // repaint. A modal has no scrim then, so the body is switched off
+        // under it instead and a click on it reaches the window, which
+        // dismisses (app_wnd_proc).
+        for (HWND sib = GetWindow(host, GW_CHILD); sib; sib = GetWindow(sib, GW_HWNDNEXT)) {
+            if (sib == content->hwnd) continue;
+            SetWindowLongW(sib, GWL_STYLE, GetWindowLongW(sib, GWL_STYLE) | WS_CLIPSIBLINGS);
+            if (modal && !w32_is_overlay_card(sib)) EnableWindow(sib, FALSE);
+        }
+        SetWindowPos(content->hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED);
+        RedrawWindow(content->hwnd, NULL, NULL, RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN);
+    }
     if (content->overlay_card) {
         HRGN rgn = CreateRoundRectRgn(0, 0, cw + 1, ch + 1,
                                       w32_px(content->hwnd, 20), w32_px(content->hwnd, 20));
@@ -11248,7 +11387,7 @@ void aether_ui_overlay_close_impl(int overlay_handle) {
     // A per-entry exit transition (and animation on): fade the content+scrim
     // alpha to 0 over trans_ms, holding exiting:1, then detach in the timer.
     // Everything else detaches immediately (same end-state as before).
-    if (e->trans_kind && e->trans_ms > 0 && !w32_anim_off() && e->content) {
+    if (e->trans_kind && e->trans_ms > 0 && !w32_anim_off() && e->content && w32_child_layers()) {
         w32_make_layered(e->content);
         SetLayeredWindowAttributes(e->content, 0, 255, LWA_ALPHA);
         e->exiting = 1;
@@ -11259,6 +11398,18 @@ void aether_ui_overlay_close_impl(int overlay_handle) {
         return;
     }
     w32_overlay_detach(e);
+}
+
+static int w32_modal_click_outside(HWND host) {
+    if (w32_overlay_count == 0 || w32_child_layers()) return 0;
+    for (int i = w32_overlay_count - 1; i >= 0; i--) {
+        Win32OverlayEntry* e = &w32_overlays[i];
+        if (!e->live || !e->modal || !e->content || GetParent(e->content) != host) continue;
+        if (e->on_dismiss && e->on_dismiss->fn) ((void(*)(void*))e->on_dismiss->fn)(e->on_dismiss->env);
+        aether_ui_overlay_close_impl(i + 1);
+        return 1;
+    }
+    return 0;
 }
 
 void aether_ui_overlay_set_on_dismiss_impl(int overlay_handle, void* boxed_closure) {
@@ -11324,6 +11475,7 @@ void aether_ui_overlay_set_material_impl(int overlay_handle, const char* kind) {
 
 const char* aether_ui_overlay_material_effective_impl(int overlay_handle) {
     Win32OverlayEntry* e = w32_overlay_at(overlay_handle);
+    if (!w32_child_layers()) return "none";   // no scrim can be shown: nothing is dimmed
     return (e && e->material) ? e->material : "dim";
 }
 
@@ -11505,6 +11657,7 @@ void aether_ui_widget_apply_css_impl(int handle, const char* property_css) {
 static void w32_present_opacity(Widget* w, double v) {
     HWND top = GetAncestor(w->hwnd, GA_ROOT);
     if (top && !IsWindowVisible(top)) { w->opacity_owed = 1; return; }
+    if (w32_is_child(w->hwnd) && !w32_child_layers()) return;   // cannot be shown see-through here
     w32_make_layered(w->hwnd);
     SetLayeredWindowAttributes(w->hwnd, 0, (BYTE)(v * 255.0), LWA_ALPHA);
 }

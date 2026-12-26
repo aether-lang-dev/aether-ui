@@ -1017,6 +1017,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Win32: overlays show in a program that cannot have layered child
+  windows.** Windows lets a child window be layered only in a program whose
+  manifest names Windows 8 or later, and Aether's own manifest (linked in
+  place of MinGW's default since it has had one) names none: built with
+  Aether 0.1034.0, every overlay's card, modal, scrim and toast was there,
+  took input, answered the driver, and showed nothing on a real screen. The
+  backend now asks Windows once (`w32_child_layers`). Where the answer is no,
+  a card is a plain child the rest of the window clips to, a modal has no
+  scrim (the body is disabled under it; a click on the body dismisses),
+  nothing fades, a child's `opacity()` is not shown, and
+  `overlay_material_effective` answers `"none"`. Where it is yes, nothing
+  changes. `asks/aether-manifest-supported-os.md` asks Aether for the
+  manifest. (Found by hand on RexxAE's Vaector.)
+- **Win32: a size pinned inside a split view's pane makes room for itself.**
+  A pane took its floor from its own `min_width` alone, so a canvas in a tab
+  panel asked to be 375 wide in a 318 px pane stayed 318. A pane with a
+  pinned size inside it is now at least its natural size along the divider's
+  axis, and a size changed with the window up grows the window by what the
+  two panes are short, as on GTK4 and AppKit.
 - **Win32: a real right click on an AeVG scene's canvas reaches
   `on_secondary_click`.** The canvas's own right-click hook, which every
   `live.vg` scene has, ended the `WM_RBUTTONUP` there, so the
