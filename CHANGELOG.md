@@ -1037,6 +1037,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **AppKit: many sizes set inside a split pane no longer freeze the app.**
+  Each `set_width` or `set_height` in a pane, with the window up, measured
+  both whole panes and laid the window out, so a page of n sized rows cost n
+  solves of n rows (a long Markdown page in Grove: over half an hour). The
+  split view's floor is now worked out once a turn of the run loop, only for
+  a size across the divider, only when the size changed, and not for what is
+  inside a scroll view. (Since 155d688f; found by Grove.)
+- **Win32: what is pinned in a split pane no longer stops the divider.** A
+  pane was held to the natural width of its content as soon as anything in it
+  had a width, and a grid gives its cells the width the pane has. A widget
+  asked to be bigger than its pane still gets its room (the divider gives
+  way, then the window grows), once, as it is asked; it is no floor after.
+  (Since 6144b139; found by Grove.) `examples/splitpins_demo` holds both.
 - **Win32: an item chosen from a popped menu runs.** `menu_popup` and
   `menu_popup_at` gave the menu the anchor's parent, a stack, as its owner,
   and a stack's window procedure takes `WM_COMMAND` for its child controls'

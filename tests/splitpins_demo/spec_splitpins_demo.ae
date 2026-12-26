@@ -1,0 +1,53 @@
+// spec_splitpins_demo.ae — sizes set inside a split view's panes.
+//
+// Both faults were found by Grove's own specs:
+//   - Win32: a pane could not be made narrower than what was pinned in it, or
+//     beside it, so a 1 px speck beside long names stopped the divider;
+//   - AppKit: each size set in a pane, with the window up, had both whole
+//     panes measured and the window laid out, so a page of n rows took n
+//     solves of n rows: half an hour for a long Markdown page.
+import std.spec
+import std.time
+import uidriver
+import std.string
+
+// The split view: the first one above the page's button.
+split() -> int {
+    p = uidriver.widget_int_field_by_id(uidriver.widget_id_of("button", "Build the page"), "parent")
+    while p > 0 && string.contains(uidriver.get_body("/widget/${p}"), "\"type\":\"splitview\"") == 0 {
+        p = uidriver.widget_int_field_by_id(p, "parent")
+    }
+    return p
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "sizes set inside a split view's panes") {
+        // Win32's alone: a GTK4 or AppKit label holds its pane to its width.
+        spec.it("a speck pinned beside long names does not hold the divider") callback {
+            if string.contains(uidriver.get_body("/system"), "\"toolkit\":\"win32\"") == 0 { return }
+            sv = split()
+            spec.assert_gt(sv, 0, "found the split view")
+            for (k = 0; k < 2; k++) {
+                px = 300 - k * 140
+                uidriver.post_ok("/widget/${sv}/split_position?px=${px}", "divider to ${px}")
+                ok = uidriver.wait_body_contains("/widget/${sv}", "\"splitPosition\":${px}", 30)
+                spec.assert_true(ok == 1, "at ${px} (${uidriver.widget_int_field_by_id(sv, "splitPosition")})")
+            }
+        }
+        spec.it("a page of 400 sized rows is built in a pane at once, and grows nothing") callback {
+            sv = split()
+            h0 = uidriver.widget_int_field_by_id(sv, "h")
+            long t0 = time.now_ms()
+            uidriver.click_widget(uidriver.widget_id_of("button", "Build the page"))
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "row 399", 200) == 1, "the last row is there")
+            long took = time.now_ms() - t0
+            spec.assert_true(took < 12000, "built in ${took} ms, under 12000 (it was 27000 on a fast Mac)")
+            spec.assert_true(uidriver.widget_int_field_by_id(sv, "h") == h0,
+                "the split view is as high as it was (${h0}, ${uidriver.widget_int_field_by_id(sv, "h")})")
+        }
+    }
+    return spec.run_summary(fw)
+}

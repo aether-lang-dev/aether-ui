@@ -1,0 +1,38 @@
+// splitpins_demo — sizes set inside a split view's panes: a 1 px speck beside
+// long names does not hold the divider, and a page of many sized rows built
+// in a scroll view while the window is up is quick, and grows nothing.
+// Driven by tests/splitpins_demo.
+import ui (window, vstack, hstack, text, btn, splitview, scrollview, weight, width,
+    height, clear_children, enable_test_server, NO_WIDGET)
+import std.os (os_getenv)
+
+main() {
+    page = NO_WIDGET
+    window("split pins demo", 800, 400) {
+        splitview("h") {
+            weight(1)
+            vstack(0) {
+                hstack(0) { width(1); height(1) }
+                for (i = 0; i < 4; i++) {
+                    text("a file with quite a long name, longer than its pane has room for, number ${i}")
+                }
+            }
+            vstack(4) {
+                scrollview() {
+                    weight(1)
+                    page = vstack(0) { text("empty") }
+                }
+                btn("Build the page") callback {
+                    clear_children(page)
+                    for (i = 0; i < 400; i++) {
+                        _r = hstack(page as int, 0) {
+                            height(18)
+                            text("row ${i}")
+                        }
+                    }
+                }
+            }
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}

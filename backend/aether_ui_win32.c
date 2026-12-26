@@ -1605,29 +1605,6 @@ static int w32_layout_stale(int h, unsigned gen) {
     return !w || w->dead || w->layout_gen != gen;
 }
 
-// A size pinned inside a split view's pane (style_width on a canvas in a tab
-// panel) is a size the pane must have along the divider's axis: GtkPaned
-// takes a child's size request as the least its side may be. The pane's
-// floor is then its natural size along that axis; a pane with nothing
-// pinned in it has none, and is whatever the divider gives it. What scrolls
-// pushes nothing out.
-static int w32_has_pin(HWND h, int vertical) {
-    Widget* w = widget_at(handle_for_hwnd(h));
-    if (!w || w->dead) return 0;
-    if ((vertical ? w->pref_height : w->pref_width) > 0) return 1;
-    if (w->kind == WK_SCROLLVIEW) return 0;
-    for (HWND c = GetWindow(h, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT))
-        if (w32_own_visible(c) && w32_has_pin(c, vertical)) return 1;
-    return 0;
-}
-static int w32_pane_floor(HWND pane, int vertical) {
-    Widget* w = widget_at(handle_for_hwnd(pane));
-    if (!w || !w32_has_pin(pane, vertical)) return 0;
-    int mw = 0, mh = 0;
-    measure_widget(w, &mw, &mh);
-    return vertical ? mh : mw;
-}
-
 static void stack_do_layout(HWND stack_hwnd) {
     int h = handle_for_hwnd(stack_hwnd);
     if (h == 0) return;
@@ -1802,13 +1779,6 @@ static void stack_do_layout(HWND stack_hwnd) {
             if (!pw) continue;
             int m = (orientation == 1) ? pw->min_height : pw->min_width;
             if (m <= 0) continue;
-            if (i == 0) { if (m > min_a) min_a = m; }
-            else        { if (m > min_b) min_b = m; }
-        }
-        // And what is pinned inside each (w32_pane_floor): Vaector's Objects
-        // canvas, asked to be 375 wide in a 318 px pane, stayed 318.
-        for (int i = 0; i < nchildren && i < 2; i++) {
-            int m = w32_pane_floor(children[i], orientation == 1);
             if (i == 0) { if (m > min_a) min_a = m; }
             else        { if (m > min_b) min_b = m; }
         }
@@ -8634,37 +8604,61 @@ static void w32_size_changed(Widget* w) {
     }
 }
 
-// A size changed inside a split view's pane, with the window up: if the two
-// panes' floors no longer fit the split view along its divider's axis, the
-// window grows by what is short, as a GTK window grows to its content's
-// minimum (and AppKit's, aeui_split_floors_above).
-static void w32_grow_for_pin(Widget* w, int vertical) {
+// A widget inside a split view's pane, with the window up, has been asked to
+// be bigger than the pane: the divider gives way, and where the other pane
+// has no more to give the window grows, as a GTK window grows to its
+// content's minimum. (Vaector's Objects canvas, asked to be 375 wide in a
+// 318 px pane, stayed 318.)
+//
+// Once, as it is asked, and for that widget alone. It is not a floor under
+// the pane from then on: a grid sets its cells to the width its pane has, so
+// a pane held to what is pinned in it could never be made narrower. What
+// scrolls pushes nothing out.
+static void w32_make_room(Widget* w, int vertical, int need) {
     if (!w->hwnd) return;
     HWND top = GetAncestor(w->hwnd, GA_ROOT);
-    RECT laid;
+    RECT r;
     if (!top || top == widget_holder || IsZoomed(top) || IsIconic(top)) return;
-    if (!GetClientRect(w->hwnd, &laid) || laid.right <= 0 || laid.bottom <= 0) return;   // not laid out yet
+    if (!GetClientRect(w->hwnd, &r) || r.right <= 0 || r.bottom <= 0) return;   // not laid out yet
+    if ((vertical ? r.bottom : r.right) >= need) return;   // it has that now
     int more = 0;
     for (HWND a = w->hwnd; a && a != top; a = GetParent(a)) {
         HWND p = GetParent(a);
         Widget* pw = widget_at(handle_for_hwnd(p));
-        if (!pw || pw->kind != WK_SPLITVIEW || (pw->stack.orientation == 1) != (vertical != 0)) continue;
-        int need = AEUI_SPLIT_DIV, panes = 0;
+        if (!pw || pw->kind == WK_SCROLLVIEW) break;
+        int pad = vertical ? pw->stack.padding_top + pw->stack.padding_bottom
+                           : pw->stack.padding_left + pw->stack.padding_right;
+        if (pw->kind != WK_SPLITVIEW || (pw->stack.orientation == 1) != (vertical != 0)) {
+            // Tabs pad their page too, and a child has its own margins.
+            Widget* aw = widget_at(handle_for_hwnd(a));
+            need += pad;
+            if (aw) need += vertical ? aw->margin_top + aw->margin_bottom : aw->margin_left + aw->margin_right;
+            continue;
+        }
+        GetClientRect(a, &r);
+        if ((vertical ? r.bottom : r.right) >= need) break;                     // it fits, so all above does
+        int index = 0, panes = 0, other = 24;
         for (HWND c = GetWindow(p, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) {
             if (!w32_own_visible(c)) continue;
-            int f = w32_pane_floor(c, vertical);
-            need += f > 24 ? f : 24;
+            Widget* cw = widget_at(handle_for_hwnd(c));
+            int least = !cw ? 0 : vertical ? cw->min_height : cw->min_width;
+            if (c == a) index = panes;
+            else if (least > other) other = least;
             panes++;
         }
-        if (panes < 2) continue;
-        RECT cr;
-        GetClientRect(p, &cr);
-        int have = vertical ? cr.bottom - pw->stack.padding_top - pw->stack.padding_bottom
-                            : cr.right - pw->stack.padding_left - pw->stack.padding_right;
-        if (need - have > more) more = need - have;
+        if (panes < 2) { need += pad; continue; }
+        GetClientRect(p, &r);
+        int have = (vertical ? r.bottom : r.right) - pad;
+        int all = need + AEUI_SPLIT_DIV + other;
+        int grow = all > have ? all - have : 0;
+        pw->split_pos_enc = 1 + (index == 0 ? need : have + grow - AEUI_SPLIT_DIV - need);
+        stack_do_layout(p);   // as split_set_position does
+        InvalidateRect(p, NULL, TRUE);
+        if (!grow) break;
+        more = grow;
+        need = all + pad;
     }
     if (more <= 0) return;
-    RECT r;
     GetWindowRect(top, &r);
     SetWindowPos(top, NULL, 0, 0, r.right - r.left + (vertical ? 0 : more),
                  r.bottom - r.top + (vertical ? more : 0),
@@ -8676,7 +8670,7 @@ void aether_ui_set_width(int handle, int width) {
     if (!w || w->pref_width == width) return;
     w->pref_width = width;
     w32_size_changed(w);
-    w32_grow_for_pin(w, 0);
+    w32_make_room(w, 0, width);
 }
 
 void aether_ui_set_height(int handle, int height) {
@@ -8684,7 +8678,7 @@ void aether_ui_set_height(int handle, int height) {
     if (!w || w->pref_height == height) return;
     w->pref_height = height;
     w32_size_changed(w);
-    w32_grow_for_pin(w, 1);
+    w32_make_room(w, 1, height);
 }
 
 static void w32_apply_opacity(Widget* w, double v);

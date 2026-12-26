@@ -3013,39 +3013,69 @@ static void aeui_split_floor(NSSplitView* sv) {
     }
 }
 
-// The split views `v` is in a pane of, each given its floor again: a size
-// inside the pane was changed while the window is up.
-static void aeui_split_floors_above(NSView* v) {
+// Split views whose floor is to be worked out again, all of them at once at
+// the end of this turn of the run loop. A floor is the fitting size of both
+// whole panes and then a layout, so doing it at each size set made building
+// a page of n sized rows in a pane n solves of a page of up to n rows: a long
+// Markdown page in Grove ran for half an hour.
+static NSHashTable* aeui_floor_dirty = nil;   /* weak */
+static BOOL aeui_floor_queued = NO;
+
+static void aeui_split_floors_flush(void) {
+    aeui_floor_queued = NO;
+    NSArray* all = [aeui_floor_dirty allObjects];
+    [aeui_floor_dirty removeAllObjects];
+    NSMutableSet* wins = [NSMutableSet set];
+    for (NSSplitView* sv in all) {
+        if (![sv window]) continue;
+        for (NSView* pane in [sv subviews]) aeui_pane_cross_min(pane);
+        aeui_split_floor(sv);
+        [wins addObject:[sv window]];
+    }
+    for (NSWindow* win in wins) {
+        [[win contentView] layoutSubtreeIfNeeded];
+        // The window's body is held to the window, not the window to its body,
+        // so a floor the body cannot meet is met by the window growing by what
+        // is short, as a GTK window grows to its content's minimum. Its top
+        // left stays where it is.
+        CGFloat more_w = 0, more_h = 0;
+        for (NSSplitView* sv in all) {
+            if ([sv window] != win) continue;
+            NSLayoutConstraint* c = objc_getAssociatedObject(sv, "aeui_split_floor");
+            if (!c) continue;
+            CGFloat short_by = c.constant - ([sv isVertical] ? sv.frame.size.height : sv.frame.size.width);
+            if ([sv isVertical]) { if (short_by > more_h) more_h = short_by; }
+            else if (short_by > more_w) more_w = short_by;
+        }
+        if (more_w > 0.5 || more_h > 0.5) {
+            NSRect f = [win frame];
+            f.size.width += ceil(more_w);
+            f.size.height += ceil(more_h);
+            f.origin.y -= ceil(more_h);
+            [win setFrame:f display:YES];
+            [[win contentView] layoutSubtreeIfNeeded];
+        }
+    }
+}
+
+// The split views `v` is in a pane of are to have their floors again: a size
+// inside the pane was changed while the window is up. Only those the size is
+// ACROSS the divider of (a height, for panes side by side), and none beyond a
+// scroll view: what scrolls pushes nothing out.
+static void aeui_split_floors_above(NSView* v, int vertical) {
     aeui_pane_cross_min(v);
     if (![v window]) return;
     for (NSView* a = v; [a superview]; a = [a superview]) {
-        if (![[a superview] isKindOfClass:[NSSplitView class]]) continue;
-        for (NSView* pane in [[a superview] subviews]) aeui_pane_cross_min(pane);
-        aeui_split_floor((NSSplitView*)[a superview]);
-    }
-    NSWindow* win = [v window];
-    [[win contentView] layoutSubtreeIfNeeded];
-    // The window's body is held to the window, not the window to its body,
-    // so a floor the body cannot meet is met by the window growing by what
-    // is short, as a GTK window grows to its content's minimum. Its top
-    // left stays where it is.
-    CGFloat more_w = 0, more_h = 0;
-    for (NSView* a = v; [a superview]; a = [a superview]) {
-        if (![[a superview] isKindOfClass:[NSSplitView class]]) continue;
-        NSSplitView* sv = (NSSplitView*)[a superview];
-        NSLayoutConstraint* c = objc_getAssociatedObject(sv, "aeui_split_floor");
-        if (!c) continue;
-        CGFloat short_by = c.constant - ([sv isVertical] ? sv.frame.size.height : sv.frame.size.width);
-        if ([sv isVertical]) { if (short_by > more_h) more_h = short_by; }
-        else if (short_by > more_w) more_w = short_by;
-    }
-    if (more_w > 0.5 || more_h > 0.5) {
-        NSRect f = [win frame];
-        f.size.width += ceil(more_w);
-        f.size.height += ceil(more_h);
-        f.origin.y -= ceil(more_h);
-        [win setFrame:f display:YES];
-        [[win contentView] layoutSubtreeIfNeeded];
+        NSView* up = [a superview];
+        if ([up isKindOfClass:[NSScrollView class]]) break;
+        if (![up isKindOfClass:[NSSplitView class]] || [(NSSplitView*)up isVertical] != (vertical != 0)) continue;
+        if (!aeui_floor_dirty) aeui_floor_dirty = [NSHashTable weakObjectsHashTable];
+        [aeui_floor_dirty addObject:up];
+        if (!aeui_floor_queued) {
+            aeui_floor_queued = YES;
+            // The main queue, so it is done before the driver's next request.
+            dispatch_async(dispatch_get_main_queue(), ^{ aeui_split_floors_flush(); });
+        }
     }
 }
 
@@ -3066,7 +3096,7 @@ static void aeui_pin_size(NSView* v, const char* key, int px, int vertical) {
     [v setNeedsLayout:YES];
     NSView* root = [v superview] ?: v;
     [root layoutSubtreeIfNeeded];
-    aeui_split_floors_above(v);
+    aeui_split_floors_above(v, vertical);
 }
 
 void aether_ui_set_width_impl(int handle, int px) {
@@ -5960,19 +5990,19 @@ void aether_ui_set_width(int handle, int width) {
                     && widget_weights[handle - 1] > 0);
     if (weighted) {
         NSLayoutConstraint* old = aeui_own_size(v, NSLayoutAttributeWidth, @"aeui-flexmin");
-        if (old) { old.constant = width; aeui_split_floors_above(v); return; }
+        if (old) { if (old.constant != width) { old.constant = width; aeui_split_floors_above(v, 0); } return; }
         NSLayoutConstraint* mn =
             [v.widthAnchor constraintGreaterThanOrEqualToConstant:width];
         [mn setIdentifier:@"aeui-flexmin"];
         mn.active = YES;
-        aeui_split_floors_above(v);
+        aeui_split_floors_above(v, 0);
     } else {
         NSLayoutConstraint* old = aeui_own_size(v, NSLayoutAttributeWidth, @"aeui-width");
-        if (old) { old.constant = width; aeui_split_floors_above(v); return; }
+        if (old) { if (old.constant != width) { old.constant = width; aeui_split_floors_above(v, 0); } return; }
         NSLayoutConstraint* eq = [v.widthAnchor constraintEqualToConstant:width];
         [eq setIdentifier:@"aeui-width"];
         eq.active = YES;
-        aeui_split_floors_above(v);
+        aeui_split_floors_above(v, 0);
     }
 }
 
@@ -5981,11 +6011,11 @@ void aether_ui_set_height(int handle, int height) {
     if (!v) return;
     [v setTranslatesAutoresizingMaskIntoConstraints:NO];
     NSLayoutConstraint* old = aeui_own_size(v, NSLayoutAttributeHeight, @"aeui-height");
-    if (old) { old.constant = height; aeui_split_floors_above(v); return; }
+    if (old) { if (old.constant != height) { old.constant = height; aeui_split_floors_above(v, 1); } return; }
     NSLayoutConstraint* eq = [v.heightAnchor constraintEqualToConstant:height];
     [eq setIdentifier:@"aeui-height"];
     eq.active = YES;
-    aeui_split_floors_above(v);
+    aeui_split_floors_above(v, 1);
 }
 
 // Implicit-transition lookups — defined with apply_css, which records them.
