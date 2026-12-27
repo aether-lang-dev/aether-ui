@@ -540,9 +540,9 @@ jobs:
       # directly rather than via bootstrap.sh, which would also run a build.
       - name: Install the Aether toolchain
         run: |
-          curl -fsSL https://raw.githubusercontent.com/aether-lang-dev/aether/main/get.sh \
+          curl -fsSL --retry 5 --retry-all-errors https://raw.githubusercontent.com/aether-lang-dev/aether/main/get.sh \
             | PREFIX="$HOME/.local" sh
-          curl -fsSL https://raw.githubusercontent.com/aether-lang-dev/aeb/main/install.sh \
+          curl -fsSL --retry 5 --retry-all-errors https://raw.githubusercontent.com/aether-lang-dev/aeb/main/install.sh \
             | PREFIX="$HOME/.local" sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
@@ -686,7 +686,8 @@ jobs:
           DEBIAN_FRONTEND: noninteractive
         run: |
           sudo apt-get update
-          sudo -E apt-get install -y --no-install-recommends wine xvfb x11-utils
+          # fonts-dejavu-core: an outline font for the font-file check to ask for.
+          sudo -E apt-get install -y --no-install-recommends wine xvfb x11-utils fonts-dejavu-core
 
       # A primitive that compiles, links, and paints nothing looks exactly
       # like one that works, which is how canvas_clip_rect stayed a silent
