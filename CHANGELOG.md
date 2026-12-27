@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Measuring text in the face it is drawn in, by name.**
+  `ui.canvas_text_width(text, size, flags, family)` is the width of what
+  `canvas_fill_text` draws given the same, and `vg.text_width`, `text_extent`
+  and `ellipsize` take a family and flags after what they took. `ellipsize` no
+  longer cuts inside a UTF-8 character. Asked for by the Slint ports.
 - **The SVG loader draws masks, and clips and blurs on anything**: `mask`,
   `clip-path` and a `filter` that only blurs, on an `<image>`, a `<g>`, a
   `<use>` or a shape, one inside another. They were read for a few shapes and
@@ -1109,7 +1114,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its own family (or a serif face, with none named), so labels stood off centre
   and fitted ones could overrun. The backends have a new function for it,
   `aether_ui_canvas_text_width_impl(size, text, flags, family)`: a program that
-  links stubs of the metrics instead of a backend needs one of it too. The
+  links stubs of the metrics instead of a backend needs one of it too. **This
+  moves labels** that a program draws with `ui.canvas_fill_text` and places by
+  `vg.text_width`: that text is sans-serif when no family is named, vg's serif.
+  Measure it with `ui.canvas_text_width`. The
   driver's `GET /text_extent` takes `family=`.
 - **Trajan's Column has its shading.** 28 blocks were black, their gradients
   never having been brought over, and the opening in the drum's top was filled.

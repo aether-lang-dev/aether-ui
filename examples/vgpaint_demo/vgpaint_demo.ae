@@ -31,7 +31,7 @@
 //   UI_SPEC=vgpaint_demo/spec_vgpaint_demo tests/run_spec.sh
 
 import ui                                   // full — transitive canvas_* resolve
-import ui (window, vstack, hstack, text, enable_test_server)
+import ui (window, vstack, hstack, text, enable_test_server, canvas_create, canvas_fill_rect, canvas_fill_text, canvas_text_width)
 import vg.live (vg, vg_renderer_effective, vg_damage_frames, canvas_region, video_region, region_set_animated)
 import vg.region
 import vg                                    // full — vg.live uses vg.scene_new
@@ -171,6 +171,12 @@ main() {
                     text_anchored(100, 46, 60, "middle", "llllllll") { fill("#000000") }
                     text_anchored(190, 96, 60, "end", "llllllll") { fill("#000000") }
                 }
+                // The canvas's own text, placed by its own measure: each row
+                // ends at x 80, in the face "" is and in a monospace one.
+                own = canvas_create(90, 45)
+                canvas_fill_rect(own, 0.0, 0.0, 90.0, 45.0, 1.0, 1.0, 1.0, 1.0)
+                canvas_fill_text(own, "llllllll", 80.0 - canvas_text_width("llllllll", 26.0), 20.0, 26.0, 0, "", 0.0, 0.0, 0.0, 1.0)
+                canvas_fill_text(own, "lll", 80.0 - canvas_text_width("lll", 26.0, 0, "monospace"), 43.0, 26.0, 0, "monospace", 0.0, 0.0, 0.0, 1.0)
                 }
             }
         }

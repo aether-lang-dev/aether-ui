@@ -2941,7 +2941,7 @@ _text_bounds(ctx: ptr, pend: *VgPending, el: ptr, tx: float, ty: float) {
     size = rendering.map_length(ctx, fs) * xf.affine_average_scale_p(rendering.current_transform(ctx))
     pt_x, pt_y = rendering.map_xy(ctx, tx, ty)
     if string.length(tf) > 0 { rendering.pop_transform(ctx) }
-    w = _text_advance(size, _text_of(pend))
+    w = text_width(size, _text_of(pend))
     x = pt_x
     if string.equals(pend.anchor, "middle") == 1 { x = x - w / 2.0 }
     if string.equals(pend.anchor, "end") == 1 { x = x - w }
@@ -3073,25 +3073,24 @@ put_f(m: ptr, k: string, v: float) {
 
 // ─── Text metrics surface ────────────────────────────────────────
 //
-// A run's width in the face text() draws it in: no family is "serif", as
-// shape_text has it.
-_text_advance(size: float, s: string) -> float {
-    return aether_ui_canvas_text_width_impl(size, s, 0, "serif")
-}
+// Each measures in the face text() draws in with no family named, a serif one,
+// unless given a family (a CSS list, as font_family's) and flags (1 monospace,
+// 2 bold, 4 italic, added up): text_width(13, s, "sans-serif", 2). A flag
+// counts where the backend's canvas draws by it: AppKit, UIKit and Win32 do not.
 
 // text_extent(size, s) -> (width, height, ascent). width = pen advance;
 // height = font line height; ascent = top-to-baseline (draw at
 // y=box_top+ascent to seat the baseline). Real on every backend: cairo
 // (GTK4), CoreText (AppKit, UIKit), GDI (Win32), Paint (Android).
-text_extent(size: float, s: string) -> (float, float, float) {
-    w = _text_advance(size, s)
+text_extent(size: float, s: string, family: string = "serif", flags: int = 0) -> (float, float, float) {
+    w = text_width(size, s, family, flags)
     h = aether_ui_font_height(size)
     a = aether_ui_font_ascent(size)
     return w, h, a
 }
 
-text_width(size: float, s: string) -> float {
-    return _text_advance(size, s)
+text_width(size: float, s: string, family: string = "serif", flags: int = 0) -> float {
+    return aether_ui_canvas_text_width_impl(size, s, flags, family)
 }
 
 font_ascent(size: float) -> float  { return aether_ui_font_ascent(size) }
@@ -3100,18 +3099,23 @@ font_height(size: float) -> float  { return aether_ui_font_height(size) }
 
 // ellipsize(size, s, max_w) -> s clipped to fit max_w px, with a trailing
 // "…" when it doesn't. Greedy: measure the whole string first (common case
-// fits, no loop); else drop characters from the end until "prefix…" fits.
+// fits, no loop); else drop characters (whole ones: s is UTF-8) from the end
+// until "prefix…" fits.
 // When the backend has no metrics (stub → 0 width) everything "fits", so
 // the string passes through unchanged — a safe degrade.
-ellipsize(size: float, s: string, max_w: float) -> string {
-    if _text_advance(size, s) <= max_w { return s }
+ellipsize(size: float, s: string, max_w: float, family: string = "serif", flags: int = 0) -> string {
+    if text_width(size, s, family, flags) <= max_w { return s }
     ell = "…"
-    ell_w = _text_advance(size, ell)
     n = string.length(s)
     i = n - 1
     while i > 0 {
+        // not inside a character: its later bytes are 10xxxxxx
+        if (string.char_at(s, i) & 0xC0) == 0x80 {
+            i = i - 1
+            continue
+        }
         cand = string.concat(string.substring(s, 0, i), ell)
-        if _text_advance(size, cand) <= max_w { return cand }
+        if text_width(size, cand, family, flags) <= max_w { return cand }
         i = i - 1
     }
     return ell

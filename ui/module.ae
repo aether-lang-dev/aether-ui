@@ -176,7 +176,7 @@ exports (
     canvas_cmd_count, canvas_render_range_rgba, canvas_draw_image_ptr,
     canvas_draw_image_borrowed_ptr, canvas_draw_image_scaled_borrowed_ptr,
     canvas_draw_image_scaled_ptr, canvas_image_smoothing,
-    canvas_arc, canvas_close_path, canvas_fill, canvas_fill_text, canvas_stroke_text,
+    canvas_arc, canvas_close_path, canvas_fill, canvas_fill_text, canvas_text_width, canvas_stroke_text,
     canvas_fill_text_turned, canvas_stroke_text_turned, canvas_width, canvas_height,
     canvas_group_begin, canvas_group_end, canvas_read_pixel,
     canvas_draw_image, canvas_draw_image_scaled, canvas_fill_linear_gradient, canvas_fill_radial_gradient,
@@ -1163,6 +1163,7 @@ extern aether_ui_canvas_arc_impl(canvas_id: int, cx: float, cy: float,
                                  radius: float, start_angle: float, end_angle: float)
 extern aether_ui_canvas_close_path_impl(canvas_id: int)
 extern aether_ui_canvas_fill_impl(canvas_id: int, r: float, g: float, b: float, a: float, even_odd: int)
+extern aether_ui_canvas_text_width_impl(font_size: float, text: string, font_flags: int, font_family: string) -> float
 extern aether_ui_canvas_fill_text_impl(canvas_id: int, text: string,
                                        x: float, y: float, font_size: float,
                                        font_flags: int, font_family: string,
@@ -13891,6 +13892,15 @@ canvas_fill_text(cid: int, text: string, x: float, y: float, font_size: float,
                  font_flags: int, font_family: string,
                  r: float, g: float, b: float, a: float) {
     aether_ui_canvas_fill_text_impl(cid, text, x, y, font_size, font_flags, font_family, r, g, b, a)
+}
+
+// canvas_text_width(text, font_size, font_flags, font_family): how far the pen
+// moves over text as canvas_fill_text draws it, given the same four, so a label
+// is centred at x - w / 2 and ends at x when it starts at x - w. (vg.text_width
+// measures vg's text, which is in a serif face where no family is named; here
+// "" is a sans-serif one.)
+canvas_text_width(text: string, font_size: float, font_flags: int = 0, font_family: string = "") -> float {
+    return aether_ui_canvas_text_width_impl(font_size, text, font_flags, font_family)
 }
 
 // Stroke (outline) text at (x, y). Queue after canvas_fill_text for the same

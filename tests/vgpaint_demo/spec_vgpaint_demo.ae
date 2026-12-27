@@ -122,6 +122,20 @@ dark_count(c: int, x0: float, x1: float, y: float) -> int {
     return n
 }
 
+// The last x with ink along y on canvas c, drawn at the 90 x 45 it was made
+// for (a short window gives it less).
+last_ink_px(c: int, y: int) -> int {
+    last = -1
+    for (x = 0; x < 90; x++) {
+        v, _e = json.parse(uidriver.get_body("/canvas/${c}/pixel?x=${x}&y=${y}&w=90&h=45"))
+        if v != null {
+            if red(uidriver.field_int(v, "pixel")) < 170 { last = x }
+            json.json_free(v)
+        }
+    }
+    return last
+}
+
 // The first and the last viewBox x with ink along y on canvas c (white ground).
 ink_ends(c: int, y: float) -> (int, int) {
     first = -1
@@ -272,6 +286,12 @@ main() {
         spec.it("text that ends at x 190 ends there") callback {
             _a, b = ink_ends(9, 80.0)
             spec.assert_true(b >= 179 && b <= 192, "the last ink is at ${b}")
+        }
+        spec.it("canvas_fill_text's ends where canvas_text_width says, in the default face and a named one") callback {
+            a = last_ink_px(10, 12)
+            spec.assert_true(a >= 74 && a <= 81, "the default face's last ink is at ${a}, of 80")
+            b = last_ink_px(10, 35)
+            spec.assert_true(b >= 70 && b <= 81, "monospace's is at ${b}, of 80")
         }
     }
     spec.describe(fw, "a canvas's nodes over the driver") {

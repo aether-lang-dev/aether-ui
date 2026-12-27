@@ -64,5 +64,24 @@ main() {
     assert_true("clipped ends with ellipsis", string.ends_with(clipped, "…") == 1)
     assert_true("clipped actually fits max_w", vg.text_width(16.0, clipped) <= 60.0)
 
+    // A character of two bytes is left out whole, whatever the room.
+    greek = "λλλλλλλλλλλλλλλλλλλλ"
+    for (room = 20; room < 100; room += 3) {
+        cut = vg.ellipsize(16.0, greek, room * 1.0)
+        kept = string.length(cut) - string.length("…")
+        assert_true("room ${room}: ${kept} bytes kept, no half character", kept % 2 == 0)
+    }
+
+    // Another face: a monospace one's letters are one width, the default's not.
+    mi = vg.text_width(16.0, "iiii", "monospace")
+    mm = vg.text_width(16.0, "MMMM", "monospace")
+    assert_true("monospace: iiii is as wide as MMMM", mi > 0.0 && mi - mm < 0.1 && mm - mi < 0.1)
+    assert_true("the default: it is not", vg.text_width(16.0, "MMMM") > vg.text_width(16.0, "iiii") * 1.5)
+    xw, _xh, _xa = vg.text_extent(16.0, "iiii", "monospace")
+    assert_true("text_extent takes the face too", xw == mi)
+    assert_true("bold is no narrower", vg.text_width(16.0, long_s, "sans-serif", 2) >= vg.text_width(16.0, long_s, "sans-serif"))
+    fits = vg.ellipsize(16.0, long_s, 60.0, "monospace")
+    assert_true("and ellipsize", vg.text_width(16.0, fits, "monospace") <= 60.0 && string.length(fits) < string.length(clipped))
+
     println("=== test_text_metrics passed ===")
 }

@@ -61,6 +61,12 @@ w, height, ascent = vg.text_extent(16.0, "hello")
 the font's line height (use it to stack lines); `ascent` seats the
 baseline.
 
+`text_width`, `text_extent` and `ellipsize` take a family and flags last, for
+text drawn in another face: `vg.text_width(13.0, s, "sans-serif", 2)` (flags: 1
+monospace, 2 bold, 4 italic, added up). Text drawn with `ui.canvas_fill_text`
+is measured by `ui.canvas_text_width`, which takes its size, flags and family;
+there no family is a sans-serif face, where vg's is a serif one.
+
 ## Two things you'll actually reach for
 
 ### Vertically centre text in a row
@@ -115,20 +121,13 @@ scale with size, ascent below line height).
 
 ## Platform support
 
-Real metrics are cairo-backed on the **GTK4** backend. **Win32** and
-**macOS** currently return **0** from all metric calls (documented stubs;
-real GDI / CoreText metrics land when those backends are next worked on a
-real box). The degrade is safe: `ellipsize` treats everything as fitting
-(no truncation), and `row_baseline` returns `row_h / 2` — text still
-draws, it just isn't measured. Code that calls the metrics compiles and
-runs everywhere.
+Real on every backend: cairo (GTK4), CoreText (AppKit, UIKit), GDI+ and GDI
+(Win32), Paint (Android). A program that links stubs in place of a backend gets
+**0** from each call, and the degrade is safe: `ellipsize` treats everything as
+fitting (no truncation), and `row_baseline` returns `row_h / 2`.
 
 ## Not yet (open follow-ups)
 
 - **Multi-line wrap** — no `text_wrapped` yet; wrap by measuring words
   with `text_width` and emitting one `text_sized` per line at
   `y + n*font_height`.
-- **`text-anchor: middle | end`** in the SVG `<text>` path — leading
-  (left) only for now.
-- **Font family / weight / style** — size-only metrics; the renderer uses
-  cairo's default sans.
