@@ -11,9 +11,8 @@
 // unmeasured.
 //
 // Nor could the gap be closed by picking a different app:
-//   trajans_column   references url(#linearGradient…) 40 times but never
-//                    REGISTERS those defs, and emit_gradient_for() returns
-//                    0 for an unknown id — so it emits no gradient at all.
+//   trajans_column   has gradients (their defs were missing when this was
+//                    written), but no text on its canvas and no image.
 //   styled,
 //   aevg_video_png   use gradients but enable no test server.
 //   aevg_demo        has real defs, but no test server either.

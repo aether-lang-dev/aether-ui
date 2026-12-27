@@ -1,16 +1,20 @@
 // trajans_column.ae — interactive isometric diagram of Trajan's Column.
 //
-// ─── Provenance ──────────────────────────────────────────────────────────────
-// The vector geometry was TRANSPILED by aevg's own SVG transpiler from
-//   ~/scm/tsyne/tsyne/cosyne/test/svg/Trajans-Column-lower-animated.svg
-// (an Inkscape drawing), then this file weaves the interaction by hand. The
-// Tsyne intermediate is ~/scm/tsyne/tsyne/ported-apps/trajans-column/. Under
-// aether-ui's own licence.
-// ─────────────────────────────────────────────────────────────────────────────
+// ─── Provenance and licence ───────────────────────────────────────
+// The drawing (the paths, colours and gradients below) is "Trajans-Column-
+// lower-animated.svg" by Wikimedia Commons user Hk kng, 2009:
+//   https://commons.wikimedia.org/wiki/File:Trajans-Column-lower-animated.svg
+// Licensed CC BY-SA 3.0: https://creativecommons.org/licenses/by-sa/3.0/
+//
+// Changed here: turned from SVG into Aether by vg's own transpiler, its
+// scripted animation left out, and the choosing of a block written again in
+// Aether. As an adaptation of that drawing this file is under CC BY-SA 3.0
+// too, NOT under aether-ui's own licence. See NOTICE beside it.
+// ──────────────────────────────────────────────────────────────────
 //
 // The AeVG showcase for the DECLARATIVE / CVG surface no prior app exercised:
-//   • 40 multi-stop linear/radial gradients (fill("url(#…)")) on 500+ paths,
-//     rendered through the transpiler+renderer pipeline,
+//   • 28 linear/radial gradients from defs(), sharing 12 runs of colour stops,
+//     among 500+ paths (fill("url(#…)")),
 //   • click-to-explore: click a stone block → its wireframe construction lines
 //     appear (vg.on_click toggles activeBlock; vg.visible_when gates each
 //     block's #444444 wire group on it),
@@ -27,7 +31,7 @@ import ui (NO_WIDGET, window, vstack, text, enable_test_server, set_text)
 import vg.live (vg)
 import vg
 import vg (view_box, circle, rect, line, path, text_sized, g, fill, stroke, opacity,
-    transform, on_click, visible_when)
+    transform, on_click, visible_when, defs, css, css_class)
 import std.string
 import std.os (os_getenv, now_monotonic_ms)
 
@@ -94,6 +98,51 @@ show_for2(c: *Col, a: int, b: int) -> int {
     return 0
 }
 
+// The drawing's gradients: 12 runs of colour stops, and the 28 gradients the
+// blocks are filled with, each placing one of those runs on the drawing.
+column_gradients(_ctx: ptr) {
+    defs(_ctx, "<linearGradient id='linearGradient3384'><stop offset='0' stop-color='#ede5d5'/><stop offset='0.9' stop-color='#c5ac8f'/><stop offset='1' stop-color='#ede5d5'/></linearGradient>")
+    defs(_ctx, "<linearGradient id='linearGradient3398'><stop offset='0' stop-color='#ceb59a' stop-opacity='0'/><stop offset='0.25' stop-color='#f5f1ec' stop-opacity='0.66666669'/><stop offset='0.45' stop-color='#f5f1ec' stop-opacity='0.66666669'/><stop offset='1' stop-color='#d8c5af' stop-opacity='0'/></linearGradient>")
+    defs(_ctx, "<linearGradient id='linearGradient3404'><stop offset='0' stop-color='#ceb59a'/><stop offset='0.35' stop-color='#e3d8ca'/><stop offset='1' stop-color='#d8c5af'/></linearGradient>")
+    defs(_ctx, "<linearGradient id='linearGradient3411'><stop offset='0' stop-color='#ede5d5'/><stop offset='0.65' stop-color='#ede5d5'/><stop offset='1' stop-color='#c2a17e'/></linearGradient>")
+    defs(_ctx, "<linearGradient id='linearGradient3694'><stop offset='0' stop-color='#dccdba'/><stop offset='0.75' stop-color='#dccdba'/><stop offset='1' stop-color='#ede5d5'/></linearGradient>")
+    defs(_ctx, "<linearGradient id='linearGradient3719'><stop offset='0' stop-color='#d4bfa8'/><stop offset='0.72' stop-color='#d4bfa8'/><stop offset='1' stop-color='#ede5d5'/></linearGradient>")
+    defs(_ctx, "<linearGradient id='linearGradient3750'><stop offset='0' stop-color='#dccdba'/><stop offset='0.17' stop-color='#dccdba'/><stop offset='1' stop-color='#ede5d5'/></linearGradient>")
+    defs(_ctx, "<linearGradient id='linearGradient3779'><stop offset='0' stop-color='#d4bfa8'/><stop offset='0.15' stop-color='#d4bfa8'/><stop offset='1' stop-color='#ede5d5'/></linearGradient>")
+    defs(_ctx, "<linearGradient id='linearGradient3825'><stop offset='0' stop-color='#ede5d5'/><stop offset='0.35' stop-color='#dcceba'/><stop offset='0.7' stop-color='#e0cfb7'/><stop offset='1' stop-color='#e7ddc8'/></linearGradient>")
+    defs(_ctx, "<linearGradient id='linearGradient3843'><stop offset='0' stop-color='#e3d6c3'/><stop offset='0.35' stop-color='#d4bfa8'/><stop offset='0.7' stop-color='#d4bfa8'/><stop offset='1' stop-color='#e7ddc8'/></linearGradient>")
+    defs(_ctx, "<linearGradient id='linearGradient3934'><stop offset='0' stop-color='#baa286'/><stop offset='0.06' stop-color='#dccdba'/><stop offset='0.73' stop-color='#dccdba'/><stop offset='0.83' stop-color='#e2d7c8'/><stop offset='0.96' stop-color='#c7ad95'/><stop offset='1' stop-color='#c7ad95'/></linearGradient>")
+    defs(_ctx, "<linearGradient id='linearGradient4045'><stop offset='0' stop-color='#dccdba'/><stop offset='0.42' stop-color='#dccdba'/><stop offset='0.74' stop-color='#e3d8ca'/><stop offset='1' stop-color='#ceb59a'/></linearGradient>")
+    defs(_ctx, "<linearGradient id='linearGradient4485' xlink:href='#linearGradient3843' gradientUnits='userSpaceOnUse' x1='1354.1643' y1='2195.8281' x2='1338.1575' y2='2179.0391'/>")
+    defs(_ctx, "<linearGradient id='linearGradient4487' xlink:href='#linearGradient3779' gradientUnits='userSpaceOnUse' x1='1339.3954' y1='2179.8992' x2='1335.8793' y2='2176.2109'/>")
+    defs(_ctx, "<linearGradient id='linearGradient4489' xlink:href='#linearGradient3779' gradientUnits='userSpaceOnUse' x1='1339.3954' y1='2179.8992' x2='1335.8793' y2='2176.2109' gradientTransform='translate(4.1056,34.0732)'/>")
+    defs(_ctx, "<linearGradient id='linearGradient4491' xlink:href='#linearGradient3825' gradientUnits='userSpaceOnUse' x1='998.41669' y1='2213.2966' x2='1007.0743' y2='2190.0889'/>")
+    defs(_ctx, "<linearGradient id='linearGradient4493' xlink:href='#linearGradient3843' gradientUnits='userSpaceOnUse' x1='1354.1643' y1='2195.8281' x2='1338.1575' y2='2179.0391'/>")
+    defs(_ctx, "<linearGradient id='linearGradient4495' xlink:href='#linearGradient3779' gradientUnits='userSpaceOnUse' x1='1005.0235' y1='2190.5862' x2='1007.0743' y2='2185.0889'/>")
+    defs(_ctx, "<linearGradient id='linearGradient4497' xlink:href='#linearGradient3779' gradientUnits='userSpaceOnUse' x1='1005.0235' y1='2190.5862' x2='1007.0743' y2='2185.0889' gradientTransform='translate(-11.6329,27.5856)'/>")
+    defs(_ctx, "<linearGradient id='linearGradient4499' xlink:href='#linearGradient3779' gradientUnits='userSpaceOnUse' x1='1339.3954' y1='2179.8992' x2='1335.8793' y2='2176.2109'/>")
+    defs(_ctx, "<linearGradient id='linearGradient4501' xlink:href='#linearGradient3779' gradientUnits='userSpaceOnUse' x1='1339.3954' y1='2179.8992' x2='1335.8793' y2='2176.2109' gradientTransform='translate(4.1056,34.0732)'/>")
+    defs(_ctx, "<linearGradient id='linearGradient4503' xlink:href='#linearGradient3934' gradientUnits='userSpaceOnUse' x1='1041.0345' y1='2305.9436' x2='1122.4384' y2='2305.9436'/>")
+    defs(_ctx, "<linearGradient id='linearGradient4505' xlink:href='#linearGradient3750' gradientUnits='userSpaceOnUse' x1='1101.4994' y1='2234.3142' x2='1084.5037' y2='2279.8962'/>")
+    defs(_ctx, "<linearGradient id='linearGradient4507' xlink:href='#linearGradient3694' gradientUnits='userSpaceOnUse' x1='1117.4648' y1='2185.9961' x2='1099.6798' y2='2233.6316'/>")
+    defs(_ctx, "<linearGradient id='linearGradient4509' xlink:href='#linearGradient4045' gradientUnits='userSpaceOnUse' x1='1143.231' y1='2137.9563' x2='1232.3905' y2='2137.9563'/>")
+    defs(_ctx, "<linearGradient id='linearGradient4511' xlink:href='#linearGradient3750' gradientUnits='userSpaceOnUse' x1='1101.4994' y1='2234.3142' x2='1084.5037' y2='2279.8962'/>")
+    defs(_ctx, "<linearGradient id='linearGradient4513' xlink:href='#linearGradient3694' gradientUnits='userSpaceOnUse' x1='1117.4648' y1='2185.9961' x2='1099.6798' y2='2233.6316'/>")
+    defs(_ctx, "<linearGradient id='linearGradient4515' xlink:href='#linearGradient3779' gradientUnits='userSpaceOnUse' x1='1333.661' y1='2192.3174' x2='1363.2542' y2='2223.3481'/>")
+    defs(_ctx, "<linearGradient id='linearGradient4517' xlink:href='#linearGradient3719' gradientUnits='userSpaceOnUse' x1='1309.7509' y1='2158.2158' x2='1338.1577' y2='2188.0388'/>")
+    defs(_ctx, "<linearGradient id='linearGradient4519' xlink:href='#linearGradient3404' gradientUnits='userSpaceOnUse' x1='1020.995' y1='1722.2687' x2='1178.9888' y2='1722.2687'/>")
+    defs(_ctx, "<linearGradient id='linearGradient4521' xlink:href='#linearGradient3404' gradientUnits='userSpaceOnUse' x1='1132.9265' y1='1732.1376' x2='1067.5938' y2='1732.1376'/>")
+    defs(_ctx, "<linearGradient id='linearGradient4523' xlink:href='#linearGradient3404' gradientUnits='userSpaceOnUse' x1='1215.8125' y1='1781.4688' x2='984.18378' y2='1781.4688'/>")
+    defs(_ctx, "<linearGradient id='linearGradient4527' xlink:href='#linearGradient3398' gradientUnits='userSpaceOnUse' x1='1229.7034' y1='1752.6118' x2='970.29669' y2='1752.6118'/>")
+    defs(_ctx, "<linearGradient id='linearGradient4529' xlink:href='#linearGradient3404' gradientUnits='userSpaceOnUse' x1='1229.9843' y1='1776.593' x2='970.04138' y2='1776.593'/>")
+    defs(_ctx, "<linearGradient id='linearGradient4533' xlink:href='#linearGradient3398' gradientUnits='userSpaceOnUse' x1='1255.1689' y1='1754.9301' x2='944.81055' y2='1783.0833'/>")
+    defs(_ctx, "<linearGradient id='linearGradient4535' xlink:href='#linearGradient3404' gradientUnits='userSpaceOnUse' x1='1021.0151' y1='1637.4688' x2='1178.7593' y2='1637.4688'/>")
+    defs(_ctx, "<linearGradient id='linearGradient4537' xlink:href='#linearGradient3404' gradientUnits='userSpaceOnUse' x1='1132.6562' y1='1655.6094' x2='1067.3438' y2='1655.6094'/>")
+    defs(_ctx, "<linearGradient id='linearGradient4539' xlink:href='#linearGradient3404' gradientUnits='userSpaceOnUse' x1='1216.4963' y1='1700.6262' x2='983.50397' y2='1700.6262'/>")
+    defs(_ctx, "<radialGradient id='radialGradient4525' xlink:href='#linearGradient3384' gradientUnits='userSpaceOnUse' cx='1100.0052' cy='1720.21' r='129.95332' fx='1104.1572' fy='2135.062' gradientTransform='matrix(-0.9979945,9.0573836e-2,-5.6102195e-2,-0.6181661,2294.3119,2699.7546)'/>")
+    defs(_ctx, "<radialGradient id='radialGradient4531' xlink:href='#linearGradient3411' gradientUnits='userSpaceOnUse' cx='1114.9197' cy='1761.6637' r='155.45653' fx='1176.1355' fy='1762.4722' gradientTransform='matrix(-1.0940838,9.9245396e-2,-5.7274735e-2,-0.6313982,2435.6074,2769.3155)'/>")
+}
+
 main() {
     c = mk_col()
     window("Trajan's Column", 820, 940) {
@@ -105,6 +154,9 @@ main() {
             _anchor = rect(0.0, 0.0, 0.0, 0.0)
             _scene = vg.node_scene(_anchor)
             vg.scene_set_refreshing(_scene, 1)
+            column_gradients(_anchor)
+            // The drum's top has its opening cut out of it.
+            css(_anchor, ".ring { fill-rule: evenodd }")
             g() { transform("translate(-700,-1420)")
                 path("M 1091.72 2133.35 L 1155.2 2157.03 L 1166.16 2146.58 L 1266.98 2184.19 L 1335.52 2118.84 L 1171.22 2057.55 L 1091.72 2133.35 Z") { fill("#d8c0a6") on_click() callback { click_block(c, B_1B) } }
                 path("M 1171.22 2057.55 L 1171.22 2006.3 L 1091.72 2082.1 L 1091.72 2133.35 L 1171.22 2057.55 Z") { fill("#d2bda5") }
@@ -620,7 +672,7 @@ main() {
                     path("M 1151.52 1691.72 L 1151.52 1701.97 L 1121.21 1682.58 L 1121.21 1672.33 L 1151.52 1691.72 Z") { fill("#a78d71") }
                 }
                 path("M 1031.47 1775.34 C 1082.37 1794.33 1153.73 1781.21 1191.94 1746.12 L 1191.94 1736.62 L 1194.69 1734 L 1194.69 1743.5 C 1208.99 1729.34 1215.86 1713.91 1215.79 1699.25 L 1216.27 1617.2 C 1216.34 1632.39 1209.01 1647.88 1193.73 1662.45 C 1155.74 1698.67 1082.92 1712.4 1031.19 1693.1 C 1000.27 1681.56 983.835 1661.34 983.73 1638.8 L 984.206 1720.77 C 984.318 1743.22 1000.68 1763.86 1031.47 1775.34 Z") { fill("url(#linearGradient4539)") }
-                path("M 1193.73 1662.45 C 1155.74 1698.67 1082.92 1712.4 1031.19 1693.1 C 979.452 1673.8 968.294 1628.74 1006.28 1592.53 C 1044.27 1556.31 1117.09 1542.58 1168.82 1561.88 C 1220.56 1581.18 1231.71 1626.23 1193.73 1662.45 Z M 1044.6 1668.42 C 1039.1 1665.48 1034.3 1661.95 1030.47 1657.75 C 1013.41 1639.01 1019.84 1614.37 1046.53 1596.31 L 1046.53 1596.31 L 1077.97 1614.94 C 1076.48 1615.95 1075.12 1617.06 1073.88 1618.25 C 1063.28 1628.35 1066.38 1640.93 1080.81 1646.31 C 1095.24 1651.69 1115.53 1647.85 1126.12 1637.75 C 1133.73 1630.5 1134.26 1621.97 1128.63 1615.74 L 1169.54 1598.24 C 1189.94 1620.66 1175.35 1652.2 1136.97 1668.62 C 1112.99 1678.89 1085.48 1680.8 1063.16 1675.34 L 1057.84 1678.62 L 1042.09 1672.72 L 1044.6 1668.42 Z") { fill("#ede5d5") }
+                path("M 1193.73 1662.45 C 1155.74 1698.67 1082.92 1712.4 1031.19 1693.1 C 979.452 1673.8 968.294 1628.74 1006.28 1592.53 C 1044.27 1556.31 1117.09 1542.58 1168.82 1561.88 C 1220.56 1581.18 1231.71 1626.23 1193.73 1662.45 Z M 1044.6 1668.42 C 1039.1 1665.48 1034.3 1661.95 1030.47 1657.75 C 1013.41 1639.01 1019.84 1614.37 1046.53 1596.31 L 1046.53 1596.31 L 1077.97 1614.94 C 1076.48 1615.95 1075.12 1617.06 1073.88 1618.25 C 1063.28 1628.35 1066.38 1640.93 1080.81 1646.31 C 1095.24 1651.69 1115.53 1647.85 1126.12 1637.75 C 1133.73 1630.5 1134.26 1621.97 1128.63 1615.74 L 1169.54 1598.24 C 1189.94 1620.66 1175.35 1652.2 1136.97 1668.62 C 1112.99 1678.89 1085.48 1680.8 1063.16 1675.34 L 1057.84 1678.62 L 1042.09 1672.72 L 1044.6 1668.42 Z") { fill("#ede5d5"); css_class("ring") }
                 path("M 1044.6 1673.41 L 1042.09 1672.72 L 1044.6 1668.42 L 1044.6 1673.41 Z") { fill("#918374") stroke("#6e3421", 0.5) }
                 g() { fill("none") stroke("#444444", 0.5) visible_when() callback { return show_for(c, B_6) }
                     path("M 1063.15 1795.8 L 1063.15 1823.8 L 1044.6 1816.88 L 1044.6 1788.88 L 1063.15 1795.8 Z M 1044.6 1788.88 L 1035.16 1794.54 M 1063.15 1795.8 L 1039.03 1795.67 M 1063.15 1823.8 L 1033.08 1808.45 M 1044.6 1816.88 L 1029.47 1807.31")

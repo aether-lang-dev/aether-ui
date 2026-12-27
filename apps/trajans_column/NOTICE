@@ -1,0 +1,18 @@
+Trajan's Column (apps/trajans_column)
+=====================================
+
+The drawing in trajans_column.ae is an adaptation of
+
+    Trajans-Column-lower-animated.svg
+    by Hk kng (Wikimedia Commons), 2009
+    https://commons.wikimedia.org/wiki/File:Trajans-Column-lower-animated.svg
+
+licensed under Creative Commons Attribution-ShareAlike 3.0 Unported
+(CC BY-SA 3.0): https://creativecommons.org/licenses/by-sa/3.0/
+
+Changes: the paths, colours and gradients were turned from SVG into Aether,
+the original's scripted animation was left out, and choosing a block to see its
+construction lines was written again in Aether.
+
+trajans_column.ae is therefore under CC BY-SA 3.0 as well, and not under
+aether-ui's own licence. Nothing in aether-ui is built from it but this app.
