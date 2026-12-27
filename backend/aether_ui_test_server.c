@@ -75,7 +75,8 @@ extern double aether_ui_state_get(int handle);
 // which is the same latitude GTK4's embedded server takes for /text_extent
 // and /state. Anything that touches the widget tree goes through
 // dispatch_action instead.
-extern double aether_ui_text_measure(double size, const char* text);
+extern double aether_ui_canvas_text_width_impl(double font_size, const char* text,
+                                               int font_flags, const char* font_family);
 extern double aether_ui_font_ascent(double size);
 extern double aether_ui_font_descent(double size);
 extern double aether_ui_font_height(double size);
@@ -1852,17 +1853,20 @@ static void handle_request_inner(AeuiReply* out,
         }
     } else if (method == 0 && strncmp(path, "/text_extent", 12) == 0) {
         // GET /text_extent?size=&s= — the metrics vg.text_extent() reports.
-        // Measured with the SAME font the canvas draws with, or centring
-        // math built on it would drift from what the user sees.
+        // The width is in the face vg.text() draws with ("serif"), or in the
+        // CSS stack family= names, or centring math built on it would drift
+        // from what the user sees.
         const char* sz = extract_query_param(path, "size");
         double size = sz ? atof(sz) : 16.0;
         if (size <= 0) size = 16.0;
         char text[512] = "";
         query_param_decoded(path, "s", text, sizeof(text), 1);
+        char family[256] = "";
+        query_param_decoded(path, "family", family, sizeof(family), 1);
         char body[256];
         snprintf(body, sizeof(body),
                  "{\"width\":%.3f,\"ascent\":%.3f,\"descent\":%.3f,\"height\":%.3f}",
-                 aether_ui_text_measure(size, text),
+                 aether_ui_canvas_text_width_impl(size, text, 0, family[0] ? family : "serif"),
                  aether_ui_font_ascent(size),
                  aether_ui_font_descent(size),
                  aether_ui_font_height(size));

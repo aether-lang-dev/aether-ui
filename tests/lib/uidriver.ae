@@ -15,7 +15,7 @@
 
 exports(
     url_of, get_body, get_status, post_ok, post_status, post_body, post_answer,
-    text_width, font_ascent,
+    text_width, text_width_in, font_ascent,
     click, click_widget, click_widget_mods, toggle_widget, key, move_to, right_press, right_release, pointer_delta, canvas_key_down, canvas_key_up, pointer_captured, native_view_pixel, native_view_size, resize_window, drag_window, wait_int_field_change,
     hover_widget, unhover, press_widget, release_widget,
     window_key, type_key, wait_text_of, focus_widget, focused_widget, focus_move, focus_move_body, focus_next, focus_prev,
@@ -313,8 +313,11 @@ state_value_int(id: int) -> int {
 
 // Measured advance width of `s` at `size`px, via the app's cairo text
 // metrics (the same font it renders with). -1 on transport/parse failure.
-text_width(size: int, s: string) -> float {
-    body = get_body("/text_extent?size=${size}&s=${s}")
+text_width(size: int, s: string) -> float { return text_width_in(size, s, "serif") }
+
+// The same in the face a CSS family stack names.
+text_width_in(size: int, s: string, family: string) -> float {
+    body = get_body("/text_extent?size=${size}&s=${s}&family=${family}")
     v, _jerr = json.parse(body)
     if v == null { return 0.0 - 1.0 }
     f = json.json_object_get_raw(v, "width")

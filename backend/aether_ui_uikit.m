@@ -4889,6 +4889,17 @@ double aether_ui_text_measure(double size, const char* text) {
         NSFontAttributeName: aeui_metrics_font(size)
     }].width;
 }
+// In the face CANVAS_FILL_TEXT draws with; as there, the family alone picks it.
+double aether_ui_canvas_text_width_impl(double font_size, const char* text,
+                                        int font_flags, const char* font_family) {
+    (void)font_flags;
+    if (!text || !text[0] || font_size <= 0) return 0.0;
+    NSString* s = [NSString stringWithUTF8String:text];
+    if (!s) return 0.0;
+    return (double)[s sizeWithAttributes:@{
+        NSFontAttributeName: aeui_resolve_font(font_size, font_family)
+    }].width;
+}
 double aether_ui_font_ascent(double size)  { return (double)[aeui_metrics_font(size) ascender]; }
 double aether_ui_font_descent(double size) { return (double)-[aeui_metrics_font(size) descender]; }
 double aether_ui_font_height(double size)  { return (double)[aeui_metrics_font(size) lineHeight]; }

@@ -10586,13 +10586,13 @@ static NSFont* aeui_metrics_font(double size) {
     return [NSFont systemFontOfSize:(size > 0 ? size : 16.0)];
 }
 
-double aether_ui_text_measure(double size, const char* text) {
+static double aeui_font_advance(NSFont* font, const char* text) {
     if (!text || !text[0]) return 0.0;
     NSString* s = [NSString stringWithUTF8String:text];
     if (!s) return 0.0;
     NSAttributedString* as = [[NSAttributedString alloc]
         initWithString:s
-            attributes:@{ NSFontAttributeName: aeui_metrics_font(size) }];
+            attributes:@{ NSFontAttributeName: font }];
     CTLineRef line = CTLineCreateWithAttributedString(
         (__bridge CFAttributedStringRef)as);
     if (!line) return 0.0;
@@ -10602,6 +10602,20 @@ double aether_ui_text_measure(double size, const char* text) {
     double w = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
     CFRelease(line);
     return w;
+}
+
+double aether_ui_text_measure(double size, const char* text) {
+    return aeui_font_advance(aeui_metrics_font(size), text);
+}
+
+// In the face CANVAS_FILL_TEXT draws with. That draw takes no weight, slant
+// or pitch from the flags (the family alone picks the face), so neither does
+// this.
+double aether_ui_canvas_text_width_impl(double font_size, const char* text,
+                                        int font_flags, const char* font_family) {
+    (void)font_flags;
+    if (font_size <= 0) return 0.0;
+    return aeui_font_advance(aeui_resolve_font(font_size, font_family), text);
 }
 
 double aether_ui_font_ascent(double size) {

@@ -37,7 +37,7 @@ import vg.region
 import vg                                    // full — vg.live uses vg.scene_new
 import vg (view_box, rect, circle, g, fill, opacity, defs, css, clip_path,
            css_class, css_id, node_element, element_set_fill,
-           on_right_click, on_double_click, text_sized, transform)
+           on_right_click, on_double_click, text_sized, text_anchored, transform)
 import std.os (os_getenv)
 
 extern string_retain(s: string)
@@ -148,6 +148,7 @@ main() {
                 // Live regions in their z order: a picture (a video's frame,
                 // all green) under a drawn region (a red square in its
                 // middle), whichever was added first.
+                vstack(4) {
                 vg(view_box(0, 0, 200, 100), 60, 30) {
                     bg = rect(0, 0, 200, 100) { fill("#ffffff") }
                     over = canvas_region(_root_of(bg), 0.0, 0.0, 200.0, 100.0)
@@ -161,6 +162,15 @@ main() {
                     frame = region.new_frame_buffer(4, 4)
                     for (i = 0; i < 16; i++) { region.buf_set_px(frame, i, 0, 255, 0, 255) }
                     region.region_push(under, region.frame_finish(frame, 4, 4), 64)
+                }
+                // Anchored text, in the face it is drawn in: a row of l's
+                // centred on x 100, and one that ends at x 190. (Placed by
+                // the width of another face, they stood off to one side.)
+                vg(view_box(0, 0, 200, 100), 90, 45) {
+                    rect(0, 0, 200, 100) { fill("#ffffff") }
+                    text_anchored(100, 46, 60, "middle", "llllllll") { fill("#000000") }
+                    text_anchored(190, 96, 60, "end", "llllllll") { fill("#000000") }
+                }
                 }
             }
         }

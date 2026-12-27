@@ -1049,6 +1049,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **AeVG's text is measured in the face it is drawn in.** Text anchored in the
+  middle or at its end, `vg.text_width`, `text_extent`'s width, `ellipsize` and
+  a text's bounds used the toolkit's default face, while the text was drawn in
+  its own family (or a serif face, with none named), so labels stood off centre
+  and fitted ones could overrun. The backends have a new function for it,
+  `aether_ui_canvas_text_width_impl(size, text, flags, family)`: a program that
+  links stubs of the metrics instead of a backend needs one of it too. The
+  driver's `GET /text_extent` takes `family=`.
+- **Trajan's Column has its shading.** 28 blocks were black, their gradients
+  never having been brought over, and the opening in the drum's top was filled.
+  The file now says whose drawing it is (Hk kng, Wikimedia Commons) and that it
+  is under CC BY-SA 3.0, not aether-ui's own licence.
 - **`on_frame` no longer runs twice in a row after the app pauses.** With the
   app's own thread busy for over 100 ms, the timer that stands in for a stopped
   display took the display for stopped and delivered a frame, and the display's

@@ -1363,6 +1363,14 @@ void aether_ui_canvas_stroke_text_impl(int canvas_id, const char* text,
                                         double line_width, int font_flags,
                                         const char* font_family,
                                         double r, double g, double b, double a);
+/* How far the pen moves over `text` as the two calls above draw it: same
+   size, flags and family stack, through the same choice of face, so a run
+   centred or fitted by this width lands where it is drawn. In the canvas's
+   units; 0 for no text. Needs no canvas and no window.
+   (aether_ui_text_measure has no family and measures the toolkit's default
+   face, which is not the one a run with a family is drawn in.) */
+double aether_ui_canvas_text_width_impl(double font_size, const char* text,
+                                        int font_flags, const char* font_family);
 /* Turns the text just queued (the canvas's last command, a fill or a stroke of
    text) about its own (x, y), clockwise, in degrees. */
 void aether_ui_canvas_turn_text_impl(int canvas_id, double degrees);

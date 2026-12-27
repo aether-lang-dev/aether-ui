@@ -37,6 +37,15 @@ main() {
             large = uidriver.text_width(30, "sample")
             spec.assert_true(large > small, "30px wider than 10px")
         }
+        spec.it("family= is measured in that face: monospace letters are one width, the default's are not") callback {
+            mi = uidriver.text_width_in(16, "iiii", "monospace")
+            mm = uidriver.text_width_in(16, "MMMM", "monospace")
+            spec.assert_true(mi > 0.0 && mi - mm < 0.1 && mm - mi < 0.1, "iiii ${mi}, MMMM ${mm}")
+            spec.assert_true(uidriver.text_width(16, "MMMM") > uidriver.text_width(16, "iiii") * 1.5, "and in the default, M is wider")
+        }
+        spec.it("a space at the end is part of the width") callback {
+            spec.assert_true(uidriver.text_width(16, "a%20%20") > uidriver.text_width(16, "a") + 4.0, "two spaces")
+        }
         spec.it("ascent is positive and below the line height") callback {
             a = uidriver.font_ascent(16)
             spec.assert_true(a > 0.0, "ascent positive")

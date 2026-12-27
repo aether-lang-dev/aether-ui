@@ -8871,6 +8871,23 @@ static jobject cv_typeface(JNIEnv* env, int flags, const char* family) {
     return g;
 }
 
+// A run's advance in the face cv_draw_text draws it in, measured at the
+// screen's density (as aeui_metrics_paint does) and given back in dp.
+double aether_ui_canvas_text_width_impl(double font_size, const char* text,
+                                        int font_flags, const char* font_family) {
+    if (!text || !text[0] || font_size <= 0) return 0.0;
+    JNIEnv* env = aeui_frame(16);
+    if (!env) return 0.0;
+    double out = 0.0;
+    jobject p = aeui_metrics_paint(env, font_size);
+    jstring s = aeui_jstring(env, text);
+    jobject tf = cv_typeface(env, font_flags, font_family);
+    if (p && tf) (void)JO(p, M_GPt_setTypeface, tf);   // the frame frees what it returns
+    if (p && s) out = JF(p, M_Paint_measureText, s) / g_density;
+    aeui_unframe(env);
+    return out;
+}
+
 // --- The replay -----------------------------------------------------------------
 // One replay's working objects. The path is the CURRENT path, which is not
 // part of the canvas's saved state on Android any more than on cairo, so it

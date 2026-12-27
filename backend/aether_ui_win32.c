@@ -15322,6 +15322,53 @@ static GpFontFamily* gdip_resolve_family(const char* stack) {
     return NULL;
 }
 
+/* A run's advance as CV_FILL_TEXT draws it: the same family, size, format and
+   hint. GenericTypographic leaves trailing spaces out of a measurement unless
+   it is asked for them, and the pen does move over them, so a copy of it asks.
+   The Graphics is on a 1x1 bitmap, kept: measuring needs no window. */
+__declspec(dllimport) int __stdcall GdipMeasureString(GpGraphics* g,
+    const unsigned short* str, int length, const GpFont* font, const GpRectF* layout,
+    const GpStringFormat* format, GpRectF* box, int* chars, int* lines);
+__declspec(dllimport) int __stdcall GdipCloneStringFormat(const GpStringFormat* format,
+                                                          GpStringFormat** copy);
+__declspec(dllimport) int __stdcall GdipGetStringFormatFlags(const GpStringFormat* format, int* flags);
+__declspec(dllimport) int __stdcall GdipSetStringFormatFlags(GpStringFormat* format, int flags);
+#define GDIP_FORMAT_MEASURE_TRAILING 0x800
+double aether_ui_canvas_text_width_impl(double font_size, const char* text,
+                                        int font_flags, const char* font_family) {
+    (void)font_flags;   /* the draw takes no weight, slant or pitch from them either */
+    if (!text || !text[0] || font_size <= 0) return 0.0;
+    static GpGraphics* g = NULL;
+    static GpStringFormat* fmt = NULL;
+    if (!g) {
+        ensure_gdiplus();
+        void* bmp = NULL;
+        if (GdipCreateBitmapFromScan0(1, 1, 0, GDIP_FMT_32BPP_ARGB, NULL, &bmp) != 0 || !bmp) return 0.0;
+        if (GdipGetImageGraphicsContext(bmp, &g) != 0 || !g) { g = NULL; GdipDisposeImage(bmp); return 0.0; }
+        GdipSetTextRenderingHint(g, GDIP_TEXT_ANTIALIAS);
+        GpStringFormat* plain = NULL;
+        if (GdipStringFormatGetGenericTypographic(&plain) == 0 && plain &&
+            GdipCloneStringFormat(plain, &fmt) == 0 && fmt) {
+            int flags = 0;
+            GdipGetStringFormatFlags(fmt, &flags);
+            GdipSetStringFormatFlags(fmt, flags | GDIP_FORMAT_MEASURE_TRAILING);
+        }
+    }
+    double out = 0.0;
+    GpFontFamily* fam = gdip_resolve_family(font_family);
+    if (!fam) return 0.0;
+    GpFont* font = NULL;
+    if (GdipCreateFont(fam, (float)font_size, GDIP_FONTSTYLE_REGULAR, GDIP_UNIT_PIXEL, &font) == 0 && font) {
+        wchar_t* w = utf8_to_wide(text);
+        GpRectF layout = {0, 0, 0, 0}, box = {0, 0, 0, 0};
+        if (w && GdipMeasureString(g, (const unsigned short*)w, -1, font, &layout, fmt, &box, NULL, NULL) == 0)
+            out = box.Width;
+        GdipDeleteFont(font);
+    }
+    GdipDeleteFontFamily(fam);
+    return out;
+}
+
 /* The dot a zero-length stroke's cap paints (see the CV_STROKE path assembly
    below): a disc for a round cap, a square for a square one, nothing for butt. */
 static void w32_gdip_cap_dot(GpGraphics* g, CanvasCmd* cmd, int x, int y, float w) {

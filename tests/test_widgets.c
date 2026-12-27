@@ -21,7 +21,8 @@
 #include <objc/runtime.h>
 #include <pthread.h>
 #include <mach/mach.h>
-double aether_ui_text_measure(double size, const char* text);   // vg's own externs
+double aether_ui_text_measure(double size, const char* text);
+double aether_ui_canvas_text_width_impl(double size, const char* text, int flags, const char* family);   // vg's own externs
 double aether_ui_font_height(double size);
 #endif
 
@@ -419,6 +420,7 @@ static void* off_main_calls(void* arg) {
         if (i == 1000) from = footprint_mb();
         snprintf(line, sizeof line, "line %d of some text", i);
         if (aether_ui_text_measure(13.0 + i % 7, line) <= 0) o->bad++;
+        if (aether_ui_canvas_text_width_impl(13.0 + i % 7, line, 0, "serif") <= 0) o->bad++;
         aether_ui_font_height(13.0 + i % 7);
     }
     o->text_mb = footprint_mb() - from;

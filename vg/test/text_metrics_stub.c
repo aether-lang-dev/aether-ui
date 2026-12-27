@@ -9,6 +9,9 @@
 // symbols to exist — a pure-vg test never calls them, and if it did, 0 is
 // the same safe degrade the win32/macOS backends give.
 double aether_ui_text_measure(double size, const char* text) { (void)size; (void)text; return 0.0; }
+double aether_ui_canvas_text_width_impl(double size, const char* text, int flags, const char* family) {
+    (void)size; (void)text; (void)flags; (void)family; return 0.0;
+}
 double aether_ui_font_ascent(double size)  { (void)size; return 0.0; }
 double aether_ui_font_descent(double size) { (void)size; return 0.0; }
 double aether_ui_font_height(double size)  { (void)size; return 0.0; }

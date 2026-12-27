@@ -40,9 +40,10 @@ draw at `y = box_top + ascent` (see `text_extent` below), **not** at
 
 ## Measuring text
 
-Four measurement functions, all taking a font `size` in viewBox units.
-They measure the exact font the scene renders with, so measurement agrees
-with drawing.
+Measurement functions, all taking a font `size` in viewBox units. Widths are
+in the face `text()` draws with, so a measured label fits where it is drawn.
+The ascent, descent and line height are the toolkit's default face's at that
+size, which is close to it but not the same.
 
 ```aether
 w = vg.text_width(16.0, "hello")          // pen advance width (px)
@@ -104,7 +105,10 @@ $ curl 'http://127.0.0.1:9222/text_extent?size=16&s=hello'
 {"width":37.000,"ascent":18.000,"descent":5.000,"height":22.000}
 ```
 
-The `uidriver` test library wraps it: `uidriver.text_width(size, s)` and
+`family=` measures in another face, as a CSS family list names it.
+
+The `uidriver` test library wraps it: `uidriver.text_width(size, s)`,
+`uidriver.text_width_in(size, s, family)` and
 `uidriver.font_ascent(size)`. See `tests/text_metrics/spec_text_metrics.ae`
 for an Aeocha spec that asserts the metrics behave (monotonic in length,
 scale with size, ascent below line height).

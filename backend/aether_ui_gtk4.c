@@ -10415,6 +10415,21 @@ double aether_ui_text_measure(double size, const char* text) {
     return ext.x_advance;   // pen advance, the width you position siblings by
 }
 
+// The same for a run as CANVAS_FILL_TEXT draws it, in its own face. Saved and
+// restored: the scratch keeps the default face for the measurements above.
+double aether_ui_canvas_text_width_impl(double font_size, const char* text,
+                                        int font_flags, const char* font_family) {
+    if (!text || !text[0] || font_size <= 0) return 0.0;
+    cairo_t* cr = text_scratch_cr();
+    cairo_text_extents_t ext;
+    cairo_save(cr);
+    canvas_select_font_family(cr, font_flags, font_family);
+    cairo_set_font_size(cr, font_size);
+    cairo_text_extents(cr, text, &ext);
+    cairo_restore(cr);
+    return ext.x_advance;
+}
+
 // Font vertical metrics at `size` (px): ascent, descent, line height. The
 // three are read from one font_extents call; separate getters keep the ABI
 // dumb (no tuple/out-param dance across the Aether extern boundary).

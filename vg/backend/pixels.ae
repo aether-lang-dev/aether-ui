@@ -72,7 +72,7 @@ import vg.font
 extern malloc(size: int) -> ptr
 extern free(p: ptr)
 extern aether_ui_string_ptr(s: string) -> ptr
-extern aether_ui_text_measure(size: float, text: string) -> float
+extern aether_ui_canvas_text_width_impl(font_size: float, text: string, font_flags: int, font_family: string) -> float
 
 // ─── state ───────────────────────────────────────────────────────
 
@@ -1170,7 +1170,8 @@ px_text(p: ptr, opts: ptr) -> ptr {
         face = vg.text_face(_os(opts, "fontFamily"), _oi(opts, "bold", 0), _oi(opts, "italic", 0), _oi(opts, "monospace", 0))
     }
     if k > 0.0 {
-        adv = aether_ui_text_measure(size, txt)
+        fl = _oi(opts, "monospace", 0) + 2 * _oi(opts, "bold", 0) + 4 * _oi(opts, "italic", 0)
+        adv = aether_ui_canvas_text_width_impl(size, txt, fl, _os(opts, "fontFamily"))
         if adv <= 0.0 { adv = string.length(txt) * size * 0.6 }
         own = 0.0
         if face != null { own = vg.text_paths_width_in(face, txt, size) } else { own = vg.text_paths_width(txt, size) }
