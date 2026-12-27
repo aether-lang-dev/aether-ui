@@ -12,7 +12,9 @@
 // why), cmap formats 4 and 12 (so codepoints beyond the BMP map), `hmtx`
 // advances, `kern` format 0 pair kerning, the face's own name / fixed-pitch /
 // serif declarations, simple and compound glyph points, `.ttc` collections
-// (first font). It does NOT read CFF/OTF outlines or GPOS kerning.
+// (first font), and with an Aether whose std.truetype reads them (0.1035.0's
+// does not) an .otf's CFF outlines, its curves given as quadratics.
+// It does NOT read GPOS kerning.
 //
 // What stays here is what aether-ui draws on top of it:
 //   * UTF-8 text runs (font_text_outlines decodes multi-byte sequences),

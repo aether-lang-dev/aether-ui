@@ -32,3 +32,11 @@ the same renderer draws it as it should be.
 outlines are in `CFF `: Type 2 charstrings with their subroutines, and
 CID-keyed fonts if they come cheaply. Hinting is not needed: hint operators
 have only to be stepped over. `cmap`, `hmtx` and `name` are read already.
+
+## Tried, 2026-12-27
+
+Aether's branch `feat/truetype-cff-outlines` (8591008, on 0.1035.0) does this:
+CFF curves come through `glyph_points` as quadratics, so nothing here had to
+change to read them. With it, and with Courier, Helvetica and Times looked for
+as Nimbus (`vg.text_face`), the drawing above scores 0.1 against librsvg on
+Arch, where it scored 48. Not yet released; until then the stand-ins stay.

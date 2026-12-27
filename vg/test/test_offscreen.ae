@@ -10,6 +10,7 @@ import std.string
 import std.mem
 import std.map
 import vg
+import vg.font
 import vg (rect, rrect, circle, line, path, text_anchored, g, defs, fill, stroke, opacity,
            clip_path, css, css_class, on_click, on_hover, on_double_click, on_right_click, bind_fill,
            cursor, tooltip, bind_pos, image, image_pixels, image_rendering, element_set_fill, node_element)
@@ -212,7 +213,17 @@ families() {
     // The flag says monospace for a list with Courier anywhere in it.
     ok("the first name answered wins", vg.text_face("sans-serif, Courier", 0, 0, 1) == sans)
     ok("a name nobody has is passed over", vg.text_face("No Such Face, serif", 0, 0, 0) == serif)
-    ok("quotes and case do not matter", vg.text_face("'COURIER NEW'", 0, 0, 1) == vg.text_face("courier", 0, 0, 1))
+    ok("quotes and case do not matter", vg.text_face("'COURIER NEW'", 0, 0, 1) == vg.text_face("courier new", 0, 0, 1))
+    // PostScript's names have URW's Nimbus where it is here and can be read
+    // (an .otf, which Aether 0.1035.0 does not), else what the Microsoft names get.
+    ps = vg.font_open("/usr/share/fonts/gsfonts/NimbusMonoPS-Regular.otf")
+    if ps == null { ps = vg.font_open("/usr/share/fonts/opentype/urw-base35/NimbusMonoPS-Regular.otf") }
+    if ps == null {
+        println("  (no readable Nimbus here)")
+    } else {
+        ok("courier is Nimbus Mono", string.contains(font.font_name(vg.text_face("courier", 0, 0, 1)), "Nimbus Mono") == 1)
+        ok("and courier new is not", vg.text_face("courier new", 0, 0, 1) != vg.text_face("courier", 0, 0, 1))
+    }
     cour = vg.text_face("courier", 0, 0, 1)
     if cour == null { println("  SKIP: no monospace face here"); return }
     ok("Courier is a monospace face", vg.text_paths_width_in(cour, "iiii", 20.0) == vg.text_paths_width_in(cour, "MMMM", 20.0))

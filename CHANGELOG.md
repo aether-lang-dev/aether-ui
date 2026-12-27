@@ -1049,6 +1049,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **AeVG's own renderer draws Courier, Helvetica and Times in the faces Linux
+  has for them**, URW's Nimbus, as every other program there does; it took
+  heavier stand-ins. They are `.otf` files, which Aether 0.1035.0 does not
+  read yet: until one does, the stand-ins stay.
+- `svg-compare-aevg.py` knows where librsvg's picture is not the measure: three
+  drawings that give no frame are given one, a text of no family is "serif" in
+  both, and one W3C test librsvg fails is scored against Firefox.
 - **The SVG converter keeps `fill-rule`**, so a converted drawing keeps its
   holes: from a shape, its inline style, a group or the root `<svg>`. In vg it
   is a new word, `fill_rule("evenodd")`, on a shape or on a `g()` for all in it.

@@ -13,6 +13,8 @@ For each SVG in the corpus, renders several ways and reports per-pixel MAE
                how alike the two are whatever librsvg makes of the file.
   Firefox    — --firefox: a second opinion on the reference. Where Firefox and
                librsvg are far apart, a score against librsvg says little.
+               For the few files where librsvg is the one that is wrong
+               (LIBRSVG_WRONG) it is the reference.
   Transpiled — SVG → AeVG render fn → batched compile → render → PNG
                (transpiler fidelity). All SVGs' render fns are bin-packed into
                ~14 batch modules compiled once each (vs one compile per SVG).
@@ -79,13 +81,61 @@ SIZE = 400
 NATIVE = {'darwin': 'CoreGraphics', 'linux': 'cairo'}.get(sys.platform, 'GDI+')
 
 
+# ─── Where librsvg's picture is not the one to be measured by ────────────────
+#
+# Written down by hand, a file at a time, after looking at it. Not a place for
+# a file AeVG gets wrong: an entry in LIBRSVG_WRONG has Firefox, a third party,
+# on AeVG's side, and it is still scored, against Firefox's picture.
+
+# These say no size and no (valid) viewBox, so what part of the drawing to show
+# is each program's own choice, and librsvg's cuts some of it off. AeVG fits
+# the drawing. The reference and Firefox are given a copy with AeVG's frame.
+FRAMES = {
+    'bloglines.svg': '-1 -1 15 15',             # its own, spelt "viewbox"
+    'circles1.svg': '73.7797 3.7008 343.78 343.78',
+    'tiger.svg': '-0.939 43.2 532.402 532.402',
+}
+
+# Firefox and AeVG agree and librsvg stands alone: scored against Firefox, or
+# not at all in a run without --firefox.
+LIBRSVG_WRONG = {
+    # The suite's own words: "four green triangles ... and no red".
+    'shapes-polygon-03-t.svg': 'it drops a polygon with an odd number of coordinates, and red shows',
+}
+# painting-marker-07-f looks like another, and is not: Firefox shows nothing
+# there, as AeVG does, and the test asks for the triangles librsvg draws.
+
+# Nothing to compare: each program shows something else, and none is wrong.
+NOT_A_PICTURE = {
+    'blocks_game.svg': 'a game its script draws, which only a browser runs',
+}
+
+# A text that names no family has the program's default face. librsvg's is
+# Times New Roman; browsers' and AeVG's is "serif".
+DEFAULT_FACE = 'svg:not([font-family]) { font-family: serif }\n'
+
+
+def as_shown(svg: Path, out: Path) -> Path:
+    """The file, or for one of FRAMES a copy that says what part to show."""
+    if svg.name not in FRAMES:
+        return svg
+    text = svg.read_text(encoding='utf-8', errors='replace')
+    root = re.search(r'<svg\b[^>]*>', text, re.S)
+    tag = re.sub(r'\s(width|height|viewbox)\s*=\s*("[^"]*"|\'[^\']*\')', '', root.group(0), flags=re.I)
+    tag = tag.replace('<svg', f'<svg viewBox="{FRAMES[svg.name]}"', 1)
+    copy = out / f'{svg.stem}_framed.svg'
+    copy.write_text(text[:root.start()] + tag + text[root.end():], encoding='utf-8')
+    return copy
+
+
 def render_reference(svg_path: Path, output_path: Path):
     """Render SVG with rsvg-convert (librsvg) — the reference. White bg."""
     # Kept at the size librsvg gives it, the SVG's own aspect, which is the size
     # both renderers draw at. (It was padded to a square once, and the others
     # then stretched to that square: every 4:3 file was compared out of place.)
+    css = output_path.parent / 'default-face.css'
     subprocess.run(
-        ['rsvg-convert', '-w', str(SIZE), '-h', str(SIZE),
+        ['rsvg-convert', '-s', str(css), '-w', str(SIZE), '-h', str(SIZE),
          '--keep-aspect-ratio', '-b', 'white', '-o', str(output_path), str(svg_path)],
         check=True, capture_output=True,
     )
@@ -156,9 +206,10 @@ def _natural_size(svg: Path):
     return got
 
 
-def _firefox_frame(svg: Path, x: int, y: int, w: int, h: int) -> str:
+def _firefox_frame(out: Path, svg: Path, x: int, y: int, w: int, h: int) -> str:
     """A file that says its own size is shown at that size, scaled to the
     reference's as rsvg-convert scales it; any other fills the frame."""
+    svg = as_shown(svg, out)
     n = _natural_size(svg)
     fw, fh, scale = (n[0], n[1], f'transform-origin:0 0;transform:scale({w / n[0]},{h / n[1]})') if n else (w, h, '')
     return (f'<div style="left:{x}px;top:{y}px;width:{w}px;height:{h}px">'
@@ -180,7 +231,7 @@ def _firefox_sheet(svgs, out: Path, tag: str) -> None:
     page.write_text(
         '<!DOCTYPE html><meta charset="utf-8"><style>body{margin:0;background:#fff}'
         'div{position:absolute;overflow:hidden}iframe{border:0;display:block}</style>'
-        + ''.join(_firefox_frame(*c) for c in cells))
+        + ''.join(_firefox_frame(out, *c) for c in cells))
     shot = out / f'firefox-{tag}.png'
     shot.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory() as profile:
@@ -427,7 +478,9 @@ def png_to_data_uri(png_path: Path) -> str:
     return 'data:image/png;base64,' + base64.b64encode(data).decode('ascii')
 
 
-def pixel_mae(ref_path: Path, other_white: Image.Image) -> float:
+def pixel_mae(ref_path, other_white: Image.Image) -> float:
+    if ref_path is None:
+        return -1.0
     ref = Image.open(ref_path).convert('RGB')
     oth = other_white
     if oth.size != ref.size:
@@ -467,7 +520,7 @@ def generate_html(results: list[dict], html_path: Path, has_transpile: bool):
             return f'<div class="panel"><div class="label {cls}">{label}</div><div class="wrap">{img}</div></div>'
 
         cols = [
-            panel('librsvg (scored against)', r['ref_uri'], 'ref'),
+            panel('librsvg', r['ref_uri'], 'ref'),
             panel(f'AeVG default: {NATIVE} · {mae_str}', r.get('loader_uri'), 'loader'),
         ]
         for key, label in (('own', 'AeVG new renderer: ae2d'), ('firefox', 'Firefox')):
@@ -496,7 +549,7 @@ def generate_html(results: list[dict], html_path: Path, has_transpile: bool):
     <div class="cmp" data-bucket="{b}" data-tgap="{1 if tgap else 0}">
       <div class="hdr"><span class="name">{r['name']}</span>
         <span class="badge {b}">{badge}</span>
-        {tgap}
+        {tgap}<span class="note">{html_mod.escape(r['note'])}</span>
         <span class="links">{src_links}</span></div>
       <div class="imgs">{''.join(cols)}</div>
       {src_blocks}
@@ -517,6 +570,7 @@ def generate_html(results: list[dict], html_path: Path, has_transpile: bool):
  .cmp{{background:#fff;border-radius:8px;margin-bottom:14px;padding:14px;box-shadow:0 1px 3px rgba(0,0,0,.1)}}
  .hdr{{display:flex;align-items:center;gap:10px;margin-bottom:10px}}
  .name{{font-weight:600}} .links{{margin-left:auto;font-size:12px}}
+ .note{{color:#a80;font-size:12px}}
  .badge{{padding:2px 8px;border-radius:3px;font-size:11px;font-weight:700}}
  .badge.good{{background:#d4edda;color:#155724}} .badge.ok{{background:#fff3cd;color:#856404}}
  .badge.diff{{background:#f8d7da;color:#721c24}} .badge.none{{background:#e2e3e5;color:#383d41}}
@@ -580,6 +634,7 @@ def main():
     svg_dir = args.svg_dir
     out = args.output
     out.mkdir(parents=True, exist_ok=True)
+    (out / 'default-face.css').write_text(DEFAULT_FACE)
 
     if args.files:
         svgs = []
@@ -617,7 +672,7 @@ def main():
     def draw(svg):
         ref_err = None
         try:
-            render_reference(svg, out / f'{svg.stem}_ref.png')
+            render_reference(as_shown(svg, out), out / f'{svg.stem}_ref.png')
         except Exception as e:
             ref_err = e
         loader_ok = render_loader(svg, out / f'{svg.stem}_loader.png')
@@ -625,6 +680,8 @@ def main():
         return ref_err, loader_ok, own_ok
     with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
         drawn = list(pool.map(draw, svgs))
+    if args.firefox:
+        render_firefox(svgs, out)
 
     results = []
     for i, svg in enumerate(svgs):
@@ -634,6 +691,18 @@ def main():
         ref = out / f'{svg.stem}_ref.png'
         if ref_err:
             print(f'ref FAIL: {ref_err}'); continue
+        # What it is scored against, and a word on it where that is not
+        # librsvg's own picture. None: not scored.
+        against, note = ref, ''
+        if name in FRAMES:
+            note = 'librsvg was told what part to show'
+        elif name in NOT_A_PICTURE:
+            against, note = None, f'not scored: {NOT_A_PICTURE[name]}'
+        elif name in LIBRSVG_WRONG:
+            fpng = out / f'{svg.stem}_firefox.png'
+            against = fpng if args.firefox and fpng.exists() else None
+            note = f'librsvg is wrong ({LIBRSVG_WRONG[name]}): ' + (
+                'scored against Firefox' if against else 'not scored without --firefox')
 
         loader_uri = None
         loader_mae = -1.0
@@ -641,7 +710,7 @@ def main():
         if loader_ok:
             loader_uri = png_to_data_uri(lpng)
             try:
-                loader_mae = pixel_mae(ref, _composite_white(lpng))
+                loader_mae = pixel_mae(against, _composite_white(lpng))
             except ImportError:
                 pass
 
@@ -649,7 +718,7 @@ def main():
         opng = out / f'{svg.stem}_own.png'
         if own_ok:
             own_uri = png_to_data_uri(opng)
-            own_mae = pixel_mae(ref, _composite_white(opng))
+            own_mae = pixel_mae(against, _composite_white(opng))
             if loader_uri:
                 own_loader_mae = pixel_mae(opng, _composite_white(lpng))
 
@@ -673,7 +742,7 @@ def main():
                 return 2
             transpiled_uri = png_to_data_uri(tpng)
             try:
-                transpiled_mae = pixel_mae(ref, _composite_white(tpng))
+                transpiled_mae = pixel_mae(against, _composite_white(tpng))
             except ImportError:
                 pass
 
@@ -683,6 +752,7 @@ def main():
 
         results.append({
             'name': name,
+            'note': note,
             'loader_mae': loader_mae,
             'transpiled_mae': transpiled_mae,
             'own_mae': own_mae,
@@ -699,7 +769,6 @@ def main():
     cleanup_combined(combined['routes'])
 
     if args.firefox:
-        render_firefox(svgs, out)
         for r in results:
             stem = Path(r['name']).stem
             fpng = out / f'{stem}_firefox.png'

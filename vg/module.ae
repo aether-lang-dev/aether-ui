@@ -859,7 +859,7 @@ image_box(node: ptr, x: float, y: float, w: float, h: float) {
 var g_font_chosen = 0
 var g_faces: ptr = null         // 8 font handles, by style (system_face)
 var g_faces_tried: ptr = null
-var g_named: ptr = null         // 16 more, by name and style (text_face)
+var g_named: ptr = null         // 28 more, by name and style (text_face)
 var g_named_tried: ptr = null
 extern aether_ui_vgfont_get() -> ptr
 extern aether_ui_vgfont_set(f: ptr)
@@ -969,8 +969,10 @@ _system_face_path(k: int, i: int) -> string {
 // font-family is `family`, a list in the order it would have them, as CSS
 // has it. The first name this machine can answer decides:
 //   Arial, Helvetica, Times, Courier, Georgia: that face, or on Linux and
-//     FreeBSD the one drawn to stand in for it (FreeMono for Courier, whose
-//     thin strokes it has; Liberation, which has the widths of the others);
+//     FreeBSD the one drawn to stand in for it. For Helvetica, Times and
+//     Courier that is URW's Nimbus, as fontconfig has it, and without it
+//     what the Microsoft names get: FreeMono for Courier New, whose thin
+//     strokes it has; Liberation, which has the widths of the others;
 //   serif, sans-serif, monospace: system_face_of.
 // Any other name is passed over. With no name answered, the kind of face the
 // names suggest. Null when the machine has none of them.
@@ -985,9 +987,12 @@ text_face(family: string, bold: int, italic: int, monospace: int) -> ptr {
         if name == "sans-serif" { got = system_face_of(bold, italic, 0, 0) }
         if name == "monospace" { got = system_face_of(bold, italic, 1, 0) }
         g = -1
-        if name == "arial" || name == "helvetica" { g = 0 }
-        if name == "times" || name == "times new roman" { g = 1 }
-        if name == "courier" || name == "courier new" { g = 2 }
+        if name == "arial" { g = 0 }
+        if name == "times new roman" { g = 1 }
+        if name == "courier new" { g = 2 }
+        if name == "helvetica" { got = _postscript_face(0, bold, italic) }
+        if name == "times" { got = _postscript_face(1, bold, italic) }
+        if name == "courier" { got = _postscript_face(2, bold, italic) }
         if name == "georgia" { g = 3 }
         if g >= 0 { got = _named_face(g, bold, italic) }
         if got != null {
@@ -1002,14 +1007,25 @@ text_face(family: string, bold: int, italic: int, monospace: int) -> ptr {
     return system_face_of(bold, italic, monospace, serif)
 }
 
-// Face `g` (0 Arial, 1 Times New Roman, 2 Courier New, 3 Georgia) in a weight
+// Helvetica (0), Times (1) or Courier (2): PostScript's own names, for which
+// Linux and FreeBSD have URW's Nimbus fonts, .otf files with CFF outlines.
+// Where there are none, or the Aether this was built with does not read CFF,
+// the face its Microsoft likeness gets.
+_postscript_face(g: int, bold: int, italic: int) -> ptr {
+    fh = _named_face(4 + g, bold, italic)
+    if fh != null { return fh }
+    return _named_face(g, bold, italic)
+}
+
+// Face `g` (0 Arial, 1 Times New Roman, 2 Courier New, 3 Georgia; Nimbus 4
+// Sans, 5 Roman, 6 Mono) in a weight
 // and slant, looked for once and kept; null when it is not here.
 _named_face(g: int, bold: int, italic: int) -> ptr {
     k = g * 4 + bold + italic * 2
     if g_named == null {
-        g_named = malloc(16 * 8)
-        g_named_tried = malloc(16 * 8)
-        for (i = 0; i < 16; i++) {
+        g_named = malloc(28 * 8)
+        g_named_tried = malloc(28 * 8)
+        for (i = 0; i < 28; i++) {
             _z1 = mem.set_ptr_unchecked(g_named, i * 8, null)
             _z2 = mem.set_long_unchecked(g_named_tried, i * 8, 0)
         }
@@ -1030,6 +1046,20 @@ _named_face(g: int, bold: int, italic: int) -> ptr {
 
 // The i-th place to look for named face `g` in style `st` (1 bold, 2 italic).
 _named_face_path(g: int, st: int, i: int) -> string {
+    if g >= 4 {
+        nim = "NimbusSans"
+        if g == 5 { nim = "NimbusRoman" }
+        if g == 6 { nim = "NimbusMonoPS" }
+        style = "Regular"
+        if st == 1 { style = "Bold" }
+        if st == 2 { style = "Italic" }
+        if st == 3 { style = "BoldItalic" }
+        if i == 0 { return "/usr/share/fonts/opentype/urw-base35/${nim}-${style}.otf" }  // Debian, Ubuntu
+        if i == 1 { return "/usr/share/fonts/urw-base35/${nim}-${style}.otf" }           // Fedora
+        if i == 2 { return "/usr/share/fonts/gsfonts/${nim}-${style}.otf" }              // Arch
+        if i == 3 { return "/usr/local/share/fonts/urw-base35/${nim}-${style}.otf" }     // FreeBSD
+        return ""
+    }
     mac = "Arial"; win = "arial"; lib = "LiberationSans"; dir = "sans"
     if g == 1 { mac = "Times New Roman"; win = "times"; lib = "LiberationSerif"; dir = "serif" }
     if g == 2 { mac = "Courier New"; win = "cour"; lib = "LiberationMono"; dir = "mono" }
