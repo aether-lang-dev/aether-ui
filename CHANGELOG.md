@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **AeVG's own renderer draws text in the system's own fonts**, whatever they
+  are, where it knew a fixed list of places for DejaVu, Arial, Times and a few
+  more. New in the backend ABI, on all five backends:
+  `aether_ui_font_file_impl(family, flags, &face_index)`, the file (and the
+  face in it, for a `.ttc`) a font-family stack is drawn from, from fontconfig,
+  CoreText, DirectWrite or Android's font matcher. Nothing more is linked. The
+  old list is still there for a file std.truetype cannot read (an `.otf`), and
+  for a bold that exists only as a setting of a variable font. `text_path`
+  type falls back to the system's face too, so a phone has outlines.
 - **AeVG's own renderer finds a text's face by the names in its
   `font-family`**, the first one the machine can answer (`vg.text_face`):
   Arial, Helvetica, Times, Courier and Georgia, or on Linux the TrueType faces

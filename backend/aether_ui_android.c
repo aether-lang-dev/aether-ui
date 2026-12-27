@@ -209,10 +209,12 @@
 #include <android/looper.h>
 #include <android/asset_manager.h>
 #include <android/asset_manager_jni.h>
+#include <dlfcn.h>      // the font matcher, API 29
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <semaphore.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -8885,6 +8887,71 @@ double aether_ui_canvas_text_width_impl(double font_size, const char* text,
     if (p && tf) (void)JO(p, M_GPt_setTypeface, tf);   // the frame frees what it returns
     if (p && s) out = JF(p, M_Paint_measureText, s) / g_density;
     aeui_unframe(env);
+    return out;
+}
+
+// The file of the face cv_typeface chooses, by the same walk: a name the font
+// map answers with its default family is passed over unless it is a generic
+// one. The matcher (<android/font_matcher.h>, API 29) is looked up in
+// libandroid, so an older phone only answers "".
+const char* aether_ui_font_file_impl(const char* font_family, int font_flags,
+                                     int* face_index) {
+    static char out[1024];
+    static int tried = 0;
+    static void* (*create)(void);
+    static void (*destroy)(void*);
+    static void (*set_style)(void*, uint16_t, bool);
+    static void* (*match)(const void*, const char*, const uint16_t*, uint32_t, uint32_t*);
+    static const char* (*file_path)(const void*);
+    static size_t (*collection_index)(const void*);
+    static void (*font_close)(void*);
+    out[0] = '\0';
+    *face_index = 0;
+    if (!tried) {
+        tried = 1;
+        void* lib = dlopen("libandroid.so", RTLD_LAZY);
+        if (lib) {
+            *(void**)&create = dlsym(lib, "AFontMatcher_create");
+            *(void**)&destroy = dlsym(lib, "AFontMatcher_destroy");
+            *(void**)&set_style = dlsym(lib, "AFontMatcher_setStyle");
+            *(void**)&match = dlsym(lib, "AFontMatcher_match");
+            *(void**)&file_path = dlsym(lib, "AFont_getFontFilePath");
+            *(void**)&collection_index = dlsym(lib, "AFont_getCollectionIndex");
+            *(void**)&font_close = dlsym(lib, "AFont_close");
+        }
+    }
+    if (!create || !destroy || !set_style || !match || !file_path || !collection_index || !font_close)
+        return out;
+    static const uint16_t sample[] = { 'A', 'a' };
+    void* m = create();
+    if (!m) return out;
+    set_style(m, (font_flags & 2) ? 700 : 400, (font_flags & 4) != 0);
+    void* fallback = match(m, "sans-serif", sample, 2, NULL);
+    void* chosen = NULL;
+    const char* p = (font_family && font_family[0]) ? font_family
+                  : ((font_flags & 1) ? "monospace" : "");
+    while (*p && !chosen) {
+        char name[128];
+        size_t k = 0;
+        while (*p == ' ' || *p == '\t' || *p == ',') p++;
+        for (; *p && *p != ','; p++)
+            if (*p != '"' && *p != '\'' && k < sizeof(name) - 1) name[k++] = *p;
+        while (k > 0 && (name[k - 1] == ' ' || name[k - 1] == '\t')) k--;
+        name[k] = '\0';
+        if (k == 0) continue;
+        void* f = match(m, name, sample, 2, NULL);
+        if (!f) continue;
+        if (cv_is_generic(name) || !fallback || strcmp(file_path(f), file_path(fallback)) != 0) chosen = f;
+        else font_close(f);
+    }
+    void* use = chosen ? chosen : fallback;
+    if (use && strlen(file_path(use)) < sizeof(out)) {
+        strcpy(out, file_path(use));
+        *face_index = (int)collection_index(use);
+    }
+    if (chosen) font_close(chosen);
+    if (fallback) font_close(fallback);
+    destroy(m);
     return out;
 }
 

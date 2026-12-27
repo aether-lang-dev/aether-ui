@@ -1371,6 +1371,16 @@ void aether_ui_canvas_stroke_text_impl(int canvas_id, const char* text,
    face, which is not the one a run with a family is drawn in.) */
 double aether_ui_canvas_text_width_impl(double font_size, const char* text,
                                         int font_flags, const char* font_family);
+/* The font file this machine has for a family stack, for a caller that reads
+   the glyphs itself (AeVG's own renderer): its path, "" when the system will
+   not say, good until the next call. The stack is resolved as the canvas's
+   text calls resolve it; bold and italic in font_flags pick the family's own
+   such face where it has one, and with no family bit0 asks for the monospace
+   one. *face_index (never NULL) is the face's number in a collection (.ttc),
+   else 0. A variable font's file may be drawn at another weight than its
+   default one: only the file is named, not the setting. */
+const char* aether_ui_font_file_impl(const char* font_family, int font_flags,
+                                     int* face_index);
 /* Turns the text just queued (the canvas's last command, a fill or a stroke of
    text) about its own (x, y), clockwise, in degrees. */
 void aether_ui_canvas_turn_text_impl(int canvas_id, double degrees);

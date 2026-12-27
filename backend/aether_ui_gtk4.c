@@ -10430,6 +10430,79 @@ double aether_ui_canvas_text_width_impl(double font_size, const char* text,
     return ext.x_advance;
 }
 
+// The file fontconfig has for a family stack: the matcher cairo's own face
+// choice goes through. GTK has libfontconfig loaded already, but gtk4.pc does
+// not name it, so its few functions are looked up instead of making every
+// program that links this backend link one library more. The types are
+// fontconfig's opaque ones; the numbers are its public constants.
+const char* aether_ui_font_file_impl(const char* font_family, int font_flags,
+                                     int* face_index) {
+    static char out[1024];
+    static int tried = 0;
+    static void* (*create)(void);
+    static int (*add_string)(void*, const char*, const unsigned char*);
+    static int (*add_integer)(void*, const char*, int);
+    static int (*substitute)(void*, void*, int);
+    static void (*defaults)(void*);
+    static void* (*match)(void*, void*, int*);
+    static int (*get_string)(const void*, const char*, int, unsigned char**);
+    static int (*get_integer)(const void*, const char*, int, int*);
+    static void (*destroy)(void*);
+    out[0] = '\0';
+    *face_index = 0;
+    if (!tried) {
+        tried = 1;
+        void* lib = dlopen("libfontconfig.so.1", RTLD_LAZY);
+        if (lib) {
+            *(void**)&create = dlsym(lib, "FcPatternCreate");
+            *(void**)&add_string = dlsym(lib, "FcPatternAddString");
+            *(void**)&add_integer = dlsym(lib, "FcPatternAddInteger");
+            *(void**)&substitute = dlsym(lib, "FcConfigSubstitute");
+            *(void**)&defaults = dlsym(lib, "FcDefaultSubstitute");
+            *(void**)&match = dlsym(lib, "FcFontMatch");
+            *(void**)&get_string = dlsym(lib, "FcPatternGetString");
+            *(void**)&get_integer = dlsym(lib, "FcPatternGetInteger");
+            *(void**)&destroy = dlsym(lib, "FcPatternDestroy");
+        }
+    }
+    if (!create || !add_string || !add_integer || !substitute || !defaults ||
+        !match || !get_string || !get_integer || !destroy) return out;
+    void* pat = create();
+    if (!pat) return out;
+    // Each name of the stack, in order, without its quotes.
+    const char* p = (font_family && font_family[0]) ? font_family
+                  : ((font_flags & 1) ? "monospace" : "sans-serif");
+    while (*p) {
+        char name[128];
+        size_t n = 0;
+        while (*p == ' ' || *p == '\t' || *p == ',') p++;
+        for (; *p && *p != ','; p++)
+            if (*p != '"' && *p != '\'' && n < sizeof(name) - 1) name[n++] = *p;
+        while (n > 0 && (name[n - 1] == ' ' || name[n - 1] == '\t')) n--;
+        name[n] = '\0';
+        if (n > 0) add_string(pat, "family", (const unsigned char*)name);
+    }
+    add_integer(pat, "weight", (font_flags & 2) ? 200 : 80);   // FC_WEIGHT_BOLD, _REGULAR
+    add_integer(pat, "slant", (font_flags & 4) ? 100 : 0);     // FC_SLANT_ITALIC, _ROMAN
+    substitute(NULL, pat, 0);                                  // FcMatchPattern
+    defaults(pat);
+    int result = 0;
+    void* got = match(NULL, pat, &result);
+    if (got) {
+        unsigned char* file = NULL;
+        int index = 0;
+        if (get_string(got, "file", 0, &file) == 0 && file &&
+            strlen((const char*)file) < sizeof(out)) {
+            strcpy(out, (const char*)file);
+            // The low half is the face; the high one names a variable font's instance.
+            if (get_integer(got, "index", 0, &index) == 0) *face_index = index & 0xffff;
+        }
+        destroy(got);
+    }
+    destroy(pat);
+    return out;
+}
+
 // Font vertical metrics at `size` (px): ascent, descent, line height. The
 // three are read from one font_extents call; separate getters keep the ABI
 // dumb (no tuple/out-param dance across the Aether extern boundary).

@@ -995,6 +995,22 @@ static void a_removed_picture_frees_its_bitmaps(void) {
     expect_eq((unsigned)(grew < 20), 1u, "picture: a removed one frees its bitmaps");
 }
 
+// The font files AeVG's own renderer asks for. Which faces there are is the
+// machine's affair (Wine has few), so this asks for one that opens.
+static void a_family_has_its_file(void) {
+    static const struct { const char* family; int flags; } ask[] = {
+        { "serif", 0 }, { "serif", 2 }, { "'No Such Family', \"sans-serif\"", 0 }, { "monospace", 0 }, { "", 1 }, { "Cambria Math", 0 },
+    };
+    for (int i = 0; i < 6; i++) {
+        int index = -1;
+        const char* path = aether_ui_font_file_impl(ask[i].family, ask[i].flags, &index);
+        FILE* f = path[0] ? fopen(path, "rb") : NULL;
+        printf("  (%s/%d: %s face %d)\n", ask[i].family, ask[i].flags, path, index);
+        expect_eq((unsigned)(f != NULL && index >= 0), 1u, "font file: a family names one that opens");
+        if (f) fclose(f);
+    }
+}
+
 int main(void) {
     // Unbuffered: under Wine a fault would otherwise discard everything this
     // has printed, which is exactly the run you most need the output from.
@@ -1023,6 +1039,7 @@ int main(void) {
     scrollbar_with_a_length_asks_for_no_more();
     a_press_passes_through_a_picture();
     a_removed_picture_frees_its_bitmaps();
+    a_family_has_its_file();
     capture_stacks_widgets_as_the_screen_does();   // last: it runs the app's loop
 
     if (failures) {

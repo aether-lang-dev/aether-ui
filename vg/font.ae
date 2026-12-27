@@ -33,7 +33,7 @@
 exports (
     font_load, font_ok, font_last_error, font_upem, font_nglyphs, font_ascender, font_descender, font_name,
     font_is_monospace, font_is_serif,
-    font_glyph_index, font_covered, font_own_sample, font_glyph_advance, font_kern, font_text_width,
+    font_load_face, font_plain_is, font_glyph_index, font_covered, font_own_sample, font_glyph_advance, font_kern, font_text_width,
     font_glyph_outlines, font_text_outlines, font_text_outlines_norm, font_text_layout,
     outl_ok, outl_npts, outl_nctrs, outl_px, outl_py, outl_ctr_end,
     outl_adv, outl_free
@@ -43,6 +43,9 @@ import std.truetype
 import std.string
 import std.floatarr
 import std.math
+import std.mem
+import std.bytes
+import std.fs
 
 extern malloc(size: int) -> ptr
 extern free(p: ptr)
@@ -58,6 +61,70 @@ face_of(fp: @into ptr) -> *truetype.Typeface { return fp as *truetype.Typeface }
 font_load(path: string) -> ptr {
     return truetype.load(path) as ptr
 }
+
+// Face number `index` of a collection (.ttc); any other file has the one
+// face, 0. std.truetype reads a collection's first face, so another is read
+// from a copy of the file whose first entry is that face's.
+font_load_face(path: string, index: int) -> ptr {
+    if index <= 0 { return font_load(path) }
+    data, n, err = fs.read_binary(path)
+    if err != "" { return null }
+    b = bytes.new(n + 1)
+    _c = bytes.copy_from_string(b, 0, data, n)
+    string.free(data)
+    ptr fp = null
+    p = bytes.data(b)
+    at = 12 + index * 4
+    if at + 4 <= n && be32(p, 0) == TTCF && index < be32(p, 8) {
+        for (i = 0; i < 4; i++) { mem.set_byte(p, 12 + i, mem.get_byte(p, at + i)) }
+        fp = truetype.load_bytes(p, n, path) as ptr
+    }
+    bytes.free(b)
+    return fp
+}
+
+// Are the font's outlines, read plainly, of this weight and slant? A variable
+// font's are its default setting's, so its bold is not in them; any other
+// font has only the one look, and the answer is 1.
+font_plain_is(fp: ptr, bold: int, italic: int) -> int {
+    if fp == null { return 0 }
+    f = face_of(fp)
+    p = f.data
+    if f.size < 12 { return 1 }
+    dir = 0
+    if be32(p, 0) == TTCF { dir = be32(p, 12) }
+    tables = be16(p, dir + 4)
+    fvar = 0
+    for (t = 0; t < tables; t++) {
+        rec = dir + 12 + t * 16
+        if rec + 16 <= f.size && be32(p, rec) == FVAR { fvar = be32(p, rec + 8) }
+    }
+    if fvar <= 0 || fvar + 16 > f.size { return 1 }
+    axes = fvar + be16(p, fvar + 4)
+    count = be16(p, fvar + 8)
+    step = be16(p, fvar + 10)
+    for (a = 0; a < count; a++) {
+        at = axes + a * step
+        if at < 0 || at + 20 > f.size { return 1 }
+        tag = be32(p, at)
+        value = be16(p, at + 8)     // the whole part of a 16.16
+        if tag == WGHT {
+            if bold == 1 && value < 600 { return 0 }
+            if bold == 0 && (value < 300 || value > 500) { return 0 }
+        }
+        if (tag == SLNT || tag == ITAL) && italic == 1 && value == 0 { return 0 }
+    }
+    return 1
+}
+
+const TTCF = 1953784678     // the four letters of each, as a big-endian number
+const FVAR = 1719034226
+const WGHT = 2003265652
+const SLNT = 1936486004
+const ITAL = 1769234796
+
+be16(p: ptr, at: int) -> int { return mem.get_byte(p, at) * 256 + mem.get_byte(p, at + 1) }
+be32(p: ptr, at: int) -> int { return be16(p, at) * 65536 + be16(p, at + 2) }
 
 font_ok(fp: ptr) -> int {
     if fp == null { return 0 }

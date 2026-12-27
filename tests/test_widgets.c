@@ -453,6 +453,28 @@ static void test_off_main_thread_memory(void) {
 #endif
 }
 
+// The files the machine's fonts are in, as AeVG's own renderer asks for them.
+static int font_file_opens(const char* family, int flags, char* out, int* index) {
+    snprintf(out, 1024, "%s", aether_ui_font_file_impl(family, flags, index));
+    FILE* f = out[0] ? fopen(out, "rb") : NULL;
+    if (f) fclose(f);
+    printf("  %s/%d: %s face %d\n", family, flags, out, *index);
+    return f != NULL;
+}
+static void test_font_file(void) {
+    AE_TEST(font_file);
+    char serif[1024], sans[1024], bold[1024], list[1024], mono[1024], unnamed[1024];
+    int i_serif, i_sans, i_bold, i_list, i_mono, i_unnamed;
+    AE_CASE(font_file_opens("serif", 0, serif, &i_serif), "serif names a file that is there");
+    AE_CASE(font_file_opens("sans-serif", 0, sans, &i_sans), "and sans-serif");
+    AE_CASE(font_file_opens("serif", 2, bold, &i_bold), "and a bold serif");
+    AE_CASE(font_file_opens("'No Such Family', \"serif\"", 0, list, &i_list), "and a quoted list");
+    AE_CASE(font_file_opens("monospace", 0, mono, &i_mono), "and monospace");
+    AE_CASE(font_file_opens("", 1, unnamed, &i_unnamed), "and no family with the monospace flag");
+    AE_CASE(strcmp(mono, unnamed) == 0 && i_mono == i_unnamed, "which is monospace's");
+    AE_CASE(strcmp(list, serif) == 0 && i_list == i_serif, "a name that is not here is passed over");
+}
+
 // image_set_size again and again (a grid does it for each picture at every
 // redraw) moves the size it has. AppKit's image was given two constraints
 // more by each call.
@@ -489,6 +511,7 @@ int main(void) {
     test_input_widgets();
     test_picker_set_selected();
     test_image_set_size_again();
+    test_font_file();
     test_off_main_thread_memory();
     test_button_face();
     test_canvas();

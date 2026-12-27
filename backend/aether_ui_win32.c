@@ -52,6 +52,9 @@
 #include <uxtheme.h>
 #include <shlobj.h>
 #include <initguid.h>   // materialise CLSID_AccPropServices / IID_IAccPropServices
+#define COBJMACROS      // dwrite.h: its interfaces as C calls, IDWriteFont_Release(f)
+#include <dwrite.h>     // which file a font family is in (aether_ui_font_file_impl)
+#undef COBJMACROS
 #include <oleacc.h>     // MSAA Dynamic Annotation (accessible name/role override)
 
 #include <stdlib.h>
@@ -15366,6 +15369,77 @@ double aether_ui_canvas_text_width_impl(double font_size, const char* text,
         GdipDeleteFont(font);
     }
     GdipDeleteFontFamily(fam);
+    return out;
+}
+
+/* The file behind a family: DirectWrite's to say (GDI+ and GDI have no call
+   for it), for the family the canvas would draw in. dwrite.dll is loaded when
+   first asked for, so nothing more is linked. */
+__declspec(dllimport) int __stdcall GdipGetFamilyName(const GpFontFamily* family,
+                                                      wchar_t* name, unsigned short lang);
+static void w32_font_face_file(IDWriteFontFace* face, char* out, int cap, int* face_index) {
+    UINT32 n = 1;
+    IDWriteFontFile* file = NULL;
+    IDWriteFontFileLoader* loader = NULL;
+    IDWriteLocalFontFileLoader* local = NULL;
+    const void* key = NULL;
+    UINT32 key_size = 0;
+    wchar_t path[1024];
+    if (SUCCEEDED(IDWriteFontFace_GetFiles(face, &n, &file)) && file &&
+        SUCCEEDED(IDWriteFontFile_GetReferenceKey(file, &key, &key_size)) &&
+        SUCCEEDED(IDWriteFontFile_GetLoader(file, &loader)) && loader &&
+        SUCCEEDED(IDWriteFontFileLoader_QueryInterface(loader, &IID_IDWriteLocalFontFileLoader,
+                                                       (void**)&local)) && local &&
+        SUCCEEDED(IDWriteLocalFontFileLoader_GetFilePathFromKey(local, key, key_size, path, 1024)) &&
+        WideCharToMultiByte(CP_UTF8, 0, path, -1, out, cap, NULL, NULL) > 0) {
+        *face_index = (int)IDWriteFontFace_GetIndex(face);
+    } else {
+        out[0] = 0;
+    }
+    if (local) IDWriteLocalFontFileLoader_Release(local);
+    if (loader) IDWriteFontFileLoader_Release(loader);
+    if (file) IDWriteFontFile_Release(file);
+}
+
+const char* aether_ui_font_file_impl(const char* font_family, int font_flags,
+                                     int* face_index) {
+    static char out[3072];
+    static IDWriteGdiInterop* gdi = NULL;
+    static int tried = 0;
+    out[0] = 0;
+    *face_index = 0;
+    if (!tried) {
+        tried = 1;
+        typedef HRESULT (WINAPI *CreateFactory)(DWRITE_FACTORY_TYPE, REFIID, IUnknown**);
+        HMODULE m = LoadLibraryW(L"dwrite.dll");
+        CreateFactory make = m ? (CreateFactory)(void*)GetProcAddress(m, "DWriteCreateFactory") : NULL;
+        IDWriteFactory* f = NULL;
+        if (make && SUCCEEDED(make(DWRITE_FACTORY_TYPE_SHARED, &IID_IDWriteFactory, (IUnknown**)&f)) && f) {
+            if (FAILED(IDWriteFactory_GetGdiInterop(f, &gdi))) gdi = NULL;
+            IDWriteFactory_Release(f);
+        }
+    }
+    if (!gdi) return out;
+    ensure_gdiplus();
+    if ((!font_family || !font_family[0]) && (font_flags & 1)) font_family = "monospace";
+    GpFontFamily* fam = gdip_resolve_family(font_family);
+    if (!fam) return out;
+    LOGFONTW lf;
+    memset(&lf, 0, sizeof lf);
+    lf.lfHeight = -16;
+    lf.lfWeight = (font_flags & 2) ? FW_BOLD : FW_NORMAL;
+    lf.lfItalic = (font_flags & 4) ? 1 : 0;
+    lf.lfCharSet = DEFAULT_CHARSET;
+    int named = GdipGetFamilyName(fam, lf.lfFaceName, 0) == 0;   /* LF_FACESIZE (32) characters, as here */
+    GdipDeleteFontFamily(fam);
+    if (!named) return out;
+    IDWriteFont* font = NULL;
+    IDWriteFontFace* face = NULL;
+    if (SUCCEEDED(IDWriteGdiInterop_CreateFontFromLOGFONT(gdi, &lf, &font)) && font &&
+        SUCCEEDED(IDWriteFont_CreateFontFace(font, &face)) && face)
+        w32_font_face_file(face, out, sizeof out, face_index);
+    if (face) IDWriteFontFace_Release(face);
+    if (font) IDWriteFont_Release(font);
     return out;
 }
 

@@ -126,6 +126,7 @@ extern string_release(s: string)
 // `size`px in the face a run is drawn in; font_* = vertical extents of the
 // toolkit's default face at `size`px.
 extern aether_ui_canvas_text_width_impl(font_size: float, text: string, font_flags: int, font_family: string) -> float
+extern aether_ui_font_file_impl(font_family: string, font_flags: int, face_index: ptr) -> string
 extern aether_ui_font_ascent(size: float) -> float
 extern aether_ui_font_descent(size: float) -> float
 extern aether_ui_font_height(size: float) -> float
@@ -861,6 +862,8 @@ var g_faces: ptr = null         // 8 font handles, by style (system_face)
 var g_faces_tried: ptr = null
 var g_named: ptr = null         // 28 more, by name and style (text_face)
 var g_named_tried: ptr = null
+var g_asked: ptr = null         // the system's answers: stack and style -> face (text_face)
+var g_files: ptr = null         // and the files they name: face number and path -> face
 extern aether_ui_vgfont_get() -> ptr
 extern aether_ui_vgfont_set(f: ptr)
 
@@ -967,7 +970,11 @@ _system_face_path(k: int, i: int) -> string {
 
 // text_face(family, bold, italic, monospace): the face for a text whose
 // font-family is `family`, a list in the order it would have them, as CSS
-// has it. The first name this machine can answer decides:
+// has it: the one the system itself draws that text in
+// (aether_ui_font_file_impl). Where the system names no file, the file is of
+// a kind std.truetype does not read, or it is a variable font whose plain
+// outlines are not of the weight asked for, the face is looked for here, and
+// the first name in the list this machine can answer decides:
 //   Arial, Helvetica, Times, Courier, Georgia: that face, or on Linux and
 //     FreeBSD the one drawn to stand in for it. For Helvetica, Times and
 //     Courier that is URW's Nimbus, as fontconfig has it, and without it
@@ -977,6 +984,44 @@ _system_face_path(k: int, i: int) -> string {
 // Any other name is passed over. With no name answered, the kind of face the
 // names suggest. Null when the machine has none of them.
 text_face(family: string, bold: int, italic: int, monospace: int) -> ptr {
+    fh = _asked_face(family, bold, italic, monospace)
+    if fh != null && font.font_plain_is(fh, bold, italic) == 1 { return fh }
+    listed = _listed_face(family, bold, italic, monospace)
+    if listed != null { return listed }
+    return fh
+}
+
+// The face the system has for the stack, from the file it names, or null
+// when it names none, or one that cannot be read. Kept by stack and style,
+// and each file read once however many stacks lead to it.
+_asked_face(family: string, bold: int, italic: int, monospace: int) -> ptr {
+    if g_asked == null {
+        g_asked = map.new()
+        g_files = map.new()
+    }
+    style = monospace + 2 * bold + 4 * italic
+    key = "${style} ${family}"
+    if map.has(g_asked, key) == 1 { return map.get_raw(g_asked, key) }
+    at = malloc(4)
+    mem.set_int(at, 0, 0)
+    path = string.concat(aether_ui_font_file_impl(family, style, at), "")
+    index = mem.get_int(at, 0)
+    free(at)
+    ptr fh = null
+    if string.length(path) > 0 {
+        file = "${index} ${path}"
+        if map.has(g_files, file) == 1 { fh = map.get_raw(g_files, file) } else {
+            fh = font.font_load_face(path, index)
+            _f = map.put(g_files, file, fh)
+        }
+    }
+    _a = map.put(g_asked, key, fh)
+    return fh
+}
+
+// text_face from the lists of places below, for a face the system does not
+// name or this cannot read.
+_listed_face(family: string, bold: int, italic: int, monospace: int) -> ptr {
     low = string.to_lower(family)
     names = string.split(low, ",")
     n = string.string_array_size(names)
@@ -1102,7 +1147,10 @@ _tp_font() -> ptr {
         if _use_font(_tp_font_candidate(i)) == 1 { return aether_ui_vgfont_get() }
         i = i + 1
     }
-    return null
+    // None of those (a phone): whatever the system has.
+    any = text_face("sans-serif", 1, 0, 0)
+    if any != null { aether_ui_vgfont_set(any) }
+    return any
 }
 
 _tp_font_candidate_count() -> int { return 11 }

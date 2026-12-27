@@ -28,6 +28,7 @@
 #include "aether_ui_a11y_announce.h"   // the last announcement each widget made (a11y_announce)
 #include "aether_ui_keynames.h"       // a typed character -> its GDK key name
 #include "aether_ui_focus_watch.h"    // on_focus_change
+#include "aether_ui_fontfile.h"       // aeui_ct_font_file
 #include <stdint.h>
 #include <stdlib.h>
 #include <limits.h>
@@ -10616,6 +10617,15 @@ double aether_ui_canvas_text_width_impl(double font_size, const char* text,
     (void)font_flags;
     if (font_size <= 0) return 0.0;
     return aeui_font_advance(aeui_resolve_font(font_size, font_family), text);
+}
+
+const char* aether_ui_font_file_impl(const char* font_family, int font_flags,
+                                     int* face_index) {
+    if ((!font_family || !font_family[0]) && (font_flags & 1)) font_family = "monospace";
+    @autoreleasepool {   // may be asked for off the main thread
+        return aeui_ct_font_file((__bridge CTFontRef)aeui_resolve_font(16.0, font_family),
+                                 font_flags, face_index);
+    }
 }
 
 double aether_ui_font_ascent(double size) {

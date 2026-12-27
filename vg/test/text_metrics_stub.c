@@ -12,6 +12,14 @@ double aether_ui_text_measure(double size, const char* text) { (void)size; (void
 double aether_ui_canvas_text_width_impl(double size, const char* text, int flags, const char* family) {
     (void)size; (void)text; (void)flags; (void)family; return 0.0;
 }
+/* No system to ask for a font file: "" (so vg looks in its own lists), or
+ * what a test says the system would answer. */
+static const char* g_aeui_stub_font_file = "";
+static int g_aeui_stub_font_index = 0;
+void aeui_stub_font_file(const char* path, int index) { g_aeui_stub_font_file = path; g_aeui_stub_font_index = index; }
+const char* aether_ui_font_file_impl(const char* family, int flags, int* face_index) {
+    (void)family; (void)flags; *face_index = g_aeui_stub_font_index; return g_aeui_stub_font_file;
+}
 double aether_ui_font_ascent(double size)  { (void)size; return 0.0; }
 double aether_ui_font_descent(double size) { (void)size; return 0.0; }
 double aether_ui_font_height(double size)  { (void)size; return 0.0; }

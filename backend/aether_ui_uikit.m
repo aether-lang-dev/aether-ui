@@ -94,6 +94,7 @@
 #include "aether_ui_a11y_grid.h"     // the grid a11y side-store (data-grid.md phase 5)
 #include "aether_ui_a11y_announce.h"   // the last announcement each widget made (a11y_announce)
 #include "aether_ui_focus_watch.h"   // on_focus_change
+#include "aether_ui_fontfile.h"      // aeui_ct_font_file
 
 // ---------------------------------------------------------------------------
 // Closure struct — must match Aether codegen's _AeClosure layout (identical to
@@ -4899,6 +4900,14 @@ double aether_ui_canvas_text_width_impl(double font_size, const char* text,
     return (double)[s sizeWithAttributes:@{
         NSFontAttributeName: aeui_resolve_font(font_size, font_family)
     }].width;
+}
+const char* aether_ui_font_file_impl(const char* font_family, int font_flags,
+                                     int* face_index) {
+    if ((!font_family || !font_family[0]) && (font_flags & 1)) font_family = "monospace";
+    @autoreleasepool {   // may be asked for off the main thread
+        return aeui_ct_font_file((__bridge CTFontRef)aeui_resolve_font(16.0, font_family),
+                                 font_flags, face_index);
+    }
 }
 double aether_ui_font_ascent(double size)  { return (double)[aeui_metrics_font(size) ascender]; }
 double aether_ui_font_descent(double size) { return (double)-[aeui_metrics_font(size) descender]; }
