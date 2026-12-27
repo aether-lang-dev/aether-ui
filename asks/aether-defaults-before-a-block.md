@@ -1,6 +1,7 @@
 # ASK: default arguments left out in front of a trailing block
 
-**OPEN** (2026-12-27; 0.1027.0 and 0.1036.0).
+**RESOLVED in Aether 0.1038.0** (#4238), named arguments too: ae2d's `at` takes
+a turn and a size, and `placed` is gone. (Seen with 0.1027.0 and 0.1036.0.)
 
 **To:** aether. **From:** aether-ui, for ae2d's `ae2d/picture.ae`.
 **Severity:** worked round, with a second function.
