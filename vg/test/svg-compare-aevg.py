@@ -302,7 +302,7 @@ def _compile_combined_batch(idx: int, entries) -> Path:
         '    if string.length(out) == 0 { println("no AEVG_OUT"); exit(2) }\n'
         '    sz = 400\n'
         '    szs = getenv("AEVG_SIZE")\n'
-        '    if string.length(szs) > 0 { v, ok = string.to_int(szs); if ok == 1 { sz = v } }\n'
+        '    if string.length(szs) > 0 { v, bad = string.to_int(szs); if bad == "" { sz = v } }\n'
         '    which = getenv("AEVG_WHICH")\n'
         + '\n'.join(dispatch) + '\n'
         '    println("unknown AEVG_WHICH"); exit(3)\n'
@@ -315,16 +315,17 @@ def _compile_combined_batch(idx: int, entries) -> Path:
         # aetherc → C, then gcc link against the GTK4 backend (the batch
         # `import ui` + vg canvas need it). Mirrors ci.sh's AEVG_GTK_TESTS.
         ae_cflags = subprocess.run(['ae', 'cflags'], capture_output=True, text=True).stdout.split()
-        gtk_cflags = subprocess.run(['pkg-config', '--cflags', 'gtk4'], capture_output=True, text=True).stdout.split()
-        gtk_libs = subprocess.run(['pkg-config', '--libs', 'gtk4'], capture_output=True, text=True).stdout.split()
+        # What a program that imports `ui` compiles and links, as build.sh asks.
+        ui = {q: subprocess.run([str(AEVG_ROOT / 'tools' / 'ui-flags'), q],
+                                capture_output=True, text=True, check=True).stdout.split()
+              for q in ('--sources', '--cflags', '--libs')}
         c = subprocess.run(['aetherc', '--lib', str(AEVG_ROOT), '--lib', str(AEVG_ROOT / 'deps/ae2d'), str(gen_ae), str(gen_c)],
                            cwd=str(AEVG_ROOT), capture_output=True, text=True, timeout=600)
         out, err = c.stdout, c.stderr
         if gen_c.exists():
             l = subprocess.run(
-                ['gcc', *gtk_cflags, str(gen_c),
-                 'backend/aether_ui_gtk4.c', 'backend/aether_ui_system_extras.c', 'backend/aether_ui_sni.c',
-                 *ae_cflags, '-pthread', '-lm', *gtk_libs, '-o', str(bin_path)],
+                ['gcc', *ui['--cflags'], str(gen_c), *ui['--sources'],
+                 *ae_cflags, '-pthread', '-lm', *ui['--libs'], '-o', str(bin_path)],
                 cwd=str(AEVG_ROOT), capture_output=True, text=True, timeout=600)
             out += l.stdout; err += l.stderr
     finally:

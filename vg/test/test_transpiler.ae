@@ -214,6 +214,9 @@ main() {
     assert_contains("dasharray → vg.dash", out_da, "vg.dash(c0, \"6 3\")")
     assert_contains("dashoffset → vg.dash_offset", out_da, "vg.dash_offset(c0, 2.0)")
 
+    // The size is read by today's to_int, whose second answer is an error text.
+    assert_contains("harness: reads AEVG_SIZE", out_da, "v, bad = string.to_int(szs); if bad == \"\" { sz = v }")
+
     // ─── fill-rule, in both forms ─────────────────────────────
     // On a shape with nothing else to say, from inline style, from its group,
     // and nonzero undoing the group's.

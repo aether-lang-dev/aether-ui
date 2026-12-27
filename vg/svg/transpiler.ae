@@ -144,7 +144,7 @@ transpile_svg_to_png_harness(svg: string) -> string {
     _ = strbuilder.append(sb, "    if string.length(out) == 0 { println(\"no AEVG_OUT\"); exit(2) }\n")
     _ = strbuilder.append(sb, "    sz = 400\n")
     _ = strbuilder.append(sb, "    szs = getenv(\"AEVG_SIZE\")\n")
-    _ = strbuilder.append(sb, "    if string.length(szs) > 0 { v, ok = string.to_int(szs); if ok == 1 { sz = v } }\n")
+    _ = strbuilder.append(sb, "    if string.length(szs) > 0 { v, bad = string.to_int(szs); if bad == \"\" { sz = v } }\n")
     emit_render_body(sb, svg)
     _ = strbuilder.append(sb, "    if ok2 == 1 { println(\"ok\") } else { println(\"png fail\"); exit(1) }\n")
     _ = strbuilder.append(sb, "}\n")

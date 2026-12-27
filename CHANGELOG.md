@@ -1054,7 +1054,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is a new word, `fill_rule("evenodd")`, on a shape or on a `g()` for all in it.
   The editable form also carries the root's own fill and stroke now, and imports
   `transform`, `text_sized` and `text_anchored`: a drawing that used one of
-  those did not compile.
+  those did not compile. The headless form compiles again too, and
+  `svg-compare-aevg.py --transpile` with it.
 - **AeVG's text is measured in the face it is drawn in.** Text anchored in the
   middle or at its end, `vg.text_width`, `text_extent`'s width, `ellipsize` and
   a text's bounds used the toolkit's default face, while the text was drawn in
