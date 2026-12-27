@@ -239,3 +239,30 @@ while the driver is running an action is recorded and not shown, whichever
 route the action came by; GTK4's popups do not block and are still shown. On AppKit the click used to time out; it answers, `GET /popup` names the
 menu and the button, and the next request is served. Vaector's window test
 need not avoid that click.
+
+# Sixth round: masks, drag fractions, Escape, the headless picture (2026-12-27)
+
+**Status:** RESOLVED, all four, in aether-ui 7c72d8c5.
+
+## Masks, and clips and filters on images and groups, in the SVG loader
+
+`mask`, `clip-path` and a `filter` that only blurs now work on `<image>`,
+`<g>`, `<use>` and shapes, nested in one another, so a masked or clipped image
+inside `<g clip-path>` is drawn. `clipPathUnits`, `maskUnits` and
+`maskContentUnits` are kept; a clip may be made of `<use>`s; definitions may
+come after what refers to them. A masked or blurred element is drawn once to a
+picture and kept until the drawing changes. Filters other than a blur are as
+they were. CSS selectors `>`, `+` and `:first-child` are still not supported.
+
+## `/widget/N/drag` lost the fractions of dx and dy
+
+Fixed on every backend: `dx=30.5&dy=-7.25` reaches `on_drag` as that.
+
+## GTK4: a driven Escape closed the overlay under an open menu
+
+Fixed: `/window/key?combo=Escape` closes the menu, popped or context, and the
+next one the overlay.
+
+## `/screenshot` with a menu bar, GTK4 with `AETHER_UI_HEADLESS=1`
+
+Fixed: the bar is in the picture and nothing is missing at the bottom.
