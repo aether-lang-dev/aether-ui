@@ -93,6 +93,19 @@ main() {
             }
         }
 
+        spec.it("a pause in the app is not taken for a stopped display: no frame from the timer beside the clock's own") callback {
+            if label("source") == "timer" { return }   // no display clock here
+            before = label_int("stood in")
+            b = uidriver.widget_id_by_text("pause 120 ms")
+            had = label_int("pauses")
+            for (i = 0; i < 8; i++) {
+                uidriver.post_ok("/widget/${b}/click", "pause")
+                sleep(130)
+            }
+            spec.assert_eq(label_int("pauses"), had + 8, "eight pauses")
+            spec.assert_eq(label_int("stood in"), before, "the timer never stood in")
+        }
+
         spec.it("a subscriber that cancels itself in its own frame stops there") callback {
             spec.assert_true(uidriver.wait_body_contains("/widgets", "self: 5", 40), "five frames")
             sleep(300)

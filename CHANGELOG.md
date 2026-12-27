@@ -1049,6 +1049,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`on_frame` no longer runs twice in a row after the app pauses.** With the
+  app's own thread busy for over 100 ms, the timer that stands in for a stopped
+  display took the display for stopped and delivered a frame, and the display's
+  own came 0 ms after it. It now waits to see whether the display's comes.
 - **Win32: room asked for in a split pane is lent, not taken.** A widget asked
   to be bigger than its pane moved the divider for good, and took the room
   from the other pane even where something was pinned there: Vaector's 640

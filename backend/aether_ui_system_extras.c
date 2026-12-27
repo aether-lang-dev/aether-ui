@@ -1988,6 +1988,13 @@ static int g_frame_count = 0;
 #define AEUI_FRAME_WATCH 1
 #define AEUI_FRAME_DRIVE 2
 #define AEUI_FRAME_STALL_MS 100.0
+// No frame for that long may be the app's doing: with its thread busy for
+// 120 ms neither the clock nor this timer was heard, and the clock's frame is
+// next in line. So the first late look only notes the time; the clock has
+// stalled if nothing came by a look at least this much later. (Delivering at
+// the first look gave two frames 0 ms apart after every such pause.)
+#define AEUI_FRAME_GRACE_MS 50.0
+static double g_frame_late_at = 0.0;       // when a late look noted it; 0 = not
 static int g_frame_timer = 0, g_frame_mode = 0, g_frame_retry = 0;
 
 static void aeui_frame_sweep(void) {
@@ -2042,6 +2049,7 @@ void aether_ui_frame_dispatch(double native_ts_ms, double native_now_ms) {
     if (aether_ui_clock_is_manual()) return;   // frames are the advance's
     double now = aeui_mono_ms();
     g_frame_native_seen = now;
+    g_frame_late_at = 0.0;
     if (g_frame_live == 0) return;
     // The frame's age on the native clock carried onto the shared one. A
     // frame time in the future (a display link's target time) counts as now.
@@ -2062,7 +2070,10 @@ static void aeui_frame_fallback_tick(void* env) {
     double now = aeui_mono_ms();
     double period = aeui_frame_period_ms();
     if (g_frame_mode == AEUI_FRAME_WATCH) {
-        if (now - g_frame_native_seen <= AEUI_FRAME_STALL_MS) return;
+        if (now - g_frame_native_seen <= AEUI_FRAME_STALL_MS) { g_frame_late_at = 0.0; return; }
+        if (g_frame_late_at <= 0.0) { g_frame_late_at = now; return; }
+        if (now - g_frame_late_at < AEUI_FRAME_GRACE_MS) return;
+        g_frame_late_at = 0.0;
         aeui_frame_fallback_set(AEUI_FRAME_DRIVE);   // the native clock stalled
         aeui_frame_deliver(now, "timer");
         return;

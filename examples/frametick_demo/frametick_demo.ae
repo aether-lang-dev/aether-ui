@@ -15,7 +15,7 @@ import ui
 import ui (NO_WIDGET, window, vstack, text, btn, root_vstack, timer, timer_cancel,
     timer_once, on_frame, frame_cancel, frame_source, frame_count,
     enable_test_server_root)
-import std.os (os_getenv)
+import std.os (os_getenv, now_monotonic_ms)
 
 
 main() {
@@ -39,6 +39,11 @@ main() {
     self_label = NO_WIDGET
     total_label = NO_WIDGET
     restart_label = NO_WIDGET
+    stood_n = 0
+    native = 0
+    pauses = 0
+    stood_label = NO_WIDGET
+    pauses_label = NO_WIDGET
 
     main_root = root_vstack(6) {
         text("Frame clock demo")
@@ -52,6 +57,16 @@ main() {
         once_label = text("once: 0")
         slow_label = text("slow: 0")
         cancelled_label = text("cancelled: 0")
+        // Frames the timer delivered though the display's clock had been
+        // running: after a pause of the app's own there should be none.
+        stood_label = text("stood in: 0")
+        pauses_label = text("pauses: 0")
+        btn("pause 120 ms") callback {
+            long until = now_monotonic_ms() + 120
+            while now_monotonic_ms() < until { }
+            pauses = pauses + 1
+            ui.set_text(pauses_label, "pauses: ${pauses}")
+        }
     }
 
     // The main subscriber: counts frames, and the span of their timestamps
@@ -68,6 +83,12 @@ main() {
         ui.set_text(frames_label, "frames: ${frames}")
         ui.set_text(span_label, "span: ${span}")
         ui.set_text(source_label, "source: ${frame_source()}")
+        if frame_source() != "timer" { native = 1 }
+        else if native == 1 {
+            native = 0
+            stood_n = stood_n + 1
+            ui.set_text(stood_label, "stood in: ${stood_n}")
+        }
     }
 
     // Cancels itself in its fifth frame, from inside that frame.
