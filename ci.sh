@@ -1260,11 +1260,14 @@ else
             else
                 up=0
                 for _ in $(seq 1 200); do
-                    if curl -sf -o /dev/null "http://127.0.0.1:$PORT/widgets"; then up=1; break; fi
+                    # Laid out, not only answering: the server starts before
+                    # the scene has its window, and on a slow machine a spec
+                    # got in between (every size 0, no window to resize).
+                    if curl -sf "http://127.0.0.1:$PORT/widgets" | grep -qE '"w":[1-9]'; then up=1; break; fi
                     sleep 0.2
                 done
                 if [ "$up" -ne 1 ]; then
-                    echo "  FAIL the app's driver server never answered from the simulator"
+                    echo "  FAIL no widget laid out in the simulator (or its driver server never answered)"
                     ios_sim_diagnose
                     sim_fail=1
                 elif AETHER_UI_EXPECT_FRAME_SOURCE="$SIM_FRAME_SOURCE" AETHER_UI_VG="$SIM_VG" \
