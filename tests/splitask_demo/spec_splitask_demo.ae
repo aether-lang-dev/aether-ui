@@ -1,0 +1,58 @@
+// spec_splitask_demo.ae — room asked for inside a split view's pane, and a
+// status line that is cut short.
+//
+// Found with RexxAE's Vaector:
+//   - Win32: the room came out of the other pane, pinned at 640 or not, so its
+//     page was drawn 1.2% small; and the divider never went back;
+//   - AppKit: the whole text of a truncated label was the least the window
+//     could be: 964 px became 2391.
+import std.spec
+import uidriver
+
+field(id: int, name: string) -> int { return uidriver.widget_int_field_by_id(id, name) }
+
+// The demo's two boxes, told apart by their heights: 100 and 60.
+box(high: int) -> int {
+    for (id = 1; id < 40; id++) {
+        if uidriver.get_status("/widget/${id}") == 200 && field(id, "h") == high && field(id, "w") < 500 { return id }
+    }
+    return 0
+}
+
+settle(id: int, want: int) -> int {
+    _ok = uidriver.wait_body_contains("/widget/${id}", "\"w\":${want},", 30)
+    return field(id, "w")
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "room asked for in a split view's pane") {
+        spec.it("comes from the window, not from what the other pane has pinned") callback {
+            uidriver.click_widget(uidriver.widget_id_of("button", "Wide"))
+            _s = settle(box(60), 320)
+            spec.assert_eq(field(box(60), "w"), 320, "the asker has its 320")
+            spec.assert_eq(field(box(100), "w"), 400, "the other pane's box still has 400")
+        }
+        spec.it("is given back, and the divider is where the app put it") callback {
+            uidriver.click_widget(uidriver.widget_id_of("button", "Narrow"))
+            _s = settle(box(60), 200)
+            at = field(uidriver.widget_id_of("splitview", ""), "splitPosition")
+            spec.assert_true(at >= 398 && at <= 402, "the divider is at 400 (${at})")
+            spec.assert_eq(field(box(100), "w"), 400, "the other pane's box has 400")
+        }
+    }
+    spec.describe(fw, "a truncated status line") {
+        spec.it("does not widen the window when its text is long") callback {
+            st = uidriver.widget_id_of("text", "ready")
+            w0 = field(1, "w")
+            uidriver.click_widget(uidriver.widget_id_of("button", "Long status"))
+            spec.assert_true(uidriver.wait_body_contains("/widget/${st}", "a long path", 30) == 1, "the text is set")
+            sleep(300)
+            spec.assert_eq(field(1, "w"), w0, "the window is as wide as it was")
+            spec.assert_true(field(st, "w") <= w0, "and the label is no wider (${field(st, "w")})")
+        }
+    }
+    return spec.run_summary(fw)
+}

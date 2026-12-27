@@ -1556,6 +1556,14 @@ void aether_ui_text_set_truncate(int handle, int mode) {
     // AppKit only ellipsizes when the text is allowed to run past the box.
     // A wrapped label keeps its line budget; a single-line one gets 1.
     if (mode != 0 && !aether_ui_text_get_wrap(handle)) [tf setMaximumNumberOfLines:1];
+    // Cut short is what it is to be when there is no room, so its text does
+    // not hold the window open or widen it: below the window's own size (500)
+    // and the size it was opened at (495), above a row's fill (490). At
+    // AppKit's 750 a status line with a long path in it took a 964 px window
+    // to 2391. An ellipsized GTK label asks for no room either.
+    [tf setContentCompressionResistancePriority:mode != 0 ? NSLayoutPriorityWindowSizeStayPut - 6
+                                                          : NSLayoutPriorityDefaultHigh
+                                 forOrientation:NSLayoutConstraintOrientationHorizontal];
     aeui_label_redecorate(tf);
     [tf setNeedsDisplay:YES];
 }

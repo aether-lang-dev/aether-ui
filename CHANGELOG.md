@@ -1049,6 +1049,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Win32: room asked for in a split pane is lent, not taken.** A widget asked
+  to be bigger than its pane moved the divider for good, and took the room
+  from the other pane even where something was pinned there: Vaector's 640
+  canvas was drawn at 632, so its drags landed 1.2% off. The window now grows
+  instead, and once the widget stops asking the divider goes back to where the
+  app or the person put it. (`examples/splitask_demo`.)
+- **AppKit: a label with `text_truncate` no longer widens the window.** Its
+  whole text was the least the window could be: a status line with a long
+  path took a 964 px window to 2391.
 - **A `g()` in a live `vg` scene hands its fill, stroke, linecap, linejoin,
   dash, class and `transform` on to the shapes inside it, and its
   `visible_when` shows or hides them all**, clicks included. All of these did

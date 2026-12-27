@@ -1,0 +1,39 @@
+// splitask_demo — a widget in one pane of a split view asks for more room than
+// the pane has. The window grows; the other pane keeps what is pinned in it;
+// and when the widget wants its old size again the divider goes back to where
+// the app put it. Under them, a status line cut short when it is too long: it
+// never widens the window. Driven by tests/splitask_demo.
+import ui (window, vstack, hstack, text, btn, splitview, split_set_position, text_truncate,
+    set_text, weight, width, height, bg_color, style_width, enable_test_server, NO_WIDGET)
+import std.string
+import std.os (os_getenv)
+
+main() {
+    side = NO_WIDGET
+    window("split ask demo", 640, 300) {
+        vstack(4) {
+            split = splitview("h") {
+                weight(1)
+                vstack(0) {
+                    hstack(0) { width(400); height(100); bg_color(0.8, 0.86, 1.0, 1.0) }
+                }
+                vstack(4) {
+                    side = hstack(0) { width(200); height(60); bg_color(1.0, 0.86, 0.8, 1.0) }
+                    hstack(4) {
+                        btn("Wide") callback { style_width(side, 320) }
+                        btn("Narrow") callback { style_width(side, 200) }
+                    }
+                }
+            }
+            split_set_position(split, 400)
+            status = text("ready")
+            text_truncate(status, "tail")
+            btn("Long status") callback {
+                long_text = ""
+                for (i = 0; i < 40; i++) { long_text = string.concat(long_text, "a long path/") }
+                set_text(status, long_text)
+            }
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}

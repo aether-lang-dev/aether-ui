@@ -166,6 +166,7 @@ SUITES=(
   "splitfill|examples/splitfill_demo|splitfill_demo/spec_splitfill_demo|"
   "splitcol|examples/splitcol_demo|splitcol_demo/spec_splitcol_demo|"
   "splitpins|examples/splitpins_demo|splitpins_demo/spec_splitpins_demo|"
+  "splitask|examples/splitask_demo|splitask_demo/spec_splitask_demo|"
   "gridfill|examples/gridfill_demo|gridfill_demo/spec_gridfill_demo|"
   "shortcut|examples/shortcut_demo|shortcut_demo/spec_shortcut_demo|"
   "polish|examples/polish_demo|polish_demo/spec_polish_demo|"
