@@ -26,12 +26,14 @@ exports (
     dispatch_circle, dispatch_rectangle, dispatch_line,
     dispatch_path, dispatch_text, dispatch_raster, dispatch_tappable_raster,
     dispatch_group_begin, dispatch_group_end, dispatch_image, dispatch_clip,
-    dispatch_backdrop_take, dispatch_backdrop
+    dispatch_backdrop_take, dispatch_backdrop,
+    dispatch_pixels_open, dispatch_pixels_take, dispatch_pixels_free
 )
 
 import std.string
 
 extern malloc(size: int) -> ptr
+extern free(p: ptr)
 
 // Operation selectors (functions, matching the codebase's const idiom).
 const OP_CIRCLE: int = 0
@@ -136,6 +138,20 @@ dispatch_clip(p: ptr, opts: ptr) -> ptr            { return run(p, 9, opts) }
 // Two, so that what is drawn between them (the shape's shadow) is not in it.
 dispatch_backdrop_take(p: ptr, opts: ptr) -> ptr   { return run(p, 10, opts) }
 dispatch_backdrop(p: ptr, opts: ptr) -> ptr        { return run(p, 11, opts) }
+
+// A picture made on the way to a backend (the SVG loader's masks and blurs):
+// dispatch_pixels_open(d, opts) is a new backend that draws into memory, opts
+// "w", "h" (canvas px) and "scale" (its pixels to each), or null where d has
+// none to give; dispatch_pixels_take is what has been drawn into that one,
+// premultiplied RGBA8 of w * scale by h * scale, its own until the next op;
+// dispatch_pixels_free lets it go. By way of an op, because the modules that
+// want one are the ones vg.backend.pixels imports.
+dispatch_pixels_open(p: ptr, opts: ptr) -> ptr     { return run(p, 12, opts) }
+dispatch_pixels_take(p: ptr) -> ptr                { return run(p, 13, null) }
+dispatch_pixels_free(p: ptr) {
+    _ = run(p, 14, null)
+    free(p)
+}
 
 // dispatch_image(d, opts, rgba, byte_len) — blit an image element's pixels
 // (see backend_set_image). Returns 0 when the backend has no image blit.

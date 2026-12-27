@@ -1443,8 +1443,10 @@ static void handle_request_inner(AeuiReply* out,
         const char* dys = extract_query_param(path, "dy");
         ctx.dval = xs ? atof(xs) : 0.0;
         ctx.dval2 = ys ? atof(ys) : 0.0;
-        ctx.ival = dxs ? atoi(dxs) : 0;
-        ctx.ival2 = dys ? atoi(dys) : 0;
+        ctx.dval3 = dxs ? atof(dxs) : 0.0;   // to a fraction: a canvas may not be 1:1
+        ctx.dval4 = dys ? atof(dys) : 0.0;
+        ctx.ival = (int)(ctx.dval3 < 0 ? ctx.dval3 - 0.5 : ctx.dval3 + 0.5);   // a reorder's, in whole pixels
+        ctx.ival2 = (int)(ctx.dval4 < 0 ? ctx.dval4 - 0.5 : ctx.dval4 + 0.5);
         // A scrollbar's thumb dragged by (dx, dy): the value moves by the
         // drag's share of the room the thumb moves in (the track less the
         // thumb, the window's share of it), as a person's drag does.
@@ -1461,7 +1463,7 @@ static void handle_request_inner(AeuiReply* out,
             if (share > 1.0) share = 1.0;
             double room = track * (1.0 - share);
             double top = max - page < min ? min : max - page;
-            double d = vertical ? ctx.ival2 : ctx.ival;
+            double d = vertical ? ctx.dval4 : ctx.dval3;
             ctx.action = AETHER_DRV_SCROLLBAR_SET;
             ctx.dval = aether_ui_scrollbar_info(ctx.handle, 0)
                      + (room > 0 ? d / room * (top - min) : 0.0);

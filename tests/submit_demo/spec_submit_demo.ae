@@ -44,8 +44,8 @@ main() {
                 "the ambient handler ran")
         }
         spec.it("ondrag() in a label's block is on_drag for that label") callback {
-            uidriver.post_ok("/widget/${uidriver.widget_id_by_text("drag me")}/drag?x=4&y=4&dx=30&dy=-7", "drag the label")
-            spec.assert_true(uidriver.wait_body_contains("/widgets", "dragged by 30,-7", 20),
+            uidriver.post_ok("/widget/${uidriver.widget_id_by_text("drag me")}/drag?x=4&y=4&dx=30.5&dy=-7.25", "drag the label")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "dragged by 30.5,-7.25", 20),
                 "the release reported the offset")
             spec.assert_contains(uidriver.get_body("/widget/${uidriver.widget_id_by_text("drag me")}"),
                 "\"cursor\":\"grab\"", "pointer_shape() in its block gave it the grab pointer")

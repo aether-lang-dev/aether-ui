@@ -11,6 +11,8 @@
 import std.spec
 import uidriver
 import std.string
+import std.fs
+import std.os
 
 main() {
     fw = spec.init()
@@ -116,6 +118,22 @@ main() {
             vh = uidriver.menu_handle_with("Actual Size")
             st = uidriver.post_status("/menu/${vh}/activate?label=No+Such+Item")
             spec.assert_eq(st, 404, "no such item")
+        }
+
+        // GTK4 has the application's bar beside the content in the window. A
+        // window never presented (AETHER_UI_HEADLESS) was pictured without
+        // it: a blank strip on top, and as much of the content missing below.
+        spec.it("a screenshot has the content whole, under the bar") callback {
+            if string.contains(uidriver.get_body("/system"), "\"toolkit\":\"gtk4\"") == 1 {
+                _mk = fs.mkdir_p("target")
+                _o, _oe = os.exec("curl -s -o target/menu.png ${uidriver.url_of("/screenshot")}")
+                sh, _se = os.exec("python3 -I ../lib/png_pixel.py target/menu.png height")
+                ph, _pe = string.to_int(string.trim(sh))
+                below = uidriver.widget_int_field_by_id(1, "y") + uidriver.widget_int_field_by_id(1, "h")
+                spec.assert_gt(ph, 0, "a picture")
+                spec.assert_gt(below, 100, "the content laid out")
+                spec.assert_true(ph >= below, "the picture (${ph} high) reaches the content's end (${below})")
+            }
         }
     }
     return spec.run_summary(fw)

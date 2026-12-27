@@ -19,6 +19,8 @@ box(high: int) -> int {
     return 0
 }
 
+bottom(id: int) -> int { return field(id, "y") + field(id, "h") }
+
 settle(id: int, want: int) -> int {
     _ok = uidriver.wait_body_contains("/widget/${id}", "\"w\":${want},", 30)
     return field(id, "w")
@@ -41,6 +43,27 @@ main() {
             at = field(uidriver.widget_id_of("splitview", ""), "splitPosition")
             spec.assert_true(at >= 398 && at <= 402, "the divider is at 400 (${at})")
             spec.assert_eq(field(box(100), "w"), 400, "the other pane's box has 400")
+        }
+    }
+    spec.describe(fw, "a strip and a table that both grow") {
+        spec.it("take the window with them, down to its status line") callback {
+            st = uidriver.widget_id_of("text", "ready")
+            h0 = field(1, "h")
+            uidriver.click_widget(uidriver.widget_id_of("button", "Taller"))
+            _s = settle(box(190), 250)
+            sleep(300)
+            spec.assert_true(box(190) != 0, "the table has its 190")
+            spec.assert_true(field(1, "h") > h0, "the window is taller (${h0} to ${field(1, "h")})")
+            for_btn = uidriver.widget_id_of("button", "Taller")
+            spec.assert_true(bottom(for_btn) <= bottom(st) - field(st, "h"), "the pane's last row is above the status line")
+            spec.assert_true(bottom(st) <= bottom(1), "which is inside the window (${bottom(st)} of ${bottom(1)})")
+        }
+        spec.it("and the window stays as it is when they shrink") callback {
+            h1 = field(1, "h")
+            uidriver.click_widget(uidriver.widget_id_of("button", "Shorter"))
+            sleep(500)
+            spec.assert_true(box(190) == 0, "the table is short again")
+            spec.assert_true(field(1, "h") <= h1, "the window grew no more")
         }
     }
     spec.describe(fw, "a truncated status line") {

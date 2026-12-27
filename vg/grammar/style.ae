@@ -39,7 +39,7 @@
 
 exports (
     push_style, pop_style, current_style, resolve_style,
-    style_get, style_has
+    style_get, style_has, own_property
 )
 
 import std.string
@@ -157,8 +157,10 @@ push_style(ctx: ptr, attrs: ptr, tag: string, class_name: string) {
     cascade_one(merged, "font-weight",    attrs, inline_style, css, parent)
     cascade_one(merged, "font-style",     attrs, inline_style, css, parent)
     cascade_one(merged, "text-anchor",    attrs, inline_style, css, parent)
-    cascade_one(merged, "filter",         attrs, inline_style, css, parent)
-    cascade_one(merged, "clip-path",      attrs, inline_style, css, parent)
+    if context.ctx_effects(ctx) == 0 {
+        cascade_one(merged, "filter",         attrs, inline_style, css, parent)
+        cascade_one(merged, "clip-path",      attrs, inline_style, css, parent)
+    }
 
     map.free(inline_style)   // merged has copies, as in resolve_style
     map.free(css)
@@ -210,8 +212,10 @@ resolve_style(ctx: ptr, attrs: ptr, tag: string, class_name: string) -> ptr {
     cascade_one(merged, "font-weight",    attrs, inline_style, css, parent)
     cascade_one(merged, "font-style",     attrs, inline_style, css, parent)
     cascade_one(merged, "text-anchor",    attrs, inline_style, css, parent)
-    cascade_one(merged, "filter",         attrs, inline_style, css, parent)
-    cascade_one(merged, "clip-path",      attrs, inline_style, css, parent)
+    if context.ctx_effects(ctx) == 0 {
+        cascade_one(merged, "filter",         attrs, inline_style, css, parent)
+        cascade_one(merged, "clip-path",      attrs, inline_style, css, parent)
+    }
 
     // `merged` copied every winner (cascade_one), so the intermediates are
     // dead now. resolve_style runs once per shape DISPATCH — a 60fps draw
@@ -241,6 +245,32 @@ _one_colour(style: ptr, key: string, colour: string) {
         if string.equals(v, "none") == 1 { return }
     }
     _ = map.put(style, key, string.copy(colour))
+}
+
+// own_property(ctx, attrs, tag, class_name, key) — what the element itself
+// says for `key`, "" for nothing: for the properties children do not inherit
+// (clip-path, mask, filter).
+own_property(ctx: ptr, attrs: ptr, tag: string, class_name: string, key: string) -> string {
+    v, _ = map.get_string(attrs, key)
+    if v != null { return v }
+    out = ""
+    st, _s = map.get_string(attrs, "style")
+    if st != null {
+        if string.contains(st, key) == 1 {
+            m = utils.parse_style_attr(st)
+            iv, _i = map.get_string(m, key)
+            if iv != null { out = string.copy(iv) }
+            map.free(m)
+            if string.length(out) > 0 { return out }
+        }
+    }
+    if context.ctx_has_css(ctx) == 1 {
+        c = css_props_for(ctx, attrs, tag, class_name)
+        cv, _c = map.get_string(c, key)
+        if cv != null { out = string.copy(cv) }
+        map.free(c)
+    }
+    return out
 }
 
 // ─── style_get / style_has ───────────────────────────────────────

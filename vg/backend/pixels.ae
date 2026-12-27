@@ -40,7 +40,7 @@
 // turn of their axes), from its focal point.
 
 exports (
-    pixels_backend_new, pixels_clear, pixels_width, pixels_height,
+    pixels_backend_new, pixels_open, pixels_clear, pixels_width, pixels_height,
     pixels_premultiplied, pixels_straight, pixels_at, pixels_set_scale, pixels_scale, pixels_free, pixels_work
 , pixels_track, pixels_tracked, pixels_damage_begin, pixels_damage_end, pixels_damage_rect, DAMAGE_NONE, DAMAGE_PART, DAMAGE_ALL )
 
@@ -186,12 +186,24 @@ pixels_backend_new(w: int, h: int) -> ptr {
     fh = h * 1.0
     b.font_ctx = context.new_context(context.mapping_new(0.0, 0.0, fw, fh, fw, fh, 1.0, 0.0, 0.0, id))
     d = dispatch.backend_make(b) callback |be: ptr, op: int, opts: ptr| {
+        if op == 12 { return pixels_open(opts) }
+        if op == 13 { t = be as *PxBackend; return t.base }
+        if op == 14 { _free_all(be); return null }
         return _op(be, op, opts)
     }
     dispatch.backend_set_image(d) callback |be: ptr, opts: ptr, rgba: ptr, byte_len: int| {
         _op_image(be, opts, rgba, byte_len)
     }
     dispatch.backend_set_flat(d)
+    return d
+}
+
+// pixels_open(opts) — dispatch_pixels_open for the backends that answer it: a
+// backend of its own, "w" x "h" canvas px at "scale" pixels to each.
+pixels_open(opts: ptr) -> ptr {
+    s = _of(opts, "scale", 1.0)
+    d = pixels_backend_new(math.ceil(_of(opts, "w", 1.0) * s) as int, math.ceil(_of(opts, "h", 1.0) * s) as int)
+    pixels_set_scale(d, s)
     return d
 }
 
@@ -349,8 +361,25 @@ pixels_scale(d: ptr) -> float { b = _px(d); return b.s }
 // (pixels_premultiplied, pixels_straight) goes with them, and d is not to be
 // drawn with again.
 pixels_free(d: ptr) {
-    b = _px(d)
     pixels_clear(d)
+    _free_buffers(_px(d) as ptr)
+}
+// The backend with its buffers (dispatch_pixels_free: nobody has it after).
+_free_all(be: ptr) {
+    b = be as *PxBackend
+    while list.size(b.layers) > 0 { _ = px_group_end_alpha(b, 0.0) }
+    if b.clip != null { free(b.clip) }
+    b.clip = null
+    _free_buffers(be)
+    list.free(b.layers)
+    m = context.ctx_mapping(b.font_ctx)
+    free(context.mapping_transform(m))
+    free(m)
+    context.ctx_free(b.font_ctx, |_g: ptr| { }, |_f: ptr| { }, |_c: ptr| { })
+    free(be)
+}
+_free_buffers(be: ptr) {
+    b = be as *PxBackend
     free(b.base)
     if b.out != null { free(b.out) }
     _glass_drop(b)

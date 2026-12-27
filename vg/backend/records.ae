@@ -44,6 +44,7 @@ import std.truetype
 import vg
 import vg.raster.rasterize
 import vg.backend.dispatch
+import vg.backend.pixels
 import vg.grammar.utils
 import vg.geom.polypath
 import vg.grammar.flatpath
@@ -425,6 +426,7 @@ _op(be: ptr, op: int, opts: ptr) -> ptr {
         _d = scene.scene_backdrop(b.sc)
         return _fresh()
     }
+    if op == 12 { return pixels.pixels_open(opts) }
     return rec_raster(b, opts)
 }
 

@@ -18,7 +18,7 @@
 // constants the TS source uses; bare numbers and `px` → unitless.
 
 exports (
-    compute_content_bounds,
+    compute_content_bounds, object_bounds,
     bounds_min_x, bounds_min_y, bounds_max_x, bounds_max_y,
     bounds_is_null
 )
@@ -146,6 +146,9 @@ is_skip_tag(tag: string) -> int {
     if string.equals(tag, "title")    == 1 { return 1 }
     if string.equals(tag, "metadata") == 1 { return 1 }
     if string.equals(tag, "symbol")   == 1 { return 1 }
+    if string.equals(tag, "mask")     == 1 { return 1 }
+    if string.equals(tag, "marker")   == 1 { return 1 }
+    if string.equals(tag, "pattern")  == 1 { return 1 }
     return 0
 }
 
@@ -419,18 +422,30 @@ text_bounds(node: ptr, t: ptr) -> *Bounds {
 
 // ─── node_bounds dispatch + recursion ────────────────────────────
 
-node_bounds(node: ptr, parent_t: ptr) -> *Bounds {
+node_bounds(node: ptr, parent_t: ptr) -> *Bounds { return _bounds_of(node, parent_t, 1) }
+
+// object_bounds(node) — the element's bounding box as SVG has it for
+// objectBoundingBox: in its own user space (its transform left out), and of
+// its shapes without their strokes.
+object_bounds(node: ptr) -> *Bounds { return _bounds_of(node, null, 0) }
+
+// parent_t null: the node's own transform is not applied. `strokes` 0: nor its
+// strokes, nor those of what is in it.
+_bounds_of(node: ptr, parent_t: ptr, strokes: int) -> *Bounds {
     tag = parser.node_tag(node)
     if is_skip_tag(tag) == 1 { return mk_bounds() }
 
     // local transform = parent * (this node's transform="..." if any)
     local_t = parent_t
-    if parser.node_has_attr(node, "transform") == 1 {
+    if parent_t == null {
+        local_t = transform.affine_identity()
+    } else if parser.node_has_attr(node, "transform") == 1 {
         nt = transform.parse_transform(parser.node_attr(node, "transform"))
         local_t = transform.affine_mul_p(parent_t, nt)
     }
 
-    sw = get_stroke_width(node)
+    sw = 0.0
+    if strokes == 1 { sw = get_stroke_width(node) }
 
     if string.equals(tag, "circle")   == 1 { return circle_bounds(node, local_t, sw) }
     if string.equals(tag, "ellipse")  == 1 { return ellipse_bounds(node, local_t, sw) }
@@ -448,7 +463,7 @@ node_bounds(node: ptr, parent_t: ptr) -> *Bounds {
     k = 0
     while k < nc {
         child = parser.node_child_at(node, k)
-        cb = node_bounds(child, local_t)
+        cb = _bounds_of(child, local_t, strokes)
         union_into(acc, cb)
         k = k + 1
     }

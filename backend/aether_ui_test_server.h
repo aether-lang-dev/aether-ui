@@ -86,9 +86,9 @@ typedef enum {
     // widget is not a field.
     AETHER_DRV_SUBMIT = 28,        // handle=textfield/securefield
     // A drag through the widget's on_drag closure: the press at (dval,
-    // dval2) widget-local, moves to half and all of (ival, ival2), then the
+    // dval2) widget-local, moves to half and all of (dval3, dval4), then the
     // release there. result 3 when the widget has no on_drag.
-    AETHER_DRV_DRAG = 29,          // handle, dval=x, dval2=y, ival=dx, ival2=dy
+    AETHER_DRV_DRAG = 29,          // handle, dval=x, dval2=y, dval3=dx, dval4=dy (and rounded, ival, ival2)
     // A scrollbar moved as a person moves it: dval the new value, set
     // (clamped) and its on_change told (aether_ui_scrollbar_user_set).
     AETHER_DRV_SCROLLBAR_SET = 30,
@@ -133,6 +133,7 @@ typedef struct {
     int    handle;
     double dval;    // WIN_RESIZE: 1 = as a user's drag (?drag=1)
     double dval2;   // CANVAS_CLICK/MOVE: y (dval carries x)
+    double dval3, dval4;   // DRAG: how far, dx and dy
     char   sval[512];
     int    ival;    // WIN_RESIZE: width in; on result 4, the width it has
     int    ival2;   // WIN_RESIZE: height likewise. PICK: y in, on_scrim out

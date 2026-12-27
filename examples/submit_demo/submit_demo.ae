@@ -43,7 +43,7 @@ main() {
             text("drag me") {
                 pointer_shape("grab")
                 ondrag() callback |phase: int, x: float, y: float| {
-                    if phase == 2 { _d = ui_set_s(dragged, "by ${x as int},${y as int}") }
+                    if phase == 2 { _d = ui_set_s(dragged, "by ${x},${y}") }
                 }
             }
             text_bound(dragged, "dragged ", "")

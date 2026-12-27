@@ -8,12 +8,13 @@ under 40 ok.
 
 ## The vendored files (checked in ci.sh)
 
-`svg-scores-pixels.csv`, 2026-12-26: the 228 W3C tests of
-`w3c-svg11-testsuite` and the 7 files of `vg/test/svg`. 190 good, 21 ok, 22
-diff, 2 not drawn; mean 14.59. `ci.sh` fails when a file scores more than 1.0
+`svg-scores-pixels.csv`, 2026-12-27: the 228 W3C tests of
+`w3c-svg11-testsuite` and the 7 files of `vg/test/svg`. 195 good, 17 ok, 21
+diff, 2 not drawn; mean 13.71. `ci.sh` fails when a file scores more than 1.0
 worse than its line. The diffs are gaps, kept in sight and not looked into one
-by one: patterns, `switch`, `symbol`, some masks and images, and
-styling-css-04-f (specificity) are the worst. Taken on the lab's Linux machine
+by one: patterns, `switch`, `symbol`, some images, and
+styling-css-04-f (specificity) are the worst. styling-css-03-b is worse than it
+was since its stylesheet is read: it wants `>`, `+` and `:first-child`. Taken on the lab's Linux machine
 with librsvg 2.63.4; many of the files have text, drawn in a font of the
 machine's, so another machine's librsvg will differ by more than the slack on
 those (`--slack`).

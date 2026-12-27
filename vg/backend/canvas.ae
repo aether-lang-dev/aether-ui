@@ -57,6 +57,7 @@ import std.math
 import ae2d.pixmap
 import vg.raster.rasterize
 import vg.backend.dispatch
+import vg.backend.pixels
 import vg.grammar.flatpath
 import vg.grammar.utils
 import std.floatarr
@@ -143,6 +144,7 @@ canvas_backend_new(canvas_id: int) -> ptr {
         if op == 9 { return canvas_clip_op(be, opts) }
         if op == 10 { return canvas_backdrop_take(be, opts) }
         if op == 11 { return canvas_backdrop(be) }
+        if op == 12 { return pixels.pixels_open(opts) }
         return canvas_tappable_raster(be, opts)
     }
     dispatch.backend_set_flat(d)

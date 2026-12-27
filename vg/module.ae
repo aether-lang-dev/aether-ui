@@ -97,6 +97,7 @@ import vg.grammar.events
 import vg.grammar.rendering
 import vg.grammar.style
 import vg.grammar.raster
+import vg.grammar.clips
 import vg.geom.transform as xf
 import std.mem
 import std.os (os_getenv)
@@ -2206,58 +2207,11 @@ _end_layer(be: ptr, alpha: float) {
     map.free(o)
 }
 
-// Intersect the canvas clip with the <clipPath> `ref` names, mapped through
-// the context's CURRENT transform (a shape's own transform is pushed by the
-// caller: SVG puts clip-path in the user space of the element it clips).
-// has_bb + (bx, by, bw, bh): the element's bounding box in that user space,
-// for clipPathUnits="objectBoundingBox". An unknown id clips nothing (the
-// browsers' answer to a dangling reference); an empty <clipPath> clips
-// everything away, as SVG says.
+// The clip a shape asks for: `ref` is url(#id), a <clipPath>'s, or an outline
+// of its own (clip_rect). has_bb and the box: see clips.emit_clip_path.
 _emit_clip(ctx: ptr, be: ptr, ref: string, has_bb: int, bx: float, by: float, bw: float, bh: float) {
-    if string.starts_with(ref, "M") == 1 {     // clip_rect: the outline itself
-        ob = map.new()
-        _ = map.put(ob, "points", string.trim(shapes.mapped_points(ctx, ref)))
-        _cr = dispatch.dispatch_clip(be, ob)
-        map.free(ob)
-        return
-    }
-    cid = utils.extract_url_id(ref)
-    if string.length(cid) == 0 { return }
-    if context.has_clip_path(ctx, cid) == 0 { return }
-    cp = context.get_clip_path(ctx, cid)
-    pushed = 0
-    if vgdefs.clip_path_obb(cp) == 1 {
-        if has_bb == 0 { return }
-        rendering.push_transform_str(ctx, "matrix(${string.from_float(bw)} 0 0 ${string.from_float(bh)} ${string.from_float(bx)} ${string.from_float(by)})")
-        pushed = pushed + 1
-    }
-    cptf = vgdefs.clip_path_transform(cp)
-    if string.length(cptf) > 0 {
-        rendering.push_transform_str(ctx, cptf)
-        pushed = pushed + 1
-    }
-    sb = strbuilder.new(256)
-    n = vgdefs.clip_path_shape_count(cp)
-    i = 0
-    while i < n {
-        sh = vgdefs.clip_path_shape_at(cp, i)
-        stf = vgdefs.clip_shape_transform(sh)
-        if string.length(stf) > 0 { rendering.push_transform_str(ctx, stf) }
-        pts = shapes.mapped_points(ctx, vgdefs.clip_shape_outline(sh))
-        if string.length(stf) > 0 { rendering.pop_transform(ctx) }
-        _ = strbuilder.append(sb, " ")
-        _ = strbuilder.append(sb, pts)
-        i = i + 1
-    }
-    while pushed > 0 {
-        rendering.pop_transform(ctx)
-        pushed = pushed - 1
-    }
-    o = map.new()
-    _ = map.put(o, "points", string.trim(strbuilder.finish(sb)))
-    if vgdefs.clip_path_evenodd(cp) == 1 { _ = map.put(o, "clipRule", "evenodd") }
-    _c = dispatch.dispatch_clip(be, o)
-    map.free(o)
+    if string.starts_with(ref, "M") == 1 { clips.emit_clip_outline(ctx, be, ref); return }
+    clips.emit_clip_path(ctx, be, utils.extract_url_id(ref), has_bb, bx, by, bw, bh)
 }
 
 // ─── data-driven shapes (bindTo) ─────────────────────────────────

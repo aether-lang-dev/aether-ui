@@ -1,0 +1,121 @@
+// vg/test/test_svg_mask.ae — clip-path, mask and a blur in an SVG, on every
+// kind of element: an <image> had none of the three, and nothing had a mask.
+import std.string
+import std.map
+import vg.svg.loader
+import vg.backend.pixels
+import vg.backend.dispatch
+import vg.backend.record
+
+extern exit(code: int)
+
+const PIC: string = "href='data:image/x;base64,QUVQWAQE' preserveAspectRatio='none'"   // red, whole
+
+// `body` in a 100 x 100 drawing, a canvas px to a unit.
+drawn(body: string) -> ptr {
+    px = pixels.pixels_backend_new(100, 100)
+    _c = loader.load_svg(px, "<svg viewBox='0 0 100 100' width='100' height='100'>${body}</svg>", 100.0, 100.0)
+    return px
+}
+
+near(a: int, b: int, by: int) -> int { d = a - b; if d < 0 { d = -d }; if d <= by { return 1 }; return 0 }
+
+// The pixel at (x, y): how red, green and blue, and its alpha.
+at(px: ptr, x: int, y: int, r: int, g: int, b: int, a: int, what: string) {
+    r1, g1, b1, a1 = pixels.pixels_at(px, x, y)
+    ok = near(a1, a, 6)
+    if a > 0 && (near(r1, r, 6) == 0 || near(g1, g, 6) == 0 || near(b1, b, 6) == 0) { ok = 0 }
+    if ok == 1 { println("  PASS: ${what}"); return }
+    println("  FAIL: ${what}: at ${x},${y} rgba ${r1},${g1},${b1},${a1}, not ${r},${g},${b},${a}")
+    exit(1)
+}
+bare(px: ptr, x: int, y: int, what: string) { at(px, x, y, 0, 0, 0, 0, what) }
+
+main() {
+    println("=== test_svg_mask ===")
+    round = "<clipPath id='c'><circle cx='50' cy='50' r='20'/></clipPath>"
+
+    p = drawn("<defs>${round}</defs><image ${PIC} width='100' height='100' clip-path='url(#c)'/>")
+    at(p, 50, 50, 255, 0, 0, 255, "an image inside its clip")
+    bare(p, 20, 50, "and not outside")
+    at(p, 50, 33, 255, 0, 0, 255, "a circle's clip, as round as it is")
+    bare(p, 34, 34, "at its corners too")
+
+    p = drawn("<defs>${round}</defs><g clip-path='url(#c)'><image ${PIC} width='100' height='100'/><path d='M0 0H100V30H0Z' fill='blue'/></g>")
+    at(p, 50, 50, 255, 0, 0, 255, "a group's clip holds its image")
+    bare(p, 20, 50, "all of it")
+    bare(p, 50, 20, "and its path")
+
+    p = drawn("<image ${PIC} width='100' height='100' style='clip-path: url(#c)'/><defs>${round}</defs>")
+    bare(p, 20, 50, "a clip in style, defined after")
+
+    p = drawn("<defs><clipPath id='c'><path d='M0 0H50V100H0Z'/></clipPath></defs><rect width='100' height='100' fill='red' clip-path='url(#c)'/>")
+    at(p, 25, 50, 255, 0, 0, 255, "a rectangle clipped to a path")
+    bare(p, 75, 50, "is not there past it")
+
+    p = drawn("<defs><path id='s' d='M0 0H50V100H0Z'/><clipPath id='c'><use href='#s' x='20'/></clipPath></defs><image ${PIC} width='100' height='100' clip-path='url(#c)'/>")
+    at(p, 60, 50, 255, 0, 0, 255, "a clip made of a <use>, where it puts the shape")
+    bare(p, 10, 50, "and not where the shape itself is")
+
+    p = drawn("<defs><clipPath id='c' clipPathUnits='objectBoundingBox'><rect width='.5' height='1'/></clipPath></defs><image ${PIC} x='40' y='40' width='40' height='40' clip-path='url(#c)'/>")
+    at(p, 50, 60, 255, 0, 0, 255, "a clip in parts of the image's box: its left half")
+    bare(p, 70, 60, "not its right")
+
+    half = "<mask id='m'><rect width='50' height='100' fill='white'/><rect x='50' width='25' height='100' fill='#808080'/></mask>"
+    p = drawn("<defs>${half}</defs><rect width='100' height='100' fill='lime' mask='url(#m)'/>")
+    at(p, 25, 50, 0, 255, 0, 255, "a rectangle where its mask is white")
+    at(p, 62, 50, 0, 255, 0, 128, "half there where it is grey")
+    bare(p, 88, 50, "gone where there is no mask")
+
+    p = drawn("<defs>${half}</defs><image ${PIC} width='100' height='100' mask='url(#m)'/>")
+    at(p, 25, 50, 255, 0, 0, 255, "an image through a mask")
+    at(p, 62, 50, 255, 0, 0, 128, "half")
+    bare(p, 88, 50, "gone")
+
+    p = drawn("${half}<g mask='url(#m)'><rect width='100' height='50' fill='blue'/><rect y='50' width='100' height='50' fill='lime'/></g>")
+    at(p, 25, 25, 0, 0, 255, 255, "a group through a mask that is not in defs")
+    at(p, 62, 75, 0, 255, 0, 128, "all of it")
+    bare(p, 88, 75, "and the mask itself is not drawn")
+
+    p = drawn("<mask id='m' mask-type='alpha'><rect width='50' height='100' fill='black'/></mask><rect width='100' height='100' fill='red' mask='url(#m)'/>")
+    at(p, 25, 50, 255, 0, 0, 255, "mask-type alpha: a black mask shows")
+
+    p = drawn("<mask id='m' maskContentUnits='objectBoundingBox'><rect width='.5' height='1' fill='white'/></mask><rect x='40' y='40' width='40' height='40' fill='red' transform='translate(10 0)' mask='url(#m)'/>")
+    at(p, 60, 60, 255, 0, 0, 255, "a mask in parts of a moved rectangle's box")
+    bare(p, 80, 60, "its right half gone")
+
+    p = drawn("<mask id='m' maskUnits='userSpaceOnUse' x='0' y='0' width='30' height='100'><rect width='100' height='100' fill='white'/></mask><rect width='100' height='100' fill='red' mask='url(#m)'/>")
+    at(p, 20, 50, 255, 0, 0, 255, "inside the mask's own region")
+    bare(p, 40, 50, "nothing shows past it")
+
+    p = drawn("<mask id='m'><rect width='100' height='100' fill='white' mask='url(#m)'/></mask><rect width='100' height='100' fill='red' mask='url(#m)'/>")
+    println("  PASS: a mask that masks itself ends")
+
+    p = drawn("<filter id='f'><feGaussianBlur stdDeviation='4'/></filter><image ${PIC} x='30' y='30' width='40' height='40' filter='url(#f)'/>")
+    at(p, 50, 50, 255, 0, 0, 255, "a blurred image, whole in the middle")
+    at(p, 30, 50, 255, 0, 0, 140, "a little over half just inside its edge")
+    bare(p, 24, 50, "and ended at the filter's region")
+
+    // Kept: painted again from the same node, it is the same picture.
+    doc = loader.drawing_open("<svg viewBox='0 0 100 100'>${half}<rect width='100' height='100' fill='lime' mask='url(#m)'/></svg>")
+    ctx = loader.load_svg(record.backend_new(), "<svg viewBox='0 0 100 100'/>", 100.0, 100.0)
+    for (i = 0; i < 2; i++) {
+        q = pixels.pixels_backend_new(100, 100)
+        loader.drawing_paint(doc, ctx, q, 0.0, 0.0, 100.0, 100.0, "")
+        at(q, 62, 50, 0, 255, 0, 128, "a drawing's mask, painted ${i + 1}")
+        pixels.pixels_free(q)
+    }
+    q = pixels.pixels_backend_new(100, 100)
+    loader.drawing_paint(doc, ctx, q, 0.0, 0.0, 50.0, 50.0, "red")
+    at(q, 31, 25, 255, 0, 0, 128, "smaller, in one colour")
+    loader.drawing_free(doc)
+
+    // A backend with no pixels to give: the clip is asked for, the rest drawn plain.
+    r = record.backend_new()
+    _c = loader.load_svg(r, "<svg viewBox='0 0 100 100'><defs>${round}${half}</defs><image ${PIC} width='100' height='100' clip-path='url(#c)' mask='url(#m)'/></svg>", 100.0, 100.0)
+    kinds = ""
+    for (i = 0; i < record.backend_call_count(r); i++) { kinds = "${kinds} ${record.backend_kind(r, i)}" }
+    if string.equals(kinds, " group_begin clip image group_end") == 0 { println("  FAIL: recorded:${kinds}"); exit(1) }
+    println("  PASS: recorded:${kinds}")
+    println("=== test_svg_mask passed ===")
+}

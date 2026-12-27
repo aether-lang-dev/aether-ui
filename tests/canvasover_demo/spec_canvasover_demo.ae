@@ -15,6 +15,7 @@
 import std.spec
 import uidriver
 import std.string
+import std.os (os_getenv)
 
 toolkit() -> string {
     b = uidriver.get_body("/system")
@@ -23,6 +24,12 @@ toolkit() -> string {
     if i < 0 { return "" }
     rest = string.string_substring(b, i + string.length(key), string.length(b))
     return string.string_substring(rest, 0, string.string_index_of(rest, "\""))
+}
+
+_headless() -> bool {
+    v = os_getenv("AETHER_UI_HEADLESS")
+    if v == null { return false }
+    return string.length(v) > 0 && string.equals(v, "0") == 0
 }
 
 // The window's width, as the toolkit has it.
@@ -96,6 +103,23 @@ main() {
             // As far right as the window's end went (a window under a bare X
             // server may take less than it was asked).
             spec.assert_eq(uidriver.widget_int_field_by_id(c, "x") - x0, win_w() - ww0, "it went with the window's end")
+        }
+
+        // Where a driven click shows a popped menu (GTK4 with a screen; the
+        // others only note it), the menu has the keyboard.
+        spec.it("Escape closes a menu popped over the overlay, and then the overlay") callback {
+            if toolkit() == "gtk4" && !_headless() {
+                uidriver.click_widget(uidriver.widget_id_of("button", "More"))
+                uidriver.post_ok("/window/key?combo=Escape", "Escape, for the menu")
+                spec.assert_contains(uidriver.get_body("/widgets"), "Properties of r1", "the overlay is still up")
+            }
+            uidriver.post_ok("/window/key?combo=Escape", "Escape, for the overlay")
+            up = 1
+            for (i = 0; i < 20 && up == 1; i++) {
+                up = string.contains(uidriver.get_body("/widgets"), "Properties of r1")
+                if up == 1 { sleep(50) }
+            }
+            spec.assert_eq(up, 0, "it is gone")
         }
     }
     return spec.run_summary(fw)

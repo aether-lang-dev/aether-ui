@@ -40,7 +40,7 @@ exports (
     parse_filter,
     filter_region_x, filter_region_y,
     filter_region_width, filter_region_height,
-    filter_has_blur, filter_blur_sigma_x, filter_blur_sigma_y,
+    filter_has_blur, filter_only_blurs, filter_in_user_space, filter_blur_sigma_x, filter_blur_sigma_y,
 
     parse_clip_path,
     CLIP_SHAPE_RECT, CLIP_SHAPE_CIRCLE,
@@ -427,6 +427,8 @@ struct FilterDef {
     has_blur: int
     blur_sigma_x: float
     blur_sigma_y: float
+    steps: int          // how many primitives (<fe…>) it is made of
+    user_space: int     // 1: filterUnits="userSpaceOnUse", the region not in parts of the box
 }
 
 mk_filter_def() -> *FilterDef {
@@ -437,6 +439,8 @@ mk_filter_def() -> *FilterDef {
     f.region_w = 1.2
     f.region_h = 1.2
     f.has_blur = 0
+    f.steps = 0
+    f.user_space = 0
     f.blur_sigma_x = 0.0
     f.blur_sigma_y = 0.0
     return f
@@ -446,6 +450,9 @@ filter_region_x(p: ptr) -> float      { f = p as *FilterDef; return f.region_x }
 filter_region_y(p: ptr) -> float      { f = p as *FilterDef; return f.region_y }
 filter_region_width(p: ptr) -> float  { f = p as *FilterDef; return f.region_w }
 filter_region_height(p: ptr) -> float { f = p as *FilterDef; return f.region_h }
+// 1: the blur is all it does, so blurring the element is drawing it.
+filter_only_blurs(p: ptr) -> int      { f = p as *FilterDef; if f.has_blur == 1 && f.steps == 1 { return 1 }; return 0 }
+filter_in_user_space(p: ptr) -> int   { f = p as *FilterDef; return f.user_space }
 filter_has_blur(p: ptr) -> int        { f = p as *FilterDef; return f.has_blur }
 filter_blur_sigma_x(p: ptr) -> float  { f = p as *FilterDef; return f.blur_sigma_x }
 filter_blur_sigma_y(p: ptr) -> float  { f = p as *FilterDef; return f.blur_sigma_y }
@@ -480,6 +487,10 @@ parse_filter(ctx: ptr, node: ptr) -> ptr {
     id = parser.node_attr(node, "id")
 
     f = mk_filter_def()
+    if string.equals(attr_keep(node, "filterUnits"), "userSpaceOnUse") == 1 { f.user_space = 1 }
+    for (k = 0; k < parser.node_child_count(node); k++) {
+        if string.starts_with(parser.node_tag(parser.node_child_at(node, k)), "fe") == 1 { f.steps = f.steps + 1 }
+    }
 
     if parser.node_has_attr(node, "x") == 1 {
         f.region_x = utils.parse_filter_region(parser.node_attr(node, "x"), 0.0 - 0.1)
@@ -648,6 +659,20 @@ attr_num(node: ptr, name: string, default_val: float) -> float {
     return utils.parse_length_to_px(parser.node_attr(node, name))
 }
 
+// The element a <use> names, or null.
+_used(ctx: ptr, use: ptr) -> ptr {
+    href = attr_keep(use, "xlink:href")
+    if string.length(href) == 0 { href = attr_keep(use, "href") }
+    if string.starts_with(href, "#") == 0 { return null }
+    return context.get_node(ctx, string.substring(href, 1, string.length(href)))
+}
+
+// A shape's own transform inside where a <use> puts it.
+_placed(placed: string, tf: string) -> string {
+    if string.length(placed) == 0 { return tf }
+    return string.trim("${placed} ${tf}")
+}
+
 parse_clip_path(ctx: ptr, node: ptr) -> ptr {
     if parser.node_has_attr(node, "id") == 0 { return null }
     id = parser.node_attr(node, "id")
@@ -661,6 +686,17 @@ parse_clip_path(ctx: ptr, node: ptr) -> ptr {
     i = 0
     while i < n {
         child = parser.node_child_at(node, i)
+        // A <use> is the shape it names, where it puts it.
+        placed = ""
+        if string.equals(parser.node_tag(child), "use") == 1 {
+            of = _used(ctx, child)
+            if of == null { i = i + 1; continue }
+            placed = attr_keep(child, "transform")
+            if attr_num(child, "x", 0.0) != 0.0 || attr_num(child, "y", 0.0) != 0.0 {
+                placed = "${placed} translate(${attr_num(child, "x", 0.0)} ${attr_num(child, "y", 0.0)})"
+            }
+            child = of
+        }
         tag = parser.node_tag(child)
         if string.equals(tag, "rect") == 1 {
             s = mk_clip_shape()
@@ -669,7 +705,7 @@ parse_clip_path(ctx: ptr, node: ptr) -> ptr {
             s.y = attr_num(child, "y", 0.0)
             s.w = attr_num(child, "width", 0.0)
             s.h = attr_num(child, "height", 0.0)
-            s.tf = attr_keep(child, "transform")
+            s.tf = _placed(placed, attr_keep(child, "transform"))
             _ = list.add(cp.shapes, s)
         }
         if string.equals(tag, "circle") == 1 {
@@ -678,7 +714,7 @@ parse_clip_path(ctx: ptr, node: ptr) -> ptr {
             s.cx = attr_num(child, "cx", 0.0)
             s.cy = attr_num(child, "cy", 0.0)
             s.r  = attr_num(child, "r",  0.0)
-            s.tf = attr_keep(child, "transform")
+            s.tf = _placed(placed, attr_keep(child, "transform"))
             _ = list.add(cp.shapes, s)
         }
         // The rest become path data. The raster clip route still skips
@@ -701,7 +737,7 @@ parse_clip_path(ctx: ptr, node: ptr) -> ptr {
             s = mk_clip_shape()
             s.kind = CLIP_SHAPE_PATH
             s.d = string.copy(pd)
-            s.tf = attr_keep(child, "transform")
+            s.tf = _placed(placed, attr_keep(child, "transform"))
             _ = list.add(cp.shapes, s)
         }
         if string.equals(attr_keep(child, "clip-rule"), "evenodd") == 1 { cp.evenodd = 1 }

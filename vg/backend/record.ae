@@ -95,6 +95,7 @@ backend_new() -> ptr {
         if op == 8 { return canvas_group_end(be, opts) }
         if op == 9 { return record_one(be, "clip", opts) }
         if op == 10 { return null }
+        if op >= 12 { return null }   // no pixels to give (vg.offscreen has)
         if op == 11 { return record_one(be, "backdrop", opts) }
         return canvas_tappable_raster(be, opts)
     }

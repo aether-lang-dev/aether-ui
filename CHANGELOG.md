@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The SVG loader draws masks, and clips and blurs on anything**: `mask`,
+  `clip-path` and a `filter` that only blurs, on an `<image>`, a `<g>`, a
+  `<use>` or a shape, one inside another. They were read for a few shapes and
+  passed over elsewhere. A clip may be made of `<use>`s, what a drawing refers
+  to may be defined after it, and a stylesheet inside `<defs>` is read. The
+  selectors `>`, `+` and `:first-child` are still not.
+
 - **AeVG's own renderer draws text in the system's own fonts**, whatever they
   are, where it knew a fixed list of places for DejaVu, Arial, Times and a few
   more. New in the backend ABI, on all five backends:
@@ -1057,6 +1064,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gone and `asks/aether-closure-drain-through-fn-store.md` is RESOLVED.
 
 ### Fixed
+
+- **Win32, touch mode: a window grows taller as well as wider** for controls
+  that touch mode made bigger; tabs asked for no height of their own.
+- **Win32: no stray marks left under a styled button** that has moved or
+  shrunk; its face was drawn a pixel short on the right and at the bottom.
+- **`/widget/N/drag` keeps the fractions of dx and dy**, on every backend.
+- **GTK4: Escape closes an open menu first**, and the overlay it was popped
+  over only with the next one, when the key comes from the driver.
+- **GTK4: `/screenshot` of a window that is not on a screen
+  (`AETHER_UI_HEADLESS`) has its menu bar and all of its content**; there was
+  a blank strip as high as the bar, and as much missing at the bottom.
+- **macOS: a driven drag lays the window out first**, so one that follows a
+  rebuild at once finds the new children where they will be.
 
 - **AeVG's own renderer draws Courier, Helvetica and Times in the faces Linux
   has for them**, URW's Nimbus, as every other program there does; it took

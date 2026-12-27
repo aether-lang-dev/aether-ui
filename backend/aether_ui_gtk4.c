@@ -7239,6 +7239,7 @@ static void aeui_attach_pending_shortcuts(void) {
 }
 
 static int aeui_canvas_walk_key(int handle, const char* name);   // by the canvases
+static int aeui_menu_escape(void);   // by the menus
 int aether_ui_focused_widget(void);
 
 // The driver's /window/key: activate the registered shortcut whose
@@ -7249,6 +7250,9 @@ int aether_ui_focused_widget(void);
 int aeui_window_key_fire(const char* combo) {
     char* want = aeui_normalize_combo(NULL, combo);
     if (!want) return 0;   // no keyboard has it
+    // An open menu has the keyboard: its Escape closes it, and nothing under
+    // it (an overlay it was popped over, a shortcut on Escape) hears the key.
+    if (strcmp(want, "Escape") == 0 && aeui_menu_escape()) { free(want); return 1; }
     // Chord layer first: a prefix key arms, a completion key fires the chord.
     // If the chord machine consumed it (armed or completed), we're done.
     if (aeui_chord_feed(want) == 1) { free(want); return 1; }
@@ -13119,20 +13123,21 @@ static gboolean screenshot_idle_cb(gpointer data) {
     // is not mapped, so the frame clock does not run, GTK draws nothing, and a
     // paintable of it is empty (a 500 from /screenshot, "screenshot capture
     // failed" from a bus's ui channel). AppKit and Win32 draw a hidden window
-    // on request. Do the same: map the content (not the window, which would
-    // put it on a display) for the length of the capture, so its widgets will
-    // be snapshotted, and take the picture of that.
-    GtkWidget* shot_root = toplevel;
-    GtkWidget* shot_mapped = NULL;
+    // on request. Do the same: map what is in the window (not the window,
+    // which would put it on a display) for the length of the capture, so its
+    // widgets will be snapshotted, and take the picture of that. All that is
+    // in it: the application's menu bar is a child of the window beside the
+    // content, and with the content alone the picture was a blank strip as
+    // high as the bar with as much of the content missing at the bottom.
+    GtkWidget* shot_mapped[8];
+    int shot_mapped_n = 0;
     int unpresented = GTK_IS_WINDOW(toplevel) && !gtk_widget_get_mapped(toplevel);
     if (unpresented) {
-        GtkWidget* content = gtk_window_get_child(GTK_WINDOW(toplevel));
-        if (content && gtk_widget_get_visible(content)) {
-            if (!gtk_widget_get_mapped(content)) {
-                gtk_widget_map(content);
-                shot_mapped = content;
+        for (GtkWidget* c = gtk_widget_get_first_child(toplevel); c; c = gtk_widget_get_next_sibling(c)) {
+            if (gtk_widget_get_visible(c) && !gtk_widget_get_mapped(c) && shot_mapped_n < 8) {
+                gtk_widget_map(c);
+                shot_mapped[shot_mapped_n++] = c;
             }
-            shot_root = content;
         }
     }
     // What the UI is now is in the toplevel's last frame only once a frame
@@ -13145,25 +13150,32 @@ static gboolean screenshot_idle_cb(gpointer data) {
             screenshot_wait_for_paint(toplevel);
         }
         if (paintable) g_object_unref(paintable);
-        paintable = gtk_widget_paintable_new(shot_root);
+        paintable = gtk_widget_paintable_new(toplevel);
         w = gdk_paintable_get_intrinsic_width(paintable);
         h = gdk_paintable_get_intrinsic_height(paintable);
         if (w <= 0 || h <= 0) { w = 400; h = 300; }
 
         GtkSnapshot* snapshot = gtk_snapshot_new();
-        if (unpresented && shot_root != toplevel) {
+        if (unpresented) {
             // A paintable holds the widget's render node from its last frame,
-            // and there was none. Draw the content now: the window's child,
-            // snapshotted by its parent (which does not have to be mapped).
-            w = gtk_widget_get_width(shot_root);
-            h = gtk_widget_get_height(shot_root);
-            gtk_widget_snapshot_child(toplevel, shot_root, snapshot);
+            // and there was none. Draw the window's children now, snapshotted
+            // by their parent (which does not have to be mapped), as far as
+            // they reach.
+            float right = 0, bottom = 0;
+            for (GtkWidget* c = gtk_widget_get_first_child(toplevel); c; c = gtk_widget_get_next_sibling(c)) {
+                graphene_rect_t r;
+                if (!gtk_widget_get_mapped(c) || !gtk_widget_compute_bounds(c, toplevel, &r)) continue;
+                if (r.origin.x + r.size.width > right) right = r.origin.x + r.size.width;
+                if (r.origin.y + r.size.height > bottom) bottom = r.origin.y + r.size.height;
+                gtk_widget_snapshot_child(toplevel, c, snapshot);
+            }
+            if (right >= 1 && bottom >= 1) { w = (int)(right + 0.5f); h = (int)(bottom + 0.5f); }
         } else {
             gdk_paintable_snapshot(paintable, snapshot, (double)w, (double)h);
         }
         node = gtk_snapshot_free_to_node(snapshot);
     }
-    if (shot_mapped) gtk_widget_unmap(shot_mapped);   // the capture is taken: back as it was
+    while (shot_mapped_n > 0) gtk_widget_unmap(shot_mapped[--shot_mapped_n]);   // the capture is taken: back as it was
     if (!node) {
         g_object_unref(paintable);
         screenshot_from_canvas_surface();
@@ -13782,9 +13794,9 @@ static void hook_dispatch_action(AetherDriverActionCtx* ctx) {
                 ctx->result = 3; ctx->done = 1; return;
             }
             aeui_drag_call(c, 0, ctx->dval, ctx->dval2);
-            aeui_drag_call(c, 1, ctx->ival / 2.0, ctx->ival2 / 2.0);
-            aeui_drag_call(c, 1, (double)ctx->ival, (double)ctx->ival2);
-            aeui_drag_call(c, 2, (double)ctx->ival, (double)ctx->ival2);
+            aeui_drag_call(c, 1, ctx->dval3 / 2.0, ctx->dval4 / 2.0);
+            aeui_drag_call(c, 1, ctx->dval3, ctx->dval4);
+            aeui_drag_call(c, 2, ctx->dval3, ctx->dval4);
             ctx->result = 0; ctx->done = 1;
             return;
         }
@@ -14735,6 +14747,18 @@ static void on_popup_closed(GtkWidget* pop, gpointer data) {
 
 static void aeui_popup_close(void) {
     if (aeui_popup) gtk_popover_popdown(GTK_POPOVER(aeui_popup));
+}
+
+// Escape for the menu that is open, a popped one or a widget's context menu.
+// 1 if there was one.
+static int aeui_menu_escape(void) {
+    if (aeui_popup && gtk_widget_get_mapped(aeui_popup)) { aeui_popup_close(); return 1; }
+    for (int h = 1; h <= widget_count; h++) {
+        GtkWidget* w = aether_ui_get_widget(h);
+        CtxMenu* cm = w ? g_object_get_data(G_OBJECT(w), "aeui-ctxmenu") : NULL;
+        if (cm && ctx_menu_is_mapped(cm)) { ctx_menu_close(cm); return 1; }
+    }
+    return 0;
 }
 
 // An item chosen by the driver closes its menu, as a person's click does. One

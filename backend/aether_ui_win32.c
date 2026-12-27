@@ -1073,8 +1073,15 @@ static void measure_stack_natural(Widget* sw, int* out_w, int* out_h) {
         if (cw->kind == WK_SPACER) { n++; continue; }   // spacers are flex-only
         measure_widget(cw, &mw, &mh);
         int along, across;
-        if (sw->kind == WK_ZSTACK || sw->kind == WK_TABS
-            || sw->kind == WK_SPLITVIEW) {
+        if (sw->kind == WK_TABS) {
+            // The strip over the pages: as tall as both. (Measured as the
+            // taller of them, a tabs was a strip too short for its page.)
+            if (mw > total) total = mw;
+            cross += mh + (n > 0 ? sl->spacing : 0);
+            n++;
+            continue;
+        }
+        if (sw->kind == WK_ZSTACK || sw->kind == WK_SPLITVIEW) {
             // Overlay-ish containers: natural = max in BOTH axes.
             if (mw > total) total = mw;
             if (mh > cross) cross = mh;
@@ -8472,6 +8479,11 @@ static LRESULT CALLBACK styled_btn_proc(HWND hwnd, UINT msg, WPARAM wp,
             HBRUSH oldbr = (HBRUSH)SelectObject(hdc, br);
             HPEN oldpen = (HPEN)SelectObject(hdc, pen);
 
+            // With no pen GDI stops a pixel short on the right and at the
+            // bottom, and what was there before showed: slivers of the box
+            // a tab strip had moved up over (Vaector, touch mode off).
+            RECT face = rc;
+            if (pen == (HPEN)GetStockObject(NULL_PEN)) { face.right++; face.bottom++; }
             int r = w->corner_radius;
             if (r > 0) {
                 // A capsule: cap the radius at half the SHORT side, matching
@@ -8479,9 +8491,9 @@ static LRESULT CALLBACK styled_btn_proc(HWND hwnd, UINT msg, WPARAM wp,
                 int maxr = ((rc.right - rc.left) < (rc.bottom - rc.top)
                             ? (rc.right - rc.left) : (rc.bottom - rc.top)) / 2;
                 if (r > maxr) r = maxr;
-                RoundRect(hdc, rc.left, rc.top, rc.right, rc.bottom, r * 2, r * 2);
+                RoundRect(hdc, face.left, face.top, face.right, face.bottom, r * 2, r * 2);
             } else {
-                Rectangle(hdc, rc.left, rc.top, rc.right, rc.bottom);
+                Rectangle(hdc, face.left, face.top, face.right, face.bottom);
             }
 
             SelectObject(hdc, oldbr);
@@ -8672,6 +8684,46 @@ static int w32_pinned_size(HWND h, int vertical) {
 // the pane from then on: a grid sets its cells to the width its pane has, so
 // a pane held to what is pinned in it could never be made narrower. What
 // scrolls pushes nothing out.
+//
+// With no split view the other way in between, height is asked of the window
+// itself: what the columns above now need, all their children counted, is
+// what it grows to. (Vaector set for a finger, its strip and its table both
+// taller, had its status line pushed off the bottom.) What scrolls, and a
+// container the app gave a height of its own, asks for nothing more.
+static int w32_height_with(HWND parent, HWND child, int need) {
+    Widget* pw = widget_at(handle_for_hwnd(parent));
+    int column = pw->kind == WK_TABS || (w32_is_stack(pw->kind) && pw->kind != WK_ZSTACK && pw->stack.orientation == 1);
+    int total = 0, n = 0;
+    for (HWND c = GetWindow(parent, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) {
+        Widget* cw = widget_at(handle_for_hwnd(c));
+        if (!cw || cw->dead || !w32_own_visible(c) || (cw->placed && pw->kind == WK_ZSTACK)) continue;
+        int mw = 0, mh = 0;
+        if (c == child) mh = need;
+        else if (cw->kind != WK_SPACER) measure_widget(cw, &mw, &mh);
+        mh += cw->margin_top + cw->margin_bottom;
+        if (column) total += mh;
+        else if (mh > total) total = mh;
+        n++;
+    }
+    if (column && n > 1) total += pw->stack.spacing * (n - 1);
+    return total + pw->stack.padding_top + pw->stack.padding_bottom;
+}
+static void w32_grow_taller(Widget* w, HWND top, int need) {
+    HWND a = w->hwnd;
+    for (HWND p = GetParent(a); p && p != top; a = p, p = GetParent(a)) {
+        Widget* pw = widget_at(handle_for_hwnd(p));
+        if (!pw || !(w32_is_stack(pw->kind) || pw->kind == WK_TABS || pw->kind == WK_SPLITVIEW)) return;
+        if (pw->kind == WK_SPLITVIEW && pw->stack.orientation == 1) return;
+        need = w32_height_with(p, a, need);
+        if (pw->pref_height > 0 && pw->weight == 0) return;
+    }
+    RECT r, outer;
+    if (!GetClientRect(top, &r) || r.bottom >= need) return;
+    GetWindowRect(top, &outer);
+    SetWindowPos(top, NULL, 0, 0, outer.right - outer.left, outer.bottom - outer.top + need - r.bottom,
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 static void w32_make_room(Widget* w, int vertical, int need) {
     int asked = need;
     if (!w->hwnd) return;
@@ -8680,6 +8732,7 @@ static void w32_make_room(Widget* w, int vertical, int need) {
     if (!top || top == widget_holder || IsZoomed(top) || IsIconic(top)) return;
     if (!GetClientRect(w->hwnd, &r) || r.right <= 0 || r.bottom <= 0) return;   // not laid out yet
     if ((vertical ? r.bottom : r.right) >= need) return;   // it has that now
+    if (vertical) w32_grow_taller(w, top, need);
     int more = 0;
     for (HWND a = w->hwnd; a && a != top; a = GetParent(a)) {
         HWND p = GetParent(a);
@@ -18617,9 +18670,9 @@ static LRESULT CALLBACK driver_host_proc(HWND hwnd, UINT msg,
                     ctx->result = 3; ctx->done = 1; return 0;
                 }
                 w32_drag_call(w->on_drag, 0, ctx->dval, ctx->dval2);
-                w32_drag_call(w->on_drag, 1, ctx->ival / 2.0, ctx->ival2 / 2.0);
-                w32_drag_call(w->on_drag, 1, (double)ctx->ival, (double)ctx->ival2);
-                w32_drag_call(w->on_drag, 2, (double)ctx->ival, (double)ctx->ival2);
+                w32_drag_call(w->on_drag, 1, ctx->dval3 / 2.0, ctx->dval4 / 2.0);
+                w32_drag_call(w->on_drag, 1, ctx->dval3, ctx->dval4);
+                w32_drag_call(w->on_drag, 2, ctx->dval3, ctx->dval4);
                 break;
             case AETHER_DRV_SUBMIT:
                 // Return in a field, posted so it travels the message loop's

@@ -1,7 +1,7 @@
 # png_pixel.py FILE.png X Y [X Y ...]: print "r,g,b" for each pixel, in the
 # PNG's own pixels. Plain zlib, so a spec needs no imaging library. 8- or
 # 16-bit RGB/RGBA, not interlaced (what every driver's /screenshot writes).
-# Also: png_pixel.py FILE.png width  -> the width in pixels
+# Also: png_pixel.py FILE.png width  -> the width in pixels (height: the height)
 #       png_pixel.py FILE.png ink X Y W H  -> how many pixels of that rectangle
 #       differ from its top-left one: the ink in a field, whatever it is made of
 #       png_pixel.py FILE.png tones X Y W H  -> "ground ink": the luminance (0 to
@@ -55,6 +55,8 @@ if len(sys.argv) < 3 or not sys.argv[1] or not os.path.isfile(sys.argv[1]):
 w, h, bpp, rows = load(sys.argv[1])
 if sys.argv[2] == 'width':
     print(w)
+elif sys.argv[2] == 'height':
+    print(h)
 elif sys.argv[2] == 'ink':
     x0, y0, rw, rh = [int(v) for v in sys.argv[3:7]]
     bg = rows[y0][x0 * bpp:x0 * bpp + 3]

@@ -11127,9 +11127,9 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
                 ctx->result = 3; aeui_unframe(env); return;
             }
             aeui_drag_call(w->wdrag, 0, ctx->dval, ctx->dval2);
-            aeui_drag_call(w->wdrag, 1, ctx->ival / 2.0, ctx->ival2 / 2.0);
-            aeui_drag_call(w->wdrag, 1, (double)ctx->ival, (double)ctx->ival2);
-            aeui_drag_call(w->wdrag, 2, (double)ctx->ival, (double)ctx->ival2);
+            aeui_drag_call(w->wdrag, 1, ctx->dval3 / 2.0, ctx->dval4 / 2.0);
+            aeui_drag_call(w->wdrag, 1, ctx->dval3, ctx->dval4);
+            aeui_drag_call(w->wdrag, 2, ctx->dval3, ctx->dval4);
             break;
         case AETHER_DRV_SUBMIT:
             // The keyboard's Done key: TextView.onEditorAction runs the

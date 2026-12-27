@@ -13197,6 +13197,9 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
             break;
         case AETHER_DRV_DRAG: {
             // A press, two moves and a release through on_drag's closure.
+            // Laid out first: a row rebuilt by the last drag has children with
+            // no place yet, and a person drags what is on the screen.
+            [[v window] layoutIfNeeded];
             NSValue* nv = v ? objc_getAssociatedObject(v, "aeui_wdrag") : nil;
             AeClosure* c = nv ? (AeClosure*)[nv pointerValue] : NULL;
             if (!c) {
@@ -13209,9 +13212,9 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
                 ctx->result = 3; return;
             }
             aeui_drag_call(c, 0, ctx->dval, ctx->dval2);
-            aeui_drag_call(c, 1, ctx->ival / 2.0, ctx->ival2 / 2.0);
-            aeui_drag_call(c, 1, (double)ctx->ival, (double)ctx->ival2);
-            aeui_drag_call(c, 2, (double)ctx->ival, (double)ctx->ival2);
+            aeui_drag_call(c, 1, ctx->dval3 / 2.0, ctx->dval4 / 2.0);
+            aeui_drag_call(c, 1, ctx->dval3, ctx->dval4);
+            aeui_drag_call(c, 2, ctx->dval3, ctx->dval4);
             ctx->result = 0;
             return;
         }

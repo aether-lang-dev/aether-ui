@@ -44,6 +44,9 @@ main() {
     sc.side = null
     view_menu = 0
 
+    more_menu = menu("More")
+    menu_item(more_menu, "Copy style") callback { }
+
     ui.window("Canvas over demo", 700, 470) {
         vstack(4) {
             hstack(8) {
@@ -71,13 +74,15 @@ main() {
                             ui.bg_color(0.96, 0.97, 0.99, 1.0)
                             vstack(4) {
                                 ui.margin(8, 10, 8, 10)
-                                text("Properties of r1")
+                                titled = text("Properties of r1")
                                 grid(2, 2, 8) {
                                     text("fill")
                                     ui.textfield("fill") callback |_v: string| { }
                                     text("stroke")
                                     ui.textfield("stroke") callback |_v: string| { }
                                 }
+                                // A menu popped over the overlay.
+                                btn("More") callback { ui.menu_popup(more_menu, titled) }
                                 btn("Close properties") callback { dismiss_overlay(sheet); sheet = 0 }
                             }
                         }

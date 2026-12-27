@@ -2,16 +2,21 @@
 // the pane has. The window grows; the other pane keeps what is pinned in it;
 // and when the widget wants its old size again the divider goes back to where
 // the app put it. Under them, a status line cut short when it is too long: it
-// never widens the window. Driven by tests/splitask_demo.
-import ui (window, vstack, hstack, text, btn, splitview, split_set_position, text_truncate,
-    set_text, weight, width, height, bg_color, style_width, enable_test_server, NO_WIDGET)
+// never widens the window. "Taller" is a window set for a finger: a strip over
+// the split view and a table in a tab both grow, and so does the window, down
+// to its status line. Driven by tests/splitask_demo.
+import ui (window, vstack, hstack, text, btn, splitview, split_set_position, text_truncate, tabs, tab,
+    set_text, weight, width, height, bg_color, style_width, style_height, enable_test_server, NO_WIDGET)
 import std.string
 import std.os (os_getenv)
 
 main() {
     side = NO_WIDGET
+    strip = NO_WIDGET
+    table = NO_WIDGET
     window("split ask demo", 640, 300) {
         vstack(4) {
+            strip = hstack(0) { width(600); height(20); bg_color(0.8, 0.95, 0.8, 1.0) }
             split = splitview("h") {
                 weight(1)
                 vstack(0) {
@@ -22,6 +27,21 @@ main() {
                     hstack(4) {
                         btn("Wide") callback { style_width(side, 320) }
                         btn("Narrow") callback { style_width(side, 200) }
+                    }
+                    tabs() {
+                        tab("Objects") { table = hstack(0) { width(200); height(40); bg_color(1.0, 0.95, 0.7, 1.0) } }
+                        tab("Script") { text("a script") }
+                        tab("Trace") { text("a trace") }
+                    }
+                    hstack(4) {
+                        btn("Taller") callback {
+                            style_width(strip, 750); style_height(strip, 70)
+                            style_width(table, 250); style_height(table, 190)
+                        }
+                        btn("Shorter") callback {
+                            style_width(strip, 600); style_height(strip, 20)
+                            style_width(table, 200); style_height(table, 40)
+                        }
                     }
                 }
             }

@@ -28,7 +28,7 @@
 
 exports (
     // Construction
-    new_context, mapping_new, ctx_adopt_defs, ctx_swap_nodes, ctx_path_store, ctx_set_path_store, ctx_rasters, ctx_drawn_scale, ctx_set_drawn_scale,
+    new_context, mapping_new, ctx_adopt_defs, ctx_swap_nodes, ctx_path_store, ctx_set_path_store, ctx_rasters, ctx_effects, ctx_set_effects, ctx_layer_enter, ctx_layer_leave, ctx_has_css, style_bottom, ctx_drawn_scale, ctx_set_drawn_scale,
 
     // Mapping accessors
     mapping_canvas_width, mapping_canvas_height,
@@ -144,6 +144,9 @@ struct AevgContext {
     rasters: ptr            // std.map node key→*AevgElement: the loader's decoded <image>s
     defined: int            // 1: its definitions are all registered; pass by them
     one_colour: string      // what every paint but "none" is drawn in, "" for its own
+    effects: int            // who draws an element's clip-path and filter: 0 the shape
+                            //   factories, 1 the SVG loader, which draws them round any element
+    layers: int             // how many of the loader's layers are open, one in another
     drawn_scale: float      // how many pixels a backend draws to one canvas unit (1.0):
                             //   curves are cut into chords for those, not for the units
 }
@@ -168,6 +171,8 @@ new_context(mapping_handle: @keep ptr) -> ptr {
     c.one_colour = ""
     c.defined = 0
     c.drawn_scale = 1.0
+    c.effects = 0
+    c.layers = 0
 
     // Seed the transform stack with identity (matches TS:
     // transformStack: Transform2D[] = [AffineMatrix.identity()]).
@@ -231,6 +236,21 @@ _free_each(m: ptr, give_up: fn) {
     map.keys_free(ks)
     map.free(m)
 }
+
+ctx_effects(c: ptr) -> int { x = c as *AevgContext; return x.effects }
+ctx_set_effects(c: ptr, who: int) { x = c as *AevgContext; x.effects = who }
+// One more layer inside those open: 0 when they are too many, which a mask
+// that masks its own contents makes them.
+ctx_layer_enter(c: ptr) -> int {
+    x = c as *AevgContext
+    if x.layers >= 8 { return 0 }
+    x.layers = x.layers + 1
+    return 1
+}
+ctx_layer_leave(c: ptr) { x = c as *AevgContext; x.layers = x.layers - 1 }
+ctx_has_css(c: ptr) -> int { x = c as *AevgContext; if map.size(x.css_rules) > 0 { return 1 }; return 0 }
+// The style everything starts from: the root's.
+style_bottom(c: ptr) -> ptr { x = c as *AevgContext; m, _ = list.get(x.style_stack, 0); return m }
 
 ctx_mapping(c: ptr) -> ptr { x = c as *AevgContext; return x.mapping }
 
