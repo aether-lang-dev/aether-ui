@@ -8,7 +8,7 @@
 import ui
 import ui(window, vstack, hstack, text, btn, textfield, scrollview, timer, app_quit,
     create_styles, st_color, st_bg, st_font_size, st_bold, st_font_family, st_radius,
-    apply_styles, add_css_class)
+    apply_styles, add_css_class, NO_WIDGET)
 
 var g_round = 0
 var g_a: ptr = null
@@ -66,7 +66,7 @@ main() {
             sp = g_a
             if g_round % 2 == 1 { sp = g_b }
             t0 = clock_ns()
-            apply_styles(0, sp)
+            apply_styles(NO_WIDGET, sp)
             t1 = clock_ns()
             println("apply_styles ${g_round}: ${(t1 - t0) / 1000} us")
             g_round = g_round + 1

@@ -9,7 +9,7 @@
 //
 //   AETHER_UI_HEADLESS=1 ./hidden_bench
 import ui
-import ui(window, vstack, hstack, text, btn, scrollview, set_hidden, timer, timer_once, app_quit)
+import ui(Widget, window, vstack, hstack, text, btn, scrollview, set_hidden, timer, timer_once, app_quit)
 import std.intarr
 
 const SECTIONS = 20
@@ -43,7 +43,7 @@ main() {
                                 r = r + 1
                             }
                         }
-                        intarr.intarr_set_raw(g_sections, s, sec)
+                        intarr.intarr_set_raw(g_sections, s, sec as int)
                         s = s + 1
                     }
                 }
@@ -60,7 +60,7 @@ main() {
                     h = 1 - g_hidden
                     i = 0
                     while i < 16 {
-                        set_hidden(intarr.intarr_get_raw(g_sections, i), h)
+                        set_hidden(intarr.intarr_get_raw(g_sections, i) as Widget, h)
                         i = i + 1
                     }
                     g_hidden = h
