@@ -1,5 +1,7 @@
 # A line that starts with `-` and has a call in it is still silently a statement
 
+**OPEN** (2026-12-27): 0.1034.0 still prints 6.
+
 For Aether. Found 2026-12-25 in aether-ui's `vg/backend/pixels.ae`; Aether
 0.1027.0 and 0.1029.0 both.
 

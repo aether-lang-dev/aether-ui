@@ -1,5 +1,8 @@
 # A program's top-level `var` leaks into an imported module's function bodies
 
+**RESOLVED** (seen 2026-12-27 on 0.1034.0): both programs below print what they
+should, `n=1` and `ok=42`.
+
 **From:** aether-ui (the 0.801.0 floor move, 2026-10-10). **Aether:** 0.801.0
 (release) and main at 5db83000; 0.791.0 is fine. **Status:** worked around
 in aether-ui (two tests renamed a global); needs a compiler fix.

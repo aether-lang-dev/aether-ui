@@ -1,5 +1,9 @@
 # Ask (aether): `--emit=lib` should keep a program's `main()` callable
 
+**RESOLVED** (seen 2026-12-27 on 0.1034.0): `--emit=lib` exports
+`aether_main` and `aether_main_exit`. `tools/android-apk.sh` still renames
+`main()`; it can call these instead.
+
 From: aether-ui, Android backend stage 1 (docs/design/android-backend.md),
 2026-10-06, against aether `main` at 0.785.0.
 

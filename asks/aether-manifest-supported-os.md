@@ -1,5 +1,9 @@
 # ASK: Aether's Windows manifest should name the Windows versions it supports
 
+**RESOLVED in Aether 0.1035.0**, by its release notes: the manifest names Vista
+to 11 and asks to run `asInvoker`. The overlays have not been looked at on a
+Windows screen with it yet.
+
 **To:** aether. **From:** aether-ui. **Date:** 2026-12-26.
 **Severity:** every aether-ui overlay, modal dialog, scrim and toast was
 invisible on a real Windows screen in a program built with Aether 0.1034.0.
