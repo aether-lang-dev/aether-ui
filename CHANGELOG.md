@@ -1049,6 +1049,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The SVG converter keeps `fill-rule`**, so a converted drawing keeps its
+  holes: from a shape, its inline style, a group or the root `<svg>`. In vg it
+  is a new word, `fill_rule("evenodd")`, on a shape or on a `g()` for all in it.
+  The editable form also carries the root's own fill and stroke now, and imports
+  `transform`, `text_sized` and `text_anchored`: a drawing that used one of
+  those did not compile.
 - **AeVG's text is measured in the face it is drawn in.** Text anchored in the
   middle or at its end, `vg.text_width`, `text_extent`'s width, `ellipsize` and
   a text's bounds used the toolkit's default face, while the text was drawn in

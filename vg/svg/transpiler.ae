@@ -86,7 +86,7 @@ transpile_svg_to_module(svg: string, fn_name: string) -> string {
     _ = strbuilder.append(sb, "import ui (window)\n")
     _ = strbuilder.append(sb, "import vg.live (vg)\n")
     _ = strbuilder.append(sb, "import vg\n")
-    _ = strbuilder.append(sb, "import vg (view_box, circle, rect, line, path, text, g, fill, stroke, opacity)\n\n")
+    _ = strbuilder.append(sb, "import vg (view_box, circle, rect, line, path, text, text_sized, text_anchored, g, fill, stroke, opacity, fill_rule, transform)\n\n")
     _ = strbuilder.append(sb, "main() {\n")
     // window("name", W, H) { vg(view_box(...), W, H) { … } }
     _ = strbuilder.append(sb, "    window(\"")
@@ -97,7 +97,7 @@ transpile_svg_to_module(svg: string, fn_name: string) -> string {
     _ = strbuilder.append(sb, px_h)
     _ = strbuilder.append(sb, ") {\n")
     emit_vg_open(sb, vb, px_w, px_h, 2)
-    emit_children(sb, root, 3)
+    emit_root_children(sb, root, 3)
     _ = strbuilder.append(sb, "        }\n")   // close vg
     _ = strbuilder.append(sb, "    }\n")       // close window
     _ = strbuilder.append(sb, "}\n")           // close main
@@ -114,7 +114,7 @@ transpile_svg(svg: string) -> string {
     px_h = root_px(root, "height", vb, 3)
     sb = strbuilder.new(256)
     emit_vg_open(sb, vb, px_w, px_h, 0)
-    emit_children(sb, root, 1)
+    emit_root_children(sb, root, 1)
     pad(sb, 0)
     _ = strbuilder.append(sb, "}\n")
     return strbuilder.finish(sb)
@@ -253,6 +253,22 @@ emit_vb_args(sb: ptr, vb: string) {
     }
 }
 
+// The drawing itself. What the root <svg> says of fill, stroke and the like is
+// for everything in it: a g() round it all says so here.
+emit_root_children(sb: ptr, root: ptr, indent: int) {
+    if has_style(root) == 0 {
+        emit_children(sb, root, indent)
+        return
+    }
+    pad(sb, indent)
+    _ = strbuilder.append(sb, "g() {")
+    emit_style_inline(sb, root)
+    _ = strbuilder.append(sb, "\n")
+    emit_children(sb, root, indent + 1)
+    pad(sb, indent)
+    _ = strbuilder.append(sb, "}\n")
+}
+
 // Emit all children of `node` at `indent`.
 emit_children(sb: ptr, node: ptr, indent: int) {
     nch = parser.node_child_count(node)
@@ -308,7 +324,8 @@ emit_kids_explicit(sb: ptr, node: ptr, indent: int, ctr: ptr) {
         root_attr_or(node, "stroke-linecap"),
         root_attr_or(node, "stroke-linejoin"),
         root_attr_or(node, "stroke-dasharray"),
-        root_attr_or(node, "stroke-dashoffset"))
+        root_attr_or(node, "stroke-dashoffset"),
+        root_attr_or(node, "fill-rule"))
 }
 
 // The root <svg>'s presentation attr (or inline style), "" if absent.
@@ -319,12 +336,12 @@ root_attr_or(node: ptr, key: string) -> string {
 emit_kids_explicit_t(sb: ptr, node: ptr, indent: int, ctr: ptr,
                      in_tf: string, in_fill: string, in_stroke: string, in_sw: string,
                      in_op: string, in_lc: string, in_lj: string,
-                   in_da: string, in_do: string) {
+                   in_da: string, in_do: string, in_fr: string) {
     nch = parser.node_child_count(node)
     i = 0
     while i < nch {
         emit_node_explicit(sb, parser.node_child_at(node, i), indent, ctr,
-                           in_tf, in_fill, in_stroke, in_sw, in_op, in_lc, in_lj, in_da, in_do)
+                           in_tf, in_fill, in_stroke, in_sw, in_op, in_lc, in_lj, in_da, in_do, in_fr)
         i = i + 1
     }
 }
@@ -337,7 +354,7 @@ struct VarCounter {
 emit_node_explicit(sb: ptr, node: ptr, indent: int, ctr: ptr,
                    in_tf: string, in_fill: string, in_stroke: string, in_sw: string,
                    in_op: string, in_lc: string, in_lj: string,
-                   in_da: string, in_do: string) {
+                   in_da: string, in_do: string, in_fr: string) {
     tag = parser.node_tag(node)
     if string.equals(tag, "desc") == 1 { return }
     if string.equals(tag, "title") == 1 { return }
@@ -358,7 +375,8 @@ emit_node_explicit(sb: ptr, node: ptr, indent: int, ctr: ptr,
             inherit_or(node, "stroke-linecap", in_lc),
             inherit_or(node, "stroke-linejoin", in_lj),
             inherit_or(node, "stroke-dasharray", in_da),
-            inherit_or(node, "stroke-dashoffset", in_do))
+            inherit_or(node, "stroke-dashoffset", in_do),
+            inherit_or(node, "fill-rule", in_fr))
         return
     }
     if string.equals(tag, "use") == 1 {
@@ -378,7 +396,8 @@ emit_node_explicit(sb: ptr, node: ptr, indent: int, ctr: ptr,
             inherit_or(node, "stroke-linecap", in_lc),
             inherit_or(node, "stroke-linejoin", in_lj),
             inherit_or(node, "stroke-dasharray", in_da),
-            inherit_or(node, "stroke-dashoffset", in_do))
+            inherit_or(node, "stroke-dashoffset", in_do),
+            inherit_or(node, "fill-rule", in_fr))
         return
     }
     is_shape = 0
@@ -391,7 +410,7 @@ emit_node_explicit(sb: ptr, node: ptr, indent: int, ctr: ptr,
     if string.equals(tag, "polygon") == 1 { is_shape = 1 }
     if string.equals(tag, "text") == 1 { is_shape = 1 }
     if is_shape == 0 {
-        emit_kids_explicit_t(sb, node, indent, ctr, in_tf, in_fill, in_stroke, in_sw, in_op, in_lc, in_lj, in_da, in_do)
+        emit_kids_explicit_t(sb, node, indent, ctr, in_tf, in_fill, in_stroke, in_sw, in_op, in_lc, in_lj, in_da, in_do, in_fr)
         return
     }
 
@@ -405,12 +424,16 @@ emit_node_explicit(sb: ptr, node: ptr, indent: int, ctr: ptr,
     eff_lj = inherit_or(node, "stroke-linejoin", in_lj)
     eff_da = inherit_or(node, "stroke-dasharray", in_da)
     eff_do = inherit_or(node, "stroke-dashoffset", in_do)
+    // Only evenodd needs saying: the shapes are flat, and nonzero is the default.
+    eff_fr = inherit_or(node, "fill-rule", in_fr)
+    if string.equals(eff_fr, "evenodd") == 0 { eff_fr = "" }
 
     any = 0
     if string.length(eff_tf) > 0 { any = 1 }
     if string.length(eff_fill) > 0 { any = 1 }
     if string.length(eff_stroke) > 0 { any = 1 }
     if string.length(eff_op) > 0 { any = 1 }
+    if string.length(eff_fr) > 0 { any = 1 }
 
     pad(sb, indent)
     vn = ""
@@ -469,7 +492,7 @@ emit_node_explicit(sb: ptr, node: ptr, indent: int, ctr: ptr,
     }
 
     if any == 1 {
-        emit_eff_style_explicit(sb, indent, vn, eff_fill, eff_stroke, eff_sw, eff_op, eff_tf, eff_lc, eff_lj, eff_da, eff_do)
+        emit_eff_style_explicit(sb, indent, vn, eff_fill, eff_stroke, eff_sw, eff_op, eff_tf, eff_lc, eff_lj, eff_da, eff_do, eff_fr)
     }
 }
 
@@ -587,13 +610,21 @@ emit_geom_args_explicit(sb: ptr, node: ptr, tag: string) {
 emit_eff_style_explicit(sb: ptr, indent: int, vn: string,
                         fillv: string, strokev: string, sw_in: string,
                         opv: string, eff_tf: string, eff_lc: string, eff_lj: string,
-                        eff_da: string, eff_do: string) {
+                        eff_da: string, eff_do: string, eff_fr: string) {
     if string.length(fillv) > 0 {
         pad(sb, indent)
         _ = strbuilder.append(sb, "vg.fill(")
         _ = strbuilder.append(sb, vn)
         _ = strbuilder.append(sb, ", \"")
         _ = strbuilder.append(sb, escape_str(fillv))
+        _ = strbuilder.append(sb, "\")\n")
+    }
+    if string.length(eff_fr) > 0 {
+        pad(sb, indent)
+        _ = strbuilder.append(sb, "vg.fill_rule(")
+        _ = strbuilder.append(sb, vn)
+        _ = strbuilder.append(sb, ", \"")
+        _ = strbuilder.append(sb, eff_fr)
         _ = strbuilder.append(sb, "\")\n")
     }
     if string.length(strokev) > 0 {
@@ -1093,6 +1124,13 @@ emit_style_inline(sb: ptr, node: ptr) {
         _ = strbuilder.append(sb, escape_str(fillv))
         _ = strbuilder.append(sb, "\")")
     }
+    // As written, nonzero too: it may be undoing an enclosing group's evenodd.
+    frv = own_fill_rule(node)
+    if string.length(frv) > 0 {
+        _ = strbuilder.append(sb, " fill_rule(\"")
+        _ = strbuilder.append(sb, frv)
+        _ = strbuilder.append(sb, "\")")
+    }
     strokev = style_attr(node, "stroke")
     if string.length(strokev) > 0 {
         sw = style_attr(node, "stroke-width")
@@ -1245,7 +1283,16 @@ has_style(node: ptr) -> int {
     if string.length(style_attr(node, "stroke")) > 0 { return 1 }
     if string.length(style_attr(node, "opacity")) > 0 { return 1 }
     if string.length(node_transform(node)) > 0 { return 1 }
+    if string.length(own_fill_rule(node)) > 0 { return 1 }
     return 0
+}
+
+// The element's own fill-rule, "" if it has none or one SVG does not know.
+own_fill_rule(node: ptr) -> string {
+    fr = style_attr(node, "fill-rule")
+    if string.equals(fr, "evenodd") == 1 { return "evenodd" }
+    if string.equals(fr, "nonzero") == 1 { return "nonzero" }
+    return ""
 }
 
 // Read a presentation property: prefer the element attribute, else parse it

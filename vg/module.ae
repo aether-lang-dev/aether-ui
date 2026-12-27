@@ -49,7 +49,7 @@ exports (
     use_font, typeface, outline_font, text_paths, text_paths_width, text_paths_ascent, text_paths_descent,
     font_open, text_paths_in, text_path_in, text_paths_width_in, text_paths_ascent_in, text_paths_descent_in, text_path, text_path_anchored,
     text_polypath, text_polypath_in, text_polypath_chords, text_polypath_chords_in, font_chosen, system_face, system_face_of, text_face,
-    fill, stroke, opacity, transform, linecap, linejoin, dash, dash_offset,
+    fill, stroke, opacity, transform, linecap, linejoin, dash, dash_offset, fill_rule,
     // Definitions and CSS for the scene; a shape's clip path, class and id.
     defs, css, clip_path, clip_rect, css_class, css_id,
     // Interaction modifiers (attach a handler to the shape's element).
@@ -1542,6 +1542,18 @@ linejoin(_ctx: ptr, v: string) {
     }
 }
 
+// fill_rule("evenodd") — which parts of a path that goes round itself are
+// inside it. "nonzero", SVG's default, fills a part the outline goes round
+// more times one way than the other; "evenodd" fills one it goes round an odd
+// number of times, so an outline drawn inside another is a hole whichever way
+// it was drawn. On a g() it is for every shape inside that does not say.
+fill_rule(_ctx: ptr, v: string) {
+    el = _style_el(_ctx)
+    if el != null {
+        element.element_set_fill_rule(el, v)
+    }
+}
+
 // dash("6 3") — a dashed stroke: lengths of dash and gap in turn, in the
 // shape's own units, as SVG's stroke-dasharray writes them ("6 3", "6,3",
 // "1 2 5": an odd count is taken twice over). Each sub-path starts the
@@ -2993,6 +3005,10 @@ apply_cached_style(a: ptr, el: ptr) {
     lc = element.element_last_linecap(el)
     if string.length(lc) > 0 {
         _ = map.put(a, "stroke-linecap", lc)
+    }
+    fr = element.element_last_fill_rule(el)
+    if string.length(fr) > 0 {
+        _ = map.put(a, "fill-rule", fr)
     }
     lj = element.element_last_linejoin(el)
     if string.length(lj) > 0 {

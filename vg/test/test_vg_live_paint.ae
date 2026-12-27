@@ -118,6 +118,23 @@ main() {
     assert_eq_str("clip: a polygon <clipPath> is an outline too",
                   string.substring(record.backend_opt_get(bk2, 5, "points"), 0, 1), "M")
 
+    // ── 2a. fill_rule on a shape, and from its group ──────────────────
+    bk2a = record.backend_new()
+    s2a = mk_scene(bk2a)
+    r2a = vg.vg_root(s2a)
+    ring = "M 0 0 L 9 0 L 9 9 L 0 9 Z M 3 3 L 6 3 L 6 6 L 3 6 Z"
+    vg.fill_rule(vg.path(r2a, ring), "evenodd")
+    gfr = vg.g(r2a)
+    vg.fill_rule(gfr, "evenodd")
+    _in = vg.path(gfr, ring)
+    vg.fill_rule(vg.path(gfr, ring), "nonzero")
+    _out = vg.path(r2a, ring)
+    vg.vg_flush(s2a)
+    assert_eq_str("fill_rule: on a shape", record.backend_opt_get(bk2a, 0, "fillRule"), "evenodd")
+    assert_eq_str("fill_rule: from its group", record.backend_opt_get(bk2a, 1, "fillRule"), "evenodd")
+    assert_eq_str("fill_rule: its own over its group's", record.backend_opt_get(bk2a, 2, "fillRule"), "nonzero")
+    assert_eq_str("fill_rule: none after the group", record.backend_opt_get(bk2a, 3, "fillRule"), "")
+
     // ── 2b. clip_rect cuts what a <clipPath> of one rect does ─────────
     bk2b = record.backend_new()
     s2b = mk_scene(bk2b)

@@ -56,6 +56,8 @@ main() {
     assert_contains("module: fill as block modifier", out1, "fill(\"#F00\")")
     assert_contains("module: vg DSL imports", out1, "import vg.live (vg)")
     assert_contains("module: window import", out1, "import ui (window)")
+    // Every word the shapes may use, or a drawing with one of them fails to build.
+    assert_contains("module: imports the words it emits", out1, "text_sized, text_anchored, g, fill, stroke, opacity, fill_rule, transform)")
     // Old plumbing must be GONE.
     assert_not_contains("module: no map.new plumbing", out1, "map.new()")
     assert_not_contains("module: no shape factory call", out1, "shapes.shape_circle")
@@ -211,6 +213,24 @@ main() {
     out_da = transpiler.transpile_svg_to_png_harness(svg_da)
     assert_contains("dasharray → vg.dash", out_da, "vg.dash(c0, \"6 3\")")
     assert_contains("dashoffset → vg.dash_offset", out_da, "vg.dash_offset(c0, 2.0)")
+
+    // ─── fill-rule, in both forms ─────────────────────────────
+    // On a shape with nothing else to say, from inline style, from its group,
+    // and nonzero undoing the group's.
+    svg_fr = "<svg viewBox='0 0 9 9'><path fill-rule='evenodd' d='M0 0 L1 1'/><path style='fill:red;fill-rule:evenodd' d='M0 0 L2 2'/><g fill-rule='evenodd'><path d='M0 0 L3 3'/><path fill-rule='nonzero' d='M0 0 L4 4'/></g><path fill-rule='bogus' d='M0 0 L5 5'/></svg>"
+    out_fr = transpiler.transpile_svg(svg_fr)
+    assert_contains("fill-rule: alone on a shape", out_fr, "path(\"M 0 0 L 1 1\") { fill_rule(\"evenodd\") }")
+    assert_contains("fill-rule: from inline style", out_fr, "fill(\"red\") fill_rule(\"evenodd\")")
+    assert_contains("fill-rule: on a group", out_fr, "g() { fill_rule(\"evenodd\")")
+    assert_contains("fill-rule: nonzero in it", out_fr, "path(\"M 0 0 L 4 4\") { fill_rule(\"nonzero\") }")
+    assert_not_contains("fill-rule: not one SVG knows", out_fr, "bogus")
+    out_fr2 = transpiler.transpile_svg_to_png_harness(svg_fr)
+    assert_contains("harness fill-rule: alone", out_fr2, "vg.fill_rule(c0, \"evenodd\")")
+    assert_contains("harness fill-rule: from the group", out_fr2, "vg.fill_rule(c2, \"evenodd\")")
+    assert_not_contains("harness fill-rule: not on the nonzero one", out_fr2, "vg.fill_rule(c3")
+    root_fr = transpiler.transpile_svg_to_png_harness("<svg viewBox='0 0 9 9' fill-rule='evenodd'><path d='M0 0 L1 1'/></svg>")
+    assert_contains("harness fill-rule: from the root", root_fr, "vg.fill_rule(c0, \"evenodd\")")
+    assert_contains("module fill-rule: from the root", transpiler.transpile_svg("<svg viewBox='0 0 9 9' fill-rule='evenodd'><path d='M0 0 L1 1'/></svg>"), "fill_rule(\"evenodd\")")
 
     // ─── <desc> → comment; <g fill> → g() { fill(…) … } ───────
     svg6 = "<svg viewBox='0 0 100 100'><desc>A scene</desc><g fill='red'><circle cx='1' cy='1' r='1'/></g></svg>"
