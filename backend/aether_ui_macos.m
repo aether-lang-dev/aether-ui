@@ -3088,8 +3088,17 @@ static void aeui_split_floors_above(NSView* v, int vertical) {
     }
 }
 
+// The 80 a textarea is created with is what it opens at, not a floor under a
+// height it is given.
+static void aeui_textarea_floor_off(NSView* v, int height) {
+    if (height <= 0 || ![v isKindOfClass:[NSScrollView class]]) return;
+    for (NSLayoutConstraint* c in [v constraints])
+        if ([c.identifier isEqualToString:@"aeui-textarea-opens"]) c.constant = MIN(height, 80);
+}
+
 static void aeui_pin_size(NSView* v, const char* key, int px, int vertical) {
     if (!v) return;
+    if (vertical) aeui_textarea_floor_off(v, px);
     NSLayoutConstraint* c = objc_getAssociatedObject(v, key);
     if (c) {
         c.constant = (CGFloat)px;
@@ -4574,7 +4583,9 @@ int aether_ui_textarea_create(const char* placeholder, void* boxed_closure) {
     [scrollView setHasHorizontalScroller:NO];
     [scrollView setBorderType:NSBezelBorder];
     [scrollView setTranslatesAutoresizingMaskIntoConstraints:NO];
-    [scrollView.heightAnchor constraintGreaterThanOrEqualToConstant:80].active = YES;
+    NSLayoutConstraint* opens = [scrollView.heightAnchor constraintGreaterThanOrEqualToConstant:80];
+    opens.identifier = @"aeui-textarea-opens";
+    opens.active = YES;
 
     if (boxed_closure) {
         AetherTextViewDelegate* d = [[AetherTextViewDelegate alloc] init];
@@ -6019,6 +6030,7 @@ void aether_ui_set_height(int handle, int height) {
     NSView* v = (__bridge NSView*)aether_ui_get_widget(handle);
     if (!v) return;
     [v setTranslatesAutoresizingMaskIntoConstraints:NO];
+    aeui_textarea_floor_off(v, height);
     NSLayoutConstraint* old = aeui_own_size(v, NSLayoutAttributeHeight, @"aeui-height");
     if (old) { if (old.constant != height) { old.constant = height; aeui_split_floors_above(v, 1); } return; }
     NSLayoutConstraint* eq = [v.heightAnchor constraintEqualToConstant:height];

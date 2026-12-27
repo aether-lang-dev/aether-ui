@@ -1065,6 +1065,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A textarea can be lower than 80** on GTK4 and AppKit. The 80 it opens at
+  was a floor as well, so `set_height(area, 55)` left it 80 high, over what was
+  under it; on GTK4 its scrollbar was a second floor, of 46. A height it is
+  given is now its height. Win32 had it right. GTK4's from the Slint ports;
+  `pinsize_demo` and its spec show it.
+- **The driver's JSON stays JSON when a long text is not ASCII.** A widget's
+  text, accessible name and placeholder, an announcement and a string state are
+  each copied into a buffer, and a copy that ended inside a UTF-8 character went
+  out as it was: `/widgets` was then no JSON, and a spec found no widget at all.
+  The cut character is left out. From Schevana, whose REPL prompts with a λ;
+  `textarea_demo` and its spec show it.
 - **Win32, touch mode: a window grows taller as well as wider** for controls
   that touch mode made bigger; tabs asked for no height of their own.
 - **Win32: no stray marks left under a styled button** that has moved or

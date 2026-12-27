@@ -14,6 +14,7 @@
 import std.spec
 import uidriver
 import std.string
+import std.json
 
 editor() -> int { return uidriver.widget_id_of("textarea", "") }
 
@@ -300,6 +301,26 @@ main() {
             sleep(300)
             spec.assert_eq(field("sel_start"), 0, "selected from the start")
             spec.assert_eq(field("sel_end"), end, "to the end")
+        }
+        // The driver's copy of a text is capped: where the cap falls inside a
+        // character, that character is left out, and /widgets stays JSON.
+        spec.it("is still found by the driver when its text is long and not ASCII") callback {
+            named = uidriver.widget_id_by_text(label_of("press "))
+            press("Greek")
+            sleep(300)
+            spec.assert_gt(editor(), 0, "/widgets is read")
+            spec.assert_gt(uidriver.widget_id_of("button", "Greek"), 0, "and so is every other widget")
+            // a name is cut sooner than a text, and a state sooner still
+            spec.assert_gt(named, 0, "the label the button renames")
+            v, _e = json.parse(uidriver.get_body("/widget/${named}/a11y"))
+            spec.assert_true(v != null, "a long name is JSON too")
+            if v != null { json.json_free(v) }
+            st, _se = json.parse(uidriver.get_body("/state/1"))
+            spec.assert_true(st != null, "and a long state")
+            if st != null {
+                spec.assert_gt(string.length(uidriver.field_str(st, "value")), 300, "with what fits of it")
+                json.json_free(st)
+            }
         }
     }
     return spec.run_summary(fw)

@@ -370,6 +370,21 @@ static size_t json_put_str(char* body, size_t pos, const char* s) {
     return pos;
 }
 
+// Ends `s` before a UTF-8 character that a buffer cut short, so that what is
+// written out is still UTF-8: half a character makes the whole of /widgets
+// invalid JSON, and every client-side lookup then finds nothing. Called on a
+// text once it is escaped, which is the last buffer it can be cut by.
+static void utf8_drop_cut_tail(char* s) {
+    size_t n = strlen(s);
+    size_t i = n;
+    // back over the continuation bytes to the character's first
+    while (i > 0 && ((unsigned char)s[i - 1] & 0xC0) == 0x80) i--;
+    if (i == 0) return;
+    unsigned char lead = (unsigned char)s[i - 1];
+    size_t want = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+    if (want > 1 && n - (i - 1) < want) s[i - 1] = '\0';
+}
+
 static int widget_to_json(const AetherDriverHooks* h, int handle,
                           char* buf, int bufsize) {
     const char* type = h->widget_type(handle);
@@ -406,6 +421,7 @@ static int widget_to_json(const AetherDriverHooks* h, int handle,
         else esc[ei++] = (char)ch;
     }
     esc[ei] = '\0';
+    utf8_drop_cut_tail(esc);
 
     int visible   = h->widget_visible(handle);
     int sealed    = aether_ui_test_server_is_sealed(handle);
@@ -527,6 +543,7 @@ static int widget_to_json(const AetherDriverHooks* h, int handle,
                 else ne[j++] = (char)ch;
             }
             ne[j] = '\0';
+            utf8_drop_cut_tail(ne);
             n += snprintf(buf + n, bufsize - n, ",\"a11y_name\":\"%s\"", ne);
         }
     }
@@ -548,6 +565,7 @@ static int widget_to_json(const AetherDriverHooks* h, int handle,
                 else pe[j++] = (char)ch;
             }
             pe[j] = '\0';
+            utf8_drop_cut_tail(pe);
             n += snprintf(buf + n, bufsize - n, ",\"placeholder\":\"%s\"", pe);
         }
     }
@@ -1048,6 +1066,7 @@ static void handle_request_inner(AeuiReply* out,
                     else out[j++] = (char)ch;
                 }
                 out[j] = '\0';
+                utf8_drop_cut_tail(out);
             }
             char body[10600];
             snprintf(body, sizeof(body),
@@ -2074,6 +2093,7 @@ static void handle_request_inner(AeuiReply* out,
                     else esc[ei++] = (char)ch;
                 }
                 esc[ei] = 0;
+                utf8_drop_cut_tail(esc);
                 snprintf(body, sizeof(body), "{\"id\":%d,\"type\":\"string\",\"value\":\"%s\"}",
                          id, esc);
                 free((void*)sv);

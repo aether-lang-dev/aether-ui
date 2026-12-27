@@ -55,6 +55,13 @@ main() {
         spec.it("a field lower than the theme's own is as high as asked") callback {
             spec.assert_true(wait_named("low field", "h", 22), "set_height(22): ${named_int("low field", "h")} high")
         }
+        spec.it("a textarea lower than it opens at") callback {
+            spec.assert_true(wait_named("low area", "h", 55), "set_height(55): ${named_int("low area", "h")} high")
+            spec.assert_true(wait_named("lower area", "h", 40), "height(40) in its block: ${named_int("lower area", "h")} high")
+        }
+        spec.it("and one given no height still opens at 80 or more") callback {
+            spec.assert_true(named_int("open area", "h") >= 80, "${named_int("open area", "h")} high")
+        }
         spec.it("a canvas pinned below the size it was made at") callback {
             spec.assert_true(wait_named("pinned canvas", "w", 120), "made 200, pinned to 120 wide: ${named_int("pinned canvas", "w")}")
             spec.assert_true(wait_named("pinned canvas", "h", 120), "and 120 high: ${named_int("pinned canvas", "h")}")
@@ -65,6 +72,7 @@ main() {
             uidriver.click_widget(btn)
             spec.assert_true(wait_named("pinned canvas", "w", 80), "pinned to 80 wide: ${named_int("pinned canvas", "w")}")
             spec.assert_true(wait_named("pinned canvas", "h", 80), "and 80 high: ${named_int("pinned canvas", "h")}")
+            spec.assert_true(wait_named("low area", "h", 30), "the textarea to 30: ${named_int("low area", "h")}")
         }
     }
     return spec.run_summary(fw)

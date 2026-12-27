@@ -8,14 +8,17 @@
 // Nothing in the toolkit's own specs stated a width below those minimums, so
 // both went unnoticed until a page of sae asked for them.
 //
+// A textarea opens at least 80 high, and that is no floor under one given less:
+// GTK4 and AppKit both kept it at 80, over whatever was below it.
+//
 // The demo states them and a spec reads back what each widget really got.
 import ui
-import ui (window, vstack, hstack, textfield, button, onclick, canvas_create,
+import ui (NO_WIDGET, window, vstack, hstack, textfield, text_editor, height, button, onclick, canvas_create,
     canvas_widget, canvas_size, set_width, set_height, a11y_label, enable_test_server)
 import std.os (os_getenv)
 
 main() {
-    window("pinned sizes", 700, 400) {
+    window("pinned sizes", 700, 520) {
         vstack(8) {
             _row = hstack(8) {
                 code = textfield("code") callback |v: string| { }
@@ -33,12 +36,25 @@ main() {
                 _h = a11y_label(low, "low field")
                 _i = set_height(low, 22)
             }
+            notes = text_editor("notes") { }
+            a11y_label(notes, "open area")
+            note = NO_WIDGET
+            _noted = hstack(8) {
+                note = text_editor("note") { }
+                a11y_label(note, "low area")
+                set_height(note, 55)
+            }
+            _lined = hstack(8) {
+                line = text_editor("line") { height(40) }
+                a11y_label(line, "lower area")
+            }
             cv = canvas_create(200, 200)
             canvas_size(cv, 120, 120)
             _g = a11y_label(canvas_widget(cv), "pinned canvas")
             button("Shrink") {
                 onclick() callback {
                     canvas_size(cv, 80, 80)
+                    set_height(note, 30)
                 }
             }
         }

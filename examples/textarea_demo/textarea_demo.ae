@@ -15,7 +15,7 @@ import ui (NO_WIDGET, window, vstack, hstack, text, root_vstack, text_editor, on
     textarea_color, textarea_mark, textarea_clear_colors, textarea_scroll_to, textarea_read_only,
     textarea_wrap, textarea_wraps, textarea_is_read_only, textarea_line_count, textarea_line_of,
     textarea_line_start, textarea_color_at, textarea_mark_at, textarea_insert, textarea_on_click,
-    textarea_point, textarea_caret, shortcut)
+    textarea_point, textarea_caret, shortcut, ui_state_s, ui_set_s)
 import std.os (os_getenv)
 import std.string
 
@@ -37,6 +37,7 @@ main() {
     pointer = NO_WIDGET
     origin = NO_WIDGET
     ta = NO_WIDGET
+    greek = ui_state_s("")
     main_root = root_vstack(6) {
         keys = a11y_label(text("key -"), "key")
         // An editor's next and last file, which the text view must not keep
@@ -85,6 +86,15 @@ main() {
             _replace = btn("Replace") callback {
                 a, b = textarea_selection(ta)
                 _t = textarea_replace(ta, a, b, "WITH")
+            }
+            // longer than the driver's copy of a text, of a name and of a
+            // state, which then end inside one of these two-byte letters
+            _greek = btn("Greek") callback {
+                long_ = ""
+                for (i = 0; i < 600; i++) { long_ = "${long_}λ" }
+                textarea_set_text(ta, long_)
+                a11y_label(presses, long_)
+                ui_set_s(greek, long_)
             }
             _insert = btn("Insert") callback { _t = textarea_insert(ta, "é") }
             _color = btn("Color") callback { _t = textarea_color(ta, 0, 4, 1.0, 0.0, 0.0) }
