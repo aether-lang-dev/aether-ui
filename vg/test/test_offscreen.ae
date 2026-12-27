@@ -216,7 +216,7 @@ families() {
     ok("a name nobody has is passed over", vg.text_face("No Such Face, serif", 0, 0, 0) == serif)
     ok("quotes and case do not matter", vg.text_face("'COURIER NEW'", 0, 0, 1) == vg.text_face("courier new", 0, 0, 1))
     // PostScript's names have URW's Nimbus where it is here and can be read
-    // (an .otf, which Aether 0.1035.0 does not), else what the Microsoft names get.
+    // (an .otf, which Aether reads from 0.1036.0), else what the Microsoft names get.
     ps = vg.font_open("/usr/share/fonts/gsfonts/NimbusMonoPS-Regular.otf")
     if ps == null { ps = vg.font_open("/usr/share/fonts/opentype/urw-base35/NimbusMonoPS-Regular.otf") }
     if ps == null {

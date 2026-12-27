@@ -1,7 +1,6 @@
 # ASK: std.truetype should read CFF outlines (.otf)
 
-**RESOLVED in Aether 0.1036.0** (#4236). Tried here on the branch before it was
-merged; aether-ui's pins have not moved to it yet.
+**RESOLVED in Aether 0.1036.0** (#4236).
 
 **To:** aether. **From:** aether-ui. **Date:** 2026-12-27.
 **Severity:** AeVG's own renderer cannot use the face a Linux machine gives

@@ -30,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Arial, Helvetica, Times, Courier and Georgia, or on Linux the TrueType faces
   that stand in for them. It took only the kind of face from the list, so
   "sans-serif, Courier" was monospace. Fonts with CFF outlines (.otf) are
-  still not read (`asks/aether-truetype-cff-outlines.md`).
+  read when built with Aether 0.1036.0 or later.
 - **228 of the W3C's own SVG 1.1 tests, in `vg/test/w3c-svg11-testsuite`**
   (W3C's files under W3C's licences, unmodified; see its LICENSE.md). vg's
   rasteriser is scored on each against librsvg and `ci.sh` holds each to its
