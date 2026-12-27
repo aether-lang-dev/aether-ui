@@ -200,6 +200,25 @@ words() {
     near("and is as wide as the font says", maxx - minx + 1, says as int, 3)
 }
 
+// Which face a family gets. Faces differ by machine, so what is asked is what
+// holds on any: the first name answered wins, and a name is not its kind.
+families() {
+    println("-- a text's face, from its font-family --")
+    mono = vg.system_face_of(0, 0, 1, 0)
+    sans = vg.system_face_of(0, 0, 0, 0)
+    serif = vg.system_face_of(0, 0, 0, 1)
+    ok("serif, sans-serif and monospace are the machine's own",
+       vg.text_face("serif", 0, 0, 0) == serif && vg.text_face("sans-serif", 0, 0, 0) == sans && vg.text_face("monospace", 0, 0, 1) == mono)
+    // The flag says monospace for a list with Courier anywhere in it.
+    ok("the first name answered wins", vg.text_face("sans-serif, Courier", 0, 0, 1) == sans)
+    ok("a name nobody has is passed over", vg.text_face("No Such Face, serif", 0, 0, 0) == serif)
+    ok("quotes and case do not matter", vg.text_face("'COURIER NEW'", 0, 0, 1) == vg.text_face("courier", 0, 0, 1))
+    cour = vg.text_face("courier", 0, 0, 1)
+    if cour == null { println("  SKIP: no monospace face here"); return }
+    ok("Courier is a monospace face", vg.text_paths_width_in(cour, "iiii", 20.0) == vg.text_paths_width_in(cour, "MMMM", 20.0))
+    ok("bold is another face", vg.text_face("courier", 1, 0, 1) != cour)
+}
+
 input() {
     println("-- input from the host --")
     c = malloc(sizeof(Counts)) as *Counts
@@ -321,6 +340,7 @@ main() {
     winding()
     layers()
     words()
+    families()
     input()
     ops()
     println("=== test_offscreen: all green ===")

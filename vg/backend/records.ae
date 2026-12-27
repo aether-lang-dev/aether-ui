@@ -539,11 +539,7 @@ rec_text(b: *RecBackend, opts: ptr) -> ptr {
     if string.equals(al, "trailing") == 1 { k = 1.0 }
     ptr face = null
     if vg.font_chosen() == 0 {
-        fam = string.to_lower(_os(opts, "fontFamily"))
-        serif = 0
-        if string.contains(fam, "times") == 1 || string.contains(fam, "georgia") == 1 { serif = 1 }
-        if string.contains(fam, "serif") == 1 && string.contains(fam, "sans") == 0 { serif = 1 }
-        face = vg.system_face_of(_oi(opts, "bold", 0), _oi(opts, "italic", 0), _oi(opts, "monospace", 0), serif)
+        face = vg.text_face(_os(opts, "fontFamily"), _oi(opts, "bold", 0), _oi(opts, "italic", 0), _oi(opts, "monospace", 0))
     }
     if k > 0.0 {
         adv = aether_ui_text_measure(size, txt)

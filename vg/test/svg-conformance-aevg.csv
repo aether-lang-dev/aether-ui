@@ -28,7 +28,7 @@ coords-transformattr-04-f.svg,2.4,good,2.9,4.0,0.9
 coords-transformattr-05-f.svg,2.7,good,3.0,4.3,1.0
 coords-units-01-b.svg,16.4,good,17.2,13.3,4.4
 coords-units-02-b.svg,15.1,good,15.9,16.7,2.9
-coords-units-03-b.svg,8.8,good,12.3,13.4,2.9
+coords-units-03-b.svg,8.8,good,11.7,13.5,2.9
 coords-viewattr-01-b.svg,22.9,ok,21.5,11.5,2.3
 coords-viewattr-02-b.svg,12.4,good,12.6,10.5,2.8
 coords-viewattr-03-b.svg,46.6,diff,48.3,13.6,4.0
@@ -57,7 +57,7 @@ painting-control-04-f.svg,11.7,good,3.0,13.4,0.9
 painting-control-05-f.svg,43.3,diff,41.9,6.1,0.9
 painting-control-06-f.svg,11.7,good,12.1,4.3,0.8
 painting-fill-01-t.svg,14.7,good,13.3,16.0,3.0
-painting-fill-02-t.svg,19.9,good,26.2,17.8,2.2
+painting-fill-02-t.svg,19.9,good,14.3,11.9,2.2
 painting-fill-03-t.svg,10.9,good,12.3,14.6,2.4
 painting-fill-04-t.svg,10.6,good,3.0,12.2,0.9
 painting-fill-05-b.svg,5.4,good,3.3,6.8,0.9
@@ -110,7 +110,7 @@ pservers-grad-07-b.svg,40.1,diff,40.1,15.9,1.8
 pservers-grad-08-b.svg,41.5,diff,40.3,38.6,22.0
 pservers-grad-09-b.svg,4.0,good,4.2,5.6,1.0
 pservers-grad-10-b.svg,5.5,good,5.8,7.3,1.8
-pservers-grad-11-b.svg,28.2,ok,32.7,24.2,2.0
+pservers-grad-11-b.svg,28.2,ok,25.6,13.8,2.0
 pservers-grad-12-b.svg,11.3,good,11.3,13.5,3.6
 pservers-grad-13-b.svg,12.3,good,13.7,19.5,1.2
 pservers-grad-14-b.svg,12.2,good,14.0,14.8,3.3
@@ -124,7 +124,7 @@ pservers-grad-22-b.svg,7.8,good,8.1,4.3,0.8
 pservers-grad-23-f.svg,3.2,good,3.4,5.1,0.9
 pservers-grad-24-f.svg,3.6,good,4.6,6.4,1.2
 pservers-grad-stops-01-f.svg,3.1,good,3.4,5.0,0.9
-pservers-pattern-01-b.svg,58.6,diff,63.6,20.2,4.4
+pservers-pattern-01-b.svg,58.6,diff,54.6,12.3,4.4
 pservers-pattern-02-f.svg,168.0,diff,168.0,0.0,1.2
 pservers-pattern-03-f.svg,3.4,good,3.6,5.0,0.8
 pservers-pattern-04-f.svg,56.5,diff,56.9,4.1,0.9
@@ -147,7 +147,7 @@ shapes-ellipse-01-t.svg,2.8,good,3.1,4.3,1.1
 shapes-ellipse-02-t.svg,2.7,good,3.1,4.3,1.0
 shapes-ellipse-03-f.svg,2.8,good,3.1,4.4,1.1
 shapes-grammar-01-f.svg,2.6,good,3.0,4.3,0.9
-shapes-intro-01-t.svg,6.5,good,4.5,8.3,1.6
+shapes-intro-01-t.svg,6.5,good,3.9,8.0,1.6
 shapes-intro-02-f.svg,2.6,good,2.8,4.1,1.1
 shapes-line-01-t.svg,2.7,good,3.0,4.3,1.0
 shapes-line-02-f.svg,2.7,good,2.9,4.3,0.9
@@ -164,7 +164,7 @@ shapes-rect-05-f.svg,4.7,good,3.1,6.2,0.9
 shapes-rect-06-f.svg,2.8,good,3.0,4.3,1.1
 shapes-rect-07-f.svg,2.7,good,3.0,4.3,1.0
 struct-cond-01-t.svg,66.7,diff,67.2,3.9,0.9
-struct-cond-02-t.svg,28.4,ok,30.4,13.8,8.1
+struct-cond-02-t.svg,28.4,ok,26.9,13.8,8.1
 struct-cond-03-t.svg,109.6,diff,109.9,5.0,30.2
 struct-cond-overview-02-f.svg,2.1,good,1.7,2.7,19.6
 struct-cond-overview-03-f.svg,2.5,good,2.4,3.7,10.0

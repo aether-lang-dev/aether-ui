@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **AeVG's own renderer finds a text's face by the names in its
+  `font-family`**, the first one the machine can answer (`vg.text_face`):
+  Arial, Helvetica, Times, Courier and Georgia, or on Linux the TrueType faces
+  that stand in for them. It took only the kind of face from the list, so
+  "sans-serif, Courier" was monospace. Fonts with CFF outlines (.otf) are
+  still not read (`asks/aether-truetype-cff-outlines.md`).
 - **228 of the W3C's own SVG 1.1 tests, in `vg/test/w3c-svg11-testsuite`**
   (W3C's files under W3C's licences, unmodified; see its LICENSE.md). vg's
   rasteriser is scored on each against librsvg and `ci.sh` holds each to its

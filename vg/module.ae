@@ -48,7 +48,7 @@ exports (
     image_set_pixels, image_set_bytes, image_set_fit, image_pixel_w, image_pixel_h, image_box,
     use_font, typeface, outline_font, text_paths, text_paths_width, text_paths_ascent, text_paths_descent,
     font_open, text_paths_in, text_path_in, text_paths_width_in, text_paths_ascent_in, text_paths_descent_in, text_path, text_path_anchored,
-    text_polypath, text_polypath_in, text_polypath_chords, text_polypath_chords_in, font_chosen, system_face, system_face_of,
+    text_polypath, text_polypath_in, text_polypath_chords, text_polypath_chords_in, font_chosen, system_face, system_face_of, text_face,
     fill, stroke, opacity, transform, linecap, linejoin, dash, dash_offset,
     // Definitions and CSS for the scene; a shape's clip path, class and id.
     defs, css, clip_path, clip_rect, css_class, css_id,
@@ -831,6 +831,8 @@ image_box(node: ptr, x: float, y: float, w: float, h: float) {
 var g_font_chosen = 0
 var g_faces: ptr = null         // 8 font handles, by style (system_face)
 var g_faces_tried: ptr = null
+var g_named: ptr = null         // 16 more, by name and style (text_face)
+var g_named_tried: ptr = null
 extern aether_ui_vgfont_get() -> ptr
 extern aether_ui_vgfont_set(f: ptr)
 
@@ -932,6 +934,97 @@ _system_face_path(k: int, i: int) -> string {
     if k == 11 { mac = "Times New Roman Bold Italic"; win = "timesbi" }
     if i == 4 { return "/System/Library/Fonts/Supplemental/${mac}.ttf" }
     if i == 5 { return "C:/Windows/Fonts/${win}.ttf" }
+    return ""
+}
+
+// text_face(family, bold, italic, monospace): the face for a text whose
+// font-family is `family`, a list in the order it would have them, as CSS
+// has it. The first name this machine can answer decides:
+//   Arial, Helvetica, Times, Courier, Georgia: that face, or on Linux and
+//     FreeBSD the one drawn to stand in for it (FreeMono for Courier, whose
+//     thin strokes it has; Liberation, which has the widths of the others);
+//   serif, sans-serif, monospace: system_face_of.
+// Any other name is passed over. With no name answered, the kind of face the
+// names suggest. Null when the machine has none of them.
+text_face(family: string, bold: int, italic: int, monospace: int) -> ptr {
+    low = string.to_lower(family)
+    names = string.split(low, ",")
+    n = string.string_array_size(names)
+    for (i = 0; i < n; i++) {
+        name = string.trim(string.string_replace_all(string.string_replace_all(string.string_array_get(names, i), "\"", ""), "'", ""))
+        ptr got = null
+        if name == "serif" { got = system_face_of(bold, italic, 0, 1) }
+        if name == "sans-serif" { got = system_face_of(bold, italic, 0, 0) }
+        if name == "monospace" { got = system_face_of(bold, italic, 1, 0) }
+        g = -1
+        if name == "arial" || name == "helvetica" { g = 0 }
+        if name == "times" || name == "times new roman" { g = 1 }
+        if name == "courier" || name == "courier new" { g = 2 }
+        if name == "georgia" { g = 3 }
+        if g >= 0 { got = _named_face(g, bold, italic) }
+        if got != null {
+            string.string_array_free(names)
+            return got
+        }
+    }
+    string.string_array_free(names)
+    serif = 0
+    if string.contains(low, "times") == 1 || string.contains(low, "georgia") == 1 { serif = 1 }
+    if string.contains(low, "serif") == 1 && string.contains(low, "sans") == 0 { serif = 1 }
+    return system_face_of(bold, italic, monospace, serif)
+}
+
+// Face `g` (0 Arial, 1 Times New Roman, 2 Courier New, 3 Georgia) in a weight
+// and slant, looked for once and kept; null when it is not here.
+_named_face(g: int, bold: int, italic: int) -> ptr {
+    k = g * 4 + bold + italic * 2
+    if g_named == null {
+        g_named = malloc(16 * 8)
+        g_named_tried = malloc(16 * 8)
+        for (i = 0; i < 16; i++) {
+            _z1 = mem.set_ptr_unchecked(g_named, i * 8, null)
+            _z2 = mem.set_long_unchecked(g_named_tried, i * 8, 0)
+        }
+    }
+    if mem.get_long_unchecked(g_named_tried, k * 8) == 1 { return mem.get_ptr_unchecked(g_named, k * 8) }
+    _t = mem.set_long_unchecked(g_named_tried, k * 8, 1)
+    for (i = 0; i < 10; i++) {
+        path = _named_face_path(g, bold + italic * 2, i)
+        if string.length(path) == 0 { continue }
+        fh = font.font_load(path)
+        if font.font_ok(fh) == 1 {
+            _s = mem.set_ptr_unchecked(g_named, k * 8, fh)
+            return fh
+        }
+    }
+    return null
+}
+
+// The i-th place to look for named face `g` in style `st` (1 bold, 2 italic).
+_named_face_path(g: int, st: int, i: int) -> string {
+    mac = "Arial"; win = "arial"; lib = "LiberationSans"; dir = "sans"
+    if g == 1 { mac = "Times New Roman"; win = "times"; lib = "LiberationSerif"; dir = "serif" }
+    if g == 2 { mac = "Courier New"; win = "cour"; lib = "LiberationMono"; dir = "mono" }
+    if g == 3 { mac = "Georgia"; win = "georgia"; lib = "" }
+    long_tail = ""; tail = "-Regular"; wtail = ""; free_tail = ""
+    if st == 1 { long_tail = " Bold"; tail = "-Bold"; wtail = "bd"; free_tail = "Bold" }
+    if st == 2 { long_tail = " Italic"; tail = "-Italic"; wtail = "i"; free_tail = "Oblique" }
+    if st == 3 { long_tail = " Bold Italic"; tail = "-BoldItalic"; wtail = "bi"; free_tail = "BoldOblique" }
+    if g == 3 && st == 1 { wtail = "b" }
+    if g == 3 && st == 3 { wtail = "z" }
+    if i == 0 { return "/System/Library/Fonts/Supplemental/${mac}${long_tail}.ttf" }
+    if i == 1 { return "C:/Windows/Fonts/${win}${wtail}.ttf" }
+    if g == 2 {
+        if i == 2 { return "/usr/share/fonts/truetype/freefont/FreeMono${free_tail}.ttf" }   // Debian, Ubuntu
+        if i == 3 { return "/usr/share/fonts/gnu-free/FreeMono${free_tail}.ttf" }            // Fedora
+        if i == 4 { return "/usr/local/share/fonts/freefont-ttf/FreeMono${free_tail}.ttf" }  // FreeBSD
+    }
+    if string.length(lib) == 0 { return "" }
+    if i == 5 { return "/usr/share/fonts/truetype/liberation/${lib}${tail}.ttf" }            // Debian, Ubuntu
+    if i == 6 { return "/usr/share/fonts/truetype/liberation2/${lib}${tail}.ttf" }
+    if i == 7 { return "/usr/share/fonts/liberation/${lib}${tail}.ttf" }                     // Arch
+    if i == 8 { return "/usr/share/fonts/liberation-${dir}/${lib}${tail}.ttf" }              // Fedora
+    if i == 9 { return "/usr/local/share/fonts/Liberation/${lib}${tail}.ttf" }               // FreeBSD
     return ""
 }
 

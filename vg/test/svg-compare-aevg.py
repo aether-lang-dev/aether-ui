@@ -6,10 +6,10 @@ For each SVG in the corpus, renders several ways and reports per-pixel MAE
 (Mean Absolute Error, 0=identical .. 255=max) of each AeVG column vs librsvg:
 
   Reference  — librsvg (rsvg-convert), the "correct" answer.
-  Loader     — AeVG loader.load_svg → canvas → PNG (the render pipeline):
+  Default    — (loader_* in the CSVs) AeVG loader.load_svg → canvas → PNG (the render pipeline):
                the platform's 2D library, on Linux cairo.
   Own        — --own: the same loader through vg.backend.pixels, vg's own
-               rasteriser. Also scored against the Loader column, which says
+               rasteriser. It draws with ae2d. Also scored against the default, which says
                how alike the two are whatever librsvg makes of the file.
   Firefox    — --firefox: a second opinion on the reference. Where Firefox and
                librsvg are far apart, a score against librsvg says little.
@@ -74,6 +74,9 @@ DEFAULT_SVG_DIR = SCRIPT_DIR / 'w3c-svg11-testsuite' / 'svg'
 DEFAULT_OUTPUT = SCRIPT_DIR / 'screenshots' / 'svg-compare-aevg'
 
 SIZE = 400
+
+# What draws the default column: the platform's own 2D library.
+NATIVE = {'darwin': 'CoreGraphics', 'linux': 'cairo'}.get(sys.platform, 'GDI+')
 
 
 def render_reference(svg_path: Path, output_path: Path):
@@ -463,10 +466,10 @@ def generate_html(results: list[dict], html_path: Path, has_transpile: bool):
             return f'<div class="panel"><div class="label {cls}">{label}</div><div class="wrap">{img}</div></div>'
 
         cols = [
-            panel('Reference (librsvg)', r['ref_uri'], 'ref'),
-            panel(f'Loader · {mae_str}', r.get('loader_uri'), 'loader'),
+            panel('librsvg (scored against)', r['ref_uri'], 'ref'),
+            panel(f'AeVG default: {NATIVE} · {mae_str}', r.get('loader_uri'), 'loader'),
         ]
-        for key, label in (('own', 'Own rasteriser'), ('firefox', 'Firefox')):
+        for key, label in (('own', 'AeVG new renderer: ae2d'), ('firefox', 'Firefox')):
             if r.get(key + '_uri'):
                 cols.append(panel(f'{label} · MAE {r[key + "_mae"]:.1f}', r[key + '_uri'], key))
         # Transpiler-gap flag: loader renders well but the transpiled output
@@ -529,7 +532,7 @@ def generate_html(results: list[dict], html_path: Path, has_transpile: bool):
 </style></head><body>
 <div class="sticky">
  <h1>AeVG SVG Conformance</h1>
- <p class="sum">{len(results)} SVGs · <span class="g">{good} good</span>, <span class="o">{ok} ok</span>, <span class="d">{bad} diff</span>, {none} none · loader vs librsvg · MAE 0–255 · worst first</p>
+ <p class="sum">{len(results)} SVGs · <span class="g">{good} good</span>, <span class="o">{ok} ok</span>, <span class="d">{bad} diff</span>, {none} none · AeVG default ({NATIVE}) vs librsvg · MAE 0–255 · worst first</p>
  <div class="filters">
   <input id="q" placeholder="filter by name…" oninput="flt()">
   <button class="on" data-f="all" onclick="setf(this)">All</button>
