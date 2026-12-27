@@ -10,12 +10,16 @@
 //   3. css() type, class and id rules reach live shapes, by specificity.
 //   4. opacity() on a g() is one layer (group_begin ... group_end at the
 //      alpha), not a no-op and not multiplied into each child.
+//   5-7. a g()'s fill, stroke, class, transform and visible_when reach the
+//      shapes inside it (a transpiled <g transform> drew them off the canvas).
 //
 // The pixel truth of all four is tests/vgpaint_demo (the driver spec); this
 // pins the vg bookkeeping that spec depends on, on a runner with no display.
 
 import std.string
+import std.math (lrint)
 import vg
+import vg.grammar.events
 import vg.grammar.context
 import vg.backend.record
 import vg.geom.transform
@@ -56,6 +60,14 @@ mk_scene(bk: @keep ptr) -> ptr {
     scene = vg.scene_new(mk_ctx(), bk)
     vg.scene_set_deferred(scene, 1)
     return scene
+}
+
+// "x y" of what was drawn, in tenths (a stroked rect's corner is half its
+// stroke further out).
+at5(bk: ptr, i: int) -> string {
+    x, _ = string.to_float(record.backend_opt_get(bk, i, "x"))
+    y, _ = string.to_float(record.backend_opt_get(bk, i, "y"))
+    return "${lrint(x * 10.0) as int} ${lrint(y * 10.0) as int}"
 }
 
 main() {
@@ -186,6 +198,86 @@ main() {
                   string.substring(record.backend_opt_get(bk4, 3, "alpha"), 0, 3), "0.5")
     assert_eq_str("group opacity: the children are not faded themselves",
                   record.backend_opt_get(bk4, 1, "fillColor"), "#ff0000")
+
+    // ── 5. a group hands its style and transform on, as SVG's <g> does ──
+    bk5 = record.backend_new()
+    s5 = mk_scene(bk5)
+    r5 = vg.vg_root(s5)
+    vg.css(r5, ".warm { stroke: #ffaa00 }")
+    g5 = vg.g(r5)
+    vg.transform(g5, "translate(10 20)")
+    vg.fill(g5, "#123456")
+    vg.css_class(g5, "warm")
+    _in = vg.rect(g5, 1.0, 2.0, 5.0, 5.0)                 // 0: all inherited
+    own5 = vg.rect(g5, 1.0, 2.0, 5.0, 5.0)                // 1: its own fill
+    vg.fill(own5, "#ff0000")
+    g5b = vg.g(g5)
+    vg.transform(g5b, "scale(2)")
+    vg.fill(g5b, "none")
+    vg.stroke(g5b, "#00ff00", 1.0)
+    _deep = vg.rect(g5b, 1.0, 2.0, 5.0, 5.0)              // 2: two groups in
+    _t5 = vg.text(g5, 1.0, 2.0, "x")                      // 3: a text too
+    after5 = vg.rect(r5, 1.0, 2.0, 5.0, 5.0)              // 4: outside again
+    vg.vg_flush(s5)
+    assert_eq_str("g: style and transform need no layer", kinds(bk5), "rectangle rectangle rectangle text rectangle")
+    assert_eq_str("g: a shape takes the group's fill", record.backend_opt_get(bk5, 0, "fillColor"), "#123456")
+    assert_eq_str("g: and what the group's class says", record.backend_opt_get(bk5, 0, "strokeColor"), "#ffaa00")
+    assert_eq_str("g: a shape's own fill beats the group's", record.backend_opt_get(bk5, 1, "fillColor"), "#ff0000")
+    assert_eq_str("g: an inner group's stroke beats the outer's", record.backend_opt_get(bk5, 2, "strokeColor"), "#00ff00")
+    assert_eq_str("g: a text takes the group's fill", record.backend_opt_get(bk5, 3, "color"), "#123456")
+    assert_eq_str("g: a transform moves the shapes", at5(bk5, 0), "105 215")
+    assert_eq_str("g: transforms compose", at5(bk5, 2), "110 230")
+    assert_eq_str("g: the shape after the group is not moved", at5(bk5, 4), "10 20")
+    assert_eq_int("g: nor painted by it", string.equals(record.backend_opt_get(bk5, 4, "fillColor"), "#123456"), 0)
+
+    // ── 6. a group's clip is in the group's own space ─────────────────
+    bk6 = record.backend_new()
+    s6 = mk_scene(bk6)
+    r6 = vg.vg_root(s6)
+    g6 = vg.g(r6)
+    vg.transform(g6, "translate(10 20)")
+    vg.clip_rect(g6, 0.0, 0.0, 30.0, 40.0)
+    _c6 = vg.rect(g6, 0.0, 0.0, 100.0, 100.0)
+    straight = vg.g(r6)
+    vg.clip_rect(straight, 10.0, 20.0, 30.0, 40.0)
+    _d6 = vg.rect(straight, 0.0, 0.0, 100.0, 100.0)
+    vg.vg_flush(s6)
+    assert_eq_str("g: the clip moves with the group", record.backend_opt_get(bk6, 1, "points"), record.backend_opt_get(bk6, 5, "points"))
+
+    // ── 7. visible_when on a group: all of it, clicks included ────────
+    bk7 = record.backend_new()
+    s7 = mk_scene(bk7)
+    vg.scene_set_event_state(s7, events.event_state_new())
+    r7 = vg.vg_root(s7)
+    on = ref(0)
+    clicks = ref(0)
+    g7 = vg.g(r7)
+    vg.visible_when(g7) callback { return ref_get(on) }
+    vg.opacity(g7, 0.5)
+    c7 = vg.rect(vg.g(g7), 0.0, 0.0, 10.0, 10.0)          // a group in it, too
+    vg.on_click(c7) callback |x: float, y: float| { ref_set(clicks, ref_get(clicks) + 1) }
+    _z = vg.rect(r7, 50.0, 50.0, 5.0, 5.0)
+    _n1 = vg.scene_refresh(s7)
+    record.backend_clear(bk7)
+    vg.vg_flush(s7)
+    assert_eq_str("g: hidden, nothing of it is drawn, nor its layer", kinds(bk7), "rectangle")
+    events.dispatch_click(vg.scene_event_state(s7), vg.scene_ctx(s7), 5.0, 5.0)
+    assert_eq_int("g: nor clicked", ref_get(clicks), 0)
+    ref_set(on, 1)
+    _n2 = vg.scene_refresh(s7)
+    record.backend_clear(bk7)
+    vg.vg_flush(s7)
+    assert_eq_str("g: shown again, in its layer", kinds(bk7), "group_begin rectangle group_end rectangle")
+    events.dispatch_click(vg.scene_event_state(s7), vg.scene_ctx(s7), 5.0, 5.0)
+    assert_eq_int("g: and clicked", ref_get(clicks), 1)
+    // A resize swaps the context, and its list of what a refresh evaluates.
+    vg.scene_set_ctx(s7, mk_ctx())
+    vg.vg_flush(s7)
+    ref_set(on, 0)
+    _n3 = vg.scene_eval_bindings(s7)
+    record.backend_clear(bk7)
+    vg.vg_flush(s7)
+    assert_eq_str("g: still hidden by its visible_when after a resize", kinds(bk7), "rectangle")
 
     println("=== test_vg_live_paint: all passed ===")
 }

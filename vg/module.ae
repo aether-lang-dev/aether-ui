@@ -95,6 +95,7 @@ import vg.grammar.flatpath
 import vg.grammar.element
 import vg.grammar.events
 import vg.grammar.rendering
+import vg.grammar.style
 import vg.grammar.raster
 import vg.geom.transform as xf
 import std.mem
@@ -216,13 +217,21 @@ struct VgPending {
 // ONE (opacity, clip_path) cannot be folded into each child: opacity must
 // composite the children once, clip must cut them all along one outline. So
 // each recorded shape remembers its innermost group, and vg_flush brackets
-// every run of a group's shapes with that group's layer (see _flush_groups).
-// A group with neither stays transparent to the flush: no layer, no cost.
+// every run of a group's shapes with that group's layer (see _sync_layers).
+// What the shapes inherit (transform, fill, stroke, a class...) and
+// visible_when are kept on an element of the group's own, made by the first
+// of them. A group with none of it stays transparent to the flush: no cost.
 struct VgGroup {
     parent: ptr     // *VgGroup enclosing this one, null at the scene root
     alpha: float    // group opacity, painted once over the composited layer
     alpha_set: int  // 1 once opacity() was called on the group
     clip: string    // clip-path reference ("url(#c)"), "" if none
+    el: ptr         // *AevgElement holding the group's own style, transform
+                    //   and visible_when; null until one is set
+    tracked: int    // 1 once el is on the context's list, for its bindings
+    layered: int    // while the flush is inside the group: 1 if it opened a
+    styled: int     //   layer for it, 1 if it pushed its style,
+    moved: int      //   1 if it pushed its transform
 }
 
 // PAYLOAD_NONE / ELEMENT / GROUP — what the VgNode's payload is.
@@ -270,6 +279,7 @@ _free_groups(s: *VgScene) {
         item, _ = list.get(s.groups, i)
         grp = item as *VgGroup
         string_release(grp.clip)
+        if grp.el != null { element.element_release(grp.el) }
     }
     _free_items(s.groups)
 }
@@ -277,6 +287,18 @@ _free_groups(s: *VgScene) {
 node_scene(p: ptr) -> ptr   { n = p as *VgNode; return n.scene }
 node_payload(p: ptr) -> ptr { n = p as *VgNode; return n.payload }
 node_group(p: ptr) -> ptr   { n = p as *VgNode; return n.group }
+
+// Where a modifier that a g() hands on to its shapes is kept: the shape's
+// element, or the group's own. Null for the scene's root.
+_style_el(p: ptr) -> ptr {
+    el = node_payload(p)
+    if el != null { return el }
+    gp = node_group(p)
+    if gp == null { return null }
+    grp = gp as *VgGroup
+    if grp.el == null { grp.el = element.element_new(null) }
+    return grp.el
+}
 
 scene_ctx(p: ptr) -> ptr     { s = p as *VgScene; return s.ctx }
 scene_backend(p: ptr) -> ptr { s = p as *VgScene; return s.backend }
@@ -332,6 +354,13 @@ scene_set_ctx(p: ptr, ctx: @keep ptr) {
             pe = item as *VgPending
             pe.tracked = 0
             i = i + 1
+        }
+    }
+    if s.groups != null {
+        for (k = 0; k < list.size(s.groups); k++) {
+            gi, _ = list.get(s.groups, k)
+            grp = gi as *VgGroup
+            grp.tracked = 0
         }
     }
 }
@@ -1322,17 +1351,14 @@ record_group_marker(scene: ptr, kind: int, alpha: float, grp: @keep ptr) {
 
 g(_ctx: ptr) -> ptr {
     scene = node_scene(_ctx)
-    // First cut: g() is a passthrough scope that threads the scene so
-    // `g() { circle(…) }` nests structurally. The shapes draw into the same
-    // scene. Group-level style/transform CASCADE (fill set on the g applying
-    // to children) is deferred — it needs an after-block pop hook, which a
-    // regular trailing block lacks; it lands when g moves to a builder form.
-    //
-    // What a g() DOES carry is what acts on the group as one: opacity(a)
-    // composites the group's shapes into one layer painted once at a (so
-    // overlapping children do not show through each other), and
-    // clip_path(ref) cuts them all along one outline. Both are applied at
-    // flush, around the run of shapes recorded inside the block.
+    // As SVG's <g>. The shapes inside inherit its fill, stroke, linecap,
+    // linejoin, dash and css_class / css_id, each unless they set their own;
+    // transform() moves them all, under their own; visible_when() shows or
+    // hides them all. opacity(a) composites them into one layer painted once
+    // at a (so overlapping children do not show through each other), and
+    // clip_path(ref) cuts them all along one outline. All of it is applied at
+    // flush, around the run of shapes recorded inside the block, so an eager
+    // scene's g() is a plain scope. Clicks and hovers stay the shapes' own.
     n = _mk_recorded_node(scene, null) as *VgNode
     grp = malloc(sizeof(VgGroup)) as *VgGroup
     s = scene as *VgScene
@@ -1342,6 +1368,11 @@ g(_ctx: ptr) -> ptr {
     grp.alpha = 1.0
     grp.alpha_set = 0
     grp.clip = ""
+    grp.el = null
+    grp.tracked = 0
+    grp.layered = 0
+    grp.styled = 0
+    grp.moved = 0
     n.group = grp
     return n
 }
@@ -1393,7 +1424,7 @@ attr_f(a: ptr, key: string) -> float {
 // renderer / backend reads. Mirror bg_color/onclick on a widget.
 
 fill(_ctx: ptr, color: string) {
-    el = node_payload(_ctx)
+    el = _style_el(_ctx)
     if el != null {
         element.element_set_fill(el, color)
     }
@@ -1465,7 +1496,7 @@ hit_outline(_ctx: ptr, pp: @keep ptr) {
 }
 
 stroke(_ctx: ptr, color: string, width: float) {
-    el = node_payload(_ctx)
+    el = _style_el(_ctx)
     if el != null {
         element.element_set_stroke(el, color, width)
     }
@@ -1490,7 +1521,7 @@ opacity(_ctx: ptr, value: float) {
 // mode it's cached on the element and folded into the dispatch attrs at flush
 // (maybe_push_transform applies it). Mirrors the SVG `transform=` attribute.
 transform(_ctx: ptr, t: string) {
-    el = node_payload(_ctx)
+    el = _style_el(_ctx)
     if el != null {
         element.element_set_transform(el, t)
     }
@@ -1500,13 +1531,13 @@ transform(_ctx: ptr, t: string) {
 // dispatch attrs at flush so the backend honours them (SVG defaults butt/miter;
 // the transpiler emits these from a <g stroke-linecap=…> or element attr).
 linecap(_ctx: ptr, v: string) {
-    el = node_payload(_ctx)
+    el = _style_el(_ctx)
     if el != null {
         element.element_set_linecap(el, v)
     }
 }
 linejoin(_ctx: ptr, v: string) {
-    el = node_payload(_ctx)
+    el = _style_el(_ctx)
     if el != null {
         element.element_set_linejoin(el, v)
     }
@@ -1520,14 +1551,14 @@ linejoin(_ctx: ptr, v: string) {
 // The dashes are cut in vg, from the flattened path, so the canvas, pixel
 // and record backends all draw the same ones.
 dash(_ctx: ptr, pattern: string) {
-    el = node_payload(_ctx)
+    el = _style_el(_ctx)
     if el != null {
         element.element_set_dash(el, pattern)
     }
 }
 // dash_offset(4.0) — how far into the pattern the stroke starts.
 dash_offset(_ctx: ptr, by: float) {
-    el = node_payload(_ctx)
+    el = _style_el(_ctx)
     if el != null {
         element.element_set_dash_offset(el, string.from_float(by))
     }
@@ -1568,12 +1599,12 @@ _set_clip(_ctx: ptr, r: string) {
 // css_class("a b") / css_id("x") — the shape's class list and id, matched by
 // the `.a` / `#x` rules registered with css().
 css_class(_ctx: ptr, names: string) {
-    el = node_payload(_ctx)
+    el = _style_el(_ctx)
     if el != null { element.element_set_class(el, names) }
 }
 
 css_id(_ctx: ptr, name: string) {
-    el = node_payload(_ctx)
+    el = _style_el(_ctx)
     if el != null { element.element_set_id(el, name) }
 }
 
@@ -1631,7 +1662,7 @@ on_click_recolor(_ctx: ptr, color: string) {
 // .bindFill/.bindPos/etc. The closure captures whatever state it reads.
 
 bind_fill(_ctx: ptr, f: @keep fn) {
-    el = node_payload(_ctx)
+    el = _style_el(_ctx)
     if el != null { element.element_bind_fill(el, f) }
 }
 bind_stroke(_ctx: ptr, f: @keep fn) {
@@ -1659,9 +1690,10 @@ bind_pos(_ctx: ptr, f: @keep fn) {
 // visible_when(pred) — conditional rendering. `pred` is a `fn -> int` (1 = show,
 // 0 = hide), re-evaluated on scene refresh. A hidden element is not drawn and
 // not hit-tested (clicks fall through). CVG names this `when`; Aether reserves
-// that word, so the DSL spells it visible_when.
+// that word, so the DSL spells it visible_when. On a g() it goes for
+// everything inside.
 visible_when(_ctx: ptr, pred: @keep fn) {
-    el = node_payload(_ctx)
+    el = _style_el(_ctx)
     if el != null { element.element_set_when(el, pred) }
 }
 
@@ -1839,6 +1871,14 @@ vg_flush(scene: ptr) {
         p = item as *VgPending
         // Enter / leave group layers (g() opacity / clip_path) so this shape
         // draws inside exactly the layers of the groups it was made in.
+        // A hidden group's shapes are only looked at, not drawn: no layer.
+        shown = _group_shown(ctx, p.group, es)
+        element.element_set_group_hidden(p.element, 1 - shown)
+        if shown == 0 {
+            flush_one_tracked(ctx, be, p, es)
+            i = i + 1
+            continue
+        }
         want = _group_chain(p.group)
         // (whose ops these are, for a backend that keeps them: the shape's,
         // and the layers opened on the way to it are counted its too)
@@ -1954,13 +1994,75 @@ _group_needs_layer(gp: ptr) -> int {
     return 0
 }
 
-// The groups enclosing `gp` (itself included) that need a layer, outermost
+// Whether the flush has anything to do on the way into the group.
+_group_acts(gp: ptr) -> int {
+    grp = gp as *VgGroup
+    if grp.el != null { return 1 }
+    return _group_needs_layer(gp)
+}
+
+// 0 if the group or one around it is hidden by its visible_when. Puts each
+// that has bindings on the context's list, where a refresh evaluates them.
+_group_shown(ctx: ptr, gp: ptr, es: ptr) -> int {
+    shown = 1
+    gq = gp
+    while gq != null {
+        grp = gq as *VgGroup
+        if grp.el != null {
+            if es != null && grp.tracked == 0 && element_is_interactive(grp.el) == 1 {
+                events.track_element(ctx, grp.el)
+                grp.tracked = 1
+            }
+            if element.element_is_visible(grp.el) == 0 { shown = 0 }
+        }
+        gq = grp.parent
+    }
+    return shown
+}
+
+// Into a group: its layer, then its transform (the clip is in the group's own
+// user space, as SVG has it), its clip and the style its shapes inherit.
+_enter_group(ctx: ptr, be: ptr, gp: ptr) {
+    grp = gp as *VgGroup
+    grp.layered = _group_needs_layer(gp)
+    grp.styled = 0
+    grp.moved = 0
+    if grp.layered == 1 { _begin_layer(be) }
+    if grp.el != null {
+        tf = element.element_last_transform(grp.el)
+        if string.length(tf) > 0 {
+            rendering.push_transform_str(ctx, tf)
+            grp.moved = 1
+        }
+    }
+    if string.length(grp.clip) > 0 { _emit_clip(ctx, be, grp.clip, 0, 0.0, 0.0, 0.0, 0.0) }
+    if grp.el != null {
+        a = map.new()
+        apply_cached_style(a, grp.el)
+        style.push_style(ctx, a, "g", element.element_last_class(grp.el))
+        map.free(a)
+        grp.styled = 1
+    }
+}
+
+_leave_group(ctx: ptr, be: ptr, gp: ptr) {
+    grp = gp as *VgGroup
+    if grp.styled == 1 { style.pop_style(ctx) }
+    if grp.moved == 1 { rendering.pop_transform(ctx) }
+    if grp.layered == 1 {
+        ga = 1.0
+        if grp.alpha_set == 1 { ga = grp.alpha }
+        _end_layer(be, ga)
+    }
+}
+
+// The groups enclosing `gp` (itself included) that act on it, outermost
 // first. A fresh list the caller frees.
 _group_chain(gp: ptr) -> ptr {
     rev = list.new()
     gq = gp
     while gq != null {
-        if _group_needs_layer(gq) == 1 { _ = list.add(rev, gq) }
+        if _group_acts(gq) == 1 { _ = list.add(rev, gq) }
         grp = gq as *VgGroup
         gq = grp.parent
     }
@@ -1975,7 +2077,7 @@ _group_chain(gp: ptr) -> ptr {
     return out
 }
 
-// Close the open layers `want` does not share, then open the rest of `want`.
+// Leave the open groups `want` does not share, then enter the rest of `want`.
 _sync_layers(ctx: ptr, be: ptr, open: ptr, want: ptr) {
     no = list.size(open)
     nw = list.size(want)
@@ -1989,20 +2091,13 @@ _sync_layers(ctx: ptr, be: ptr, open: ptr, want: ptr) {
     while list.size(open) > common {
         last = list.size(open) - 1
         it, _ = list.get(open, last)
-        grp = it as *VgGroup
-        ga = 1.0
-        if grp.alpha_set == 1 { ga = grp.alpha }
-        _end_layer(be, ga)
+        _leave_group(ctx, be, it)
         list.remove(open, last)
     }
     j = common
     while j < nw {
         it2, _ = list.get(want, j)
-        grp2 = it2 as *VgGroup
-        _begin_layer(be)
-        if string.length(grp2.clip) > 0 {
-            _emit_clip(ctx, be, grp2.clip, 0, 0.0, 0.0, 0.0, 0.0)
-        }
+        _enter_group(ctx, be, it2)
         _ = list.add(open, it2)
         j = j + 1
     }

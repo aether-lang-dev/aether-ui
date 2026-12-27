@@ -93,7 +93,7 @@ refresh_element_bindings(ctx: ptr, el: ptr) -> int {
         }
     }
 
-    if element.element_is_visible(el) == 0 {
+    if element.element_own_visible(el) == 0 {
         return fired
     }
 

@@ -1049,6 +1049,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A `g()` in a live `vg` scene hands its fill, stroke, linecap, linejoin,
+  dash, class and `transform` on to the shapes inside it, and its
+  `visible_when` shows or hides them all**, clicks included. All of these did
+  nothing on a group, so a transpiled drawing whose `<g>` moves or paints its
+  children came out in the wrong place or black: Trajan's Column drew an empty
+  window. A group's `clip_path` is now in the group's own space, as SVG has it.
 - **AppKit: many sizes set inside a split pane no longer freeze the app.**
   Each `set_width` or `set_height` in a pane, with the window up, measured
   both whole panes and laid the window out, so a page of n sized rows cost n
