@@ -86,7 +86,9 @@ main() {
             spec.assert_eq(uidriver.field_int(v, "top"), uidriver.field_int(os, "top"), "the top inset")
             spec.assert_eq(uidriver.field_int(v, "text_scale"), uidriver.field_int(os, "text_scale"), "the size of type")
             if on("uikit") == 1 || on("android") == 1 {
-                spec.assert_gt(uidriver.field_int(os, "top"), 0, "a phone has a bar at the top")
+                // at the top as a rule; down one side of a closed iPhone Duo
+                bars = uidriver.field_int(os, "top") + uidriver.field_int(os, "right") + uidriver.field_int(os, "left")
+                spec.assert_gt(bars, 0, "a phone has a bar at the top or a side")
             } else {
                 spec.assert_eq(uidriver.field_int(os, "top"), 0, "nothing covers a desktop's window")
             }
