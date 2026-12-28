@@ -7582,6 +7582,24 @@ int aether_ui_os_reduced_motion_check(void) {
     return [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion] ? 1 : 0;
 }
 
+// The same page's Increase contrast and Reduce transparency. macOS has no size
+// of type for a whole system that an app may ask, and no bars over a window.
+int aether_ui_os_setting_check(int which) {
+    NSWorkspace* ws = [NSWorkspace sharedWorkspace];
+    if (which == AEUI_SET_HIGH_CONTRAST) return [ws accessibilityDisplayShouldIncreaseContrast] ? 1 : 0;
+    if (which == AEUI_SET_REDUCED_TRANSPARENCY) return [ws accessibilityDisplayShouldReduceTransparency] ? 1 : 0;
+    return which == AEUI_SET_TEXT_SCALE ? 100 : 0;
+}
+void aether_ui_watch_settings_impl(void) {
+    static int watched = 0;
+    if (watched) return;
+    watched = 1;
+    [[[NSWorkspace sharedWorkspace] notificationCenter]
+        addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
+                    object:nil queue:[NSOperationQueue mainQueue]
+                usingBlock:^(NSNotification* n) { (void)n; aether_ui_settings_maybe_changed(); }];
+}
+
 // Tear an overlay entry's views out of the tree and mark it dead. Shared by the
 // instant path and the animated path's completion.
 static void overlay_finalize_close(int overlay_handle) {
@@ -13589,6 +13607,9 @@ static int hook_screenshot_png(unsigned char** out_data, size_t* out_len) {
     if (!*out_data) return -1;
     memcpy(*out_data, [png bytes], *out_len);
     return 0;
+}
+int aether_ui_window_png_impl(unsigned char** out_data, size_t* out_len) {
+    return hook_screenshot_png(out_data, out_len);
 }
 
 // Last-paint metrics for GET /canvas/{id}/debug. 0 on success, non-zero

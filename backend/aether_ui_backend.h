@@ -508,6 +508,38 @@ int aether_ui_os_reduced_motion_check(void);
 int aether_ui_reduced_motion_impl(void);
 void aether_ui_reduced_motion_override_set(int v);   // -1 follows the rest
 
+// The person's other settings, and what of the window a phone covers. One
+// question per backend, os_setting_check(which); 0 wherever the platform has
+// no such thing (a text scale is then 100).
+enum {
+    AEUI_SET_HIGH_CONTRAST = 0,        // 1: asked for more contrast
+    AEUI_SET_REDUCED_TRANSPARENCY = 1, // 1: asked for less see-through
+    AEUI_SET_TEXT_SCALE = 2,           // the size of type, in percent
+    AEUI_SET_INSET_TOP = 3,            // how far the bars and the camera's
+    AEUI_SET_INSET_RIGHT = 4,          //   cutout reach into the window, in
+    AEUI_SET_INSET_BOTTOM = 5,         //   the units of width() and height().
+    AEUI_SET_INSET_LEFT = 6,           //   The body is laid out inside them.
+    AEUI_SET_INSET_KEYBOARD = 7,       // how much of the body's foot the
+    AEUI_SET_COUNT = 8                 //   software keyboard covers
+};
+int aether_ui_os_setting_check(int which);
+// What the app is told (system_extras): the driver's steer (POST /settings)
+// when set, else, for the first three, AETHER_UI_HIGH_CONTRAST,
+// AETHER_UI_REDUCED_TRANSPARENCY and AETHER_UI_TEXT_SCALE, else the OS.
+int aether_ui_setting_impl(int which);
+void aether_ui_setting_override_set(int which, int v);   // -1 follows the rest
+// Told (closure || {}) after a change; kept for the life of the app. group 0
+// is the person's settings (reduced motion with them), 1 the insets.
+void aether_ui_on_setting_change_impl(int group, void* boxed_closure);
+void aether_ui_watch_settings_impl(void);     // per backend: idempotent hookup
+void aether_ui_settings_maybe_changed(void);  // UI thread: tells of what did
+
+// The app's main window as a PNG (malloc'd bytes, the caller frees them), as
+// the driver's GET /screenshot gives it: 0, or non-zero where there is no
+// window laid out yet. Per backend, on the UI thread.
+int aether_ui_window_png_impl(unsigned char** out_data, size_t* out_len);
+char* aether_ui_window_png_base64_impl(void);   // malloc'd; "" for none
+
 // Undo/redo (Swing UndoManager shape; stack lives in system_extras.c).
 // _step is the DIRECT call (UI thread — app-side undo()/redo());
 // fire_undo/redo are the driver's marshalled twins (HTTP thread safe).

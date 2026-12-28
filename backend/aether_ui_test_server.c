@@ -1380,7 +1380,10 @@ static void handle_request_inner(AeuiReply* out,
         // ?reduced_motion=N steers reduced motion the same way (-1 follows
         // the env and the OS again); a request with only that leaves dark be.
         const char* rm = extract_query_param(path, "reduced_motion");
-        if (rm) aether_ui_reduced_motion_override_set(atoi(rm));
+        if (rm) {
+            aether_ui_reduced_motion_override_set(atoi(rm));
+            aether_ui_settings_maybe_changed();
+        }
         const char* v = extract_query_param(path, "dark");
         int fired = 1;
         if (v || !rm) {
@@ -1400,6 +1403,35 @@ static void handle_request_inner(AeuiReply* out,
         char body[64];
         snprintf(body, sizeof(body), "{\"fired\":%s}", fired ? "true" : "false");
         send_http(out, 200, "OK", "application/json", body);
+    } else if (strncmp(path, "/settings", 9) == 0 && (method == 0 || method == 1)) {
+        // GET /settings: the person's settings and the window's insets, as the
+        // app is told them, and as the OS says underneath ("os").
+        // POST /settings?high_contrast=&reduced_transparency=&text_scale=
+        // (percent)&top=&right=&bottom=&left=&keyboard=  stands for the OS in
+        // those named; -1 follows it again. The app's callbacks run.
+        static const char* const names[AEUI_SET_COUNT] = { "high_contrast",
+            "reduced_transparency", "text_scale", "top", "right", "bottom", "left", "keyboard" };
+        int bad = 1;
+        for (int i = 0; method == 1 && i < AEUI_SET_COUNT; i++) {
+            const char* v = extract_query_param(path, names[i]);
+            if (v) { aether_ui_setting_override_set(i, atoi(v)); bad = 0; }
+        }
+        if (method == 1 && bad) {
+            send_http(out, 400, "Bad Request", "application/json",
+                      "{\"error\":\"names no setting\"}");
+        } else {
+            if (method == 1) aether_ui_settings_maybe_changed();
+            char body[512];
+            int n = 0;
+            for (int os = 0; os < 2; os++) {
+                n += snprintf(body + n, sizeof(body) - (size_t)n, os ? ",\"os\":{" : "{");
+                for (int i = 0; i < AEUI_SET_COUNT; i++)
+                    n += snprintf(body + n, sizeof(body) - (size_t)n, "%s\"%s\":%d", i ? "," : "",
+                                  names[i], os ? aether_ui_os_setting_check(i) : aether_ui_setting_impl(i));
+            }
+            snprintf(body + n, sizeof(body) - (size_t)n, "}}");
+            send_http(out, 200, "OK", "application/json", body);
+        }
     } else if (method == 1 && strncmp(path, "/widget/", 8) == 0
                && strstr(path, "/scroll") && !extract_query_param(path, "by")) {
         // (?by= is a scrollbar's, below.)

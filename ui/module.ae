@@ -119,6 +119,8 @@ exports (
     open_file_types, open_files, save_file_types,
     pick_folder,
     is_dark_mode, set_appearance, chosen_appearance, reduced_motion, os_reduced_motion,
+    high_contrast, reduced_transparency, text_scale, on_accessibility_change,
+    safe_insets, keyboard_inset, on_insets_change, window_png_base64, save_window_png,
     timer, timer_cancel, backend_name, clock_mode, clock_now_ms, clock_advance,
     stall_watch, stall_watching, stall_count, stalls_json,
     timer_once, on_frame, frame_cancel, frame_source, frame_count,
@@ -633,6 +635,9 @@ extern aether_ui_on_look_change_impl(boxed_closure: ptr)
 extern aether_ui_text_set_middle_impl(handle: Widget)
 extern aether_ui_reduced_motion_impl() -> int
 extern aether_ui_os_reduced_motion_check() -> int
+extern aether_ui_setting_impl(which: int) -> int
+extern aether_ui_on_setting_change_impl(group: int, boxed_closure: ptr)
+extern aether_ui_window_png_base64_impl() -> string @heap
 extern aether_ui_backend_name_impl() -> string
 extern aether_ui_timer_create_impl(interval_ms: int, boxed_closure: ptr) -> int
 extern aether_ui_timer_cancel_impl(timer_id: int)
@@ -7226,6 +7231,60 @@ reduced_motion() -> int {
 // what their system says.
 os_reduced_motion() -> int {
     return aether_ui_os_reduced_motion_check()
+}
+
+// 1 when the person asked their system for more contrast (Increase contrast on
+// macOS and iOS, High Contrast on GNOME, a contrast theme on Windows, Contrast
+// or High contrast text on Android): draw borders where a tint would do, and
+// text in full black or white. Read each time.
+high_contrast() -> int { return aether_ui_setting_impl(0) }
+
+// 1 when they asked for less see-through (macOS, iOS, Windows; GTK and Android
+// have no such setting, and it is 0): draw a plain ground, no blur.
+reduced_transparency() -> int { return aether_ui_setting_impl(1) }
+
+// The size of type they asked for, 1.0 the usual: iOS and Android's text size,
+// Windows' Text size, GNOME's scaling factor. macOS has none (1.0). For what
+// you size yourself: multiply a canvas's font sizes by it.
+text_scale() -> float { return aether_ui_setting_impl(2) / 100.0 }
+
+// on_accessibility_change() callback { ... }: any of the three above, or
+// reduced_motion, changed while the app runs. Read them again.
+on_accessibility_change(cb: fn) {
+    aether_ui_on_setting_change_impl(0, box_closure(cb))
+}
+
+// How far a phone's bars and its camera's cutout reach into the window: top,
+// right, bottom, left, in the units of width() and height(); 0 on a desktop.
+// The body is laid out inside them already. This is for what is placed in the
+// window itself, such as an overlay at a point.
+safe_insets() -> (int, int, int, int) {
+    return aether_ui_setting_impl(3), aether_ui_setting_impl(4), aether_ui_setting_impl(5), aether_ui_setting_impl(6)
+}
+
+// How much of the body's foot the software keyboard covers, 0 when it is down
+// (or when the system has made the body shorter for it): keep what is being
+// typed into above it.
+keyboard_inset() -> int { return aether_ui_setting_impl(7) }
+
+// on_insets_change() callback { ... }: the phone was turned, or its keyboard
+// came up or went. Read safe_insets and keyboard_inset again.
+on_insets_change(cb: fn) {
+    aether_ui_on_setting_change_impl(1, box_closure(cb))
+}
+
+// A picture of the app's main window as it looks now, a PNG in base64; "" when
+// there is no window yet. The window's content, without its title bar (on Android
+// the action bar is in it, on a phone the status bar's ground).
+window_png_base64() -> string { return aether_ui_window_png_base64_impl() }
+
+// The same, in a file: "" when it is written, else why it is not.
+save_window_png(path: string) -> string {
+    b = aether_ui_window_png_base64_impl()
+    if string.length(b) == 0 { return "no window to take a picture of" }
+    raw, err = base64_decode(b)
+    if err != "" { return err }
+    return fs.write_binary(path, string.bytes(raw))
 }
 
 // "gtk4" | "win32" | "macos" — which backend this binary linked.

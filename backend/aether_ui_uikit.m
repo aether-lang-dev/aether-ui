@@ -372,10 +372,17 @@ static void aeui_traits_changed(void);
     [super viewDidLayoutSubviews];
     CGSize s = self.view.bounds.size;
     aether_ui_window_resized(1, (int)lround(s.width), (int)lround(s.height));
+    aether_ui_settings_maybe_changed();   // turned: the insets are other ones
+}
+- (void)viewSafeAreaInsetsDidChange {
+    [super viewSafeAreaInsetsDidChange];
+    aether_ui_settings_maybe_changed();
 }
 @end
 
+static void aeui_watch_keyboard(void);
 static UIViewController* aeui_build_root_vc(void) {
+    aeui_watch_keyboard();
     UIViewController* vc = [[AeuiRootVC alloc] init];
     vc.view.backgroundColor = [UIColor systemBackgroundColor];
     UIView* root = (__bridge UIView*)aether_ui_get_widget(g_root_handle);
@@ -7187,6 +7194,61 @@ int aether_ui_os_reduced_motion_check(void) {
     return UIAccessibilityIsReduceMotionEnabled() ? 1 : 0;
 }
 
+// The person's settings, and the insets. The body is laid out inside the safe
+// area (aeui_build_root_vc), and the software keyboard comes up over it: what
+// it covers of the body is measured from where each is in the window.
+static CGRect aeui_keyboard_frame;   // the screen's, where it is going to be
+int aether_ui_os_setting_check(int which) {
+    if (which == AEUI_SET_HIGH_CONTRAST) return UIAccessibilityDarkerSystemColorsEnabled() ? 1 : 0;
+    if (which == AEUI_SET_REDUCED_TRANSPARENCY) return UIAccessibilityIsReduceTransparencyEnabled() ? 1 : 0;
+    if (which == AEUI_SET_TEXT_SCALE)
+        return (int)lround([UIFont preferredFontForTextStyle:UIFontTextStyleBody].pointSize / 17.0 * 100.0);
+    UIView* body = (__bridge UIView*)aether_ui_get_widget(g_root_handle);
+    UIWindow* w = body.window;
+    if (!w) return 0;
+    if (which == AEUI_SET_INSET_KEYBOARD) {
+        if (CGRectIsEmpty(aeui_keyboard_frame)) return 0;
+        CGRect k = [w convertRect:aeui_keyboard_frame fromCoordinateSpace:w.screen.coordinateSpace];
+        CGRect b = [body convertRect:body.bounds toView:w];
+        // One that floats or is split does not cover the foot.
+        if (!CGRectIntersectsRect(k, b) || CGRectGetMaxY(k) < CGRectGetMaxY(b)) return 0;
+        return (int)lround(CGRectGetMaxY(b) - MAX(CGRectGetMinY(k), CGRectGetMinY(b)));
+    }
+    UIEdgeInsets i = w.safeAreaInsets;
+    CGFloat v = which == AEUI_SET_INSET_TOP ? i.top : which == AEUI_SET_INSET_RIGHT ? i.right
+              : which == AEUI_SET_INSET_BOTTOM ? i.bottom : i.left;
+    return (int)ceil(v);
+}
+// From the start, not from the first question: a keyboard may be up by then.
+static void aeui_watch_keyboard(void) {
+    static int watched = 0;
+    if (watched) return;
+    watched = 1;
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIKeyboardWillChangeFrameNotification
+        object:nil queue:nil usingBlock:^(NSNotification* n) {
+            aeui_keyboard_frame = [n.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+            aether_ui_settings_maybe_changed();
+        }];
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIKeyboardWillHideNotification
+        object:nil queue:nil usingBlock:^(NSNotification* n) {
+            (void)n;
+            aeui_keyboard_frame = CGRectZero;
+            aether_ui_settings_maybe_changed();
+        }];
+}
+void aether_ui_watch_settings_impl(void) {
+    static int watched = 0;
+    if (watched) return;
+    watched = 1;
+    for (NSNotificationName name in @[ UIAccessibilityDarkerSystemColorsStatusDidChangeNotification,
+            UIAccessibilityReduceTransparencyStatusDidChangeNotification,
+            UIAccessibilityReduceMotionStatusDidChangeNotification,
+            UIContentSizeCategoryDidChangeNotification ])
+        [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil
+            queue:[NSOperationQueue mainQueue]
+            usingBlock:^(NSNotification* n) { (void)n; aether_ui_settings_maybe_changed(); }];
+}
+
 typedef struct {
     UIView* __unsafe_unretained content;   // owned by the window tree
     UIView* __unsafe_unretained scrim;
@@ -8947,6 +9009,9 @@ static int hook_screenshot_png(unsigned char** out_data, size_t* out_len) {
     *out_data = copy;
     *out_len = png.length;
     return 0;
+}
+int aether_ui_window_png_impl(unsigned char** out_data, size_t* out_len) {
+    return hook_screenshot_png(out_data, out_len);
 }
 
 static int hook_canvas_debug(int canvas_id, int* area, int* commands,

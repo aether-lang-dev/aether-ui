@@ -230,6 +230,7 @@ SUITES=(
   "svg_tetris|apps/svg_tetris|svg_tetris/spec_svg_tetris|"
   "rubiks_cube|apps/rubiks_cube|rubiks_cube/spec_rubiks_cube|"
   "native_view|examples/native_view_demo|native_view_demo/spec_native_view_demo|"
+  "settings|examples/settings_demo|settings_demo/spec_settings_demo|"
   "frame_view|examples/frame_view_demo|frame_view_demo/spec_frame_view_demo|"
   "tumbling_cube|apps/tumbling_cube|tumbling_cube/spec_tumbling_cube|AEVG_FREEZE=1"
   "font_picker|apps/font_picker|font_picker/spec_font_picker|"

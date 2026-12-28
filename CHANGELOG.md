@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **What the person asked of their system**: `high_contrast()`,
+  `reduced_transparency()` and `text_scale()`, and `on_accessibility_change`
+  when one of them, or reduced motion, changes while the app runs. macOS has no
+  text size to ask for (1.0); GTK and Android have no transparency setting (0).
+  Asked for by the moi ports.
+- **What a phone covers**: `safe_insets()` (its bars and cutout; the body is
+  inside them already), `keyboard_inset()` (how much of the body's foot the
+  software keyboard covers) and `on_insets_change`. All 0 on a desktop. Asked
+  for by the moi ports.
+- **An app's picture of its own window**: `save_window_png(path)` and
+  `window_png_base64()`. Asked for by Schevana.
+  New in the backend ABI for the three: `aether_ui_os_setting_check`,
+  `aether_ui_watch_settings_impl` and `aether_ui_window_png_impl`. The driver
+  steers the settings with `POST /settings`; `examples/settings_demo`.
 - **An engine's frames shown on GTK4 with no copy: `ui.frame_view(w, h)`.**
   GTK4 has no window to give an engine, so `native_view` answers 0 there and a
   Vulkan renderer read every frame back into a canvas. A frame view takes an
@@ -1079,6 +1093,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The Android backend compiles again**: a method was declared
+  twice in it.
 - **A canvas that has not been painted has its size for the driver on GTK4 and
   AppKit too.** `/canvas/{id}/debug` said 0 x 0, so in a headless sheet on GTK4,
   which is never painted, `/canvas/{id}/pixel` needed `w` and `h`. The area
@@ -4130,4 +4146,3 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The shared registry layer (`aether_ui_system_extras.{h,c}`) is cross-platform C with no platform deps. When real native tray/notification backends land per-platform, the only hook they need is to call `aether_ui_tray_emit_click(id)` / `_menu_activate(id, label)` / `_notif_emit_click(id)` from the OS-delivered event handler — the DSL surface and driver routes don't change.
 - A pre-existing menu-item side-store (`aether_ui_menu_item_record`) was added to the menu paths in all three backends so the AetherUIDriver's `/tray/{id}/menu/activate` route can resolve a label → closure across backends, including the still-stubbed GTK4 menu path.
-- POST tray/notification dispatch fires the Aether closure synchronously on the HTTP server thread (vs. the existing widget-click pattern that marshals to the GTK main thread via `g_idle_add`). Intentional: `app_run_headless` apps have no main loop draining `g_idle_add`, so a marshalling dispatch would silently never fire under headless mode. Tray callbacks must therefore not touch GtkWidgets directly — they mutate reactive state cells or schedule work, matching the AvnSync v2 shape from the asks. When a real native backend lands, the OS callback itself already runs on the GTK thread, so the dispatch model still holds.

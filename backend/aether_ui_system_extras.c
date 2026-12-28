@@ -9,6 +9,7 @@
 #endif
 
 #include "aether_ui_system_extras.h"
+#include "aether_ui_backend.h"
 #include "aether_ui_file_types.h"
 
 #include <stdio.h>
@@ -885,6 +886,23 @@ static void png_end_chunk(AeuiPng* o, size_t type_at) {
     png_u32(o, ~c);
 }
 
+static char* png_base64_text(const unsigned char* p, size_t len) {
+    static const char d[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    char* out = (char*)malloc((len + 2) / 3 * 4 + 1);
+    size_t n = 0;
+    for (size_t i = 0; out && i < len; i += 3) {
+        uint32_t v = (uint32_t)p[i] << 16;
+        if (i + 1 < len) v |= (uint32_t)p[i + 1] << 8;
+        if (i + 2 < len) v |= p[i + 2];
+        out[n++] = d[v >> 18];
+        out[n++] = d[(v >> 12) & 63];
+        out[n++] = i + 1 < len ? d[(v >> 6) & 63] : '=';
+        out[n++] = i + 2 < len ? d[v & 63] : '=';
+    }
+    if (out) out[n] = 0;
+    return out;
+}
+
 char* aether_ui_png_base64(const void* rgba, int w, int h) {
     if (!rgba || w <= 0 || h <= 0 || w > 16384 || h > 16384) return prompt_dup("");
     size_t row = (size_t)w * 4 + 1, raw = row * (size_t)h;
@@ -929,19 +947,7 @@ char* aether_ui_png_base64(const void* rgba, int w, int h) {
     memcpy(o.p + o.n, "IEND", 4); o.n += 4;
     png_end_chunk(&o, at);
 
-    static const char d[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    char* out = (char*)malloc((o.n + 2) / 3 * 4 + 1);
-    size_t n = 0;
-    for (size_t i = 0; out && i < o.n; i += 3) {
-        uint32_t v = (uint32_t)o.p[i] << 16;
-        if (i + 1 < o.n) v |= (uint32_t)o.p[i + 1] << 8;
-        if (i + 2 < o.n) v |= o.p[i + 2];
-        out[n++] = d[v >> 18];
-        out[n++] = d[(v >> 12) & 63];
-        out[n++] = i + 1 < o.n ? d[(v >> 6) & 63] : '=';
-        out[n++] = i + 2 < o.n ? d[v & 63] : '=';
-    }
-    if (out) out[n] = 0;
+    char* out = png_base64_text(o.p, o.n);
     free(o.p);
     return out ? out : prompt_dup("");
 }
@@ -1257,6 +1263,75 @@ int aether_ui_reduced_motion_impl(void) {
     const char* r = getenv("AETHER_UI_REDUCED_MOTION");
     if (r && r[0]) return r[0] != '0';
     return aether_ui_os_reduced_motion_check() ? 1 : 0;
+}
+
+// The person's other settings and the window's insets (aether_ui_backend.h).
+// Overrides are kept as v + 1, so 0 is "none".
+static int setting_override[AEUI_SET_COUNT];
+void aether_ui_setting_override_set(int which, int v) {
+    if (which >= 0 && which < AEUI_SET_COUNT) setting_override[which] = v < 0 ? 0 : v + 1;
+}
+int aether_ui_setting_impl(int which) {
+    static const char* const env[] = { "AETHER_UI_HIGH_CONTRAST",
+        "AETHER_UI_REDUCED_TRANSPARENCY", "AETHER_UI_TEXT_SCALE" };
+    if (which < 0 || which >= AEUI_SET_COUNT) return 0;
+    if (setting_override[which]) return setting_override[which] - 1;
+    const char* e = which <= AEUI_SET_TEXT_SCALE ? getenv(env[which]) : NULL;
+    if (e && e[0]) {
+        if (which != AEUI_SET_TEXT_SCALE) return e[0] != '0';
+        int pct = atoi(e);
+        if (pct > 0) return pct;
+    }
+    int v = aether_ui_os_setting_check(which);
+    if (which == AEUI_SET_TEXT_SCALE) return v > 0 ? v : 100;
+    return v > 0 ? v : 0;
+}
+
+static void** setting_boxed[2];
+static int setting_count[2], setting_cap[2];
+static int setting_seen[AEUI_SET_COUNT + 1];   // the last is reduced motion
+static int setting_now(int i) {
+    return i < AEUI_SET_COUNT ? aether_ui_setting_impl(i) : aether_ui_reduced_motion_impl();
+}
+void aether_ui_on_setting_change_impl(int group, void* boxed) {
+    if (group < 0 || group > 1 || !boxed) return;
+    if (!setting_count[0] && !setting_count[1])
+        for (int i = 0; i <= AEUI_SET_COUNT; i++) setting_seen[i] = setting_now(i);
+    if (setting_count[group] == setting_cap[group]) {
+        int cap = setting_cap[group] ? setting_cap[group] * 2 : 4;
+        void** grown = (void**)realloc(setting_boxed[group], sizeof(void*) * (size_t)cap);
+        if (!grown) return;
+        setting_boxed[group] = grown;
+        setting_cap[group] = cap;
+    }
+    setting_boxed[group][setting_count[group]++] = boxed;
+    aether_ui_watch_settings_impl();
+}
+void aether_ui_settings_maybe_changed(void) {
+    if (!setting_count[0] && !setting_count[1]) return;
+    int changed[2] = { 0, 0 };
+    for (int i = 0; i <= AEUI_SET_COUNT; i++) {
+        int v = setting_now(i);
+        if (v == setting_seen[i]) continue;
+        setting_seen[i] = v;
+        changed[i >= AEUI_SET_INSET_TOP && i < AEUI_SET_COUNT ? 1 : 0] = 1;
+    }
+    for (int g = 0; g < 2; g++) {
+        for (int i = 0; changed[g] && i < setting_count[g]; i++) {
+            AeClosureLocal* c = (AeClosureLocal*)setting_boxed[g][i];
+            if (c && c->fn) ((void (*)(void*))c->fn)(c->env);
+        }
+    }
+}
+
+char* aether_ui_window_png_base64_impl(void) {
+    unsigned char* data = NULL;
+    size_t len = 0;
+    char* out = NULL;
+    if (aether_ui_window_png_impl(&data, &len) == 0 && data && len > 0)
+        out = png_base64_text(data, len);
+    free(data);
+    return out ? out : prompt_dup("");
 }
 
 // ---------------------------------------------------------------------------

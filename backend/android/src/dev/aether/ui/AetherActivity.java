@@ -34,6 +34,7 @@ public class AetherActivity extends Activity {
     static final int EVENT_RESUME = 2;
     static final int EVENT_CONFIGURATION = 3;
     static final int EVENT_DESTROY = 4;
+    static final int EVENT_SETTINGS = 5;
 
     static {
         // The app: its Aether code, libaether, the backend and the driver,
@@ -77,6 +78,10 @@ public class AetherActivity extends Activity {
         host.setFitsSystemWindows(true);
         setContentView(host);
         nativeStart(this, host, getResources().getDisplayMetrics().density);
+        // The insets are told once the body has been laid out by them.
+        host.getViewTreeObserver().addOnGlobalLayoutListener(
+            () -> nativeLifecycle(EVENT_SETTINGS, false));
+        AetherSettings.watch(this, () -> nativeLifecycle(EVENT_SETTINGS, false));
         deliverNotificationTap(getIntent());
     }
 

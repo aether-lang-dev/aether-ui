@@ -79,6 +79,9 @@ The in-block words and their handle forms are tabled in
 | Text up the side of a drawing | `examples/drawnbar_demo`: `canvas_fill_text_turned(cv, -90.0, …)` |
 | An app that is light or dark by its own choice, whatever the system's | `examples/appearance_demo`: `set_appearance("light" \| "dark" \| "system")`, for every window and sheet; `is_dark_mode()` and `use_styles_pair` go by it |
 | Motion that stops when the person asked their OS for less | `reduced_motion()`; `transition` and overlay tweens already do |
+| Plainer drawing, or larger type, for a person who asked their OS for it | `examples/settings_demo`: `high_contrast()`, `reduced_transparency()`, `text_scale()`; `on_accessibility_change() callback { … }` when one changes |
+| A field that stays above a phone's keyboard; the room its bars take | `examples/settings_demo`: `keyboard_inset()`, `safe_insets()`, `on_insets_change() callback { … }` |
+| The app saving a picture of its own window | `examples/settings_demo`: `save_window_png(path)`, or `window_png_base64()` |
 | A row of actions the keyboard reaches as one Tab stop, arrows across it | `examples/toolbar_demo`: `toolbar("Format") { btn(…); btn(…) }` (`toolbar_vertical` for a column); `toolbar_active(tb)` is the Tab stop |
 | A shortcut shown as keycaps ("press Ctrl+K") | `examples/toolbar_demo`: `kbd("Primary+K")`, spelt as `shortcut` takes it and shown as the platform's menus show it |
 | An action refused without an alert ("Can't move a folder inside itself.") | `examples/toolbar_demo`, the recipe below: an inline notice |

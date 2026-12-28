@@ -1,0 +1,107 @@
+// spec_settings_demo.ae — the person's settings, the window's insets and the
+// window's own picture, over the AetherUIDriver. POST /settings stands for
+// the OS, whose own answers are under "os" in GET /settings.
+//
+//   AETHER_UI_TEST_PORT=9222 ./target/build/examples/settings_demo/bin/settings_demo &
+//   UI_SPEC=settings_demo/spec_settings_demo tests/run_spec.sh
+import std.spec
+import std.json
+import uidriver
+import std.string
+
+setting(name: string) -> int {
+    v, _e = json.parse(uidriver.get_body("/settings"))
+    return uidriver.field_int(v, name)
+}
+
+shows(what: string) -> int { return uidriver.wait_body_contains("/widgets", what, 20) }
+
+// The backend, which the demo's own label says.
+on(name: string) -> int {
+    return string.contains(uidriver.get_body("/widgets"), "\"text\":\"on ${name}\"")
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "the person's settings") {
+        spec.it("each is reported") callback {
+            c = setting("high_contrast")
+            t = setting("reduced_transparency")
+            s = setting("text_scale")
+            spec.assert_true((c == 0 || c == 1) && (t == 0 || t == 1), "contrast ${c}, transparency ${t}")
+            spec.assert_true(s >= 50 && s <= 400, "a size of type: ${s} percent")
+        }
+
+        spec.it("the app is told when one changes, and reads the new one") callback {
+            uidriver.post_ok("/settings?high_contrast=1&reduced_transparency=0&text_scale=100", "more contrast")
+            spec.assert_true(shows("contrast 1, transparency 0"), "contrast")
+            uidriver.post_ok("/settings?reduced_transparency=1&text_scale=150", "less transparency, larger type")
+            spec.assert_true(shows("contrast 1, transparency 1"), "both")
+            spec.assert_true(shows("type 1.5"), "and half as large again")
+            spec.assert_true(shows("told of the settings"), "by on_accessibility_change")
+        }
+
+        spec.it("the same callback hears of reduced motion") callback {
+            uidriver.post_ok("/appearance?reduced_motion=0", "motion")
+            spec.assert_true(shows("motion 0"), "off")
+            uidriver.post_ok("/appearance?reduced_motion=1", "less motion")
+            spec.assert_true(shows("motion 1"), "on")
+            uidriver.post_ok("/appearance?reduced_motion=-1", "the system's again")
+        }
+
+        spec.it("the insets are told of by a callback of their own") callback {
+            uidriver.post_ok("/settings?top=47&right=0&bottom=34&left=0&keyboard=0", "a phone's bars")
+            spec.assert_true(shows("bars 47 0 34 0, keyboard 0"), "top, right, bottom, left")
+            spec.assert_true(shows("told of the insets"), "by on_insets_change")
+        }
+
+        spec.it("a field at the foot goes up by what the keyboard covers") callback {
+            f = uidriver.widget_id_of("textfield", "")
+            y0 = uidriver.widget_int_field_by_id(f, "y")
+            uidriver.post_ok("/settings?keyboard=60", "the keyboard comes up")
+            spec.assert_true(shows("keyboard 60"), "told")
+            sleep(300)
+            y1 = uidriver.widget_int_field_by_id(f, "y")
+            spec.assert_true(y0 - y1 >= 58 && y0 - y1 <= 62, "from ${y0} to ${y1}")
+            uidriver.post_ok("/settings?keyboard=0", "and goes")
+            sleep(300)
+            y2 = uidriver.widget_int_field_by_id(f, "y")
+            spec.assert_eq(y2, y0, "back where it was")
+        }
+
+        spec.it("a setting that does not change is not told of again") callback {
+            uidriver.post_ok("/settings?high_contrast=0", "the settings were last")
+            spec.assert_true(shows("told of the settings"), "told")
+            uidriver.post_ok("/settings?top=47&bottom=34", "the insets there are")
+            sleep(300)
+            spec.assert_contains(uidriver.get_body("/widgets"), "told of the settings", "nothing said of them")
+        }
+
+        spec.it("-1 follows the system again") callback {
+            uidriver.post_ok("/settings?high_contrast=-1&reduced_transparency=-1&text_scale=-1&top=-1&right=-1&bottom=-1&left=-1&keyboard=-1", "all of them")
+            v, _e = json.parse(uidriver.get_body("/settings"))
+            os, _e2 = json.object_get(v, "os")
+            spec.assert_eq(uidriver.field_int(v, "top"), uidriver.field_int(os, "top"), "the top inset")
+            spec.assert_eq(uidriver.field_int(v, "text_scale"), uidriver.field_int(os, "text_scale"), "the size of type")
+            if on("uikit") == 1 || on("android") == 1 {
+                spec.assert_gt(uidriver.field_int(os, "top"), 0, "a phone has a bar at the top")
+            } else {
+                spec.assert_eq(uidriver.field_int(os, "top"), 0, "nothing covers a desktop's window")
+            }
+        }
+    }
+
+    spec.describe(fw, "the window's own picture") {
+        spec.it("is a PNG the size of the window's content, and is saved") callback {
+            b = uidriver.widget_id_by_text("take a picture")
+            uidriver.post_ok("/widget/${b}/click", "take it")
+            spec.assert_true(shows("picture "), "taken")
+            body = uidriver.get_body("/widgets")
+            spec.assert_eq(uidriver.count_occurrences(body, "picture none"), 0, "with a size")
+            spec.assert_contains(body, ", saved", "and in a file")
+        }
+    }
+    return spec.run_summary(fw)
+}

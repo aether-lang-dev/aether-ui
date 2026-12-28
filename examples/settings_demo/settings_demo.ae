@@ -1,0 +1,86 @@
+// settings_demo — what the person asked of their system, and what a phone's
+// screen covers: high_contrast, reduced_transparency and text_scale, told of
+// by on_accessibility_change; safe_insets and keyboard_inset, told of by
+// on_insets_change. The field at the foot stays above the software keyboard:
+// the space under it is as tall as what the keyboard covers.
+//
+// "take a picture" saves the window's own picture (save_window_png).
+//
+//   AETHER_UI_TEST_PORT=9222 ./target/build/examples/settings_demo/bin/settings_demo &
+//   UI_SPEC=settings_demo/spec_settings_demo tests/run_spec.sh
+
+import ui
+import ui (window, vstack, text, textfield, button, spacer, weight, height, style_height, onclick, bind_text,
+    ui_state_s, ui_set_s,
+    high_contrast, reduced_transparency, reduced_motion, text_scale, on_accessibility_change,
+    safe_insets, keyboard_inset, on_insets_change, window_png_base64, save_window_png, backend_name,
+    enable_test_server)
+import std.os (os_getenv)
+import std.string
+import std.encoding (base64_decode)
+
+asked() -> string {
+    return "contrast ${high_contrast()}, transparency ${reduced_transparency()}, motion ${reduced_motion()}, type ${text_scale()}"
+}
+
+covered() -> string {
+    top, right, bottom, left = safe_insets()
+    return "bars ${top} ${right} ${bottom} ${left}, keyboard ${keyboard_inset()}"
+}
+
+// Where a picture goes: the system's directory for such things.
+tmp_file() -> string {
+    dir = os_getenv("TMPDIR")
+    if dir == null { dir = os_getenv("TEMP") }
+    if dir == null { dir = "/tmp" }
+    return "${dir}/aether_ui_settings_demo.png"
+}
+
+// "W x H" out of a PNG's header.
+png_size(b64: string) -> string {
+    raw, err = base64_decode(b64)
+    if err != "" || string.length(raw) < 24 { return "none" }
+    n = [0, 0]
+    for (i = 0; i < 8; i++) {
+        n[i / 4] = n[i / 4] * 256 + (string.char_at(raw, 16 + i) & 0xFF)
+    }
+    return "${n[0]} x ${n[1]}"
+}
+
+main() {
+    settings = ui_state_s(asked())
+    insets = ui_state_s(covered())
+    told = ui_state_s("told of nothing yet")
+    picture = ui_state_s("no picture yet")
+    window("settings", 360, 440) {
+        vstack(8) {
+            weight(1)
+            bind_text(text(""), settings)
+            bind_text(text(""), insets)
+            bind_text(text(""), told)
+            button("take a picture") {
+                onclick() callback {
+                    size = png_size(window_png_base64())
+                    err = save_window_png(tmp_file())
+                    if err == "" { _p = ui_set_s(picture, "picture ${size}, saved") }
+                    if err != "" { _p = ui_set_s(picture, "picture ${size}, not saved: ${err}") }
+                }
+            }
+            bind_text(text(""), picture)
+            text("on ${backend_name()}")
+            spacer()
+            _f = textfield("type here") callback |t: string| { }
+            foot = vstack(0) { height(1) }
+            on_insets_change() callback {
+                _i = ui_set_s(insets, covered())
+                _t = ui_set_s(told, "told of the insets")
+                style_height(foot, keyboard_inset() + 1)
+            }
+        }
+        on_accessibility_change() callback {
+            _s = ui_set_s(settings, asked())
+            _t = ui_set_s(told, "told of the settings")
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}

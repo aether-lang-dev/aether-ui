@@ -3200,6 +3200,9 @@ static LRESULT CALLBACK app_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 // theme (w32_retheme_tree).
                 w32_retheme_tree(hwnd);
             }
+            // Every top-level window hears this; the values are looked at,
+            // so the app's callbacks run once for a change.
+            aether_ui_settings_maybe_changed();
             return DefWindowProcW(hwnd, msg, wp, lp);
         }
         case AE_WM_RETHEME:
@@ -11194,6 +11197,29 @@ int aether_ui_os_reduced_motion_check(void) {
     return on ? 0 : 1;
 }
 
+// A contrast theme; Personalization > Colors > Transparency effects off; and
+// Accessibility > Text size. A desktop window has nothing over it.
+static int w32_user_dword(const wchar_t* key, const wchar_t* name, int otherwise) {
+    DWORD v = 0, sz = sizeof(v);
+    return RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, NULL, &v, &sz)
+        == ERROR_SUCCESS ? (int)v : otherwise;
+}
+int aether_ui_os_setting_check(int which) {
+    if (which == AEUI_SET_HIGH_CONTRAST) {
+        HIGHCONTRASTW hc = { sizeof(hc), 0, NULL };
+        return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(hc), &hc, 0)
+            && (hc.dwFlags & HCF_HIGHCONTRASTON) ? 1 : 0;
+    }
+    if (which == AEUI_SET_REDUCED_TRANSPARENCY)
+        return w32_user_dword(L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                              L"EnableTransparency", 1) == 0;
+    if (which == AEUI_SET_TEXT_SCALE)
+        return w32_user_dword(L"Software\\Microsoft\\Accessibility", L"TextScaleFactor", 100);
+    return 0;
+}
+// WM_SETTINGCHANGE in app_wnd_proc tells of them; nothing to hook up.
+void aether_ui_watch_settings_impl(void) { }
+
 // Whether a CHILD window may be layered in this process. Windows allows it
 // only to a program whose manifest names Windows 8 or later as supported;
 // to any other, a layered child is a window that never shows. MinGW's
@@ -18999,6 +19025,9 @@ static int hook_screenshot_png(unsigned char** out_data, size_t* out_len) {
     DeleteDC(mem);
     ReleaseDC(hwnd, src);
     return rc;
+}
+int aether_ui_window_png_impl(unsigned char** out_data, size_t* out_len) {
+    return hook_screenshot_png(out_data, out_len);
 }
 
 // Last-paint metrics for GET /canvas/{id}/debug. Returns 0 on success,

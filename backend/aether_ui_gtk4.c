@@ -11919,6 +11919,81 @@ void aether_ui_watch_appearance_impl(void) {
                          G_CALLBACK(on_prefer_dark_notify), NULL);
 }
 
+// The person's settings (aether_ui_backend.h). GTK 4.20 says the desktop's
+// contrast; before it, GNOME's switch, or a high contrast theme. The size of
+// type is in the DPI GTK sets text by, or GNOME's own factor. Nothing says less transparency, and a
+// desktop window has nothing over it.
+#define AEUI_CONTRAST "gtk-interface-contrast"
+// One of GNOME's switches, where its schema is installed (asking for one that
+// is not ends the process). Kept: the settings object is what tells of changes.
+static GSettings* aeui_gnome_settings(int interface) {
+    static const char* const ids[2] = { "org.gnome.desktop.a11y.interface", "org.gnome.desktop.interface" };
+    static const char* const keys[2] = { "high-contrast", "text-scaling-factor" };
+    static GSettings* gs[2];
+    static int looked[2];
+    if (looked[interface]) return gs[interface];
+    looked[interface] = 1;
+    GSettingsSchemaSource* src = g_settings_schema_source_get_default();
+    GSettingsSchema* sc = src ? g_settings_schema_source_lookup(src, ids[interface], TRUE) : NULL;
+    if (sc) {
+        if (g_settings_schema_has_key(sc, keys[interface])) gs[interface] = g_settings_new(ids[interface]);
+        g_settings_schema_unref(sc);
+    }
+    return gs[interface];
+}
+int aether_ui_os_setting_check(int which) {
+    ensure_gtk_init();
+    GtkSettings* s = gtk_settings_get_default();
+    if (!s) return 0;
+    if (which == AEUI_SET_HIGH_CONTRAST) {
+        if (g_object_class_find_property(G_OBJECT_GET_CLASS(s), AEUI_CONTRAST)) {
+            int c = 0;   // 0 the desktop does not say, 1 no preference, 2 more, 3 less
+            g_object_get(s, AEUI_CONTRAST, &c, NULL);
+            if (c > 0) return c == 2;
+        }
+        GSettings* gs = aeui_gnome_settings(0);
+        if (gs && g_settings_get_boolean(gs, "high-contrast")) return 1;
+        char* theme = NULL;
+        g_object_get(s, "gtk-theme-name", &theme, NULL);
+        int high = theme && (g_str_has_prefix(theme, "HighContrast") || strstr(theme, "-hc"));
+        g_free(theme);
+        return high;
+    }
+    if (which == AEUI_SET_TEXT_SCALE) {
+        int dpi = 0;   // 1024ths; -1 for the default
+        g_object_get(s, "gtk-xft-dpi", &dpi, NULL);
+        if (dpi > 0) return (int)(dpi / 1024.0 / 96.0 * 100.0 + 0.5);
+        GSettings* gs = aeui_gnome_settings(1);   // nothing told GTK
+        return gs ? (int)(g_settings_get_double(gs, "text-scaling-factor") * 100.0 + 0.5) : 100;
+    }
+    return 0;
+}
+static void aeui_setting_notify(GObject* o, GParamSpec* p, gpointer d) {
+    (void)o; (void)p; (void)d;
+    aether_ui_settings_maybe_changed();
+}
+static void aeui_gsetting_changed(GSettings* g, const char* key, gpointer d) {
+    (void)g; (void)key; (void)d;
+    aether_ui_settings_maybe_changed();
+}
+void aether_ui_watch_settings_impl(void) {
+    static int watched = 0;
+    if (watched) return;
+    watched = 1;
+    ensure_gtk_init();
+    GtkSettings* s = gtk_settings_get_default();
+    if (!s) return;
+    g_signal_connect(s, "notify::gtk-xft-dpi", G_CALLBACK(aeui_setting_notify), NULL);
+    g_signal_connect(s, "notify::gtk-theme-name", G_CALLBACK(aeui_setting_notify), NULL);
+    g_signal_connect(s, "notify::gtk-enable-animations", G_CALLBACK(aeui_setting_notify), NULL);
+    if (g_object_class_find_property(G_OBJECT_GET_CLASS(s), AEUI_CONTRAST))
+        g_signal_connect(s, "notify::" AEUI_CONTRAST, G_CALLBACK(aeui_setting_notify), NULL);
+    GSettings* gs = aeui_gnome_settings(0);
+    GSettings* type = aeui_gnome_settings(1);
+    if (type) g_signal_connect(type, "changed::text-scaling-factor", G_CALLBACK(aeui_gsetting_changed), NULL);
+    if (gs) g_signal_connect(gs, "changed::high-contrast", G_CALLBACK(aeui_gsetting_changed), NULL);
+}
+
 static gboolean fire_appearance_idle(gpointer data) {
     aether_ui_appearance_invoke(GPOINTER_TO_INT(data));
     return G_SOURCE_REMOVE;
@@ -14311,6 +14386,9 @@ static int hook_screenshot_png(unsigned char** out_data, size_t* out_len) {
     ss_result_data = NULL;
     ss_result_len  = 0;
     return 0;
+}
+int aether_ui_window_png_impl(unsigned char** out_data, size_t* out_len) {
+    return hook_screenshot_png(out_data, out_len);
 }
 
 static const AetherDriverHooks gtk4_driver_hooks = {
