@@ -584,6 +584,7 @@ void aether_ui_bind_hidden_impl(int state_handle, int widget_handle, int invert)
 
 static void aeui_window_watch(NSWindow* w);
 static void aeui_window_report(NSWindow* w);
+static void aeui_app_look(void);
 
 @interface AetherAppDelegate : NSObject <NSApplicationDelegate>
 @property (strong) NSWindow* window;
@@ -872,6 +873,19 @@ static NSLayoutConstraint* aeui_win_cap_h = nil;
     }
     aether_ui_window_apply_impl(1, AEUI_WINDOW_WANT_ALL);   // asked before it ran
     aeui_window_report(self.window);
+    aeui_app_look();
+}
+
+- (void)applicationDidHide:(NSNotification*)n { (void)n; aeui_app_look(); }
+- (void)applicationDidUnhide:(NSNotification*)n { (void)n; aeui_app_look(); }
+
+// A link of a scheme the bundle's Info.plist claims (CFBundleURLTypes), as the
+// app is started for it or while it runs. Files come as file: links, which no
+// on_open_link asks for.
+- (void)application:(NSApplication*)app openURLs:(NSArray<NSURL*>*)urls {
+    (void)app;
+    for (NSURL* u in urls)
+        if (![u isFileURL]) aether_ui_app_link([[u absoluteString] UTF8String]);
 }
 
 // The last window closed, Quit, or the driver's /shutdown: the run loop
@@ -7028,6 +7042,8 @@ static int aeui_window_id(NSWindow* w);
 @end
 @implementation AetherWindowDelegate
 - (void)windowDidResize:(NSNotification*)n { aeui_window_report([n object]); }
+- (void)windowDidMiniaturize:(NSNotification*)n { (void)n; aeui_app_look(); }
+- (void)windowDidDeminiaturize:(NSNotification*)n { (void)n; aeui_app_look(); }
 - (void)windowDidExitFullScreen:(NSNotification*)n {
     // Leaving full screen takes a moment, and the rest of what was asked for
     // (maximised, say) waits for it.
@@ -7156,6 +7172,7 @@ void aether_ui_window_show_impl(int win_handle) {
     [win makeKeyAndOrderFront:nil];
     if (first) aether_ui_window_apply_impl(win_handle + 1, AEUI_WINDOW_WANT_ALL);
     aeui_window_report(win);
+    aeui_app_look();
 }
 
 // -[NSWindow close] must run on the main thread; the driver's /window/{id}/close
@@ -7232,6 +7249,21 @@ static void aeui_window_report(NSWindow* w) {
     NSSize s = [[w contentView] bounds].size;
     aether_ui_window_resized(id, (int)lround(s.width), (int)lround(s.height));
 }
+
+// Whether any of the app can be seen: a window on the screen, the Mac's own
+// Hide not in force.
+static void aeui_app_look(void) {
+    if (aeui_is_headless()) return;
+    int open = 0, seen = 0;
+    for (int id = 1; id <= aether_ui_window_count_impl(); id++) {
+        NSWindow* w = aether_ui_window_is_open_impl(id) ? mac_window_for_handle(id) : nil;
+        if (!w || (![w isVisible] && ![w isMiniaturized] && ![NSApp isHidden])) continue;
+        open = 1;
+        if (![w isMiniaturized] && ![NSApp isHidden]) seen = 1;
+    }
+    if (open) aether_ui_app_seen(seen);
+}
+int aether_ui_link_handoff_impl(const char* scheme, const char* link) { (void)scheme; (void)link; return 0; }
 
 int aether_ui_window_ref_impl(int win) {
     if (win == 0) return !primary_window || primary_open ? 1 : 0;
@@ -8843,6 +8875,22 @@ static int aeui_expand_gradient_stops(const CanvasCmd* c, int reps, int reflect,
     return w;
 }
 
+/* Whether [start, end) blends a group with what is under it. The range is then
+   drawn apart and laid down whole, so "under it" is what the canvas has drawn,
+   on screen as in a pixel read, and never what the view stands on. */
+static int canvas_range_blends(CanvasState* cs, int start, int end) {
+    for (int i = start; i < end; i++)
+        if (cs->cmds[i].type == CANVAS_GROUP_END && cs->cmds[i].iw != AEUI_BLEND_NORMAL) return 1;
+    return 0;
+}
+
+static CGBlendMode canvas_cg_blend(int mode) {
+    /* Core Graphics has the W3C's order but for these two. */
+    if (mode == AEUI_BLEND_HARD_LIGHT) return kCGBlendModeHardLight;
+    if (mode == AEUI_BLEND_SOFT_LIGHT) return kCGBlendModeSoftLight;
+    return (CGBlendMode)(kCGBlendModeNormal + mode);
+}
+
 static void canvas_replay_range(CGContextRef cg, CanvasState* cs,
                                 int start, int end) {
     if (!cg || !cs) return;
@@ -8859,6 +8907,8 @@ static void canvas_replay_range(CGContextRef cg, CanvasState* cs,
         if (cs->cmds[j].type == CANVAS_IMAGE_SMOOTHING) { smooth = cs->cmds[j].x != 0.0; break; }
     }
     int open = 0;   /* groups the range has begun and not ended */
+    int apart = canvas_range_blends(cs, start, end);
+    if (apart) CGContextBeginTransparencyLayer(cg, NULL);
     CGContextSaveGState(cg);
     for (int i = start; i < end; i++) {
         CanvasCmd* c = &cs->cmds[i];
@@ -8902,16 +8952,18 @@ static void canvas_replay_range(CGContextRef cg, CanvasState* cs,
                    ahead for the matching END and set it now. Depth-counted:
                    a nested group's END must not be mistaken for this one's. */
                 double ga = 1.0;
+                int gm = AEUI_BLEND_NORMAL;
                 int depth = 1;
                 for (int j = i + 1; j < end; j++) {
                     if (cs->cmds[j].type == CANVAS_GROUP_BEGIN) depth++;
                     else if (cs->cmds[j].type == CANVAS_GROUP_END) {
                         depth--;
-                        if (depth == 0) { ga = cs->cmds[j].x; break; }
+                        if (depth == 0) { ga = cs->cmds[j].x; gm = cs->cmds[j].iw; break; }
                     }
                 }
                 CGContextSaveGState(cg);
                 CGContextSetAlpha(cg, ga);
+                CGContextSetBlendMode(cg, canvas_cg_blend(gm));   /* as the alpha: the layer's, not its items' */
                 CGContextBeginTransparencyLayer(cg, NULL);
                 CGContextSaveGState(cg);
                 open++;
@@ -9220,6 +9272,7 @@ static void canvas_replay_range(CGContextRef cg, CanvasState* cs,
         CGContextRestoreGState(cg);
     }
     CGContextRestoreGState(cg);
+    if (apart) CGContextEndTransparencyLayer(cg);
     }
 }
 
@@ -10495,6 +10548,10 @@ void aether_ui_canvas_group_begin_impl(int canvas_id) {
 void aether_ui_canvas_group_end_impl(int canvas_id, double alpha) {
     // Alpha rides in x, matching the GTK4 record (cairo_paint_with_alpha(c->x)).
     canvas_add_cmd(canvas_id, (CanvasCmd){ .type = CANVAS_GROUP_END, .x = alpha });
+}
+void aether_ui_canvas_group_end_blend_impl(int canvas_id, double alpha, int mode) {
+    if (mode < AEUI_BLEND_NORMAL || mode > AEUI_BLEND_EXCLUSION) mode = AEUI_BLEND_NORMAL;
+    canvas_add_cmd(canvas_id, (CanvasCmd){ .type = CANVAS_GROUP_END, .x = alpha, .iw = mode });
 }
 
 void aether_ui_canvas_clip_rect_impl(int canvas_id, double x, double y,

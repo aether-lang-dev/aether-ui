@@ -1,0 +1,73 @@
+// spec_applink_demo.ae: on_app_pause, on_app_resume and on_open_link, as the
+// system would call them, through the driver; and the hand-over of a link to
+// the copy already running, with a real second copy, where a desktop starts one
+// (Linux and Windows).
+//
+//   AETHER_UI_TEST_PORT=9222 ./build/applink_demo &
+//   UI_SPEC=applink_demo/spec_applink_demo tests/run_spec.sh
+import std.spec
+import uidriver
+import std.string
+import std.list
+import std.os
+
+// What follows `key=` on the label that begins with it.
+said(key: string) -> string {
+    body = uidriver.get_body("/widgets")
+    at = string.index_of(body, "\"${key}=")
+    if at < 0 { return "" }
+    from = at + string.length(key) + 2
+    rest = string.substring(body, from, string.length(body))
+    return string.copy(string.substring(rest, 0, string.index_of(rest, "\"")))
+}
+
+// The demo's own program, from here: it was started in the checkout, and
+// run_spec.sh starts this in tests/applink_demo.
+program() -> string {
+    p = string.replace_all(said("program"), "\\\\", "/")
+    if string.starts_with(p, "/") == 1 || string.index_of(p, ":") == 1 { return p }
+    return "../../${p}"
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "an app put aside, and opened by links") {
+        spec.it("starts as neither") callback {
+            spec.assert_contains(uidriver.get_body("/app"), "\"paused\":false", "not aside")
+            spec.assert_contains(uidriver.get_body("/widgets"), "\"told:\"", "told nothing yet")
+        }
+
+        spec.it("is told once each time it is put aside and taken up") callback {
+            uidriver.post_ok("/app/pause", "aside")
+            uidriver.post_ok("/app/pause", "aside already")
+            spec.assert_contains(uidriver.get_body("/app"), "\"paused\":true", "aside")
+            spec.assert_contains(uidriver.get_body("/widgets"), "\"told: paused1\"", "told once")
+            uidriver.post_ok("/app/resume", "taken up")
+            uidriver.post_ok("/app/resume", "taken up already")
+            spec.assert_contains(uidriver.get_body("/widgets"), "\"told: paused1 resumed0\"", "and once of the end")
+        }
+
+        spec.it("gets a link of its own scheme whole, and no other") callback {
+            s = said("scheme")
+            uidriver.post_ok("/app/link?url=${s}%3A%2F%2Fnote%2F2%3Fa%3D1%26b%3D%2520", "a link")
+            spec.assert_contains(uidriver.get_body("/widgets"), "links: [${s}://note/2?a=1&b=%20]", "told of it")
+            uidriver.post_ok("/app/link?url=other%3Ax", "somebody else's")
+            uidriver.post_ok("/app/link?url=${s}x%3Ay", "one that only begins the same")
+            spec.assert_contains(uidriver.get_body("/widgets"), "b=%20]\"", "told of neither")
+        }
+
+        spec.it("a second copy hands its link to this one, and ends") callback {
+            if os.platform() == "darwin" { return }   // the system does not start one
+            s = said("scheme")
+            argv = list.new()
+            _ = list.add(argv, "${s}:from-a-second-copy")
+            code = os.run(program(), argv, null)
+            spec.assert_eq(code, 0, "the second copy ended well")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "[${s}:from-a-second-copy]", 30),
+                             "and this one has its link")
+        }
+    }
+    return spec.run_summary(fw)
+}

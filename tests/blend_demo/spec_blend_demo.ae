@@ -1,0 +1,134 @@
+// spec_blend_demo.ae: every blend mode against the numbers the W3C's formula
+// (Compositing and Blending, "separable blend modes") gives for the demo's
+// colours, worked out apart from any of the code here; and the same modes said
+// in a vg scene, by a shape, a clipped shape and a group.
+//
+//   AETHER_UI_TEST_PORT=9222 ./build/blend_demo &
+//   UI_SPEC=blend_demo/spec_blend_demo tests/run_spec.sh
+import std.spec
+import uidriver
+import std.string
+import std.json
+
+rgb_at(c: int, x: int, y: int) -> int {
+    body = uidriver.get_body("/canvas/${c}/pixel?x=${x}&y=${y}&w=480&h=120")
+    v, _ = json.parse(body)
+    if v == null { return -1 }
+    p = uidriver.field_int(v, "pixel")
+    json.json_free(v)
+    return p & 0xFFFFFF
+}
+
+// The same of the scene, at a point of its 480 x 120: a phone is narrower, and
+// draws it smaller, in the middle of the room it has.
+scene(x: int, y: int, want: int, what: string) {
+    body = uidriver.get_body("/widgets")
+    v, _ = json.parse(body)
+    w = 0
+    h = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        one = json.json_array_get_raw(v, i)
+        if uidriver.field_str(one, "type") == "canvas" { w = uidriver.field_int(one, "w")  h = uidriver.field_int(one, "h") }
+    }
+    json.json_free(v)
+    k = w / 480.0
+    if h / 120.0 < k { k = h / 120.0 }
+    px = ((w - 480.0 * k) / 2.0 + x * k) as int
+    py = ((h - 120.0 * k) / 2.0 + y * k) as int
+    body2 = uidriver.get_body("/canvas/2/pixel?x=${px}&y=${py}&w=${w}&h=${h}")
+    p, _ = json.parse(body2)
+    got = uidriver.field_int(p, "pixel") & 0xFFFFFF
+    json.json_free(p)
+    spec.assert_true(near(got, want), "${what}: got ${got}, want ${want}")
+}
+
+// Whether each of the three channels is within 2 of what is wanted: renderers
+// keep colours in bytes, premultiplied, and round where they like.
+near(got: int, want: int) -> int {
+    for (s = 0; s < 3; s++) {
+        d = ((got >> (s * 8)) & 255) - ((want >> (s * 8)) & 255)
+        if d > 2 || d < -2 { return 0 }
+    }
+    return 1
+}
+
+check(c: int, x: int, y: int, want: int, what: string) {
+    got = rgb_at(c, x, y)
+    spec.assert_true(near(got, want), "${what}: got ${got}, want ${want}")
+}
+
+// Core Graphics (macOS, iOS; so Safari too) has a soft-light of its own, and
+// mixes color-dodge and color-burn otherwise at part opacity: either will do.
+check_or(c: int, x: int, y: int, want: int, apple: int, what: string) {
+    got = rgb_at(c, x, y)
+    ok = near(got, want)
+    if near(got, apple) == 1 { ok = 1 }
+    spec.assert_true(ok, "${what}: got ${got}, want ${want}")
+}
+
+// One mode's column: over blue and over orange, whole and at half opacity.
+column(i: int, name: string, blue: int, blue_half: int, orange: int, orange_half: int) {
+    x = i * 40 + 20
+    check(1, x, 10, blue, "${name} on blue")
+    check(1, x, 70, blue_half, "${name} on blue, half")
+    check(1, x, 30, orange, "${name} on orange")
+    check(1, x, 90, orange_half, "${name} on orange, half")
+    check(1, x, 50, 10046950, "${name} on nothing is the bar")
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "blend modes over AetherUIDriver") {
+        spec.it("each mode is the W3C's") callback {
+            column(0, "normal", 10046950, 6711001, 10046950, 12612480)
+            column(1, "multiply", 2041784, 2708418, 9055767, 12084249)
+            column(2, "screen", 11380474, 7377891, 16103657, 15640705)
+            column(3, "overlay", 4017909, 3696608, 15429935, 15303972)
+            column(4, "darken", 3362252, 3368652, 10046746, 12612378)
+            column(5, "lighten", 10060006, 6717657, 15112678, 15112576)
+            check(1, 260, 10, 8435711, "color-dodge on blue")
+            check_or(1, 260, 70, 5872870, 5938431, "color-dodge on blue, half")
+            check(1, 260, 30, 16767999, "color-dodge on orange")
+            check_or(1, 260, 90, 15907468, 16759693, "color-dodge on orange, half")
+            check(1, 300, 10, 198, "color-burn on blue")
+            check_or(1, 300, 70, 1720521, 201, "color-burn on blue, half")
+            check(1, 300, 30, 13959169, "color-burn on orange")
+            check_or(1, 300, 90, 14568462, 14558221, "color-burn on orange, half")
+            column(8, "hard-light", 6049269, 4679648, 15424722, 15301494)
+            check_or(1, 380, 10, 4220895, 3893229, "soft-light on blue")
+            check_or(1, 380, 70, 3765206, 3634140, "soft-light on blue, half")
+            check_or(1, 380, 30, 15237443, 15434028, "soft-light on orange")
+            check_or(1, 380, 90, 15174958, 15240483, "soft-light on orange, half")
+            column(10, "difference", 6697754, 5003891, 5065932, 10121843)
+            column(11, "exclusion", 9404482, 6389895, 7047889, 11112822)
+        }
+
+        spec.it("nothing but the bars changed") callback {
+            check(1, 2, 10, 3375308, "the blue stripe")
+            check(1, 2, 30, 15112474, "the orange stripe")
+        }
+
+        spec.it("inverting a rectangle turns its colours over, and back") callback {
+            b = uidriver.widget_id_by_text("Invert")
+            uidriver.post_ok("/widget/${b}/click", "invert")
+            check(1, 2, 10, 13401907, "blue, inverted")
+            check(1, 20, 10, 6730265, "the first bar, inverted")
+            check(1, 2, 70, 3375308, "outside it nothing changed")
+            uidriver.post_ok("/widget/${b}/click", "invert back")
+            check(1, 2, 10, 3375308, "blue again")
+        }
+
+        spec.it("a vg scene blends a shape, inside its clip, and a group as one") callback {
+            scene(5, 60, 3375308, "the ground")
+            scene(60, 60, 2041784, "a shape, multiply")
+            scene(150, 60, 2041784, "a clipped shape, multiply")
+            scene(210, 60, 3375308, "outside its clip")
+            scene(270, 60, 13401907, "a group, difference")
+            scene(310, 60, 13401907, "where its two circles overlap: mixed once")
+            scene(435, 60, 7377891, "a group, screen at half opacity")
+        }
+    }
+    return spec.run_summary(fw)
+}

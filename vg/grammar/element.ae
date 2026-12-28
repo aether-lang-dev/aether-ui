@@ -125,7 +125,7 @@ exports (
     element_set_raster_pixelated, element_raster_pixelated,
     element_set_mask, element_mask_pixels, element_mask_w, element_mask_h,
     element_masked, element_set_masked, element_turned, element_set_turned,
-    element_set_backdrop, element_backdrop,
+    element_set_backdrop, element_backdrop, element_set_blend, element_blend,
     element_set_text_pos, element_text_moved,
     RASTER_STRETCH, RASTER_CONTAIN, RASTER_COVER, RASTER_ORIGINAL
 )
@@ -268,6 +268,7 @@ struct AevgElement {
     trn_out: ptr
     trn_key: string
     backdrop: float         // vg.backdrop_blur, in viewBox units; 0 = none
+    blend: string           // vg.blend, a mix-blend-mode name; "" = none
     text_moved: int         // 1: a text drawn at geo0/geo1, not where it was made
 }
 
@@ -366,6 +367,7 @@ element_new(underlying: @keep ptr) -> ptr {
     e.trn_out = null
     e.trn_key = ""
     e.backdrop = 0.0
+    e.blend = ""
     e.text_moved = 0
     return e
 }
@@ -719,6 +721,7 @@ element_release(p: ptr) {
     string_release(e.last_dash)
     string_release(e.last_dash_offset)
     string_release(e.last_clip)
+    string_release(e.blend)
     string_release(e.last_class)
     string_release(e.last_id)
     free(p)
@@ -775,6 +778,8 @@ element_set_turned(p: ptr, key: string, out: @keep ptr) {
 }
 element_set_backdrop(p: ptr, blur: float) { e = p as *AevgElement; e.backdrop = blur }
 element_backdrop(p: ptr) -> float         { e = p as *AevgElement; return e.backdrop }
+element_set_blend(p: ptr, mode: string)   { e = p as *AevgElement; e.blend = string.copy(mode) }
+element_blend(p: ptr) -> string           { e = p as *AevgElement; return e.blend }
 element_raster_pixels(p: ptr) -> ptr { e = p as *AevgElement; return e.rst_pix }
 element_raster_w(p: ptr) -> int      { e = p as *AevgElement; return e.rst_w }
 element_raster_h(p: ptr) -> int      { e = p as *AevgElement; return e.rst_h }

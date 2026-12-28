@@ -425,15 +425,25 @@ static void aeui_window_take_appearance(UIWindow* w);
 @implementation AetherSceneDelegate
 - (void)scene:(UIScene*)scene willConnectToSession:(UISceneSession*)session
       options:(UISceneConnectionOptions*)connectionOptions {
-    (void)session; (void)connectionOptions;
+    (void)session;
     if (![scene isKindOfClass:[UIWindowScene class]]) return;
     self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene*)scene];
     aeui_window_take_appearance(self.window);
     self.window.rootViewController = aeui_build_root_vc();
     aeui_window_hears_nav(self.window);
     [self.window makeKeyAndVisible];
+    [self scene:scene openURLContexts:connectionOptions.URLContexts];   // started for it
 }
+// A link of a scheme the app's Info.plist claims (CFBundleURLTypes).
+- (void)scene:(UIScene*)scene openURLContexts:(NSSet<UIOpenURLContext*>*)contexts {
+    (void)scene;
+    for (UIOpenURLContext* c in contexts)
+        if (![c.URL isFileURL]) aether_ui_app_link([[c.URL absoluteString] UTF8String]);
+}
+- (void)sceneWillEnterForeground:(UIScene*)scene { (void)scene; aether_ui_app_seen(1); }
+- (void)sceneDidEnterBackground:(UIScene*)scene { (void)scene; aether_ui_app_seen(0); }
 @end
+int aether_ui_link_handoff_impl(const char* scheme, const char* link) { (void)scheme; (void)link; return 0; }
 
 @interface AetherAppDelegate : UIResponder <UIApplicationDelegate>
 @property (strong, nonatomic) UIWindow* window;
@@ -3652,6 +3662,22 @@ static UIFont* aeui_metrics_font(double size) {
 @property (assign) BOOL aeuiSecondaryDown; // the touch in progress is a pointer's secondary button
 @end
 
+/* Whether [start, end) blends a group with what is under it. The range is then
+   drawn apart and laid down whole, so "under it" is what the canvas has drawn,
+   on screen as in a pixel read, and never what the view stands on. */
+static int canvas_range_blends(CanvasState* cs, int start, int end) {
+    for (int i = start; i < end; i++)
+        if (cs->cmds[i].type == CANVAS_GROUP_END && cs->cmds[i].iw != AEUI_BLEND_NORMAL) return 1;
+    return 0;
+}
+
+static CGBlendMode canvas_cg_blend(int mode) {
+    /* Core Graphics has the W3C's order but for these two. */
+    if (mode == AEUI_BLEND_HARD_LIGHT) return kCGBlendModeHardLight;
+    if (mode == AEUI_BLEND_SOFT_LIGHT) return kCGBlendModeSoftLight;
+    return (CGBlendMode)(kCGBlendModeNormal + mode);
+}
+
 static void canvas_replay_range(CGContextRef cg, CanvasState* cs,
                                 int start, int end) {
     if (!cg || !cs) return;
@@ -3668,6 +3694,8 @@ static void canvas_replay_range(CGContextRef cg, CanvasState* cs,
         if (cs->cmds[j].type == CANVAS_IMAGE_SMOOTHING) { smooth = cs->cmds[j].x != 0.0; break; }
     }
     int open = 0;   /* groups the range has begun and not ended */
+    int apart = canvas_range_blends(cs, start, end);
+    if (apart) CGContextBeginTransparencyLayer(cg, NULL);
     CGContextSaveGState(cg);
     for (int i = start; i < end; i++) {
         CanvasCmd* c = &cs->cmds[i];
@@ -3711,16 +3739,18 @@ static void canvas_replay_range(CGContextRef cg, CanvasState* cs,
                    ahead for the matching END and set it now. Depth-counted:
                    a nested group's END must not be mistaken for this one's. */
                 double ga = 1.0;
+                int gm = AEUI_BLEND_NORMAL;
                 int depth = 1;
                 for (int j = i + 1; j < end; j++) {
                     if (cs->cmds[j].type == CANVAS_GROUP_BEGIN) depth++;
                     else if (cs->cmds[j].type == CANVAS_GROUP_END) {
                         depth--;
-                        if (depth == 0) { ga = cs->cmds[j].x; break; }
+                        if (depth == 0) { ga = cs->cmds[j].x; gm = cs->cmds[j].iw; break; }
                     }
                 }
                 CGContextSaveGState(cg);
                 CGContextSetAlpha(cg, ga);
+                CGContextSetBlendMode(cg, canvas_cg_blend(gm));   /* as the alpha: the layer's, not its items' */
                 CGContextBeginTransparencyLayer(cg, NULL);
                 CGContextSaveGState(cg);
                 open++;
@@ -4029,6 +4059,7 @@ static void canvas_replay_range(CGContextRef cg, CanvasState* cs,
         CGContextRestoreGState(cg);
     }
     CGContextRestoreGState(cg);
+    if (apart) CGContextEndTransparencyLayer(cg);
     }
 }
 
@@ -4829,6 +4860,10 @@ void aether_ui_canvas_group_begin_impl(int canvas_id) {
 void aether_ui_canvas_group_end_impl(int canvas_id, double alpha) {
     // Alpha rides in x, matching the GTK4 record (cairo_paint_with_alpha(c->x)).
     canvas_add_cmd(canvas_id, (CanvasCmd){ .type = CANVAS_GROUP_END, .x = alpha });
+}
+void aether_ui_canvas_group_end_blend_impl(int canvas_id, double alpha, int mode) {
+    if (mode < AEUI_BLEND_NORMAL || mode > AEUI_BLEND_EXCLUSION) mode = AEUI_BLEND_NORMAL;
+    canvas_add_cmd(canvas_id, (CanvasCmd){ .type = CANVAS_GROUP_END, .x = alpha, .iw = mode });
 }
 
 void aether_ui_canvas_clip_rect_impl(int canvas_id, double x, double y,

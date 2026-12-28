@@ -2590,6 +2590,107 @@ void aether_ui_window_closed(int id) {
 }
 
 // ---------------------------------------------------------------------------
+// The app put aside, and opened by a link (see aether_ui_backend.h)
+// ---------------------------------------------------------------------------
+static void* g_on_pause = NULL;
+static void* g_on_resume = NULL;
+static int g_app_was_seen = 0, g_app_paused = 0;
+
+void aether_ui_app_on_pause(void* boxed) {
+    aeui_box_release(g_on_pause);
+    g_on_pause = boxed;
+}
+void aether_ui_app_on_resume(void* boxed) {
+    aeui_box_release(g_on_resume);
+    g_on_resume = boxed;
+}
+int aether_ui_app_paused(void) { return g_app_paused; }
+
+void aether_ui_app_seen(int seen) {
+    if (seen) g_app_was_seen = 1;
+    if (!g_app_was_seen || g_app_paused == !seen) return;
+    g_app_paused = !seen;
+    AeClosureLocal* c = (AeClosureLocal*)(seen ? g_on_resume : g_on_pause);
+    if (c && c->fn) ((void (*)(void*))c->fn)(c->env);
+}
+
+typedef struct { char* scheme; void* box; } LinkHandler;
+static LinkHandler* g_links = NULL;
+static int g_links_n = 0, g_links_ready = 0;
+static char** g_link_kept = NULL;       // came before they could be told, in order
+static int g_link_kept_n = 0;
+
+static int link_is_of(const char* link, const char* scheme) {
+    size_t i = 0;
+    for (; scheme[i]; i++) {   // a scheme's case says nothing (RFC 3986)
+        char a = link[i], b = scheme[i];
+        if (a >= 'A' && a <= 'Z') a += 32;
+        if (b >= 'A' && b <= 'Z') b += 32;
+        if (a != b) return 0;
+    }
+    return i > 0 && link[i] == ':';
+}
+
+static int link_tell(const char* link) {
+    for (int i = 0; g_links_ready && i < g_links_n; i++) {
+        if (!link_is_of(link, g_links[i].scheme)) continue;
+        AeClosureLocal* c = (AeClosureLocal*)g_links[i].box;
+        if (!c || !c->fn) return 0;
+        ((void (*)(void*, const char*))c->fn)(c->env, link);
+        return 1;
+    }
+    return 0;
+}
+
+void aether_ui_app_on_link(const char* scheme, void* boxed) {
+    if (!scheme || !scheme[0]) { aeui_box_release(boxed); return; }
+    for (int i = 0; i < g_links_n; i++) {
+        if (strcmp(g_links[i].scheme, scheme) != 0) continue;
+        aeui_box_release(g_links[i].box);
+        g_links[i].box = boxed;
+        return;
+    }
+    LinkHandler* grown = (LinkHandler*)realloc(g_links, sizeof(LinkHandler) * (size_t)(g_links_n + 1));
+    if (!grown) { aeui_box_release(boxed); return; }
+    g_links = grown;
+    g_links[g_links_n].scheme = aeui_copy_str(scheme);
+    g_links[g_links_n++].box = boxed;
+}
+
+int aether_ui_app_link(const char* link) {
+    if (!link || !link[0]) return 0;
+    if (link_tell(link)) return 1;
+    char** grown = (char**)realloc(g_link_kept, sizeof(char*) * (size_t)(g_link_kept_n + 1));
+    if (!grown) return 0;
+    g_link_kept = grown;
+    g_link_kept[g_link_kept_n++] = aeui_copy_str(link);
+    return 0;
+}
+
+void aether_ui_app_links_ready(void) {
+    g_links_ready = 1;
+    char** kept = g_link_kept;
+    int n = g_link_kept_n;
+    g_link_kept = NULL;
+    g_link_kept_n = 0;
+    for (int i = 0; i < n; i++) {   // one with nobody to hear it is kept again
+        if (kept[i]) aether_ui_app_link(kept[i]);
+        free(kept[i]);
+    }
+    free(kept);
+}
+
+int aether_ui_blend_mode(const char* name) {
+    static const char* const names[] = { "normal", "multiply", "screen", "overlay", "darken",
+        "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion" };
+    if (!name || !name[0]) return AEUI_BLEND_NORMAL;
+    for (int i = AEUI_BLEND_NORMAL; i <= AEUI_BLEND_EXCLUSION; i++)
+        if (strcmp(name, names[i]) == 0) return i;
+    fprintf(stderr, "aether-ui: no blend mode is called '%s'; drawn as normal\n", name);
+    return AEUI_BLEND_NORMAL;
+}
+
+// ---------------------------------------------------------------------------
 // The device (see aether_ui_backend.h)
 // ---------------------------------------------------------------------------
 

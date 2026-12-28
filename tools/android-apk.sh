@@ -50,6 +50,8 @@
 #   ANDROID_MIN_SDK  (29)   ANDROID_TARGET_SDK (platform's API level)
 #   ANDROID_PACKAGE  application id (default: dev.aether.ui.<app>)
 #   ANDROID_LABEL    launcher label (default: <app>)
+#   ANDROID_LINK_SCHEME  a link scheme of the app's own (folio for folio://...):
+#                    such links open the app (ui.on_open_link).
 #   ANDROID_LIB_ONLY non-empty: stop after libapp.so (no SDK or JDK needed;
 #                    ci.sh's build check)
 #   ANDROID_EXTRA_SOURCES  space-separated C sources (or libraries) the app
@@ -104,6 +106,14 @@ if [ -n "${ANDROID_NO_INTERNET:-}" ]; then
     INTERNET=''
 fi
 
+LAUNCH_MODE=singleTop
+LINK_FILTER=''
+if [ -n "${ANDROID_LINK_SCHEME:-}" ]; then
+    case "$ANDROID_LINK_SCHEME" in *[!a-z0-9+.-]*) echo "error: ANDROID_LINK_SCHEME: a-z 0-9 + - . only" >&2; exit 1 ;; esac
+    LAUNCH_MODE=singleTask
+    LINK_FILTER='<intent-filter><action android:name="android.intent.action.VIEW" /><category android:name="android.intent.category.DEFAULT" /><category android:name="android.intent.category.BROWSABLE" /><data android:scheme="'"$ANDROID_LINK_SCHEME"'" /></intent-filter>'
+fi
+
 OUT="$ROOT/target/android/$APP"
 STAGE="$OUT/stage"
 rm -rf "$OUT"
@@ -148,6 +158,7 @@ echo "[3/4] manifest  (aapt2 link, package $PACKAGE, min $MIN_SDK, target $TARGE
 MANIFEST="$OUT/gen/AndroidManifest.xml"
 sed -e "s|@PACKAGE@|$PACKAGE|g" -e "s|@LABEL@|$LABEL|g" -e "s|@VERSION@|1.0|g" \
     -e "s|@INTERNET_PERMISSION@|$INTERNET|g" \
+    -e "s|@LAUNCH_MODE@|$LAUNCH_MODE|g" -e "s|@LINK_FILTER@|$LINK_FILTER|g" \
     "$ROOT/backend/android/AndroidManifest.xml" > "$MANIFEST"
 "$BT/aapt2" link -o "$OUT/base.apk" --manifest "$MANIFEST" -I "$ANDROID_JAR" \
     --min-sdk-version "$MIN_SDK" --target-sdk-version "$TARGET_SDK" --debug-mode

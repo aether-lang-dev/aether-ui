@@ -137,6 +137,8 @@ SUITES=(
   "gameinput|examples/gameinput_demo|gameinput_demo/spec_gameinput_demo|"
   "canvasclip|examples/canvasclip_demo|canvasclip_demo/spec_canvasclip_demo|"
   "groupalpha|examples/groupalpha_demo|groupalpha_demo/spec_groupalpha_demo|"
+  "blend|examples/blend_demo|blend_demo/spec_blend_demo|"
+  "applink|examples/applink_demo|applink_demo/spec_applink_demo|"
   "hoverpaint|examples/hoverpaint_demo|hoverpaint_demo/spec_hoverpaint_demo|"
   "gradspread|examples/gradspread_demo|gradspread_demo/spec_gradspread_demo|"
   "placeholder|examples/placeholder_demo|placeholder_demo/spec_placeholder_demo|"

@@ -143,6 +143,11 @@ if [ -f "$APP_DIR/.aeui-files" ]; then
     done < "$APP_DIR/.aeui-files"
 fi
 
+URL_TYPES=''
+if [ -n "${IOS_LINK_SCHEME:-}" ]; then
+    case "$IOS_LINK_SCHEME" in *[!a-z0-9+.-]*) echo "error: IOS_LINK_SCHEME: a-z 0-9 + - . only" >&2; exit 1 ;; esac
+    URL_TYPES="<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>$BUNDLE_ID</string><key>CFBundleURLSchemes</key><array><string>$IOS_LINK_SCHEME</string></array></dict></array>"
+fi
 cat > "$P/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -161,6 +166,7 @@ cat > "$P/Info.plist" <<PLIST
     <key>UIApplicationSceneManifest</key>
     <dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
     <key>UILaunchScreen</key><dict/>
+    $URL_TYPES
 </dict>
 </plist>
 PLIST

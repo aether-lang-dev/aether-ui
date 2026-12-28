@@ -25,6 +25,11 @@
 #include <stdint.h>
 #include <math.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <sys/un.h>
+#include <glib-unix.h>
 #include <dlfcn.h>        /* a real key for the driver: XTEST, loaded when asked for */
 #include <pango/pangocairo.h>   /* a textarea's line numbers */
 #include <epoxy/gl.h>   /* gpuview (#92): GTK4 already links epoxy for its own GL */
@@ -7613,12 +7618,38 @@ static void on_window_fullscreened(GtkWindow* w, GParamSpec* spec, gpointer data
         g_idle_add_full(GDK_PRIORITY_REDRAW, aeui_window_after_fullscreen,
                         g_object_ref(w), g_object_unref);
 }
+// Whether any of the app can be seen. Wayland says of a window that it is
+// "suspended" (nobody can see it: minimised, on another workspace, the screen
+// locked) from GTK 4.12 on; X11 that it is minimised.
+static void aeui_app_look(void) {
+    if (aeui_is_headless()) return;
+    int open = 0, seen = 0;
+    for (int id = 1; id <= aether_ui_window_count_impl(); id++) {
+        GtkWindow* w = aeui_window_by_id(id);
+        GdkSurface* s = w && gtk_widget_get_mapped(GTK_WIDGET(w)) ? gtk_native_get_surface(GTK_NATIVE(w)) : NULL;
+        if (!s || !GDK_IS_TOPLEVEL(s)) continue;
+        GdkToplevelState st = gdk_toplevel_get_state(GDK_TOPLEVEL(s));
+        int aside = (st & GDK_TOPLEVEL_STATE_MINIMIZED) != 0;
+#if GTK_CHECK_VERSION(4, 12, 0)
+        aside = aside || (st & GDK_TOPLEVEL_STATE_SUSPENDED) != 0;
+#endif
+        open = 1;
+        if (!aside) seen = 1;
+    }
+    if (open) aether_ui_app_seen(seen);
+}
+static gboolean aeui_app_look_idle(gpointer data) { (void)data; aeui_app_look(); return G_SOURCE_REMOVE; }
+static void aeui_app_look_soon(void) { g_idle_add(aeui_app_look_idle, NULL); }
+
 static void on_window_realized(GtkWidget* w, gpointer data) {
     (void)data;
+    // Soon, not now: in either signal GTK is still taking the change in.
+    g_signal_connect(w, "map", G_CALLBACK(aeui_app_look_soon), NULL);
     g_signal_connect(w, "notify::fullscreened", G_CALLBACK(on_window_fullscreened), NULL);
     aeui_keep_on_apply();
     GdkSurface* s = gtk_native_get_surface(GTK_NATIVE(w));
     if (s) g_signal_connect_object(s, "layout", G_CALLBACK(on_window_surface_layout), w, 0);
+    if (s && GDK_IS_TOPLEVEL(s)) g_signal_connect(s, "notify::state", G_CALLBACK(aeui_app_look_soon), NULL);
 }
 
 void aether_ui_window_apply_impl(int id, int what) {
@@ -7650,6 +7681,70 @@ int aether_ui_window_state_now_impl(int id) {
     return AEUI_WINDOW_NORMAL;
 }
 int aether_ui_window_on_top_now_impl(int id) { (void)id; return 0; }
+
+// --- A link while the app runs (aether_ui_backend.h) ------------------------
+// The desktop starts the program again for each link. That second copy writes
+// it to a socket the first one listens on, in the user's own runtime
+// directory, and waits for the byte that says it was taken.
+static int aeui_link_address(const char* scheme, struct sockaddr_un* at) {
+    memset(at, 0, sizeof *at);
+    at->sun_family = AF_UNIX;
+    char* name = g_strdup_printf("aeui-link-%s", scheme);
+    g_strdelimit(name, "/", '_');
+    char* path = g_build_filename(g_get_user_runtime_dir(), name, NULL);
+    int fits = strlen(path) < sizeof at->sun_path;
+    if (fits) strcpy(at->sun_path, path);
+    g_free(path);
+    g_free(name);
+    return fits;
+}
+static void aeui_link_patience(int fd) {
+    struct timeval two = { 2, 0 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &two, sizeof two);
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &two, sizeof two);
+}
+static gboolean aeui_link_comes(gint listener, GIOCondition cond, gpointer data) {
+    (void)cond; (void)data;
+    int fd = accept(listener, NULL, NULL);
+    if (fd < 0) return G_SOURCE_CONTINUE;
+    aeui_link_patience(fd);
+    GString* link = g_string_new(NULL);
+    char part[1024];
+    ssize_t n;
+    while (link->len < 65536 && (n = read(fd, part, sizeof part)) > 0) g_string_append_len(link, part, n);
+    if (link->len > 0) {
+        if (send(fd, "1", 1, MSG_NOSIGNAL) < 0) { /* it gave up waiting: the link is here all the same */ }
+        if (primary_window && !aeui_is_headless()) gtk_window_present(primary_window);
+        aether_ui_app_link(link->str);
+    }
+    close(fd);
+    g_string_free(link, TRUE);
+    return G_SOURCE_CONTINUE;
+}
+int aether_ui_link_handoff_impl(const char* scheme, const char* link) {
+    struct sockaddr_un at;
+    if (!scheme || !scheme[0] || !aeui_link_address(scheme, &at)) return 0;
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return 0;
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+    if (connect(fd, (struct sockaddr*)&at, sizeof at) == 0) {   // a copy is running
+        char took = 0;
+        size_t len = link ? strlen(link) : 0;
+        if (len) {
+            aeui_link_patience(fd);
+            if (send(fd, link, len, MSG_NOSIGNAL) == (ssize_t)len && shutdown(fd, SHUT_WR) == 0
+                && read(fd, &took, 1) != 1) took = 0;
+        }
+        close(fd);
+        return took == '1';
+    }
+    if (link && link[0]) { close(fd); return 0; }
+    unlink(at.sun_path);   // left by a copy that has ended
+    if (bind(fd, (struct sockaddr*)&at, sizeof at) != 0 || listen(fd, 8) != 0) { close(fd); return 0; }
+    fcntl(fd, F_SETFL, O_NONBLOCK);
+    g_unix_fd_add(fd, G_IO_IN, aeui_link_comes, NULL);
+    return 0;
+}
 
 static void aeui_register_primary_window(GtkWindow* w, const char* title) {
     primary_title = strdup(title ? title : "");
@@ -8526,6 +8621,15 @@ static void canvas_select_font_family(cairo_t* cr, int flags, const char* fam) {
 // that slice alone into an offscreen surface is what lets an unchanged frame
 // be blitted instead of re-drawn. The whole-buffer canvas_replay below is
 // this with the full range, so every existing caller is unaffected.
+/* Whether [start, end) blends a group with what is under it. The range is then
+   drawn apart and laid down whole, so "under it" is what the canvas has drawn,
+   on screen as in a pixel read, and never what the view stands on. */
+static int canvas_range_blends(CanvasState* cs, int start, int end) {
+    for (int i = start; i < end; i++)
+        if (cs->cmds[i].type == CANVAS_GROUP_END && cs->cmds[i].iw != AEUI_BLEND_NORMAL) return 1;
+    return 0;
+}
+
 static void canvas_replay_range(cairo_t* cr, CanvasState* cs,
                                 int start, int end) {
     if (!cs) return;
@@ -8541,6 +8645,8 @@ static void canvas_replay_range(cairo_t* cr, CanvasState* cs,
         if (cs->cmds[j].type == CANVAS_IMAGE_SMOOTHING) { smooth = cs->cmds[j].x != 0.0; break; }
     }
     int open = 0;   /* groups the range has begun and not ended */
+    int apart = canvas_range_blends(cs, start, end);
+    if (apart) cairo_push_group(cr);
     cairo_save(cr);
     for (int i = start; i < end; i++) {
         CanvasCmd* c = &cs->cmds[i];
@@ -8815,7 +8921,10 @@ static void canvas_replay_range(cairo_t* cr, CanvasState* cs,
                 open--;
                 cairo_restore(cr);
                 cairo_pop_group_to_source(cr);
+                if (c->iw != AEUI_BLEND_NORMAL)   /* cairo has them in the W3C's order */
+                    cairo_set_operator(cr, (cairo_operator_t)(CAIRO_OPERATOR_MULTIPLY + c->iw - 1));
                 cairo_paint_with_alpha(cr, c->x);
+                cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
                 break;
         }
     }
@@ -8827,6 +8936,10 @@ static void canvas_replay_range(cairo_t* cr, CanvasState* cs,
         cairo_paint(cr);
     }
     cairo_restore(cr);
+    if (apart) {
+        cairo_pop_group_to_source(cr);
+        cairo_paint(cr);
+    }
 }
 
 static void canvas_replay(cairo_t* cr, CanvasState* cs) {
@@ -9083,6 +9196,11 @@ void aether_ui_canvas_group_begin_impl(int canvas_id) {
 void aether_ui_canvas_group_end_impl(int canvas_id, double alpha) {
     CanvasCmd cmd = { .type = CANVAS_GROUP_END, .x = alpha };
     canvas_add_cmd(canvas_id, cmd);
+}
+
+void aether_ui_canvas_group_end_blend_impl(int canvas_id, double alpha, int mode) {
+    if (mode < AEUI_BLEND_NORMAL || mode > AEUI_BLEND_EXCLUSION) mode = AEUI_BLEND_NORMAL;
+    canvas_add_cmd(canvas_id, (CanvasCmd){ .type = CANVAS_GROUP_END, .x = alpha, .iw = mode });
 }
 
 // Read one pixel of the canvas's CURRENT command buffer, rendered offscreen

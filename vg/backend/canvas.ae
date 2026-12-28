@@ -102,6 +102,8 @@ extern aether_ui_canvas_fill_radial_gradient_impl(canvas_id: int,
         cap: int, join: int, rx: float, ry: float, rot_deg: float)
 extern aether_ui_canvas_group_begin_impl(canvas_id: int)
 extern aether_ui_canvas_group_end_impl(canvas_id: int, alpha: float)
+extern aether_ui_canvas_group_end_blend_impl(canvas_id: int, alpha: float, mode: int)
+extern aether_ui_blend_mode(name: string) -> int
 extern aether_ui_canvas_clip_path_impl(canvas_id: int, even_odd: int)
 extern aether_ui_canvas_redraw_impl(canvas_id: int)
 extern aether_ui_canvas_cmd_count_impl(canvas_id: int) -> int
@@ -194,7 +196,8 @@ canvas_group_begin_op(p: ptr) -> ptr {
 }
 canvas_group_end_op(p: ptr, opts: ptr) -> ptr {
     b = p as *CanvasBackend
-    aether_ui_canvas_group_end_impl(b.canvas_id, opt_f(opts, "alpha", 1.0))
+    aether_ui_canvas_group_end_blend_impl(b.canvas_id, opt_f(opts, "alpha", 1.0),
+        aether_ui_blend_mode(opt_s(opts, "blend")))
     return fresh_handle()
 }
 

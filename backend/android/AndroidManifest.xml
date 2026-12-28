@@ -28,7 +28,8 @@
         android:hasCode="true"
         android:supportsRtl="true"
         android:extractNativeLibs="true">
-        <!-- launchMode singleTop: a tap on one of the app's notifications
+        <!-- launchMode singleTop (singleTask with a link scheme, which another
+             app opens from its own task): a tap on one of the app's notifications
              reaches the running activity (onNewIntent) instead of starting
              a second one.
              configChanges: a rotation or theme switch must not destroy the
@@ -36,7 +37,7 @@
         <activity
             android:name="dev.aether.ui.AetherActivity"
             android:exported="false"
-            android:launchMode="singleTop"
+            android:launchMode="@LAUNCH_MODE@"
             android:theme="@android:style/Theme.Material.Light.DarkActionBar"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection" />
         <activity-alias
@@ -47,6 +48,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            @LINK_FILTER@
         </activity-alias>
     </application>
 </manifest>

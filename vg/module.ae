@@ -54,7 +54,7 @@ exports (
     defs, css, clip_path, clip_rect, css_class, css_id,
     // Interaction modifiers (attach a handler to the shape's element).
     on_click, on_hover, on_double_click, on_right_click, cursor, tooltip, hit_outline,
-    shadow, backdrop_blur, group_begin, group_end, behavior,
+    shadow, backdrop_blur, blend, group_begin, group_end, behavior,
     on_click_recolor, visible_when,
     bind_fill, bind_stroke, bind_opacity, bind_text, bind_pos,
     // Re-exported element mutators so a handler can recolor the element it
@@ -227,6 +227,7 @@ struct VgGroup {
     alpha: float    // group opacity, painted once over the composited layer
     alpha_set: int  // 1 once opacity() was called on the group
     clip: string    // clip-path reference ("url(#c)"), "" if none
+    blend: string   // how it mixes with what is under it (blend()), "" if none
     el: ptr         // *AevgElement holding the group's own style, transform
                     //   and visible_when; null until one is set
     tracked: int    // 1 once el is on the context's list, for its bindings
@@ -280,6 +281,7 @@ _free_groups(s: *VgScene) {
         item, _ = list.get(s.groups, i)
         grp = item as *VgGroup
         string_release(grp.clip)
+        string_release(grp.blend)
         if grp.el != null { element.element_release(grp.el) }
     }
     _free_items(s.groups)
@@ -706,7 +708,7 @@ _draw_icon(ctx: ptr, be: ptr, a: ptr, el: ptr, doc: ptr) {
         _emit_clip(ctx, be, "M ${l} ${t} L ${r} ${t} L ${r} ${b} L ${l} ${b} Z", 0, 0.0, 0.0, 0.0, 0.0)
     }
     loader.drawing_paint(doc, ctx, be, x, y, w, h, colour)
-    if layer == 1 { _end_layer(be, alpha) }
+    if layer == 1 { _end_layer(be, alpha, "") }
     if string.length(tf) > 0 { rendering.pop_transform(ctx) }
 }
 
@@ -1446,6 +1448,7 @@ g(_ctx: ptr) -> ptr {
     grp.alpha = 1.0
     grp.alpha_set = 0
     grp.clip = ""
+    grp.blend = ""
     grp.el = null
     grp.tracked = 0
     grp.layered = 0
@@ -1592,6 +1595,25 @@ opacity(_ctx: ptr, value: float) {
         grp = gp as *VgGroup
         grp.alpha = value
         grp.alpha_set = 1
+    }
+}
+
+// blend("multiply"): how this shape, or everything a g() holds as one, mixes
+// with what the drawing has under it, by one of CSS's mix-blend-mode names
+// (they are at ui.canvas_group_end_blend).
+//   rect(0.0, 0.0, 200.0, 100.0) { fill("#fff")  blend("difference") }
+// Drawn by the canvas and by the pixel renderer; ae2d's scene records have no
+// word for it, and lay the shape over as usual.
+blend(_ctx: ptr, mode: string) {
+    el = node_payload(_ctx)
+    if el != null {
+        element.element_set_blend(el, mode)
+        return
+    }
+    gp = node_group(_ctx)
+    if gp != null {
+        grp = gp as *VgGroup
+        grp.blend = string.copy(mode)
     }
 }
 
@@ -2077,7 +2099,7 @@ _json_esc(t: string) -> string {
 
 _group_needs_layer(gp: ptr) -> int {
     grp = gp as *VgGroup
-    if string.length(grp.clip) > 0 { return 1 }
+    if string.length(grp.clip) > 0 || string.length(grp.blend) > 0 { return 1 }
     if grp.alpha_set == 1 {
         if grp.alpha < 1.0 { return 1 }
     }
@@ -2142,7 +2164,7 @@ _leave_group(ctx: ptr, be: ptr, gp: ptr) {
     if grp.layered == 1 {
         ga = 1.0
         if grp.alpha_set == 1 { ga = grp.alpha }
-        _end_layer(be, ga)
+        _end_layer(be, ga, grp.blend)
     }
 }
 
@@ -2200,9 +2222,10 @@ _begin_layer(be: ptr) {
     map.free(o)
 }
 
-_end_layer(be: ptr, alpha: float) {
+_end_layer(be: ptr, alpha: float, mode: string) {
     o = map.new()
     put_f(o, "alpha", alpha)
+    if string.length(mode) > 0 { _ = map.put(o, "blend", mode) }
     _e = dispatch.dispatch_group_end(be, o)
     map.free(o)
 }
@@ -2556,9 +2579,16 @@ flush_one_tracked(ctx: ptr, be: ptr, p: ptr, es: ptr) {
             _emit_clip(ctx, be, clp, has_bb, bx, by, bw, bh)
             if string.length(tf) > 0 { rendering.pop_transform(ctx) }
             _flush_one_body(ctx, be, p, es)
-            _end_layer(be, 1.0)
+            _end_layer(be, 1.0, element.element_blend(el))
             return
         }
+    }
+    mode = element.element_blend(el)
+    if string.length(mode) > 0 && element.element_is_visible(el) == 1 {
+        _begin_layer(be)
+        _flush_one_body(ctx, be, p, es)
+        _end_layer(be, 1.0, mode)
+        return
     }
     _flush_one_body(ctx, be, p, es)
 }
@@ -2811,7 +2841,7 @@ _glass_draw(be: ptr, el: ptr, o: ptr) {
     _begin_layer(be)
     _c = dispatch.dispatch_clip(be, o)
     _b = dispatch.dispatch_backdrop(be, o)
-    _end_layer(be, alpha)
+    _end_layer(be, alpha, "")
     map.free(o)
 }
 

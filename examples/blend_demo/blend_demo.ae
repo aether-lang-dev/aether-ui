@@ -1,0 +1,76 @@
+// blend_demo: shapes mixed with what is under them, by each of CSS's blend
+// modes. A purple bar lies over two stripes, blue and orange, one mode to a
+// column; in the lower half the bar is half see-through. The last row of each
+// column has nothing under it, so the bar shows as it is.
+//
+// The first canvas is drawn with ui's canvas words, the second as a vg scene.
+// "Invert" turns the first one's colours to their opposites, as a terminal
+// flashes for a bell, and back at the next press.
+import ui
+import ui (window, vstack, hstack, spacer, text, btn, canvas_create, canvas_fill_rect, canvas_group_begin,
+    canvas_group_end_blend, canvas_invert_rect, canvas_redraw)
+import vg
+import vg (view_box, rect, circle, g, fill, blend, opacity, clip_rect)
+import vg.live (vg)
+import std.string
+
+const MODES: string = "normal multiply screen overlay darken lighten color-dodge color-burn hard-light soft-light difference exclusion"
+const COLS: int = 12
+
+mode_at(i: int) -> string {
+    parts = string.split(MODES, " ")
+    m = string.copy(string.array_get(parts, i))
+    string.array_free(parts)
+    return m
+}
+
+// The bar is rgb(153, 77, 230): the spec works from these numbers.
+bar(c: int, col: int, y: float, alpha: float) {
+    canvas_group_begin(c)
+    canvas_fill_rect(c, col * 40.0 + 10.0, y, 20.0, 60.0, 0.6, 77.0 / 255.0, 230.0 / 255.0, 1.0)
+    canvas_group_end_blend(c, alpha, mode_at(col))
+}
+
+paint(c: int) {
+    // y 0..20 blue, 20..40 orange, 40..60 nothing; and again at 60.
+    for (half = 0; half < 2; half++) {
+        top = half * 60.0
+        canvas_fill_rect(c, 0.0, top, 480.0, 20.0, 0.2, 128.0 / 255.0, 0.8, 1.0)
+        canvas_fill_rect(c, 0.0, top + 20.0, 480.0, 20.0, 230.0 / 255.0, 0.6, 26.0 / 255.0, 1.0)
+        for (col = 0; col < COLS; col++) { bar(c, col, top, 1.0 - half * 0.5) }
+    }
+}
+
+main() {
+    window("Blend modes", 520, 360) {
+        vstack(10) {
+            text("normal, multiply, screen, overlay, darken, lighten, dodge, burn, hard, soft, difference, exclusion")
+            c = canvas_create(480, 120)
+            paint(c)
+            btn("Invert") callback {
+                canvas_invert_rect(c, 0.0, 0.0, 480.0, 40.0)
+                canvas_redraw(c)
+            }
+            hstack(0) {
+                vg(view_box(0, 0, 480, 120), 480, 120) {
+                    rect(0.0, 0.0, 480.0, 120.0) { fill("#3380cc") }
+                    // A shape by itself; one that is clipped too; a group, its two
+                    // circles made one picture before it is mixed.
+                    rect(10.0, 10.0, 100.0, 100.0) { fill("#994de6")  blend("multiply") }
+                    rect(130.0, 10.0, 100.0, 100.0) { fill("#994de6")  blend("multiply")  clip_rect(130.0, 10.0, 50.0, 100.0) }
+                    g() {
+                        blend("difference")
+                        circle(290.0, 60.0, 40.0) { fill("#ffffff") }
+                        circle(330.0, 60.0, 40.0) { fill("#ffffff") }
+                    }
+                    g() {
+                        blend("screen")
+                        opacity(0.5)
+                        rect(400.0, 10.0, 70.0, 100.0) { fill("#994de6") }
+                    }
+                }
+                spacer()
+            }
+        }
+    }
+}

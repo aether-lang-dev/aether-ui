@@ -7769,6 +7769,17 @@ int aether_ui_notify_full_impl(const char* title, const char* body, const char* 
     return aeui_post_notification(id, title, body, icon_path, tag);
 }
 
+// A link of a scheme the manifest claims (tools/android-apk.sh's
+// ANDROID_LINK_SCHEME); the activity is given it whether or not the app ran.
+static void JNICALL native_open_link(JNIEnv* env, jclass cls, jstring link) {
+    (void)cls;
+    const char* s = link ? (*env)->GetStringUTFChars(env, link, NULL) : NULL;
+    if (!s) return;
+    aether_ui_app_link(s);
+    (*env)->ReleaseStringUTFChars(env, link, s);
+}
+int aether_ui_link_handoff_impl(const char* scheme, const char* link) { (void)scheme; (void)link; return 0; }
+
 static void JNICALL native_notification_tap(JNIEnv* env, jclass cls, jint id) {
     (void)env; (void)cls;
     aether_ui_notif_emit_click((int)id);
@@ -8704,6 +8715,7 @@ JCLASS(C_Matrix, "android/graphics/Matrix");
 JCLASS(C_RectF, "android/graphics/RectF");
 JCLASS(C_GBitmap, "android/graphics/Bitmap");
 JCLASS(C_PorterDuffMode, "android/graphics/PorterDuff$Mode");
+JCLASS(C_BlendMode, "android/graphics/BlendMode");   // API 29, the least the APK runs on
 JCLASS(C_Typeface2, "android/graphics/Typeface");
 JCLASS(C_FileOutputStream, "java/io/FileOutputStream");
 
@@ -8712,6 +8724,7 @@ JMETHOD(M_GC_setDensity, C_GCanvas, "setDensity", "(I)V");
 JMETHOD(M_GC_save, C_GCanvas, "save", "()I");
 JMETHOD(M_GC_restoreToCount, C_GCanvas, "restoreToCount", "(I)V");
 JMETHOD(M_GC_saveLayerAlpha, C_GCanvas, "saveLayerAlpha", "(Landroid/graphics/RectF;I)I");
+JMETHOD(M_GC_saveLayer, C_GCanvas, "saveLayer", "(Landroid/graphics/RectF;Landroid/graphics/Paint;)I");
 JMETHOD(M_GC_clipRect, C_GCanvas, "clipRect", "(FFFF)Z");
 JMETHOD(M_GC_clipPath, C_GCanvas, "clipPath", "(Landroid/graphics/Path;)Z");
 JMETHOD(M_GC_translate, C_GCanvas, "translate", "(FF)V");
@@ -8737,6 +8750,9 @@ JSFIELD(F_FT_EVEN_ODD, C_FillType, "EVEN_ODD", "Landroid/graphics/Path$FillType;
 JSFIELD(F_PD_CW, C_PathDir, "CW", "Landroid/graphics/Path$Direction;");
 JMETHOD(M_GPt_init, C_GPaint, "<init>", "(I)V");
 JMETHOD(M_GPt_setColor, C_GPaint, "setColor", "(I)V");
+JMETHOD(M_GPt_setAlpha, C_GPaint, "setAlpha", "(I)V");
+JMETHOD(M_GPt_setBlendMode, C_GPaint, "setBlendMode", "(Landroid/graphics/BlendMode;)V");
+JSTATIC(M_BM_valueOf, C_BlendMode, "valueOf", "(Ljava/lang/String;)Landroid/graphics/BlendMode;");
 JMETHOD(M_GPt_setStyle, C_GPaint, "setStyle", "(Landroid/graphics/Paint$Style;)V");
 JMETHOD(M_GPt_setStrokeWidth, C_GPaint, "setStrokeWidth", "(F)V");
 JMETHOD(M_GPt_setStrokeCap, C_GPaint, "setStrokeCap", "(Landroid/graphics/Paint$Cap;)V");
@@ -9194,6 +9210,31 @@ static void cv_draw_image(CvReplay* r, CanvasCmd* c) {
     if (local) (*env)->DeleteLocalRef(env, bmp);
 }
 
+/* Whether [start, end) blends a group with what is under it. The range is then
+   drawn apart and laid down whole, so "under it" is what the canvas has drawn,
+   on screen as in a pixel read, and never what the view stands on. */
+static int canvas_range_blends(CanvasState* cs, int start, int end) {
+    for (int i = start; i < end; i++)
+        if (cs->cmds[i].type == CANVAS_GROUP_END && cs->cmds[i].iw != AEUI_BLEND_NORMAL) return 1;
+    return 0;
+}
+
+// A group's layer that lands by `mode`. The names are in AEUI_BLEND_'s order.
+static jint cv_save_layer_blending(JNIEnv* env, jobject canvas, double alpha, int mode) {
+    static const char* const names[] = { "SRC_OVER", "MULTIPLY", "SCREEN", "OVERLAY", "DARKEN",
+        "LIGHTEN", "COLOR_DODGE", "COLOR_BURN", "HARD_LIGHT", "SOFT_LIGHT", "DIFFERENCE", "EXCLUSION" };
+    jobject paint = JNEW(M_GPt_init, (jint)0);
+    jstring name = aeui_jstring(env, names[mode]);
+    jobject how = name ? JSO(M_BM_valueOf, name) : NULL;
+    if (how) JV(paint, M_GPt_setBlendMode, how);
+    JV(paint, M_GPt_setAlpha, (jint)cv_c8(alpha));
+    jint count = JI(canvas, M_GC_saveLayer, (jobject)NULL, paint);
+    if (how) (*env)->DeleteLocalRef(env, how);
+    if (name) (*env)->DeleteLocalRef(env, name);
+    if (paint) (*env)->DeleteLocalRef(env, paint);
+    return count;
+}
+
 // Replay [start, end) of the buffer onto `canvas`. The caller has set the
 // canvas's transform (density, an origin) and its clip; everything this
 // adds is undone before it returns.
@@ -9220,7 +9261,8 @@ static void canvas_replay_range(JNIEnv* env, jobject canvas, CanvasState* cs, in
     // cairo's and Core Graphics' miter limit; Skia's own default is 4, which
     // bevels joins the others mitre.
     JV(r.paint, M_GPt_setStrokeMiter, (jfloat)10.0f);
-    int outer = JI(canvas, M_GC_save);
+    int outer = canvas_range_blends(cs, start, end)
+        ? JI(canvas, M_GC_saveLayerAlpha, (jobject)NULL, (jint)255) : JI(canvas, M_GC_save);
     r.bases[r.nbases++] = JI(canvas, M_GC_save);
     for (int i = start; i < end; i++) {
         CanvasCmd* c = &cs->cmds[i];
@@ -9293,13 +9335,15 @@ static void canvas_replay_range(JNIEnv* env, jobject canvas, CanvasState* cs, in
                 // (cairo_push_group / paint_with_alpha). The alpha arrives
                 // with END; the buffer is complete, so look ahead for it.
                 double ga = 1.0;
+                int gm = AEUI_BLEND_NORMAL;
                 int depth = 1;
                 for (int j = i + 1; j < end; j++) {
                     if (cs->cmds[j].type == CANVAS_GROUP_BEGIN) depth++;
-                    else if (cs->cmds[j].type == CANVAS_GROUP_END && --depth == 0) { ga = cs->cmds[j].x; break; }
+                    else if (cs->cmds[j].type == CANVAS_GROUP_END && --depth == 0) { ga = cs->cmds[j].x; gm = cs->cmds[j].iw; break; }
                 }
                 if (r.nlayers >= 64 || r.nbases >= 64) break;
-                r.layers[r.nlayers++] = JI(canvas, M_GC_saveLayerAlpha, (jobject)NULL, (jint)cv_c8(ga));
+                r.layers[r.nlayers++] = gm != AEUI_BLEND_NORMAL ? cv_save_layer_blending(env, canvas, ga, gm)
+                    : JI(canvas, M_GC_saveLayerAlpha, (jobject)NULL, (jint)cv_c8(ga));
                 r.bases[r.nbases++] = JI(canvas, M_GC_save);
                 break;
             }
@@ -10004,6 +10048,10 @@ void aether_ui_canvas_group_begin_impl(int canvas_id) {
 }
 void aether_ui_canvas_group_end_impl(int canvas_id, double alpha) {
     canvas_add_cmd(canvas_id, (CanvasCmd){ .type = CANVAS_GROUP_END, .x = alpha });
+}
+void aether_ui_canvas_group_end_blend_impl(int canvas_id, double alpha, int mode) {
+    if (mode < AEUI_BLEND_NORMAL || mode > AEUI_BLEND_EXCLUSION) mode = AEUI_BLEND_NORMAL;
+    canvas_add_cmd(canvas_id, (CanvasCmd){ .type = CANVAS_GROUP_END, .x = alpha, .iw = mode });
 }
 void aether_ui_canvas_clip_path_impl(int canvas_id, int even_odd) {
     canvas_add_cmd(canvas_id, (CanvasCmd){ .type = CANVAS_CLIP_PATH, .iw = even_odd ? 1 : 0 });
@@ -11521,6 +11569,9 @@ static void JNICALL native_lifecycle(JNIEnv* env, jclass cls, jint event, jboole
     switch (event) {
         case 1: AEUI_LOGI("lifecycle: pause"); break;
         case 2: AEUI_LOGI("lifecycle: resume"); break;
+        // Not pause and resume: those are for a dialog over it too.
+        case 6: aether_ui_app_seen(1); break;
+        case 7: aether_ui_app_seen(0); break;
         case 3:
             AEUI_LOGI("lifecycle: configuration change");
             aeui_report_size_soon();
@@ -11966,6 +12017,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
         { "nativeNav", "(I)Z", (void*)native_nav },
         { "nativeOptionsMenu", "(Landroid/view/Menu;)Z", (void*)native_options_menu },
         { "nativeNotificationTap", "(I)V", (void*)native_notification_tap },
+        { "nativeOpenLink", "(Ljava/lang/String;)V", (void*)native_open_link },
     };
     if ((*env)->RegisterNatives(env, shim, natives,
                                 (jint)(sizeof(natives) / sizeof(natives[0]))) != JNI_OK) {

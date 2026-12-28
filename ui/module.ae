@@ -128,6 +128,7 @@ exports (
     window_on_close, window_may_close, window_on_nav, window_on_resize, window_is_open, window_min_size,
     window_minimize, window_maximize, window_restore, window_fullscreen,
     window_state, window_keep_on_top, window_is_on_top,
+    on_app_pause, on_app_resume, app_is_paused, on_open_link,
     set_width, set_height, set_min_width, set_min_height, min_width, min_height, detach,
     get_width, get_height, get_min_width, get_min_height,
     widget_rect, widget_shown_rect, pixel_scale,
@@ -182,7 +183,7 @@ exports (
     canvas_draw_image_scaled_ptr, canvas_image_smoothing,
     canvas_arc, canvas_close_path, canvas_fill, canvas_fill_text, canvas_text_width, canvas_stroke_text,
     canvas_fill_text_turned, canvas_stroke_text_turned, canvas_width, canvas_height,
-    canvas_group_begin, canvas_group_end, canvas_read_pixel,
+    canvas_group_begin, canvas_group_end, canvas_group_end_blend, canvas_invert_rect, canvas_read_pixel,
     canvas_draw_image, canvas_draw_image_scaled, canvas_fill_linear_gradient, canvas_fill_radial_gradient,
     on_hover, on_double_click, on_click, on_drag, drag_cancelled, drag_files, on_pinch, ondrag, pointer_cursor, pointer_shape,
     on_focus_change, onfocuschange, key_text, text_measure, text_measure_height, text_lines,
@@ -303,6 +304,7 @@ import ui.keys (key_canon, keys_canon, key_is_plain, key_mods, key_is_modifier_n
 import std.os
 
 extern aether_mem_ptr_to_long(p: ptr) -> long   // ambient grid verbs tell a grid _ctx from a widget handle
+extern exit(code: int)   // on_open_link: a second copy has handed its link over
 extern malloc(size: int) -> ptr   // EachGroup allocation (house pattern, vg/module.ae:84)
 extern free(p: ptr)               // derived-view rows the toolkit mints per rebuild
 
@@ -669,6 +671,13 @@ extern aether_ui_window_close_impl(win_handle: int)
 extern aether_ui_window_ref_impl(win: int) -> int
 extern aether_ui_window_on_close_impl(win_handle: int, closure: ptr)
 extern aether_ui_window_on_nav_impl(win_handle: int, closure: ptr)
+extern aether_ui_app_on_pause(closure: ptr)
+extern aether_ui_app_on_resume(closure: ptr)
+extern aether_ui_app_paused() -> int
+extern aether_ui_app_on_link(scheme: string, closure: ptr)
+extern aether_ui_app_link(link: string) -> int
+extern aether_ui_app_links_ready()
+extern aether_ui_link_handoff_impl(scheme: string, link: string) -> int
 extern aether_ui_window_ask_close_impl(win_handle: int, closure: ptr)
 extern aether_ui_window_on_resize_impl(win_handle: int, closure: ptr)
 extern aether_ui_window_set_min_size_impl(win_handle: int, w: int, h: int)
@@ -718,6 +727,8 @@ extern aether_ui_widget_add_css_class_impl(handle: Widget, cls: string)
 extern aether_ui_widget_remove_css_class_impl(handle: Widget, cls: string)
 extern aether_ui_canvas_group_begin_impl(canvas_id: int)
 extern aether_ui_canvas_group_end_impl(canvas_id: int, alpha: float)
+extern aether_ui_canvas_group_end_blend_impl(canvas_id: int, alpha: float, mode: int)
+extern aether_ui_blend_mode(name: string) -> int
 extern aether_ui_canvas_read_pixel_impl(canvas_id: int, px: int, py: int, width: int, height: int) -> int
 // Drawn tooltip for vg scenes (a styled overlay near the pointer, replacing
 // the native GtkTooltip that sommelier can't display).
@@ -7556,6 +7567,50 @@ window_may_close(win: int, cb: fn) {
     if id > 0 { aether_ui_window_ask_close_impl(id, box_closure(cb)) }
 }
 
+// The app is put aside: nothing of it can be seen any more. A phone has gone to
+// another app or its home screen; on a desktop every window is minimised, or the
+// app is hidden (Cmd+H); a Wayland desktop says it too of a window on another
+// workspace. A phone may end an app that is aside without another word, so this
+// is the place to save what is not saved, and to stop what need not go on.
+// on_app_resume runs when it can be seen again; not when the app starts. A
+// window merely covered by another program's is still seen.
+//   on_app_pause() callback { save_draft() }
+//   on_app_resume() callback { refresh() }
+on_app_pause(cb: fn) { aether_ui_app_on_pause(box_closure(cb)) }
+on_app_resume(cb: fn) { aether_ui_app_on_resume(box_closure(cb)) }
+// 1 while it is aside.
+app_is_paused() -> int { return aether_ui_app_paused() }
+
+// The app is opened by a link of a scheme of its own, "folio" for folio://note/2:
+// cb(link) with the whole link, once the app's widgets are made, whether the
+// link started the app or came while it runs. Call it before window(...).
+//   on_open_link("folio") callback |link: string| { open_note(link) }
+//   window("Folio", 800, 600) { ... }
+// The link's text is whatever some page or program wrote: check it as you would
+// anything typed in by a stranger. The system must also be told, when the app
+// is installed, that the scheme is this app's: docs/guide/app-links.md.
+//
+// Linux and Windows start the program again for a link that comes while it
+// runs. That second copy hands it to the first, which comes to the front, and
+// ends here, inside on_open_link: so nothing that must not happen twice belongs
+// above this call.
+on_open_link(scheme: string, cb: fn) {
+    aether_ui_app_on_link(scheme, box_closure(cb))
+    prefix = "${string.to_lower(scheme)}:"
+    given = 0
+    taken = 0
+    for (i = 1; i < os.args_count(); i++) {
+        arg = os.args_get(i)
+        if string.starts_with(string.to_lower(arg), prefix) == 0 { continue }
+        given = given + 1
+        if aether_ui_link_handoff_impl(scheme, arg) == 1 { taken = taken + 1 }
+        else { _ = aether_ui_app_link(arg) }
+    }
+    if given > 0 && taken == given { exit(0) }
+    _ = aether_ui_link_handoff_impl(scheme, "")
+    timer_once(1) callback { aether_ui_app_links_ready() }
+}
+
 // cb(dir) when a mouse's back button (-1) or forward button (1) is clicked
 // anywhere in the window: a browser's history, a file manager's folders.
 //   window_on_nav(0, |dir: int| { go(dir) })
@@ -8805,6 +8860,25 @@ canvas_group_begin(canvas_id: int) {
 }
 canvas_group_end(canvas_id: int, alpha: float) {
     aether_ui_canvas_group_end_impl(canvas_id, alpha)
+}
+
+// canvas_group_end that mixes the group with what this canvas has drawn under
+// it, by one of CSS's mix-blend-mode names: "multiply", "screen", "overlay",
+// "darken", "lighten", "color-dodge", "color-burn", "hard-light",
+// "soft-light", "difference" or "exclusion"; "normal" is canvas_group_end.
+// Only this canvas's own picture is mixed with, never what is behind the
+// canvas: where it has drawn nothing yet, the group shows as it is.
+canvas_group_end_blend(canvas_id: int, alpha: float, mode: string) {
+    aether_ui_canvas_group_end_blend_impl(canvas_id, alpha, aether_ui_blend_mode(mode))
+}
+
+// The colours of what is drawn in the rectangle turned to their opposites, as
+// a screen flashes for a bell: white laid on by "difference". A second time
+// puts them back. (Drawing: canvas_redraw shows it.)
+canvas_invert_rect(canvas_id: int, x: float, y: float, w: float, h: float) {
+    aether_ui_canvas_group_begin_impl(canvas_id)
+    aether_ui_canvas_fill_rect_impl(canvas_id, x, y, w, h, 1.0, 1.0, 1.0, 1.0)
+    canvas_group_end_blend(canvas_id, 1.0, "difference")
 }
 
 // Read one rendered pixel (offscreen replay at w×h) — packed 0xAARRGGBB

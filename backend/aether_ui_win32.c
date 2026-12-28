@@ -10946,7 +10946,20 @@ int aether_ui_window_ref_impl(int win) {   // window_create gives a widget handl
     return w && w->hwnd ? w32_window_id(w->hwnd) : 0;
 }
 
+// Whether any of the app can be seen: a window shown and not minimised.
+static void w32_app_look(void) {
+    if (aeui_is_headless()) return;
+    int open = 0, seen = 0;
+    for (int i = 0; i < w32_window_count; i++) {
+        if (!w32_windows[i].live || !IsWindowVisible(w32_windows[i].hwnd)) continue;
+        open = 1;
+        if (!IsIconic(w32_windows[i].hwnd)) seen = 1;
+    }
+    if (open) aether_ui_app_seen(seen);
+}
+
 static void w32_window_report(HWND hwnd) {
+    w32_app_look();
     int id = w32_window_id(hwnd);
     RECT r;
     if (!id || IsIconic(hwnd) || !GetClientRect(hwnd, &r)) return;
@@ -11026,6 +11039,60 @@ int aether_ui_window_state_now_impl(int id) {
     if (w32_windows[id - 1].full) return AEUI_WINDOW_FULLSCREEN;
     return IsZoomed(hwnd) ? AEUI_WINDOW_MAXIMIZED : AEUI_WINDOW_NORMAL;
 }
+// --- A link while the app runs (aether_ui_backend.h) ------------------------
+// Windows starts the program again for each link. That second copy sends it to
+// a window the first one keeps for it, which has the scheme for its title.
+#define AE_WM_LINK (WM_USER + 0x46)
+#define W32_LINK_CLASS L"AetherUILink"
+static LRESULT CALLBACK w32_link_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_COPYDATA) {
+        const COPYDATASTRUCT* c = (const COPYDATASTRUCT*)lp;
+        if (!c || c->dwData != 0x4145554Cu || !c->cbData || c->cbData > 65536) return 0;
+        char* link = (char*)malloc(c->cbData + 1);
+        if (!link) return 0;
+        memcpy(link, c->lpData, c->cbData);
+        link[c->cbData] = 0;
+        // Told after the sender has been answered: it is waiting.
+        if (!PostMessageW(hwnd, AE_WM_LINK, 0, (LPARAM)link)) { free(link); return 0; }
+        return 1;
+    }
+    if (msg == AE_WM_LINK) {
+        HWND main = w32_primary_app_hwnd();
+        if (main && !aeui_is_headless()) {
+            if (IsIconic(main)) ShowWindow(main, SW_RESTORE);
+            SetForegroundWindow(main);
+        }
+        aether_ui_app_link((const char*)lp);
+        free((void*)lp);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+int aether_ui_link_handoff_impl(const char* scheme, const char* link) {
+    if (!scheme || !scheme[0]) return 0;
+    wchar_t title[128];
+    if (!MultiByteToWideChar(CP_UTF8, 0, scheme, -1, title, 128)) return 0;
+    HWND other = FindWindowExW(HWND_MESSAGE, NULL, W32_LINK_CLASS, title);
+    if (other) {   // a copy is running
+        if (!link || !link[0]) return 0;
+        DWORD pid = 0;
+        DWORD_PTR took = 0;
+        GetWindowThreadProcessId(other, &pid);
+        AllowSetForegroundWindow(pid);   // it may come to the front: this one was just started by the person
+        COPYDATASTRUCT c = { 0x4145554Cu, (DWORD)strlen(link), (void*)link };
+        return SendMessageTimeoutW(other, WM_COPYDATA, 0, (LPARAM)&c, SMTO_ABORTIFHUNG, 5000, &took) && took == 1;
+    }
+    if (link && link[0]) return 0;
+    WNDCLASSW wc;
+    memset(&wc, 0, sizeof wc);
+    wc.lpfnWndProc = w32_link_wnd_proc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = W32_LINK_CLASS;
+    RegisterClassW(&wc);   // again for a second scheme: refused, and already there
+    CreateWindowExW(0, W32_LINK_CLASS, title, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, wc.hInstance, NULL);
+    return 0;
+}
+
 int aether_ui_window_on_top_now_impl(int id) {
     if (id < 1 || id > w32_window_count || !w32_windows[id - 1].live) return -1;
     return GetWindowLongPtrW(w32_windows[id - 1].hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST ? 1 : 0;
@@ -13290,6 +13357,7 @@ typedef struct {
     float grad_line_width;  // 0 → fill; >0 → stroke (GDI approximates as fill)
     int grad_extend;       // SVG spreadMethod: 0=pad (default), 1=reflect, 2=repeat
     int even_odd;          // FILL: SVG fill-rule -- 1=evenodd, 0=nonzero (default)
+    int blend;             // GROUP_END: AEUI_BLEND_*
     char* font_family;     // owned; raw CSS stack, NULL when unset
     int n_stops;
     double* stop_off;      // owned
@@ -13975,6 +14043,12 @@ void aether_ui_canvas_group_begin_impl(int canvas_id) {
 void aether_ui_canvas_group_end_impl(int canvas_id, double alpha) {
     CanvasCmd c = {0};
     c.k = CV_GROUP_END; c.calpha = alpha;
+    canvas_add_cmd(canvas_id, c);
+}
+void aether_ui_canvas_group_end_blend_impl(int canvas_id, double alpha, int mode) {
+    CanvasCmd c = {0};
+    c.k = CV_GROUP_END; c.calpha = alpha;
+    c.blend = mode >= AEUI_BLEND_NORMAL && mode <= AEUI_BLEND_EXCLUSION ? mode : AEUI_BLEND_NORMAL;
     canvas_add_cmd(canvas_id, c);
 }
 
@@ -15666,9 +15740,72 @@ static void w32_gdip_cap_dot(GpGraphics* g, CanvasCmd* cmd, int x, int y, float 
 __declspec(dllimport) int __stdcall GdipFlush(GpGraphics* g, int intention);
 __declspec(dllimport) int __stdcall GdipTranslateWorldTransform(GpGraphics* g,
     float dx, float dy, int order);
+typedef struct { UINT Width; UINT Height; INT Stride; INT PixelFormat;
+                 void* Scan0; UINT_PTR Reserved; } AeGdipBitmapData;
+typedef struct { INT X; INT Y; INT Width; INT Height; } AeGdipRect;
+__declspec(dllimport) int __stdcall GdipBitmapLockBits(void* bitmap, AeGdipRect* rect,
+                                                       UINT flags, INT format,
+                                                       AeGdipBitmapData* data);
+__declspec(dllimport) int __stdcall GdipBitmapUnlockBits(void* bitmap, AeGdipBitmapData* data);
 static void canvas_replay_gdiplus(Canvas* cv, GpGraphics* base, int start, int end,
                                   double ox, double oy, int width, int height,
                                   unsigned int wash_argb);
+
+/* GDI+ mixes a picture with what is under it one way only, by laying it over.
+   The other blend modes (aether_ui_backend.h) are done here: a layer's colours
+   are made the ones that, laid over, give the blend. That is the W3C's own
+   formula, with `under` what the layer lands on:
+       colour = (1 - under's alpha) * colour + under's alpha * blend(under, colour)
+   so its opacity and the clip it lands in stay GDI+'s to do. */
+static float w32_blend_channel(int mode, float b, float s) {
+    float d;
+    switch (mode) {
+        case AEUI_BLEND_MULTIPLY:    return b * s;
+        case AEUI_BLEND_SCREEN:      return b + s - b * s;
+        case AEUI_BLEND_OVERLAY:     return b <= 0.5f ? 2 * b * s : 1 - 2 * (1 - b) * (1 - s);
+        case AEUI_BLEND_DARKEN:      return b < s ? b : s;
+        case AEUI_BLEND_LIGHTEN:     return b > s ? b : s;
+        case AEUI_BLEND_COLOR_DODGE: return b <= 0 ? 0 : b >= 1 - s ? 1 : b / (1 - s);
+        case AEUI_BLEND_COLOR_BURN:  return b >= 1 ? 1 : 1 - b >= s ? 0 : 1 - (1 - b) / s;
+        case AEUI_BLEND_HARD_LIGHT:  return s <= 0.5f ? 2 * b * s : 1 - 2 * (1 - b) * (1 - s);
+        case AEUI_BLEND_SOFT_LIGHT:
+            if (s <= 0.5f) return b - (1 - 2 * s) * b * (1 - b);
+            d = b <= 0.25f ? ((16 * b - 12) * b + 4) * b : sqrtf(b);
+            return b + (2 * s - 1) * (d - b);
+        case AEUI_BLEND_DIFFERENCE:  return b > s ? b - s : s - b;
+        case AEUI_BLEND_EXCLUSION:   return b + s - 2 * b * s;
+    }
+    return s;
+}
+
+/* `layer` and `under` are ARGB pictures of the same size, straight alpha. */
+static void w32_blend_layer(void* layer, void* under, int width, int height, int mode) {
+    AeGdipRect all = { 0, 0, width, height };
+    AeGdipBitmapData l, u;
+    memset(&l, 0, sizeof l);
+    memset(&u, 0, sizeof u);
+    /* 1 to read, 3 to read and write */
+    if (GdipBitmapLockBits(layer, &all, 3, GDIP_FMT_32BPP_ARGB, &l) != 0) return;
+    if (GdipBitmapLockBits(under, &all, 1, GDIP_FMT_32BPP_ARGB, &u) != 0) {
+        GdipBitmapUnlockBits(layer, &l);
+        return;
+    }
+    for (int y = 0; y < height; y++) {
+        unsigned char* s = (unsigned char*)l.Scan0 + (ptrdiff_t)y * l.Stride;
+        const unsigned char* b = (const unsigned char*)u.Scan0 + (ptrdiff_t)y * u.Stride;
+        for (int x = 0; x < width; x++, s += 4, b += 4) {
+            if (!s[3] || !b[3]) continue;
+            float ab = b[3] / 255.0f;
+            for (int c = 0; c < 3; c++) {
+                float cs = s[c] / 255.0f;
+                float v = (1 - ab) * cs + ab * w32_blend_channel(mode, b[c] / 255.0f, cs);
+                s[c] = (unsigned char)(v <= 0 ? 0 : v >= 1 ? 255 : v * 255.0f + 0.5f);
+            }
+        }
+    }
+    GdipBitmapUnlockBits(under, &u);
+    GdipBitmapUnlockBits(layer, &l);
+}
 
 static void canvas_replay_to_dc_gdiplus(Canvas* cv, HDC mem, int width, int height, COLORREF backdrop) {
     if (!cv) return;
@@ -15729,6 +15866,24 @@ static void canvas_replay_gdiplus(Canvas* cv, GpGraphics* base, int start, int e
     GpGraphics* grp_saved[GRP_MAX];
     void*       grp_bmp[GRP_MAX];
     int grp_depth = 0;
+    /* A range that blends is drawn apart and laid down whole, so what a group
+       is blended with is what the canvas has drawn, not the wash, and is a
+       picture that can be read. */
+    GpGraphics* apart_g = NULL;
+    void*       apart_bmp = NULL;
+    for (int i = start; i < end && !apart_bmp; i++) {
+        if (cv->cmds[i].k != CV_GROUP_END || cv->cmds[i].blend == AEUI_BLEND_NORMAL) continue;
+        if (GdipCreateBitmapFromScan0(width, height, 0, GDIP_FMT_32BPP_ARGB, NULL, &apart_bmp) != 0
+            || !apart_bmp) { apart_bmp = NULL; break; }
+        if (GdipGetImageGraphicsContext(apart_bmp, &apart_g) != 0 || !apart_g) {
+            GdipDisposeImage(apart_bmp);
+            apart_bmp = NULL;
+            break;
+        }
+        GdipSetSmoothingMode(apart_g, GDIP_SMOOTHING_AA);
+        if (moved) GdipTranslateWorldTransform(apart_g, (float)-ox, (float)-oy, 0);
+        g = apart_g;
+    }
     int smooth = 1;   /* CV_IMAGE_SMOOTHING: image_rendering "pixelated" */
     for (int i = start - 1; i >= 0; i--)
         if (cv->cmds[i].k == CV_IMAGE_SMOOTHING) { smooth = (int)cv->cmds[i].p0; break; }
@@ -15770,6 +15925,12 @@ static void canvas_replay_gdiplus(Canvas* cv, GpGraphics* base, int start, int e
                 float a = (float)cmd->calpha;
                 if (a < 0.0f) a = 0.0f;
                 if (a > 1.0f) a = 1.0f;
+                void* under = grp_depth > 0 ? grp_bmp[grp_depth - 1] : apart_bmp;
+                if (cmd->blend != AEUI_BLEND_NORMAL && under) {
+                    GdipFlush(lg, 1 /* FlushIntentionSync */);
+                    GdipFlush(g, 1);
+                    w32_blend_layer(bmp, under, width, height, cmd->blend);
+                }
                 /* The layer is the surface's size, so it goes back unmoved. */
                 if (moved) GdipTranslateWorldTransform(g, (float)ox, (float)oy, 0);
                 /* Identity colour matrix with the alpha row scaled -- the
@@ -17065,6 +17226,13 @@ static void canvas_replay_gdiplus(Canvas* cv, GpGraphics* base, int start, int e
         if (moved) GdipTranslateWorldTransform(g, (float)-ox, (float)-oy, 0);
         GdipDeleteGraphics(lg);
         GdipDisposeImage(grp_bmp[grp_depth]);
+    }
+    if (apart_bmp) {
+        if (moved) GdipTranslateWorldTransform(base, (float)ox, (float)oy, 0);
+        GdipDrawImageRectI(base, apart_bmp, 0, 0, width, height);
+        if (moved) GdipTranslateWorldTransform(base, (float)-ox, (float)-oy, 0);
+        GdipDeleteGraphics(apart_g);
+        GdipDisposeImage(apart_bmp);
     }
     #undef GRP_MAX
 }
@@ -19507,13 +19675,6 @@ void aether_ui_app_run_headless_impl(void) {
 // The same decoders to pixels (aether_ui_backend.h): GDI+ off an in-memory
 // stream, as image_from_bytes, then LockBits as 32bppARGB -- straight
 // alpha, B G R A in memory -- swizzled to RGBA8.
-typedef struct { UINT Width; UINT Height; INT Stride; INT PixelFormat;
-                 void* Scan0; UINT_PTR Reserved; } AeGdipBitmapData;
-typedef struct { INT X; INT Y; INT Width; INT Height; } AeGdipRect;
-__declspec(dllimport) int __stdcall GdipBitmapLockBits(void* bitmap, AeGdipRect* rect,
-                                                       UINT flags, INT format,
-                                                       AeGdipBitmapData* data);
-__declspec(dllimport) int __stdcall GdipBitmapUnlockBits(void* bitmap, AeGdipBitmapData* data);
 
 unsigned char* aether_ui_image_decode_rgba_impl(const unsigned char* data, int length,
                                                 int* out_w, int* out_h) {

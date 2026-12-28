@@ -965,6 +965,30 @@ void aether_ui_window_closed(int win_handle);
  * the size last told (4 width, 5 height; 0 before the first). */
 int  aether_ui_window_wants(int win_handle, int what);
 int  aether_ui_widget_window_impl(int widget_handle);   /* widget's window, 0=none */
+
+/* --- The app put aside and taken up again, and opened by a link ---------
+ * Shared (aether_ui_system_extras.c), all on the UI thread. */
+void aether_ui_app_on_pause(void* boxed_closure);    /* the latest wins */
+void aether_ui_app_on_resume(void* boxed_closure);
+int  aether_ui_app_paused(void);
+/* What a backend calls: whether any of the app can be seen now. 0 is told to
+ * the app as put aside, once something has been seen, and 1 as taken up. A
+ * desktop's app is seen while a window of it is neither minimised nor hidden,
+ * and is not called with 0 when its last window has closed: that is an end. */
+void aether_ui_app_seen(int seen);
+/* Links of the app's own scheme ("folio" for folio://note/2). on_link keeps
+ * the closure for one; link is a link that came, from the program's arguments
+ * or the system, kept until there is a closure for it and links_ready has been
+ * called (the app's widgets are made). It answers 1 when it was told at once. */
+void aether_ui_app_on_link(const char* scheme, void* boxed_closure);
+int  aether_ui_app_link(const char* link);
+void aether_ui_app_links_ready(void);
+/* Each backend. Linux and Windows start the program again for a link: `link`
+ * goes to the copy of this app already running, which comes to the front, and
+ * the answer is 1; with no such copy, or `link` "", this one becomes the copy
+ * that hears them. macOS, iOS and Android give a link to the running app
+ * themselves, so there it is 0. */
+int  aether_ui_link_handoff_impl(const char* scheme, const char* link);
 void aether_ui_close_window_by_handle_impl(int win_handle);
 
 /* In-window overlay layer (roadmap item 1). */
@@ -1025,6 +1049,31 @@ void aether_ui_widget_add_css_class_impl(int handle, const char* cls);
 void aether_ui_widget_remove_css_class_impl(int handle, const char* cls);
 void aether_ui_canvas_group_begin_impl(int canvas_id);
 void aether_ui_canvas_group_end_impl(int canvas_id, double alpha);
+/* The same end, the group mixed with what the canvas has under it by `mode`:
+ * the separable blend modes of the W3C's Compositing and Blending, by its
+ * formula. What is under it is what this canvas has drawn before (or the group
+ * around it), never the window behind the canvas; where that is nothing the
+ * group shows as it is. NORMAL is group_end. On macOS and iOS SOFT_LIGHT, and
+ * COLOR_DODGE and COLOR_BURN at part opacity, are Core Graphics' own, which are
+ * a little different (Safari's are the same). The plain GDI renderer
+ * (AETHER_UI_WIN32_RENDERER=legacy) has no groups, so no blending. */
+#define AEUI_BLEND_NORMAL      0
+#define AEUI_BLEND_MULTIPLY    1
+#define AEUI_BLEND_SCREEN      2
+#define AEUI_BLEND_OVERLAY     3
+#define AEUI_BLEND_DARKEN      4
+#define AEUI_BLEND_LIGHTEN     5
+#define AEUI_BLEND_COLOR_DODGE 6
+#define AEUI_BLEND_COLOR_BURN  7
+#define AEUI_BLEND_HARD_LIGHT  8
+#define AEUI_BLEND_SOFT_LIGHT  9
+#define AEUI_BLEND_DIFFERENCE  10
+#define AEUI_BLEND_EXCLUSION   11
+void aether_ui_canvas_group_end_blend_impl(int canvas_id, double alpha, int mode);
+/* The mode CSS's mix-blend-mode calls `name` ("multiply", "color-dodge"...).
+ * A name that is none of them is said on stderr and is NORMAL. Shared
+ * (aether_ui_system_extras.c). */
+int  aether_ui_blend_mode(const char* name);
 /* Native collection backing for vlist. A backend that answers 1 to
    native_list_available builds rows by calling the row builder closure as
    (env, index, container_handle); the container is an ordinary registered

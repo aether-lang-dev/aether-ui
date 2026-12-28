@@ -35,6 +35,8 @@ public class AetherActivity extends Activity {
     static final int EVENT_CONFIGURATION = 3;
     static final int EVENT_DESTROY = 4;
     static final int EVENT_SETTINGS = 5;
+    static final int EVENT_START = 6;
+    static final int EVENT_STOP = 7;
 
     static {
         // The app: its Aether code, libaether, the backend and the driver,
@@ -67,6 +69,8 @@ public class AetherActivity extends Activity {
     private int navTaken = 0;   // the key whose release is ours too
     // The app was brought back by a tap on one of its notifications.
     static native void nativeNotificationTap(int id);
+    // The app was opened by a link of its own scheme.
+    static native void nativeOpenLink(String link);
 
     @Override
     protected void onCreate(Bundle state) {
@@ -83,6 +87,7 @@ public class AetherActivity extends Activity {
             () -> nativeLifecycle(EVENT_SETTINGS, false));
         AetherSettings.watch(this, () -> nativeLifecycle(EVENT_SETTINGS, false));
         deliverNotificationTap(getIntent());
+        deliverLink(getIntent());
     }
 
     // ---- Keyboard ------------------------------------------------------------
@@ -141,6 +146,15 @@ public class AetherActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         deliverNotificationTap(intent);
+        deliverLink(intent);
+    }
+
+    private static void deliverLink(Intent intent) {
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) return;
+        // Taken up again from the recent apps: the link has been followed.
+        if ((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+        Uri link = intent.getData();
+        if (link != null) nativeOpenLink(link.toString());
     }
 
     private static void deliverNotificationTap(Intent intent) {
@@ -284,6 +298,19 @@ public class AetherActivity extends Activity {
                 android.util.Log.w("aether-ui", "setenv " + key + " failed", e);
             }
         }
+    }
+
+    // Seen, and no longer seen.
+    @Override
+    protected void onStart() {
+        super.onStart();
+        nativeLifecycle(EVENT_START, false);
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (!isFinishing()) nativeLifecycle(EVENT_STOP, false);
     }
 
     @Override

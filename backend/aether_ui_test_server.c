@@ -2204,6 +2204,26 @@ static void handle_request_inner(AeuiReply* out,
         sprintf(body + pos, "]");
         send_http(out, 200, "OK", "application/json", body);
         free(body);
+    } else if (method == 0 && strcmp(path, "/app") == 0) {
+        // Whether the app is put aside.
+        send_http(out, 200, "OK", "application/json",
+                  aether_ui_app_paused() ? "{\"paused\":true}" : "{\"paused\":false}");
+    } else if (method == 1 && (strcmp(path, "/app/pause") == 0 || strcmp(path, "/app/resume") == 0)) {
+        // As the system puts the app aside and takes it up: on_app_pause and
+        // on_app_resume run. No window is touched.
+        int pause = strcmp(path, "/app/pause") == 0;
+        if (!pause || !aether_ui_app_paused()) aether_ui_app_seen(1);
+        if (pause) aether_ui_app_seen(0);
+        send_http(out, 200, "OK", "application/json",
+                  aether_ui_app_paused() ? "{\"paused\":true}" : "{\"paused\":false}");
+    } else if (method == 1 && strncmp(path, "/app/link", 9) == 0) {
+        // POST /app/link?url=folio%3A%2F%2Fnote%2F2: a link comes, as from the
+        // system. "told" is whether an on_open_link heard it.
+        char url[4096] = "";
+        query_param_decoded(path, "url", url, sizeof(url), 0);
+        if (!url[0]) send_http(out, 400, "Bad Request", "text/plain", "url=");
+        else send_http(out, 200, "OK", "application/json",
+                       aether_ui_app_link(url) ? "{\"told\":true}" : "{\"told\":false}");
     } else if (method == 1 && strncmp(path, "/window/", 8) == 0
                && strstr(path, "/close")) {
         int id = extract_id_from_path(path, "/window/");

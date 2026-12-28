@@ -1,0 +1,41 @@
+// applink_demo: an app that is told when it is put aside and taken up again,
+// and that a link opens.
+//
+// The labels say what it was told, in order. Start it with a link and it shows
+// that; start it a second time with one while it runs, and on Linux and Windows
+// the copy already running shows it and the second one ends:
+//   ./build/applink_demo aeui-demo:first
+//   ./build/applink_demo aeui-demo:second
+import ui
+import ui (window, vstack, hstack, text, btn, bind_text, ui_state_s, ui_get_s, ui_set_s,
+    on_app_pause, on_app_resume, app_is_paused, on_open_link, window_minimize, window_restore, timer_once)
+import std.os
+
+// Each run under the driver has a scheme of its own, so that two test runs on
+// one machine do not take each other's links.
+scheme() -> string {
+    port = os.os_getenv("AETHER_UI_TEST_PORT")
+    if port == null { return "aeui-demo" }
+    return "aeui-demo-${port}"
+}
+
+main() {
+    told = ui_state_s("told:")
+    links = ui_state_s("links:")
+    on_app_pause() callback { ui_set_s(told, "${ui_get_s(told)} paused${app_is_paused()}") }
+    on_app_resume() callback { ui_set_s(told, "${ui_get_s(told)} resumed${app_is_paused()}") }
+    on_open_link(scheme()) callback |link: string| { ui_set_s(links, "${ui_get_s(links)} [${link}]") }
+
+    window("App links", 420, 220) {
+        vstack(8) {
+            bind_text(text(""), told)
+            bind_text(text(""), links)
+            text("scheme=${scheme()}")
+            text("program=${os.argv0()}")
+            btn("Minimise for a second") callback {
+                window_minimize(0)
+                timer_once(1000) callback { window_restore(0) }
+            }
+        }
+    }
+}

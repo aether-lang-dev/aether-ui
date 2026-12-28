@@ -18,7 +18,8 @@
 //   raster              base64 RGBA blitted 1:1 at (x, y)
 //   image               RGBA scaled to its dest rect: bilinear, or nearest
 //                       for image_rendering("pixelated"); opacity honoured
-//   group begin / end   an offscreen layer composited at the group's alpha
+//   group begin / end   an offscreen layer composited at the group's alpha,
+//                       by its blend mode ("blend")
 //   clip                intersects the clip with an outline until the
 //                       enclosing group ends
 //   backdrop            the frame so far, blurred, inside the clip
@@ -1388,8 +1389,101 @@ px_group_begin(p: ptr) -> ptr {
 
 px_group_end(p: ptr, opts: ptr) -> ptr {
     b = p as *PxBackend
+    _px_blend(b, _os(opts, "blend"))
     _ = px_group_end_alpha(b, _of(opts, "alpha", 1.0))
     return _fresh()
+}
+
+// The innermost layer's colours made the ones that, laid over what is under
+// it, give the blend `mode`: the W3C's formula (Compositing and Blending),
+//   colour = (1 - under's alpha) * colour + under's alpha * B(under, colour)
+// so opacity and the rest stay the compositing's.
+_px_blend(b: *PxBackend, mode: string) {
+    n = list.size(b.layers)
+    if n == 0 || string.length(mode) == 0 || mode == "normal" { return }
+    item, _e = list.get(b.layers, n - 1)
+    l = item as *PxLayer
+    x0 = 0
+    y0 = 0
+    x1 = b.w
+    y1 = b.h
+    if b.mode == 2 {
+        x0 = b.rx0
+        y0 = b.ry0
+        x1 = b.rx1
+        y1 = b.ry1
+    }
+    m = _blend_number(mode)
+    for (y = y0; y < y1; y++) {
+        for (x = x0; x < x1; x++) {
+            o = (y * b.w + x) * 4
+            la = mem.get_byte_unchecked(b.target, o + 3)
+            ua = mem.get_byte_unchecked(l.prev_target, o + 3)
+            if la == 0 || ua == 0 { continue }
+            k = ua / 255.0
+            for (c = 0; c < 3; c++) {
+                // (both premultiplied)
+                s = _unit(mem.get_byte_unchecked(b.target, o + c) / (la * 1.0))
+                u = _unit(mem.get_byte_unchecked(l.prev_target, o + c) / (ua * 1.0))
+                v = _unit((1.0 - k) * s + k * _blend_channel(m, u, s))
+                _w = mem.set_byte_unchecked(b.target, o + c, (v * la + 0.5) as int)
+            }
+        }
+    }
+}
+
+_unit(v: float) -> float {
+    if v < 0.0 { return 0.0 }
+    if v > 1.0 { return 1.0 }
+    return v
+}
+
+_blend_number(mode: string) -> int {
+    if mode == "multiply" { return 1 }
+    if mode == "screen" { return 2 }
+    if mode == "overlay" { return 3 }
+    if mode == "darken" { return 4 }
+    if mode == "lighten" { return 5 }
+    if mode == "color-dodge" { return 6 }
+    if mode == "color-burn" { return 7 }
+    if mode == "hard-light" { return 8 }
+    if mode == "soft-light" { return 9 }
+    if mode == "difference" { return 10 }
+    if mode == "exclusion" { return 11 }
+    return 0
+}
+
+// B(u, s) for one channel, 0..1: `u` under, `s` the layer's.
+_blend_channel(m: int, u: float, s: float) -> float {
+    if m == 1 { return u * s }
+    if m == 2 { return u + s - u * s }
+    if m == 3 { return _hard_light(s, u) }
+    if m == 4 { if u < s { return u } return s }
+    if m == 5 { if u > s { return u } return s }
+    if m == 6 {
+        if u <= 0.0 { return 0.0 }
+        if u >= 1.0 - s { return 1.0 }
+        return u / (1.0 - s)
+    }
+    if m == 7 {
+        if u >= 1.0 { return 1.0 }
+        if 1.0 - u >= s { return 0.0 }
+        return 1.0 - (1.0 - u) / s
+    }
+    if m == 8 { return _hard_light(u, s) }
+    if m == 9 {
+        if s <= 0.5 { return u - (1.0 - 2.0 * s) * u * (1.0 - u) }
+        d = math.sqrt(u)
+        if u <= 0.25 { d = ((16.0 * u - 12.0) * u + 4.0) * u }
+        return u + (2.0 * s - 1.0) * (d - u)
+    }
+    if m == 10 { if u > s { return u - s } return s - u }
+    if m == 11 { return u + s - 2.0 * u * s }
+    return s
+}
+_hard_light(u: float, s: float) -> float {
+    if s <= 0.5 { return 2.0 * u * s }
+    return 1.0 - 2.0 * (1.0 - u) * (1.0 - s)
 }
 
 // Composite the innermost layer onto what is under it at `alpha`, and put
