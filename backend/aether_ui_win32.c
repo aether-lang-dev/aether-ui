@@ -281,6 +281,7 @@ typedef struct {
     wchar_t* font_family;     // face name for apply_font (owned; NULL default)
     char* font_family_u8;     // utf8 twin for driver readback (owned)
     int placed;               // a zstack's child at place_x, place_y (zstack_place), not filling it
+    long long raised;      // zstack_raise: its place in the order (w32_z_key), 0 when never
     int place_x, place_y;
     int click_through;        // the pointer passes through it (set_click_through)
     int face;                 // a button's face: the widget it shows in place of its caption (set_child)
@@ -597,6 +598,11 @@ static int w32_pinch_wheel(HWND under, WPARAM wp, POINT screen); /* fwd; on_pinc
 static void w32_static_set_bitmap(HWND hwnd, HBITMAP bmp);
 static void w32_image_apply_fill(int handle);
 static void w32_image_release(int handle);
+static long long w32_z_key(HWND hwnd);
+static void w32_set_alpha(HWND hwnd, double v);
+static int w32_holds_native_view(HWND hwnd);
+static void w32_canvas_over_engine(HWND hwnd, int over);
+static void w32_canvases_shown(HWND top);
 static int w32_click_through(HWND hwnd);   // the pointer passes through it (set_click_through)
 static void w32_relayout_parent(Widget* w);
 static void w32_flush_layout(void);
@@ -1873,10 +1879,11 @@ static void stack_do_layout(HWND stack_hwnd) {
         // raised in creation (handle) order, so the newest ends on top, and
         // clip their lower siblings, so the panel never paints over the
         // label again. Handles are monotonic, so this is stable across
-        // layouts however the enumeration reads afterwards.
+        // layouts however the enumeration reads afterwards. A child that was
+        // raised (zstack_raise) keeps the place that gave it.
         for (int i = 1; i < nchildren; i++) {
             HWND hv = children[i]; int j = i - 1;
-            while (j >= 0 && handle_for_hwnd(children[j]) > handle_for_hwnd(hv)) {
+            while (j >= 0 && w32_z_key(children[j]) > w32_z_key(hv)) {
                 children[j + 1] = children[j]; j--;
             }
             children[j + 1] = hv;
@@ -1887,6 +1894,13 @@ static void stack_do_layout(HWND stack_hwnd) {
                 SetWindowLongPtrW(children[i], GWL_STYLE, st | WS_CLIPSIBLINGS);
             SetWindowPos(children[i], HWND_TOP, 0, 0, 0, 0,
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+        // A canvas over an engine's panel lets the engine's picture through.
+        int engine_under = 0;
+        for (int i = 0; i < nchildren; i++) {
+            Widget* cw = widget_at(handle_for_hwnd(children[i]));
+            if (cw && cw->kind == WK_CANVAS) w32_canvas_over_engine(children[i], engine_under);
+            else if (!engine_under) engine_under = w32_holds_native_view(children[i]);
         }
         for (int i = 0; i < nchildren; i++) {
             Widget* cw = widget_at(handle_for_hwnd(children[i]));
@@ -7073,6 +7087,14 @@ void aether_ui_zstack_place(int handle, int x, int y) {
     w32_request_layout(parent);
 }
 
+// Where a zstack's child comes in its order: by when it was made, or, once
+// raised, above all there were then and below any made since.
+static long long w32_z_key(HWND hwnd) {
+    int handle = handle_for_hwnd(hwnd);
+    Widget* w = widget_at(handle);
+    return w && w->raised ? w->raised : (long long)handle << 32;
+}
+
 // zstack_raise: the top of the parent's z-order, which is also where a child
 // goes when it is added.
 void aether_ui_zstack_raise(int handle) {
@@ -7081,6 +7103,8 @@ void aether_ui_zstack_raise(int handle) {
     HWND parent = GetAncestor(w->hwnd, GA_PARENT);
     Widget* pw = widget_at(handle_for_hwnd(parent));
     if (!pw || pw->kind != WK_ZSTACK) return;
+    static unsigned raises = 0;
+    w->raised = ((long long)widget_count << 32) | ++raises;
     if (!GetWindow(w->hwnd, GW_HWNDPREV)) return;
     SetWindowPos(w->hwnd, HWND_TOP, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -8813,6 +8837,7 @@ static void w32_present_opacity(Widget* w, double v);
 // top-level (WM_WINDOWPOSCHANGED with SWP_SHOWWINDOW, whichever path
 // showed it) settles what its widgets are owed.
 static void w32_settle_owed_opacity(HWND top) {
+    w32_canvases_shown(top);
     for (int i = 1; i <= widget_count; i++) {
         Widget* w = widget_at(i);
         if (!w || !w->opacity_owed || w->dead || !IsWindow(w->hwnd)) continue;
@@ -8822,7 +8847,7 @@ static void w32_settle_owed_opacity(HWND top) {
         // layered at full alpha, ready to tween.
         double v = (w->styled_opacity_enc > 0) ? (w->styled_opacity_enc - 1) / 100.0 : 1.0;
         w32_make_layered(w->hwnd);
-        SetLayeredWindowAttributes(w->hwnd, 0, (BYTE)(v * 255.0), LWA_ALPHA);
+        w32_set_alpha(w->hwnd, v);
     }
 }
 
@@ -11751,7 +11776,7 @@ static void CALLBACK w32_opacity_tween_proc(HWND hwnd, UINT msg,
         double v = w->tr_from + (w->tr_to - w->tr_from) * e;
         if (IsWindow(w->hwnd)) {
             w32_make_layered(w->hwnd);
-            SetLayeredWindowAttributes(w->hwnd, 0, (BYTE)(v * 255.0), LWA_ALPHA);
+            w32_set_alpha(w->hwnd, v);
         }
         if (t >= 1.0) {
             KillTimer(NULL, id);
@@ -11809,7 +11834,7 @@ static void w32_present_opacity(Widget* w, double v) {
     if (top && !IsWindowVisible(top)) { w->opacity_owed = 1; return; }
     if (w32_is_child(w->hwnd) && !w32_child_layers()) return;   // cannot be shown see-through here
     w32_make_layered(w->hwnd);
-    SetLayeredWindowAttributes(w->hwnd, 0, (BYTE)(v * 255.0), LWA_ALPHA);
+    w32_set_alpha(w->hwnd, v);
 }
 
 static void w32_apply_opacity(Widget* w, double v) {
@@ -13316,6 +13341,9 @@ typedef struct {
     double* paint_clip_rects;
     int paint_clip_count;
     int paint_clip_cap;
+    int over_engine;       // it lies over a native view (w32_canvas_over_engine)
+    int layered;           // and is a layer of its own, once its window has been shown
+    int alpha;             // with this opacity, 0..255
 } Canvas;
 
 static Canvas* canvases = NULL;
@@ -13512,6 +13540,24 @@ static LRESULT CALLBACK native_view_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPA
                 }
             }
             return 1;
+        case WM_PRINTCLIENT: {
+            // The driver's picture of a window that is not on screen: the
+            // engine's frame, which the app gives (on_native_view_pixels).
+            RECT r;
+            GetClientRect(hwnd, &r);
+            const unsigned char* f = aether_ui_native_view_frame(
+                native_view_id_for_hwnd(hwnd), r.right, r.bottom);
+            size_t n = (size_t)r.right * (size_t)r.bottom * 4;
+            unsigned char* px = f && n ? (unsigned char*)malloc(n) : NULL;
+            if (!px) return 0;
+            for (size_t i = 0; i < n; i += 4) {
+                px[i] = f[i + 2]; px[i + 1] = f[i + 1]; px[i + 2] = f[i]; px[i + 3] = 255;
+            }
+            BITMAPINFO bi = {{ sizeof(BITMAPINFOHEADER), r.right, -r.bottom, 1, 32, BI_RGB }};
+            StretchDIBits((HDC)wp, 0, 0, r.right, r.bottom, 0, 0, r.right, r.bottom, px, &bi, DIB_RGB_COLORS, SRCCOPY);
+            free(px);
+            return 0;
+        }
         case WM_PAINT: {
             // Validate without drawing: Windows stops asking, and whatever
             // was presented stays on screen. (The erase above has already
@@ -13563,9 +13609,11 @@ int aether_ui_native_view_create_impl(int width, int height) {
     ensure_win_init();
     if (width  <= 0) width  = 1;
     if (height <= 0) height = 1;
+    // Made with no area, so that the layout giving it one is a change of size
+    // and realizes it: one laid out at just what was asked for never was.
     HWND h = CreateWindowExW(0, NATIVE_VIEW_CLASS, L"",
         WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
-        0, 0, width, height, widget_holder, NULL, GetModuleHandleW(NULL), NULL);
+        0, 0, 0, 0, widget_holder, NULL, GetModuleHandleW(NULL), NULL);
     if (!h) return 0;
     if (native_view_count >= native_view_cap) {
         native_view_cap = native_view_cap == 0 ? 4 : native_view_cap * 2;
@@ -16963,6 +17011,139 @@ static void canvas_replay_gdiplus(Canvas* cv, GpGraphics* base, int start, int e
     #undef GRP_MAX
 }
 
+/* --- A canvas over an engine's panel --------------------------------------
+ * A child window covers its siblings, so a canvas laid over a native view in a
+ * zstack hid the engine's picture behind its backdrop. There it is a layered
+ * child with its own alpha (UpdateLayeredWindow), which the compositor blends
+ * over what the engine presents, a flip-model swapchain or plain GDI; the
+ * order, the clipping and the moves stay the window tree's. Where a child
+ * cannot be layered (w32_child_layers) it stays opaque.
+ * ------------------------------------------------------------------------- */
+static int w32_holds_native_view(HWND hwnd) {
+    Widget* w = widget_at(handle_for_hwnd(hwnd));
+    if (w && w->kind == WK_NATIVE_VIEW) return 1;
+    for (HWND c = GetWindow(hwnd, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT))
+        if (w32_holds_native_view(c)) return 1;
+    return 0;
+}
+
+/* The canvas's picture with its alpha, premultiplied, in a DC of its own (its
+ * bitmap goes with canvas_layer_free). NULL when it cannot be made. */
+static HDC canvas_layer(HWND hwnd, Canvas* cv, int width, int height, HBITMAP* bmp, HGDIOBJ* old) {
+    if (width <= 0 || height <= 0) return NULL;
+    BITMAPINFO bi = {{ sizeof(BITMAPINFOHEADER), width, -height, 1, 32, BI_RGB }};
+    unsigned char* px = NULL;
+    HDC mem = CreateCompatibleDC(NULL);
+    *bmp = mem ? CreateDIBSection(mem, &bi, DIB_RGB_COLORS, (void**)&px, NULL, 0) : NULL;
+    if (!*bmp || !px) { if (mem) DeleteDC(mem); return NULL; }
+    ensure_gdiplus();
+    memset(px, 0, (size_t)width * (size_t)height * 4);
+    void* pic = NULL;
+    GpGraphics* g = NULL;
+    if (GdipCreateBitmapFromScan0(width, height, width * 4, GDIP_FMT_32BPP_PARGB, px, &pic) == 0 && pic) {
+        if (GdipGetImageGraphicsContext(pic, &g) == 0 && g) {
+            COLORREF own;
+            unsigned wash = 0;
+            if (w32_own_ground(widget_at(handle_for_hwnd(hwnd)), &own))
+                wash = 0xFF000000u | ((unsigned)GetRValue(own) << 16) | ((unsigned)GetGValue(own) << 8) | GetBValue(own);
+            canvas_replay_gdiplus(cv, g, 0, cv->cmd_count, 0.0, 0.0, width, height, wash);
+            GdipFlush(g, 1 /* FlushIntentionSync */);
+            GdipDeleteGraphics(g);
+        }
+        GdipDisposeImage(pic);
+    }
+    *old = SelectObject(mem, *bmp);
+    return mem;
+}
+static void canvas_layer_free(HDC mem, HBITMAP bmp, HGDIOBJ old) {
+    SelectObject(mem, old);
+    DeleteObject(bmp);
+    DeleteDC(mem);
+}
+
+static void canvas_present_layer(HWND hwnd, Canvas* cv) {
+    if (!cv->layered) return;
+    RECT r;
+    GetClientRect(hwnd, &r);
+    HBITMAP bmp;
+    HGDIOBJ old;
+    HDC mem = canvas_layer(hwnd, cv, r.right, r.bottom, &bmp, &old);
+    if (!mem) return;
+    /* A press goes through a layered window where its alpha is 0. The canvas
+     * has the pointer all over, as on the other backends: nothing drawn is an
+     * alpha of 1 in 255. */
+    if (!w32_click_through(hwnd)) {
+        DIBSECTION d;
+        GdiFlush();
+        if (GetObjectW(bmp, sizeof d, &d)) {
+            unsigned* p = (unsigned*)d.dsBm.bmBits;
+            for (size_t i = 0, n = (size_t)r.right * (size_t)r.bottom; i < n; i++)
+                if (!(p[i] >> 24)) p[i] = 0x01000000u;
+        }
+    }
+    SIZE size = { r.right, r.bottom };
+    POINT from = { 0, 0 };
+    BLENDFUNCTION how = { AC_SRC_OVER, 0, (BYTE)cv->alpha, AC_SRC_ALPHA };
+    UpdateLayeredWindow(hwnd, NULL, NULL, &size, mem, &from, 0, &how, ULW_ALPHA);
+    canvas_layer_free(mem, bmp, old);
+    cv->last_paint_w = r.right;
+    cv->last_paint_h = r.bottom;
+    cv->last_paint_count = cv->cmd_count;
+    cv->last_paint_area = r.right * r.bottom;
+    cv->last_clip_area = 0;
+    cv->paint_clip_count = 0;
+    cv->full_paints++;
+}
+
+static void w32_canvas_over_engine(HWND hwnd, int over) {
+    int id = canvas_id_for_hwnd(hwnd);
+    if (!id || canvases[id - 1].over_engine == over) return;
+    Canvas* cv = &canvases[id - 1];
+    if (over && !w32_child_layers()) return;
+    cv->over_engine = over;
+    Widget* w = widget_at(handle_for_hwnd(hwnd));
+    int faded = w && w->styled_opacity_enc > 0;
+    cv->alpha = faded ? (int)((w->styled_opacity_enc - 1) * 2.55 + 0.5) : 255;
+    /* The style is taken off first: a window given one uniform alpha cannot
+     * be given a picture's until it is set again. */
+    LONG ex = GetWindowLongW(hwnd, GWL_EXSTYLE) & ~WS_EX_LAYERED;
+    SetWindowLongW(hwnd, GWL_EXSTYLE, ex);
+    cv->layered = 0;
+    if (over) {
+        w32_canvases_shown(GetAncestor(hwnd, GA_ROOT));
+    } else if (faded) {
+        SetWindowLongW(hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED);
+        SetLayeredWindowAttributes(hwnd, 0, (BYTE)cv->alpha, LWA_ALPHA);
+    }
+    InvalidateRect(hwnd, NULL, TRUE);
+}
+
+/* The canvases over an engine's panel in `top` are made layers, once it is
+ * shown: a child layered before that never appears (see
+ * w32_settle_owed_opacity, which calls this at every show). */
+static void w32_canvases_shown(HWND top) {
+    if (!IsWindowVisible(top)) return;
+    for (int i = 0; i < canvas_count; i++) {
+        Canvas* cv = &canvases[i];
+        if (!cv->over_engine || cv->layered || !IsWindow(cv->hwnd)) continue;
+        if (GetAncestor(cv->hwnd, GA_ROOT) != top) continue;
+        SetWindowLongW(cv->hwnd, GWL_EXSTYLE, GetWindowLongW(cv->hwnd, GWL_EXSTYLE) | WS_EX_LAYERED);
+        cv->layered = 1;
+        canvas_present_layer(cv->hwnd, cv);
+    }
+}
+
+/* The opacity v (0..1) of a window that is layered. */
+static void w32_set_alpha(HWND hwnd, double v) {
+    int id = canvas_id_for_hwnd(hwnd);
+    if (id && canvases[id - 1].over_engine) {
+        canvases[id - 1].alpha = (int)(v * 255.0);
+        canvas_present_layer(hwnd, &canvases[id - 1]);
+        return;
+    }
+    SetLayeredWindowAttributes(hwnd, 0, (BYTE)(v * 255.0), LWA_ALPHA);
+}
+
 static void canvas_paint(HWND hwnd, HDC hdc, int width, int height) {
     int id = canvas_id_for_hwnd(hwnd);
     if (id == 0) return;
@@ -17184,6 +17365,23 @@ static LRESULT CALLBACK canvas_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             HDC hdc = printing ? (HDC)wp : BeginPaint(hwnd, &ps);
             RECT r;
             GetClientRect(hwnd, &r);
+            int over = canvas_id_for_hwnd(hwnd);
+            if (over && canvases[over - 1].over_engine) {
+                Canvas* cv = &canvases[over - 1];
+                HBITMAP bmp;
+                HGDIOBJ old;
+                HDC mem = printing ? canvas_layer(hwnd, cv, r.right, r.bottom, &bmp, &old) : NULL;
+                if (mem) {
+                    BLENDFUNCTION how = { AC_SRC_OVER, 0, (BYTE)cv->alpha, AC_SRC_ALPHA };
+                    AlphaBlend(hdc, 0, 0, r.right, r.bottom, mem, 0, 0, r.right, r.bottom, how);
+                    canvas_layer_free(mem, bmp, old);
+                }
+                if (!printing) {
+                    EndPaint(hwnd, &ps);
+                    canvas_present_layer(hwnd, cv);
+                }
+                return 0;
+            }
             canvas_paint(hwnd, hdc, r.right - r.left, r.bottom - r.top);
             if (!printing) EndPaint(hwnd, &ps);
             return 0;

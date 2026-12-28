@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """redbox.py PNG BX:BY:BW:RW X:Y:W:H ... -- how many red pixels (the demo's floating box, #d82626)
 lie in each box, one count a line. With BOX_COLOR=rrggbb in the environment, the pixels
-within 24 of that colour in each channel instead. With BOX_RUN=1, how many pixel rows
+within 24 of that colour in each channel instead (or --color=rrggbb before the PNG:
+cmd.exe, which runs a spec's commands on Windows, sets no variable in front). With BOX_RUN=1, how many pixel rows
 of the box hold an unbroken run of dark ink (darker than mid-grey, as ink.py reads it)
 across 60% of its width: a line drawn under some text (an underline), which no row
 through letters is.
@@ -18,6 +19,10 @@ import os
 import struct
 import sys
 import zlib
+
+
+if len(sys.argv) > 1 and sys.argv[1].startswith("--color="):
+    os.environ["BOX_COLOR"] = sys.argv.pop(1)[8:]
 
 
 def read_png(path):

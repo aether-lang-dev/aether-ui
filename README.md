@@ -313,7 +313,7 @@ a live window has "a life of its own" that ends on an external event, so only
 | Grid        | `grid(cols, rspace, cspace) { ... }` (children fill it row by row; `equal_cells()` for a keypad), or `ui.root_grid(...)` + `grid_place(...)` | GtkGrid   | NSGridView              | AetherUIGrid (custom)      |
 | Menu bar    | `ui.menu_bar()` + `menu()` + `menu_item()`     | GMenu / GActionMap | NSMenu                  | HMENU (CreateMenu/SetMenu) |
 | GPU view    | `ui.gpuview_create(w, h)` (#92)                | GtkGLArea          | NSOpenGLView            | not yet (reports 0)        |
-| Native view | `ui.native_view(w, h)` (#193)                  | not yet (reports 0) | not yet (reports 0)    | child HWND, handle handed to the app |
+| Native view | `ui.native_view(w, h)` (#193)                  | not here: frame view | NSView with a CAMetalLayer | child HWND, handle handed to the app |
 | Frame view  | `ui.frame_view(w, h)`                          | an engine's shared GPU images, drawn with no copy | not here: native view | not here: native view |
 | Tabs        | `ui.tabs() { tab("title") { … } }`, `tab_remove`, `tab_move`, `tab_set_title` | GtkStackSwitcher + GtkStack | NSTabView      | button strip over a page zstack |
 | SplitView   | `ui.splitview("h") { pane1 pane2 }`            | GtkPaned           | NSSplitView             | own divider band, mouse-capture drag |
@@ -345,11 +345,17 @@ if ui.native_view_available() == 1 {
 }
 ```
 
-**Ask `native_view_available()` first**, as with `gpuview`: win32 answers 1
-today and the others answer 0, and an app that checks keeps its software path
-instead of showing a rectangle nobody presents into. `native_view_kind()` says
-what the handle is (1 = Win32 `HWND`), because an engine has to know what to
-pass to its platform surface call.
+**Ask `native_view_available()` first**, as with `gpuview`: Windows, macOS and
+Android answer 1; GTK4 answers 0, and there a frame view takes the engine's
+finished frames. `native_view_kind()` says what the handle is, because an engine
+has to know what to pass to its platform surface call.
+
+**Draw over it with a canvas.** In a `zstack`, a canvas after the view is clear
+where nothing is drawn, half-clear drawing is blended over the engine's picture,
+and it takes the pointer. Such panels can overlap, be moved (`zstack_place`) and
+be raised (`zstack_raise`): `examples/enginepanel_demo`. On Windows this needs a
+manifest that names Windows 8 or later, which Aether's own does from 0.1038.0;
+without one the canvas is opaque and hides the picture.
 
 **Take the handle in the realize hook, not after `native_view()`.** There is
 no window to present into until the layout has placed one; realize fires on

@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A canvas over an engine's panel is clear on Windows too.** In a zstack, a
+  canvas over a `native_view` hid the engine's picture behind its own ground; it
+  now lets it through and blends over it, as on macOS, and still takes the
+  pointer. The program's manifest must name Windows 8 or later (Aether's does
+  from 0.1038.0). A headless `/screenshot` there shows the frame that
+  `on_native_view_pixels` gives. `examples/enginepanel_demo` shows overlapping
+  panels, raised and moved, on every desktop. Asked for by Schevana.
 - **A frame view's pixels over the driver**: `GET /frameview/{id}/pixel?x=&y=`
   (`uidriver.frame_view_pixel`, `frame_view_size`) reads the frame on show,
   shared or copied, as `/gpuview/{id}/pixel` does a GPU view's.
@@ -1098,6 +1105,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A raised panel stays raised on Windows.** Any later layout, moving the
+  panel among them, put a zstack's children back in the order they were made.
+- **A native view realizes on Windows when it is laid out at just the size asked
+  for.** `on_native_view_realize` never fired then.
+- **A macOS screenshot stacks overlapping engine views as the screen does**: it
+  painted them in the order they were made, not from the back.
 - **The Android backend compiles again**: a method was declared
   twice in it.
 - **A canvas that has not been painted has its size for the driver on GTK4 and

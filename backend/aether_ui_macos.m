@@ -13494,12 +13494,10 @@ static void aeui_paint_over(CGContextRef cg, NSView* root, int ch, NSView* gv, C
     }
 }
 
-static void aeui_composite_gpu_views(CGContextRef cg, NSView* root, int ch) {
+static void aeui_composite_gpu_view(CGContextRef cg, NSView* root, int ch, NSView* gv) {
     for (int gid = 1; gid <= gpu_state_count; gid++) {
         GpuState* st = get_gpu_state(gid);
-        if (!st) continue;
-        NSView* gv = (__bridge NSView*)aether_ui_get_widget(st->widget_handle);
-        if (!gv || [gv isHiddenOrHasHiddenAncestor] || ![gv isDescendantOf:root]) continue;
+        if (!st || (__bridge NSView*)aether_ui_get_widget(st->widget_handle) != gv) continue;
         int fw = 0, fh = 0;
         unsigned char* px = aeui_gpu_frame_rgba(gid, &fw, &fh);
         if (!px) continue;
@@ -13523,15 +13521,12 @@ static void aeui_composite_gpu_views(CGContextRef cg, NSView* root, int ch) {
 /* A native view's frame is the engine's (#193): asked of the app's
  * on_native_view_pixels closure, painted where the panel lies, and what lies
  * over it painted again. */
-static void aeui_composite_native_views(CGContextRef cg, NSView* root, int ch) {
-    for (int vid = 1; vid <= native_view_count; vid++) {
-        NativeViewState* st = native_view_at(vid);
-        if (!st || !st->realized) continue;
-        NSView* nv = (__bridge NSView*)aether_ui_get_widget(st->widget_handle);
-        if (!nv || [nv isHiddenOrHasHiddenAncestor] || ![nv isDescendantOf:root]) continue;
+static void aeui_composite_native_view(CGContextRef cg, NSView* root, int ch, AetherNativeView* nv) {
+    NativeViewState* st = native_view_at(nv.viewId);
+    if (st && st->realized) {
         int fw = st->width, fh = st->height;
-        const unsigned char* px = aether_ui_native_view_frame(vid, fw, fh);
-        if (!px) continue;
+        const unsigned char* px = aether_ui_native_view_frame(nv.viewId, fw, fh);
+        if (!px) return;
         CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
         CGDataProviderRef dp = CGDataProviderCreateWithData(NULL, px, (size_t)fw * (size_t)fh * 4, NULL);
         CGImageRef img = CGImageCreate((size_t)fw, (size_t)fh, 8, 32, (size_t)fw * 4, cs,
@@ -13546,6 +13541,15 @@ static void aeui_composite_native_views(CGContextRef cg, NSView* root, int ch) {
         }
         aeui_paint_over(cg, root, ch, nv, at);
     }
+}
+
+/* Every such view under `v`, the furthest back first, so one that lies over
+ * another is painted after it, in whichever order they were made. */
+static void aeui_composite_engine_views(CGContextRef cg, NSView* root, int ch, NSView* v) {
+    if ([v isHidden]) return;
+    if ([v isKindOfClass:[AetherNativeView class]]) aeui_composite_native_view(cg, root, ch, (AetherNativeView*)v);
+    else if ([v isKindOfClass:[NSOpenGLView class]]) aeui_composite_gpu_view(cg, root, ch, v);
+    for (NSView* sub in [v subviews]) aeui_composite_engine_views(cg, root, ch, sub);
 }
 
 static int hook_screenshot_png(unsigned char** out_data, size_t* out_len) {
@@ -13579,8 +13583,7 @@ static int hook_screenshot_png(unsigned char** out_data, size_t* out_len) {
                     CGContextFillRect(cg, CGRectMake(0, 0, w, h));
                 }
                 [pres renderInContext:cg];
-                aeui_composite_gpu_views(cg, v, h);
-                aeui_composite_native_views(cg, v, h);
+                aeui_composite_engine_views(cg, v, h, v);
                 CGImageRef img = CGBitmapContextCreateImage(cg);
                 CGContextRelease(cg);
                 if (img) {

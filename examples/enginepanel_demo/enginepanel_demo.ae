@@ -1,0 +1,105 @@
+// Aether UI engine panels: an engine's picture under an app's own drawing, in
+// panels that overlap, move and are raised, as the windows of a desktop drawn
+// inside one window do.
+//
+// Each panel is a zstack of two: the engine's view, and a clear canvas over it
+// for what the app writes on the picture and for the pointer. The canvas has a
+// solid mark and a half-clear one, so the picture is seen beside the first and
+// through the second.
+//
+// The engine's view is a native_view where the platform has a window to give
+// (macOS, Windows, Android), else a frame_view that takes finished frames
+// (GTK4). There is no engine here: a frame is one colour. A native view's is
+// given to the driver alone (on_native_view_pixels), so on a real screen those
+// panels are blank; ae3d's vkpass is an engine that fills them.
+import ui
+import ui (Widget, window, vstack, hstack, zstack, zstack_place, zstack_raise, text, btn, weight, width, height, bg_color,
+    canvas_create, canvas_fill_rect, canvas_redraw, canvas_on_click, native_view, native_view_available, native_view_handle,
+    on_native_view_realize, on_native_view_pixels, frame_view, frame_view_available, frame_view_pixels, on_frame_view_realize,
+    on_frame_view_resize, enable_test_server, ui_state_s, ui_set_s, bind_text)
+import std.os (os_getenv)
+
+extern calloc(count: int, size: int) -> ptr
+extern free(p: ptr)
+
+// One frame, w by h, of the colour 0xRRGGBB, for the caller to free.
+frame_of(colour: int, w: int, h: int) -> ptr {
+    frame = calloc(w * h, 4)
+    p = frame as byte[]
+    for (i = 0; i < w * h * 4; i += 4) {
+        p[i] = colour >> 16
+        p[i + 1] = (colour >> 8) & 255
+        p[i + 2] = colour & 255
+        p[i + 3] = 255
+    }
+    return frame
+}
+
+// The engine's view, showing `colour`. A native view's frame is asked for
+// again and again and is kept.
+engine(_ctx: ptr, colour: int) {
+    if native_view_available() == 1 {
+        view = native_view(_ctx, 200, 120)
+        on_native_view_realize(view) callback |_w: int, _h: int| { _panel = native_view_handle(view) }
+        kept = frame_of(colour, 1, 1)
+        kept_w = 1
+        kept_h = 1
+        on_native_view_pixels(view) callback |w: int, h: int| {
+            if w != kept_w || h != kept_h {
+                free(kept)
+                kept = frame_of(colour, w, h)
+                kept_w = w
+                kept_h = h
+            }
+            return kept
+        }
+    } else if frame_view_available() == 1 {
+        view = frame_view(_ctx, 200, 120)
+        show = |w: int, h: int| {
+            frame = frame_of(colour, w, h)
+            _shown = frame_view_pixels(view, frame, w, h)
+            free(frame)
+        }
+        on_frame_view_realize(view) callback |w: int, h: int| { call(show, w, h) }
+        on_frame_view_resize(view) callback |w: int, h: int| { call(show, w, h) }
+    }
+}
+
+// A panel on the desk: the engine's view, and the canvas over it.
+panel(desk: Widget, name: string, colour: int, said: ptr) -> Widget {
+    p = zstack(desk as int) {
+        width(200)
+        height(120)
+        engine(colour)
+        over = canvas_create(200, 120)
+        canvas_fill_rect(over, 10.0, 10.0, 40.0, 30.0, 1.0, 0.0, 1.0, 1.0)
+        canvas_fill_rect(over, 60.0, 10.0, 40.0, 30.0, 1.0, 1.0, 1.0, 0.5)
+        canvas_redraw(over)
+        canvas_on_click(over) callback |x: float, y: float| { ui_set_s(said, "${name} pressed at ${x} ${y}") }
+    }
+    return p
+}
+
+main() {
+    window("engine panels", 420, 340) {
+        if native_view_available() == 0 && frame_view_available() == 0 {
+            text("no panel for an engine on this backend")
+        } else {
+            said = ui_state_s("not pressed")
+            bind_text(text(""), said)
+            row = hstack(8) { }
+            desk = zstack() {
+                weight(1)   // it holds placed panels, which give it no height
+                vstack(0) { bg_color(0.13, 0.14, 0.2, 1.0) }
+            }
+            blue = panel(desk, "blue", 0x1050D0, said)
+            orange = panel(desk, "orange", 0xD05010, said)
+            zstack_place(blue, 20, 20)
+            zstack_place(orange, 120, 80)
+            btn(row as int, "raise blue") callback { zstack_raise(blue) }
+            btn(row as int, "raise orange") callback { zstack_raise(orange) }
+            btn(row as int, "move blue") callback { zstack_place(blue, 60, 100) }
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}

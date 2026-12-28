@@ -1,0 +1,88 @@
+// spec_enginepanel_demo.ae: an engine's picture under a canvas, in panels that
+// overlap, are raised and are moved, read from the driver's screenshot: what
+// covers what, and what shows through.
+import std.spec
+import uidriver
+import std.string
+import std.os
+
+none_here() -> int { return string.contains(uidriver.get_body("/widgets"), "no panel for an engine") }
+
+f(id: int, name: string) -> int { return uidriver.widget_int_field_by_id(id, name) }
+
+// How much of a box is `colour`, in hundredths; the box is in the window's
+// units from the desk's corner. -1, and so a failure, where the
+// screenshot cannot be read.
+var g_dir = ""
+snap() {
+    _o, _e = os.exec("curl -s -o ${g_dir}/view.png ${uidriver.url_of("/screenshot")}")
+}
+share(colour: string, x: int, y: int, w: int, h: int) -> int {
+    desk = f(f(uidriver.widget_id_of("canvas", ""), "parent"), "parent")
+    bn = uidriver.widget_id_by_text("Under Remote Control")
+    banner = "${f(bn, "x")}:${f(bn, "y")}:${f(bn, "w")}:${f(1, "w")}"
+    got, _e = os.exec("python3 ../datagrid_demo/redbox.py --color=${colour} ${g_dir}/view.png ${banner} ${f(desk, "x") + x}:${f(desk, "y") + y}:${w}:${h}")
+    n, err = string.to_int(string.trim(got))
+    if string.length(err) > 0 { return -1 }
+    return n * 100 / (w * h)
+}
+most(colour: string, x: int, y: int, w: int, h: int, what: string) {
+    got = share(colour, x, y, w, h)
+    spec.assert_gt(got, 90, "${what}: ${got} percent")
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    // Here, not in /tmp, which Windows programs do not know.
+    dir, _me = os.exec("mktemp -d -p .")
+    g_dir = string.trim(dir)
+    snap()
+    absent = none_here() == 1
+
+    spec.describe(fw, "an engine's panel under a canvas") {
+        spec.it("shows the picture beside what the canvas draws, and through it") callback {
+            if absent {
+                println("      (no panel for an engine here: not checked)")
+            } else {
+                most("1050d0", 24, 70, 60, 40, "the picture")
+                most("ff00ff", 34, 34, 30, 20, "the canvas's solid mark")
+                most("88a8e8", 84, 34, 30, 20, "the picture through its half-clear one")
+            }
+        }
+        spec.it("is covered by the panel over it") callback {
+            if !absent {
+                most("d05010", 124, 124, 90, 14, "orange over blue")
+                most("ff00ff", 134, 94, 30, 20, "with its canvas")
+            }
+        }
+        spec.it("comes to the front when raised, its canvas with it") callback {
+            if !absent {
+                uidriver.click_widget(uidriver.widget_id_by_text("raise blue"))
+                snap()
+                most("1050d0", 124, 90, 90, 40, "blue over orange, whose mark was there")
+                most("ff00ff", 34, 34, 30, 20, "its own mark")
+                most("d05010", 230, 150, 80, 40, "the rest of orange")
+            }
+        }
+        spec.it("moves, its canvas with it, and leaves nothing behind") callback {
+            if !absent {
+                uidriver.click_widget(uidriver.widget_id_by_text("move blue"))
+                snap()
+                most("212433", 24, 24, 80, 50, "the desk where it was")
+                most("ff00ff", 74, 114, 30, 20, "its mark where it is")
+                most("88a8e8", 124, 114, 30, 20, "and the half-clear one")
+                most("1050d0", 64, 150, 150, 60, "its picture")
+                most("ff00ff", 134, 92, 30, 6, "and orange's mark, no longer covered above it")
+            }
+        }
+        spec.it("gives the canvas the pointer") callback {
+            if !absent {
+                uidriver.click(150.0, 100.0)
+                spec.assert_true(uidriver.wait_body_contains("/widgets", "blue pressed at 150", 30), "where nothing is drawn")
+            }
+        }
+    }
+    _r, _re = os.exec("rm -r ${g_dir}")
+    return spec.run_summary(fw)
+}

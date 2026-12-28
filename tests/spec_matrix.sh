@@ -232,6 +232,7 @@ SUITES=(
   "native_view|examples/native_view_demo|native_view_demo/spec_native_view_demo|"
   "settings|examples/settings_demo|settings_demo/spec_settings_demo|"
   "frame_view|examples/frame_view_demo|frame_view_demo/spec_frame_view_demo|"
+  "enginepanel|examples/enginepanel_demo|enginepanel_demo/spec_enginepanel_demo|"
   "tumbling_cube|apps/tumbling_cube|tumbling_cube/spec_tumbling_cube|AEVG_FREEZE=1"
   "font_picker|apps/font_picker|font_picker/spec_font_picker|"
   "lismusic|apps/LisMusic|LisMusic/spec_lismusic|LIS_OFFLINE=1"
