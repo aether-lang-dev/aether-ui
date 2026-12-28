@@ -49,33 +49,6 @@ ae_libs() {
         | grep -vxE -e '-laether|-lm|-pthread' | tr '\n' ' '
 }
 
-# Contrib archives: `ae cflags --libs` can't emit these (ae doesn't see the
-# program's import graph — upstream ask aether#1201), and aeb knows via the
-# app's .build.ae — but build.sh must detect them itself. Grep the app's dir
-# for contrib imports and link the matching installed archives.
-CONTRIB_LIBS=""
-if grep -rqs "import contrib.sqlite" "$(dirname "$SOURCE")"; then
-    # The aether archive wraps the real sqlite3 — link both.
-    CONTRIB_LIBS="$CONTRIB_LIBS -laether_sqlite -lsqlite3"
-fi
-if grep -rqs "import contrib.avcodec" "$(dirname "$SOURCE")"; then
-    # Same shape as sqlite: our shim archive plus FFmpeg's own libraries.
-    # swscale does the RGBA conversion and avutil carries the frame helpers,
-    # so all four are needed together.
-    CONTRIB_LIBS="$CONTRIB_LIBS -laether_avcodec -lavcodec -lavformat -lavutil -lswscale -lswresample"
-fi
-# ae2d.gl calls OpenGL, and says what that links in its own `when
-# target.platform` lines, which `ae build` and aeb read and this script does
-# not. macOS already has it (the backend links the OpenGL framework); Windows
-# also needs the functions its opengl32 does not export (deps/ae2d/ae2d/gl_win32.c).
-if grep -rqs "import ae2d.gl" "$(dirname "$SOURCE")"; then
-    case "$(uname -s)" in
-        Darwin) ;;
-        MINGW*|MSYS*|CYGWIN*) CONTRIB_LIBS="$CONTRIB_LIBS $SCRIPT_DIR/deps/ae2d/ae2d/gl_win32.c -lopengl32" ;;
-        *) CONTRIB_LIBS="$CONTRIB_LIBS -lGL" ;;
-    esac
-fi
-
 # A missing source used to reach aetherc and come back as a bare "Error opening
 # input file: No such file or directory", with no hint that the tree is one
 # directory per example. Say which path was tried, and name the real one when a
@@ -116,6 +89,31 @@ case "$SOURCE" in
         AETHER_LIB_DIR="${AETHER_LIB_DIR:+$AETHER_LIB_DIR:}$SCRIPT_DIR/deps/ae2d" "$AETHERC" "$SOURCE" "$C_FILE" ;;
 esac
 EXTRA_INCLUDES="${EXTRA_INCLUDES:-}"
+
+# The contrib modules and ae2d.gl say what they link in their own @link lines,
+# which `ae build` and aeb read and this script does not. What the program
+# reaches is in the C just written, however the import came (its own, a module
+# of its, or one that a link in its directory leads to), so ask that.
+CONTRIB_LIBS=""
+if grep -qE "\\bsqlite_[a-z_]+_raw *\\(" "$C_FILE"; then
+    # The aether archive wraps the real sqlite3 — link both.
+    CONTRIB_LIBS="$CONTRIB_LIBS -laether_sqlite -lsqlite3"
+fi
+if grep -qE "\\bavc_[a-z_]+_raw *\\(" "$C_FILE"; then
+    # Same shape as sqlite: our shim archive plus FFmpeg's own libraries.
+    # swscale does the RGBA conversion and avutil carries the frame helpers,
+    # so all four are needed together.
+    CONTRIB_LIBS="$CONTRIB_LIBS -laether_avcodec -lavcodec -lavformat -lavutil -lswscale -lswresample"
+fi
+# macOS already has OpenGL (the backend links the framework); Windows also
+# needs the functions its opengl32 does not export (deps/ae2d/ae2d/gl_win32.c).
+if grep -qE "\\bglCreateShader *\\(" "$C_FILE"; then
+    case "$(uname -s)" in
+        Darwin) ;;
+        MINGW*|MSYS*|CYGWIN*) CONTRIB_LIBS="$CONTRIB_LIBS $SCRIPT_DIR/deps/ae2d/ae2d/gl_win32.c -lopengl32" ;;
+        *) CONTRIB_LIBS="$CONTRIB_LIBS -lGL" ;;
+    esac
+fi
 
 # The AetherUIDriver control server is a listening socket, and must not ship in
 # a release binary, so it is OUT of the build by default, as it is on the aeb

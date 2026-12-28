@@ -13600,8 +13600,16 @@ static int hook_canvas_debug(int canvas_id, int* area, int* commands,
     if (!cs) return 1;
     if (area) *area = cs->last_paint_area;
     if (commands) *commands = cs->last_paint_count;
-    if (w) *w = cs->last_paint_w;
-    if (h) *h = cs->last_paint_h;
+    // Not painted yet: the size it has (made with, until it is laid out), as
+    // the other backends say. The area stays 0: there was no paint.
+    int pw = cs->last_paint_w, ph = cs->last_paint_h;
+    NSView* v = (__bridge NSView*)aether_ui_get_widget(aether_ui_canvas_get_widget(canvas_id));
+    if ((pw <= 0 || ph <= 0) && v) {
+        pw = (int)lround(v.bounds.size.width);
+        ph = (int)lround(v.bounds.size.height);
+    }
+    if (w) *w = pw;
+    if (h) *h = ph;
     return 0;
 }
 

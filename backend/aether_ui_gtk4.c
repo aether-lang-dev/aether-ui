@@ -13928,6 +13928,18 @@ static int hook_canvas_debug(int canvas_id, int* area, int* commands,
     *commands = cs->last_paint_count;
     *w = cs->last_paint_w;
     *h = cs->last_paint_h;
+    // Not painted yet (in a headless sheet, never): the size it has, else the
+    // one it was made at, so /canvas/{id}/pixel needs no w and h. The area
+    // stays 0, which says there was no paint.
+    GtkWidget* da = aether_ui_get_widget(aether_ui_canvas_get_widget(canvas_id));
+    if ((*w <= 0 || *h <= 0) && da) {
+        *w = gtk_widget_get_width(da);
+        *h = gtk_widget_get_height(da);
+        if (*w <= 0 || *h <= 0) {
+            *w = gtk_drawing_area_get_content_width(GTK_DRAWING_AREA(da));
+            *h = gtk_drawing_area_get_content_height(GTK_DRAWING_AREA(da));
+        }
+    }
     return 0;
 }
 

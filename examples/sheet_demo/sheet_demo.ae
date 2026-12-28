@@ -66,6 +66,7 @@ main() {
                 }
                 // Clicked or tabbed to, it hears the arrows itself.
                 cv = ui.canvas_create(120, 30)
+                ui.canvas_fill_rect(cv, 0.0, 0.0, 2000.0, 2000.0, 1.0, 0.0, 0.0, 1.0)
                 ui.canvas_on_key(cv, |k: string| { ui.set_text(drawn, "canvas: ${k}") })
             }
             sheet = sheet_create("Settings", 300, 200)

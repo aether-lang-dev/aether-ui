@@ -26,6 +26,7 @@
 //   UI_SPEC=sheet_demo/spec_sheet_demo tests/run_spec.sh
 import std.spec
 import uidriver
+import std.json
 import std.string
 import std.os
 
@@ -93,6 +94,20 @@ main() {
             // (A button takes no keyboard on an iPhone: the sheet's canvas has it.)
             at = uidriver.focused_widget()
             spec.assert_true(at == ok || at == uidriver.widget_id_last_of("canvas", ""), "something in the sheet: ${at}")
+        }
+
+        // Headless on GTK4 the sheet is never painted, and an unpainted canvas
+        // said it was 0 x 0 (found by Grove): a pixel in it could be asked for
+        // only with the size spelt out.
+        spec.it("a canvas in the sheet has its size, and a pixel without w and h") callback {
+            // The open sheet's: each opening makes its own.
+            c = uidriver.widget_int_field_by_id(uidriver.widget_id_last_of("canvas", ""), "canvas")
+            v, _e = json.parse(uidriver.get_body("/canvas/${c}/debug"))
+            w = uidriver.field_int(v, "w")
+            h = uidriver.field_int(v, "h")
+            spec.assert_true(w > 0 && h > 0, "its size: ${w} x ${h}")
+            p, _e2 = json.parse(uidriver.get_body("/canvas/${c}/pixel?x=${w - 2}&y=${h - 2}"))
+            spec.assert_eq(uidriver.field_int(p, "pixel"), 0xFFFF0000, "red to its far corner")
         }
 
         spec.it("an arrow reaches a focused canvas in the sheet") callback {

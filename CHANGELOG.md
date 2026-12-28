@@ -1079,6 +1079,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A canvas that has not been painted has its size for the driver on GTK4 and
+  AppKit too.** `/canvas/{id}/debug` said 0 x 0, so in a headless sheet on GTK4,
+  which is never painted, `/canvas/{id}/pixel` needed `w` and `h`. The area
+  stays 0 until there is a paint. Found by Grove.
+- **`build.sh` links SQLite, FFmpeg and OpenGL for a program that reaches them
+  through a module of its own**, in another directory or behind a link. It
+  looked for the import in the program's directory, and now asks the C it has
+  just made. Found by the moi ports.
 - **A textarea can be lower than 80** on GTK4 and AppKit. The 80 it opens at
   was a floor as well, so `set_height(area, 55)` left it 80 high, over what was
   under it; on GTK4 its scrollbar was a second floor, of 46. A height it is
