@@ -347,7 +347,7 @@ if ui.native_view_available() == 1 {
 
 **Ask `native_view_available()` first**, as with `gpuview`: Windows, macOS and
 Android answer 1; GTK4 answers 0, and there a frame view takes the engine's
-finished frames. `native_view_kind()` says what the handle is, because an engine
+finished frames; iOS answers 0 and has neither yet. `native_view_kind()` says what the handle is, because an engine
 has to know what to pass to its platform surface call.
 
 **Draw over it with a canvas.** In a `zstack`, a canvas after the view is clear
