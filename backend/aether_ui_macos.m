@@ -8645,6 +8645,7 @@ typedef struct {
     unsigned char* rb_buf;
     int rb_w, rb_h, rb_count;
     unsigned long rb_gen, gen;
+    int gone;              // its view is retired: nothing here is any use
 } CanvasState;
 
 static NSRecursiveLock* canvas_rb_lock(void);   // guards the readback bitmaps (below)
@@ -8657,12 +8658,25 @@ extern double floatarr_get_raw(void* arr, int i);
 
 static CanvasState* get_canvas_state(int canvas_id) {
     if (canvas_id < 1 || canvas_id > canvas_state_count) return NULL;
+    // An app may hold on to the id of a canvas it took away.
+    if (canvas_states[canvas_id - 1].gone) return NULL;
     return &canvas_states[canvas_id - 1];
+}
+
+// What one command owns: its text and font stack, its image buffer (unless it
+// is borrowed: #102, that one is the caller's) and its gradient stops.
+static void canvas_cmd_free(CanvasCmd* c) {
+    free(c->text);        c->text = NULL;
+    free(c->font_family); c->font_family = NULL;
+    if (!c->pixels_borrowed) free(c->pixels);
+    c->pixels = NULL;
+    free(c->stop_off);    c->stop_off = NULL;
+    free(c->stop_rgba);   c->stop_rgba = NULL;
 }
 
 static void canvas_add_cmd(int canvas_id, CanvasCmd cmd) {
     CanvasState* cs = get_canvas_state(canvas_id);
-    if (!cs) return;
+    if (!cs) { canvas_cmd_free(&cmd); return; }
     if (cs->count >= cs->capacity) {
         cs->capacity = cs->capacity == 0 ? 64 : cs->capacity * 2;
         cs->cmds = realloc(cs->cmds, sizeof(CanvasCmd) * cs->capacity);
@@ -10816,24 +10830,26 @@ void aether_ui_canvas_fill_radial_gradient_impl(int canvas_id,
     canvas_add_cmd(canvas_id, cmd);
 }
 
+// The canvas's view is retired: what was kept to paint it goes too, and a
+// pointer it holds is let go. The slot stays, marked, as ids are not reused.
+static void canvas_gone(int canvas_id) {
+    if (aeui_captured_canvas == canvas_id) aeui_release_capture();
+    CanvasState* cs = get_canvas_state(canvas_id);
+    if (!cs) return;
+    [canvas_rb_lock() lock];
+    for (int i = 0; i < cs->count; i++) canvas_cmd_free(&cs->cmds[i]);
+    free(cs->cmds);
+    free(cs->paint_clip_rects);
+    free(cs->rb_buf);
+    memset(cs, 0, sizeof(*cs));
+    cs->gone = 1;
+    [canvas_rb_lock() unlock];
+}
+
 void aether_ui_canvas_clear_impl(int canvas_id) {
     CanvasState* cs = get_canvas_state(canvas_id);
     if (!cs) return;
-    for (int i = 0; i < cs->count; i++) {
-        CanvasCmd* c = &cs->cmds[i];
-        // Filled and stroked text both own their string and font stack.
-        free(c->text);        c->text = NULL;
-        free(c->font_family); c->font_family = NULL;
-        if (c->type == CANVAS_DRAW_IMAGE && c->pixels) {
-            /* #102: a borrowed buffer belongs to the caller. */
-            if (!c->pixels_borrowed) free(c->pixels);
-            c->pixels = NULL;
-        }
-        if (c->type == CANVAS_FILL_LINEAR || c->type == CANVAS_FILL_RADIAL) {
-            free(c->stop_off);  c->stop_off = NULL;
-            free(c->stop_rgba); c->stop_rgba = NULL;
-        }
-    }
+    for (int i = 0; i < cs->count; i++) canvas_cmd_free(&cs->cmds[i]);
     cs->count = 0;
     // The readback bitmap is of the canvas as it was (a reader on another
     // thread may be inside canvas_rb_get: hence the lock).
@@ -11718,6 +11734,7 @@ static void unregister_view_tree(NSView* v) {
     }
     int h = handle_for_view(v);
     if (h < 1) return;
+    if ([v isKindOfClass:[AetherCanvasView class]]) canvas_gone(((AetherCanvasView*)v).canvasId);
     aether_ui_richtext_forget(h); aether_ui_pinch_forget(h);
     widgets[h - 1] = nil;
     free(widget_classes[h - 1]);

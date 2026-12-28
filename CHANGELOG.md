@@ -1109,6 +1109,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A canvas that is taken away gives its memory back**, on every backend. Its
+  commands and their images, the picture kept for reading pixels, its painted
+  surface (GTK4, Android) and its input method (GTK4) were kept for as long as
+  the program ran, on GTK4 2.4 MB for one of 800 by 600, so an app that opens
+  and closes windows of its own grew with each. A call with the id of a canvas
+  that is gone does nothing, as with any id that is none.
+  `examples/canvasgone_demo`. Found, and mended on GTK4, by Schevana.
 - **A press on a canvas stays the canvas's on Windows**: a drag that left it
   lost its moves and its release, where GTK4 and AppKit keep both.
 - **`widget_rect` of a child just placed in a zstack is right at once on

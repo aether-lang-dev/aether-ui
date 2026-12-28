@@ -839,12 +839,15 @@ static void closure_push(AeClosure*** arr, int* n, AeClosure* c) {
 // Retire one widget and everything registered under it: the slot self-NULLs
 // and the global reference goes, as every backend's handle does when its
 // view is destroyed.
+static void cv_gone(JNIEnv* env, int handle);
+
 static void aeui_retire_tree(JNIEnv* env, int handle) {
     for (int i = 0; i < widget_count; i++)
         if (widgets[i].parent == handle && widgets[i].view) aeui_retire_tree(env, i + 1);
     AeuiWidget* w = widget_at(handle);
     if (!w || !w->view) return;
     aether_ui_richtext_forget(handle); aether_ui_pinch_forget(handle);
+    if (w->type == AUI_CANVAS) cv_gone(env, handle);
     (*env)->DeleteGlobalRef(env, w->view);
     w->view = NULL;
     if (w->orig_bg) { (*env)->DeleteGlobalRef(env, w->orig_bg); w->orig_bg = NULL; }
@@ -858,6 +861,7 @@ static void aeui_retire_tree(JNIEnv* env, int handle) {
 static void aeui_retire_all(JNIEnv* env) {
     for (int i = 0; i < widget_count; i++) {
         if (widgets[i].view) {
+            if (widgets[i].type == AUI_CANVAS) cv_gone(env, i + 1);
             (*env)->DeleteGlobalRef(env, widgets[i].view);
             widgets[i].view = NULL;
         }
@@ -8646,6 +8650,7 @@ typedef struct {
     int g_down; double g_x0, g_y0;
     int g_two; double g_span0, g_ang0;
     int keys;                 // focusable for keys (a key handler is set)
+    int gone;                 // its View is retired: nothing here is any use
 } CanvasState;
 
 static CanvasState* canvas_states = NULL;
@@ -8660,6 +8665,8 @@ static jmethodID g_canvas_text = NULL;   // AetherCanvas.setTakesText(boolean)
 
 static CanvasState* get_canvas_state(int canvas_id) {
     if (canvas_id < 1 || canvas_id > canvas_state_count) return NULL;
+    // An app may hold on to the id of a canvas it took away.
+    if (canvas_states[canvas_id - 1].gone) return NULL;
     return &canvas_states[canvas_id - 1];
 }
 
@@ -9561,6 +9568,7 @@ static void JNICALL native_canvas_draw(JNIEnv* env, jclass cls, jint canvas_id, 
     if ((*env)->PushLocalFrame(env, 32) != 0) return;
     cv_note_size(canvas_id, wpx, hpx);
     cs = get_canvas_state(canvas_id);   // the closure may have made canvases (realloc)
+    if (!cs) { (*env)->PopLocalFrame(env, NULL); return; }   // or taken this one away
     int fresh = 0;
     if (!cs->paint_bmp || cs->paint_w != wpx || cs->paint_h != hpx) {
         if (cs->paint_canvas) (*env)->DeleteGlobalRef(env, cs->paint_canvas);
@@ -10129,12 +10137,7 @@ void aether_ui_canvas_set_clip_rects_impl(int canvas_id, void* rects, int n) {
     cs->paint_clip_count = n;
 }
 
-// A new frame: every command goes (with what it owned), the generation
-// moves so read_pixel's cache cannot answer for the old scene.
-static void cv_clear_run(void* arg) {
-    CanvasState* cs = get_canvas_state((int)(intptr_t)arg);
-    if (!cs) return;
-    JNIEnv* env = aeui_env();
+static void cv_free_cmds(JNIEnv* env, CanvasState* cs) {
     for (int i = 0; i < cs->count; i++) {
         CanvasCmd* c = &cs->cmds[i];
         free(c->text); c->text = NULL;
@@ -10146,6 +10149,33 @@ static void cv_clear_run(void* arg) {
         free(c->stop_off); c->stop_off = NULL;
         free(c->stop_rgba); c->stop_rgba = NULL;
     }
+}
+
+// The canvas's View is retired: what was kept to paint it goes too. The slot
+// stays, marked, as ids are not reused.
+static void cv_gone(JNIEnv* env, int handle) {
+    for (int i = 0; i < canvas_state_count; i++) {
+        CanvasState* cs = &canvas_states[i];
+        if (cs->gone || cs->widget_handle != handle) continue;
+        cv_free_cmds(env, cs);
+        free(cs->cmds);
+        free(cs->paint_clip_rects);
+        free(cs->cache_px);
+        if (cs->paint_canvas) (*env)->DeleteGlobalRef(env, cs->paint_canvas);
+        if (cs->paint_bmp) { JV(cs->paint_bmp, M_GB_recycle); (*env)->DeleteGlobalRef(env, cs->paint_bmp); }
+        memset(cs, 0, sizeof(*cs));
+        cs->gone = 1;
+        return;
+    }
+}
+
+// A new frame: every command goes (with what it owned), the generation
+// moves so read_pixel's cache cannot answer for the old scene.
+static void cv_clear_run(void* arg) {
+    CanvasState* cs = get_canvas_state((int)(intptr_t)arg);
+    if (!cs) return;
+    JNIEnv* env = aeui_env();
+    cv_free_cmds(env, cs);
     cs->count = 0;
     cs->gen++;
     cv_cache_drop(cs);

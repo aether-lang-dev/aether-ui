@@ -1,0 +1,63 @@
+// spec_canvasgone_demo: a canvas that is taken away gives its memory back.
+//
+//   AETHER_UI_TEST_PORT=9222 ./build/canvasgone_demo &
+//   UI_SPEC=canvasgone_demo/spec_canvasgone_demo tests/run_spec.sh
+import std.spec
+import std.os
+import std.string
+import uidriver
+
+// KB. A hundred canvases of 800 by 600, each with an image of 400 by 400, were
+// 250 MB and more while they were kept.
+const MOST_GROWTH_KB = 40000
+
+// What the program has in memory; -1 where nothing here can tell. Windows has
+// no ps: there it is the private memory PowerShell gives.
+size_kb() -> int {
+    says = uidriver.widget_id_by_text("100 gone")
+    uidriver.click_widget(uidriver.widget_id_of("button", "Which process"))
+    sleep(200)
+    pid = uidriver.widget_text_by_id(says)
+    out, _e = os.exec("ps -o rss= -p ${pid} 2>/dev/null")
+    if string.length(string.trim(out)) == 0 {
+        shell = "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+        win, _f = os.exec("${shell} -NoProfile -Command \"[int]((Get-Process -Id ${pid}).PrivateMemorySize64 / 1024)\"")
+        out = win
+    }
+    n, err = string.to_int(string.trim(out))
+    return if err == "" { n } else { -1 }
+}
+
+many() {
+    uidriver.click_widget(uidriver.widget_id_of("button", "Many"))
+    for (i = 0; i < 100; i++) {
+        sleep(150)
+        if uidriver.widget_id_by_text("100 gone") > 0 { return }
+    }
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    spec.describe(fw, "a canvas that is taken away") {
+        spec.it("gives its memory back") callback {
+            many()   // the first ones warm the toolkit up
+            before = size_kb()
+            many()
+            spec.assert_gt(uidriver.widget_id_by_text("100 gone"), 0, "a hundred came and went")
+            after = size_kb()
+            if before < 0 || after < 0 {
+                println("      (nothing here to ask: the size is not checked)")
+                return
+            }
+            println("      ${before} KB, then ${after} KB")
+            spec.assert_true(after - before < MOST_GROWTH_KB, "and the program is no bigger")
+        }
+        spec.it("is drawn on by nobody") callback {
+            uidriver.click_widget(uidriver.widget_id_of("button", "Late"))
+            sleep(200)
+            spec.assert_gt(uidriver.widget_id_by_text("drew on none, read -1"), 0, "the program goes on")
+        }
+    }
+    return spec.run_summary(fw)
+}

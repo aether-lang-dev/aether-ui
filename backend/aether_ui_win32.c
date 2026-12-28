@@ -13344,11 +13344,17 @@ typedef struct {
     int over_engine;       // it lies over a native view (w32_canvas_over_engine)
     int layered;           // and is a layer of its own, once its window has been shown
     int alpha;             // with this opacity, 0..255
+    int gone;              // its window is: nothing here is any use
 } Canvas;
 
 static Canvas* canvases = NULL;
 static int canvas_count = 0;
 static int canvas_cap = 0;
+
+// An app may hold on to the id of a canvas it took away: that is no canvas.
+static int canvas_live(int canvas_id) {
+    return canvas_id >= 1 && canvas_id <= canvas_count && !canvases[canvas_id - 1].gone;
+}
 
 extern double floatarr_get_raw(void* arr, int i);
 
@@ -13358,7 +13364,7 @@ extern double floatarr_get_raw(void* arr, int i);
 static int pending_key_canvas = 0;
 
 static void aeui_focus_pending_key_canvas(void) {
-    if (pending_key_canvas >= 1 && pending_key_canvas <= canvas_count) {
+    if (canvas_live(pending_key_canvas)) {
         SetFocus(canvases[pending_key_canvas - 1].hwnd);
     }
 }
@@ -13381,14 +13387,26 @@ static int aeui_hwnd_is_key_canvas(HWND hwnd) {
 static void canvas_free_text(int canvas_id);  // fwd; frees FILL_TEXT strings
 
 static int canvas_id_for_hwnd(HWND hwnd) {
+    if (!hwnd) return 0;   // a canvas that is gone has none
     for (int i = 0; i < canvas_count; i++) {
         if (canvases[i].hwnd == hwnd) return i + 1;
     }
     return 0;
 }
 
+// What one command owns: its text and font stack, its image buffer (unless it
+// is borrowed: #102, that one is the caller's) and its gradient stops.
+static void canvas_cmd_free(CanvasCmd* c) {
+    free(c->text);        c->text = NULL;
+    free(c->font_family); c->font_family = NULL;
+    if (!c->pixels_borrowed) free(c->pixels);
+    c->pixels = NULL;
+    free(c->stop_off);    c->stop_off = NULL;
+    free(c->stop_rgba);   c->stop_rgba = NULL;
+}
+
 static void canvas_add_cmd(int canvas_id, CanvasCmd cmd) {
-    if (canvas_id < 1 || canvas_id > canvas_count) return;
+    if (!canvas_live(canvas_id)) { canvas_cmd_free(&cmd); return; }
     Canvas* c = &canvases[canvas_id - 1];
     if (c->cmd_count >= c->cmd_cap) {
         c->cmd_cap = c->cmd_cap == 0 ? 128 : c->cmd_cap * 2;
@@ -13441,7 +13459,7 @@ int aether_ui_canvas_create_impl(int width, int height) {
 static int w32_canvas_natural(const Widget* w, int* out_w, int* out_h) {
     if (!w || w->kind != WK_CANVAS) return 0;
     int id = w->u.canvas.canvas_id;
-    if (id < 1 || id > canvas_count) return 0;
+    if (!canvas_live(id)) return 0;
     *out_w = canvases[id - 1].width;
     *out_h = canvases[id - 1].height;
     return 1;
@@ -13712,7 +13730,7 @@ int aether_ui_gpuview_read_pixel_impl(int gpu_id, int px, int py) {
 }
 
 int aether_ui_canvas_get_widget(int canvas_id) {
-    if (canvas_id < 1 || canvas_id > canvas_count) return 0;
+    if (!canvas_live(canvas_id)) return 0;
     return handle_for_hwnd(canvases[canvas_id - 1].hwnd);
 }
 
@@ -13720,7 +13738,7 @@ int aether_ui_canvas_get_widget(int canvas_id) {
 // canvas's recorded dimensions and fires the |w, h| closure (same shape as
 // GTK4's), so the app re-flushes its vg scene at the new scale.
 void aether_ui_canvas_on_resize_impl(int canvas_id, void* boxed_closure) {
-    if (canvas_id < 1 || canvas_id > canvas_count) return;
+    if (!canvas_live(canvas_id)) return;
     canvases[canvas_id - 1].on_resize = (AeClosure*)boxed_closure;
 }
 
@@ -13728,34 +13746,34 @@ void aether_ui_canvas_on_resize_impl(int canvas_id, void* boxed_closure) {
 // the driver's POST /canvas/{id}/click drives the same hook. Mirrors the
 // GTK4 GtkGestureClick "pressed" path.
 void aether_ui_canvas_on_click_impl(int canvas_id, void* boxed_closure) {
-    if (canvas_id < 1 || canvas_id > canvas_count || !boxed_closure) return;
+    if (!canvas_live(canvas_id) || !boxed_closure) return;
     canvases[canvas_id - 1].on_click = (AeClosure*)boxed_closure;
 }
 
 void aether_ui_canvas_on_move_impl(int canvas_id, void* boxed_closure) {
-    if (canvas_id < 1 || canvas_id > canvas_count || !boxed_closure) return;
+    if (!canvas_live(canvas_id) || !boxed_closure) return;
     canvases[canvas_id - 1].on_move = (AeClosure*)boxed_closure;
 }
 
 // Right click (WM_RBUTTONUP) and double click (WM_LBUTTONDBLCLK; the canvas
 // class has CS_DBLCLKS), canvas-local (x, y).
 void aether_ui_canvas_on_right_click_impl(int canvas_id, void* boxed_closure) {
-    if (canvas_id < 1 || canvas_id > canvas_count || !boxed_closure) return;
+    if (!canvas_live(canvas_id) || !boxed_closure) return;
     canvases[canvas_id - 1].on_right_click = (AeClosure*)boxed_closure;
 }
 
 void aether_ui_canvas_on_right_press_impl(int canvas_id, void* boxed_closure) {
-    if (canvas_id < 1 || canvas_id > canvas_count || !boxed_closure) return;
+    if (!canvas_live(canvas_id) || !boxed_closure) return;
     canvases[canvas_id - 1].on_right_press = (AeClosure*)boxed_closure;
 }
 
 void aether_ui_canvas_on_right_release_impl(int canvas_id, void* boxed_closure) {
-    if (canvas_id < 1 || canvas_id > canvas_count || !boxed_closure) return;
+    if (!canvas_live(canvas_id) || !boxed_closure) return;
     canvases[canvas_id - 1].on_right_release = (AeClosure*)boxed_closure;
 }
 
 void aether_ui_canvas_on_pointer_delta_impl(int canvas_id, void* boxed_closure) {
-    if (canvas_id < 1 || canvas_id > canvas_count || !boxed_closure) return;
+    if (!canvas_live(canvas_id) || !boxed_closure) return;
     canvases[canvas_id - 1].on_pointer_delta = (AeClosure*)boxed_closure;
 }
 
@@ -13764,7 +13782,7 @@ void aether_ui_canvas_on_pointer_delta_impl(int canvas_id, void* boxed_closure) 
 // A canvas whose window is not on screen (headless, minimised) answers 0.
 // Let go on WM_KILLFOCUS, when the keyboard goes elsewhere.
 int aether_ui_canvas_capture_pointer_impl(int canvas_id, int on) {
-    if (canvas_id < 1 || canvas_id > canvas_count) return 0;
+    if (!canvas_live(canvas_id)) return 0;
     Canvas* cv = &canvases[canvas_id - 1];
     if (!on) {
         if (cv->captured) {
@@ -13793,12 +13811,12 @@ int aether_ui_canvas_capture_pointer_impl(int canvas_id, int on) {
 }
 
 int aether_ui_canvas_pointer_captured_impl(int canvas_id) {
-    if (canvas_id < 1 || canvas_id > canvas_count) return 0;
+    if (!canvas_live(canvas_id)) return 0;
     return canvases[canvas_id - 1].captured;
 }
 
 void aether_ui_canvas_on_double_click_impl(int canvas_id, void* boxed_closure) {
-    if (canvas_id < 1 || canvas_id > canvas_count || !boxed_closure) return;
+    if (!canvas_live(canvas_id) || !boxed_closure) return;
     canvases[canvas_id - 1].on_double_click = (AeClosure*)boxed_closure;
 }
 
@@ -13808,7 +13826,7 @@ void aether_ui_canvas_on_double_click_impl(int canvas_id, void* boxed_closure) {
 // The canvas is made a tab stop so real keystrokes reach it once focused;
 // the driver's POST /canvas/{id}/key drives the same hook without focus.
 void aether_ui_canvas_on_key_impl(int canvas_id, void* boxed_closure) {
-    if (canvas_id < 1 || canvas_id > canvas_count || !boxed_closure) return;
+    if (!canvas_live(canvas_id) || !boxed_closure) return;
     Canvas* cv = &canvases[canvas_id - 1];
     cv->on_key = (AeClosure*)boxed_closure;
     LONG_PTR st = GetWindowLongPtrW(cv->hwnd, GWL_STYLE);
@@ -13821,14 +13839,14 @@ void aether_ui_canvas_on_key_impl(int canvas_id, void* boxed_closure) {
 }
 
 void aether_ui_canvas_waits_for_focus_impl(int canvas_id) {
-    if (canvas_id < 1 || canvas_id > canvas_count) return;
+    if (!canvas_live(canvas_id)) return;
     canvases[canvas_id - 1].waits_focus = 1;
 }
 
 // Key-up hook: WM_KEYUP → same GDK-style name into the closure. Focus/tab-stop
 // handling lives on the on_key registration (register both for real input).
 void aether_ui_canvas_on_key_release_impl(int canvas_id, void* boxed_closure) {
-    if (canvas_id < 1 || canvas_id > canvas_count || !boxed_closure) return;
+    if (!canvas_live(canvas_id) || !boxed_closure) return;
     canvases[canvas_id - 1].on_key_release = (AeClosure*)boxed_closure;
 }
 
@@ -13839,7 +13857,7 @@ void aether_ui_canvas_on_key_release_impl(int canvas_id, void* boxed_closure) {
 // Escape and Ctrl+letter stay with canvas_on_key. Like on_key, the canvas
 // becomes a tab stop that takes the keyboard.
 void aether_ui_canvas_on_text_impl(int canvas_id, void* boxed_closure) {
-    if (canvas_id < 1 || canvas_id > canvas_count || !boxed_closure) return;
+    if (!canvas_live(canvas_id) || !boxed_closure) return;
     Canvas* cv = &canvases[canvas_id - 1];
     cv->on_text = (AeClosure*)boxed_closure;
     cv->text_high = 0;
@@ -13888,12 +13906,12 @@ void aether_ui_canvas_gesture_probe_impl(int canvas_id, void* boxed_closure) {
 }
 
 void aether_ui_canvas_on_scroll_impl(int canvas_id, void* boxed_closure) {
-    if (canvas_id < 1 || canvas_id > canvas_count || !boxed_closure) return;
+    if (!canvas_live(canvas_id) || !boxed_closure) return;
     canvases[canvas_id - 1].on_canvas_scroll = (AeClosure*)boxed_closure;
 }
 
 void aether_ui_canvas_on_release_impl(int canvas_id, void* boxed_closure) {
-    if (canvas_id < 1 || canvas_id > canvas_count || !boxed_closure) return;
+    if (!canvas_live(canvas_id) || !boxed_closure) return;
     canvases[canvas_id - 1].on_release = (AeClosure*)boxed_closure;
 }
 
@@ -13922,14 +13940,14 @@ void aether_ui_canvas_begin_path_impl(int canvas_id) {
 void aether_ui_canvas_move_to_impl(int canvas_id, double x, double y) {
     CanvasCmd c = {0}; c.k = CV_MOVE; c.p0 = x; c.p1 = y;
     canvas_add_cmd(canvas_id, c);
-    if (canvas_id >= 1 && canvas_id <= canvas_count) {
+    if (canvas_live(canvas_id)) {
         canvases[canvas_id - 1].cur_x = x;
         canvases[canvas_id - 1].cur_y = y;
     }
 }
 
 void aether_ui_canvas_line_to_impl(int canvas_id, double x, double y) {
-    if (canvas_id < 1 || canvas_id > canvas_count) return;
+    if (!canvas_live(canvas_id)) return;
     Canvas* cv = &canvases[canvas_id - 1];
     CanvasCmd c = {0}; c.k = CV_LINE;
     c.p0 = cv->cur_x; c.p1 = cv->cur_y; c.p2 = x; c.p3 = y;
@@ -13984,7 +14002,7 @@ void aether_ui_canvas_clip_rect_impl(int canvas_id, double x, double y,
 }
 
 void aether_ui_canvas_set_clip_rects_impl(int canvas_id, void* rects, int n) {
-    if (canvas_id < 1 || canvas_id > canvas_count) return;
+    if (!canvas_live(canvas_id)) return;
     Canvas* cv = &canvases[canvas_id - 1];
     if (!rects || n <= 0) {
         cv->paint_clip_count = 0;
@@ -14090,7 +14108,7 @@ void aether_ui_canvas_stroke_text_impl(int canvas_id, const char* text,
 
 // Turns the text command just added: its angle rides in a0, unused by text.
 void aether_ui_canvas_turn_text_impl(int canvas_id, double degrees) {
-    if (canvas_id < 1 || canvas_id > canvas_count) return;
+    if (!canvas_live(canvas_id)) return;
     Canvas* cv = &canvases[canvas_id - 1];
     if (cv->cmd_count < 1) return;
     CanvasCmd* c = &cv->cmds[cv->cmd_count - 1];
@@ -14255,31 +14273,37 @@ void aether_ui_canvas_fill_radial_gradient_impl(int canvas_id,
     canvas_add_cmd(canvas_id, c);
 }
 
-// Free owned per-command buffers (FILL_TEXT strings, DRAW_IMAGE
-// pixels, gradient stop arrays) before a cmd-buffer reset.
+// Free owned per-command buffers before a cmd-buffer reset.
 static void canvas_free_text(int canvas_id) {
-    if (canvas_id < 1 || canvas_id > canvas_count) return;
+    if (!canvas_live(canvas_id)) return;
     Canvas* cv = &canvases[canvas_id - 1];
-    for (int i = 0; i < cv->cmd_count; i++) {
-        CanvasCmd* c = &cv->cmds[i];
-        if ((c->k == CV_FILL_TEXT || c->k == CV_STROKE_TEXT) && c->text) {
-            free(c->text); c->text = NULL;
-        }
-        if (c->font_family) { free(c->font_family); c->font_family = NULL; }
-        if (c->k == CV_DRAW_IMAGE && c->pixels) {
-            /* #102: a borrowed buffer belongs to the caller. */
-            if (!c->pixels_borrowed) free(c->pixels);
-            c->pixels = NULL;
-        }
-        if (c->k == CV_FILL_LINEAR || c->k == CV_FILL_RADIAL) {
-            free(c->stop_off);  c->stop_off = NULL;
-            free(c->stop_rgba); c->stop_rgba = NULL;
-        }
-    }
+    for (int i = 0; i < cv->cmd_count; i++) canvas_cmd_free(&cv->cmds[i]);
+}
+
+static void canvas_rp_free(Canvas* cv) {
+    if (!cv->rp_dc) return;
+    if (cv->rp_old_bmp) SelectObject(cv->rp_dc, cv->rp_old_bmp);
+    if (cv->rp_bmp) DeleteObject(cv->rp_bmp);
+    DeleteDC(cv->rp_dc);
+    cv->rp_dc = NULL; cv->rp_bmp = NULL; cv->rp_old_bmp = NULL;
+}
+
+// The canvas's window is destroyed: what was kept to paint it goes too. The
+// slot stays, marked, as ids are not reused.
+static void canvas_gone(int canvas_id) {
+    if (!canvas_live(canvas_id)) return;
+    aether_ui_canvas_capture_pointer_impl(canvas_id, 0);
+    Canvas* cv = &canvases[canvas_id - 1];
+    canvas_free_text(canvas_id);
+    free(cv->cmds);
+    free(cv->paint_clip_rects);
+    canvas_rp_free(cv);
+    memset(cv, 0, sizeof *cv);
+    cv->gone = 1;
 }
 
 void aether_ui_canvas_clear_impl(int canvas_id) {
-    if (canvas_id < 1 || canvas_id > canvas_count) return;
+    if (!canvas_live(canvas_id)) return;
     canvas_free_text(canvas_id);
     canvases[canvas_id - 1].cmd_count = 0;
     canvases[canvas_id - 1].rp_gen++;   // invalidates the read_pixel cache
@@ -14288,7 +14312,7 @@ void aether_ui_canvas_clear_impl(int canvas_id) {
 }
 
 void aether_ui_canvas_redraw_impl(int canvas_id) {
-    if (canvas_id < 1 || canvas_id > canvas_count) return;
+    if (!canvas_live(canvas_id)) return;
     InvalidateRect(canvases[canvas_id - 1].hwnd, NULL, TRUE);
 }
 
@@ -14317,7 +14341,7 @@ __declspec(dllimport) int __stdcall GdipCreateBitmapFromHBITMAP(
 
 int aether_ui_canvas_write_png_impl(int canvas_id, const char* path,
                                      int width, int height) {
-    if (canvas_id < 1 || canvas_id > canvas_count) return 0;
+    if (!canvas_live(canvas_id)) return 0;
     if (!path || width <= 0 || height <= 0) return 0;
     Canvas* cv = &canvases[canvas_id - 1];
 
@@ -17225,19 +17249,14 @@ int aether_ui_canvas_read_pixel_impl(int canvas_id, int px, int py,
     // GDI has no alpha: the result's A is always 255 and the backdrop is
     // WHITE (matching canvas_paint). Probes must classify by COLOUR
     // against a drawn background, never by alpha, to be cross-platform.
-    if (canvas_id < 1 || canvas_id > canvas_count) return -1;
+    if (!canvas_live(canvas_id)) return -1;
     if (px < 0 || py < 0 || px >= width || py >= height) return -1;
     Canvas* cv = &canvases[canvas_id - 1];
     int fresh = (cv->rp_dc && cv->rp_cache_gen == cv->rp_gen &&
                  cv->rp_cache_count == cv->cmd_count &&
                  cv->rp_cache_w == width && cv->rp_cache_h == height);
     if (!fresh) {
-        if (cv->rp_dc) {
-            if (cv->rp_old_bmp) SelectObject(cv->rp_dc, cv->rp_old_bmp);
-            if (cv->rp_bmp) DeleteObject(cv->rp_bmp);
-            DeleteDC(cv->rp_dc);
-            cv->rp_dc = NULL; cv->rp_bmp = NULL; cv->rp_old_bmp = NULL;
-        }
+        canvas_rp_free(cv);
         HDC screen = GetDC(NULL);
         if (!screen) return -1;
         HDC mem = CreateCompatibleDC(screen);
@@ -17340,6 +17359,9 @@ static int w32_canvas_delta(Canvas* cv, HWND hwnd, int x, int y) {
 
 static LRESULT CALLBACK canvas_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
+        case WM_NCDESTROY:
+            canvas_gone(canvas_id_for_hwnd(hwnd));
+            break;
         case WM_NCHITTEST:
             if (w32_click_through(hwnd)) return HTTRANSPARENT;
             break;
@@ -18518,7 +18540,7 @@ static LRESULT CALLBACK driver_host_proc(HWND hwnd, UINT msg,
             || ctx->action == AETHER_DRV_CANVAS_RIGHT_RELEASE
             || ctx->action == AETHER_DRV_CANVAS_DELTA) {
             ctx->result = 3;
-            if (ctx->handle >= 1 && ctx->handle <= canvas_count) {
+            if (canvas_live(ctx->handle)) {
                 Canvas* cv = &canvases[ctx->handle - 1];
                 AeClosure* c = ctx->action == AETHER_DRV_CANVAS_RIGHT_PRESS ? cv->on_right_press
                              : ctx->action == AETHER_DRV_CANVAS_RIGHT_RELEASE ? cv->on_right_release
@@ -18561,7 +18583,7 @@ static LRESULT CALLBACK driver_host_proc(HWND hwnd, UINT msg,
             // click from an unwired canvas).
             ctx->result = 3;
             if (ctx->action == AETHER_DRV_CANVAS_RIGHT_CLICK && aether_ui_driver_real_events_now
-                && ctx->handle >= 1 && ctx->handle <= canvas_count && canvases[ctx->handle - 1].hwnd) {
+                && canvas_live(ctx->handle) && canvases[ctx->handle - 1].hwnd) {
                 /* ?real=1: the button's release as Windows sends it, so what
                    follows it follows too: the canvas's own hook, then the
                    WM_CONTEXTMENU its widget's on_secondary_click and context
@@ -18573,7 +18595,7 @@ static LRESULT CALLBACK driver_host_proc(HWND hwnd, UINT msg,
                 ctx->done = 1;
                 return 0;
             }
-            if (ctx->handle >= 1 && ctx->handle <= canvas_count
+            if (canvas_live(ctx->handle)
                 && aether_ui_driver_real_events_now
                 && (ctx->action == AETHER_DRV_CANVAS_KEY
                     || ctx->action == AETHER_DRV_CANVAS_KEYUP
@@ -18619,7 +18641,7 @@ static LRESULT CALLBACK driver_host_proc(HWND hwnd, UINT msg,
                 ctx->done = 1;
                 return 0;
             }
-            if (ctx->handle >= 1 && ctx->handle <= canvas_count) {
+            if (canvas_live(ctx->handle)) {
                 Canvas* cv = &canvases[ctx->handle - 1];
                 if (ctx->action == AETHER_DRV_CANVAS_TEXT) {
                     if (cv->on_text && cv->on_text->fn) {
@@ -19247,7 +19269,7 @@ int aether_ui_window_png_impl(unsigned char** out_data, size_t* out_len) {
 // 404; a NULL hook would be 404 "not wired on this backend" too).
 static int hook_canvas_debug(int canvas_id, int* area, int* commands,
                              int* w, int* h) {
-    if (canvas_id < 1 || canvas_id > canvas_count) return 1;
+    if (!canvas_live(canvas_id)) return 1;
     Canvas* cv = &canvases[canvas_id - 1];
     if (area) *area = cv->last_paint_area;
     if (commands) *commands = cv->last_paint_count;
@@ -19276,7 +19298,7 @@ static int hook_canvas_debug(int canvas_id, int* area, int* commands,
 
 static int hook_canvas_paint_counters(int canvas_id, int* full_paints,
                                       int* clip_paints, int* last_clip_area) {
-    if (canvas_id < 1 || canvas_id > canvas_count) return 1;
+    if (!canvas_live(canvas_id)) return 1;
     Canvas* cv = &canvases[canvas_id - 1];
     if (full_paints) *full_paints = cv->full_paints;
     if (clip_paints) *clip_paints = cv->clip_paints;
@@ -19528,7 +19550,7 @@ int aether_ui_canvas_painted_pixels_impl(int canvas_id) {
 }
 
 int aether_ui_canvas_cmd_count_impl(int canvas_id) {
-    if (canvas_id < 1 || canvas_id > canvas_count) return -1;
+    if (!canvas_live(canvas_id)) return -1;
     return canvases[canvas_id - 1].cmd_count;
 }
 
@@ -19538,7 +19560,7 @@ int aether_ui_canvas_render_range_rgba_impl(int canvas_id, int start, int end,
                                             double ox, double oy,
                                             int width, int height,
                                             unsigned char* out, int out_len) {
-    if (canvas_id < 1 || canvas_id > canvas_count) return 0;
+    if (!canvas_live(canvas_id)) return 0;
     if (!out || width <= 0 || height <= 0 || !win32_use_gdiplus()) return 0;
     int need = width * height * 4;
     if (out_len < need) return 0;

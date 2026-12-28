@@ -1,0 +1,64 @@
+// canvasgone_demo: canvases made, painted and taken away, a hundred at a press,
+// as an app does that has windows of its own. The program is no bigger after.
+//
+// "Many" does it, one canvas each few milliseconds so that each is painted, and
+// the label counts them. Each holds what a canvas can: its commands, an image
+// of its own, and the picture a pixel was read from. "Late" draws on one that is gone, which does nothing.
+import std.heap
+import std.os
+import std.string
+import ui
+import ui (window, vstack, zstack, text, btn, timer, timer_cancel, Widget)
+
+struct Some { n: int, cv: int, clock: int }
+
+const MANY = 100
+const IMAGE = 640000   // 400 by 400, four bytes a pixel
+
+a_picture() -> string {
+    s = "grey"
+    while string.length(s) < IMAGE { s = "${s}${s}" }
+    return s
+}
+
+main() {
+    window("Canvases that go", 860, 720) {
+        vstack(6) {
+            some_ = heap.new(Some)
+            says = text("0 gone")
+            pile = zstack() { }
+            grey = a_picture()
+            _m = btn("Many") callback {
+                some_.n = 0
+                some_.clock = timer(20) callback {
+                    if some_.cv == 0 {
+                        some_.cv = ui.canvas_create(pile as int, 800, 600)
+                        ui.canvas_on_text(some_.cv) callback |_t: string| { }
+                        ui.canvas_fill_rect(some_.cv, 0.0, 0.0, 800.0, 600.0, 0.2, 0.4, 0.6, 1.0)
+                        ui.canvas_draw_image(some_.cv, 200.0, 100.0, 400, 400, grey, IMAGE)
+                        ui.canvas_redraw(some_.cv)
+                        return
+                    }
+                    ui.canvas_read_pixel(some_.cv, 10, 10, 800, 600)
+                    ui.detach(ui.canvas_widget(some_.cv))
+                    some_.cv = 0
+                    some_.n = some_.n + 1
+                    ui.set_text(says, "${some_.n} gone")
+                    if some_.n == MANY { timer_cancel(some_.clock) }
+                }
+            }
+            // For whoever would ask the system how big this program is.
+            btn("Which process") callback { ui.set_text(says, "${os.getpid()}") }
+            _l = btn("Late") callback {
+                late = ui.canvas_create(pile as int, 80, 60)
+                ui.detach(ui.canvas_widget(late))
+                ui.canvas_fill_rect(late, 0.0, 0.0, 80.0, 60.0, 1.0, 0.0, 0.0, 1.0)
+                ui.canvas_draw_image(late, 0.0, 0.0, 400, 400, grey, IMAGE)
+                ui.canvas_clear(late)
+                ui.canvas_redraw(late)
+                read = ui.canvas_read_pixel(late, 10, 10, 80, 60)
+                ui.set_text(says, "drew on none, read ${read}")
+            }
+        }
+    }
+}

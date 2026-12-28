@@ -8398,6 +8398,7 @@ typedef struct {
     int paint_surface_w;
     int paint_surface_h;
     int paint_surface_dirty;
+    int gone;                // its widget is: nothing here is any use
 } CanvasState;
 
 static CanvasState* canvas_states = NULL;
@@ -8408,12 +8409,25 @@ extern double floatarr_get_raw(void* arr, int i);
 
 static CanvasState* get_canvas_state(int canvas_id) {
     if (canvas_id < 1 || canvas_id > canvas_state_count) return NULL;
+    // An app may hold on to the id of a canvas it took away.
+    if (canvas_states[canvas_id - 1].gone) return NULL;
     return &canvas_states[canvas_id - 1];
+}
+
+// What one command owns: its text and font stack, its image buffer (unless it
+// is borrowed: #102, that one is the caller's) and its gradient stops.
+static void canvas_cmd_free(CanvasCmd* c) {
+    free(c->text);        c->text = NULL;
+    free(c->font_family); c->font_family = NULL;
+    if (!c->pixels_borrowed) free(c->pixels);
+    c->pixels = NULL;
+    free(c->stop_off);    c->stop_off = NULL;
+    free(c->stop_rgba);   c->stop_rgba = NULL;
 }
 
 static void canvas_add_cmd(int canvas_id, CanvasCmd cmd) {
     CanvasState* cs = get_canvas_state(canvas_id);
-    if (!cs) return;
+    if (!cs) { canvas_cmd_free(&cmd); return; }
     if (cs->count >= cs->capacity) {
         cs->capacity = cs->capacity == 0 ? 64 : cs->capacity * 2;
         cs->cmds = realloc(cs->cmds, sizeof(CanvasCmd) * cs->capacity);
@@ -9427,6 +9441,31 @@ int aether_ui_canvas_last_paint_h_impl(int canvas_id) {
     return cs ? cs->last_paint_h : -1;
 }
 
+static void canvas_free_cmds(CanvasState* cs) {
+    for (int i = 0; i < cs->count; i++) canvas_cmd_free(&cs->cmds[i]);
+    cs->count = 0;
+}
+
+// The canvas's widget is finalized: what was kept to paint it goes too. An app
+// that opens and closes windows would else keep a surface the size of each
+// canvas it ever showed.
+static void canvas_widget_gone(gpointer data, GObject* where) {
+    (void)where;
+    CanvasState* cs = get_canvas_state((int)(intptr_t)data);
+    if (!cs) return;
+    canvas_free_cmds(cs);
+    free(cs->cmds);
+    free(cs->paint_clip_rects);
+    if (cs->paint_surface) cairo_surface_destroy(cs->paint_surface);
+    if (cs->replay_cache) cairo_surface_destroy(cs->replay_cache);
+    if (cs->im) {
+        gtk_im_context_set_client_widget(cs->im, NULL);
+        g_object_unref(cs->im);
+    }
+    memset(cs, 0, sizeof *cs);
+    cs->gone = 1;
+}
+
 int aether_ui_canvas_create_impl(int width, int height) {
     ensure_gtk_init();
     GtkWidget* da = g_object_new(aeui_canvas_area_get_type(), NULL);
@@ -9501,6 +9540,7 @@ int aether_ui_canvas_create_impl(int width, int height) {
     // own check stays as the fallback.
     g_signal_connect(da, "resize", G_CALLBACK(canvas_area_resized),
                      (gpointer)(intptr_t)canvas_id);
+    g_object_weak_ref(G_OBJECT(da), canvas_widget_gone, (gpointer)(intptr_t)canvas_id);
     return canvas_id;
 }
 
@@ -10986,24 +11026,7 @@ void aether_ui_canvas_fill_radial_gradient_impl(int canvas_id,
 void aether_ui_canvas_clear_impl(int canvas_id) {
     CanvasState* cs = get_canvas_state(canvas_id);
     if (cs) {
-        // Free any owned text strings / image buffers / gradient stops.
-        for (int i = 0; i < cs->count; i++) {
-            CanvasCmd* c = &cs->cmds[i];
-            if (c->font_family) { free(c->font_family); c->font_family = NULL; }
-            if ((c->type == CANVAS_FILL_TEXT || c->type == CANVAS_STROKE_TEXT) && c->text) {
-                free(c->text); c->text = NULL;
-            }
-            if (c->type == CANVAS_DRAW_IMAGE && c->pixels) {
-                /* #102: a borrowed buffer belongs to the caller. */
-                if (!c->pixels_borrowed) free(c->pixels);
-                c->pixels = NULL;
-            }
-            if (c->type == CANVAS_FILL_LINEAR || c->type == CANVAS_FILL_RADIAL) {
-                free(c->stop_off);  c->stop_off = NULL;
-                free(c->stop_rgba); c->stop_rgba = NULL;
-            }
-        }
-        cs->count = 0;
+        canvas_free_cmds(cs);
         cs->gen++;   // invalidates the read_pixel replay cache
         cs->paint_surface_dirty = 1;
         if (getenv("AEUI_CANVAS_DEBUG"))
