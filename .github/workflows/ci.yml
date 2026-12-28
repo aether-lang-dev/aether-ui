@@ -362,7 +362,11 @@ jobs:
       # once lost a subtraction in vg's rasteriser without a word, and a struct a
       # call returns is no longer released twice when wrapped where it is used.
       # (0.1037.0 was never published.) Verified: see the commit.
-      AETHER_REF: ${{ vars.AETHER_REF || 'v0.1038.0' }}
+      # v0.1040.0 (2026-12-28): tracking, no floor move and no source change.
+      # 0.1039.0 runs an argument evaluated ahead of a later one once, not
+      # twice; 0.1040.0 keeps its own C locals apart from a program's names (a
+      # variable called _p, _c or _msg). Verified: see the commit.
+      AETHER_REF: ${{ vars.AETHER_REF || 'v0.1040.0' }}
       # v0.297 (2026-09-06), bumped alongside the aether v0.645.0 move and
       # verified building the whole fan-out under it (full matrix green).
       # Strict forward move from v0.296. aeb is not implicated in any of the
