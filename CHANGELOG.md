@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **An engine's frames shown on GTK4 with no copy: `ui.frame_view(w, h)`.**
+  GTK4 has no window to give an engine, so `native_view` answers 0 there and a
+  Vulkan renderer read every frame back into a canvas. A frame view takes an
+  image in the GPU's memory, shared as a Linux dmabuf (`frame_view_show`), says
+  which memory layouts it takes (`frame_view_layouts`) and when it has finished
+  with each image (`on_frame_view_done`). Where the two cannot share one, or
+  before GTK 4.14, it takes pixels (`frame_view_pixels`). `frame_view_available()`
+  is 0 on macOS, Windows and Android, where an engine presents into a
+  `native_view`. `/widgets` types it `frame_view`; `examples/frame_view_demo`.
 - **Measuring text in the face it is drawn in, by name.**
   `ui.canvas_text_width(text, size, flags, family)` is the width of what
   `canvas_fill_text` draws given the same, and `vg.text_width`, `text_extent`

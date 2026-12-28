@@ -1,0 +1,119 @@
+// Aether UI frame view: a panel an engine hands its finished frames to, for a
+// toolkit with no window of its own to give it (GTK4).
+//
+// There is no engine here, so the frames are pixels made on the CPU: four
+// colours, one a quarter, and a button that turns them round. "Share" offers
+// images that are none, as an engine's on another GPU might be: they are
+// refused, the reason is told, and the view goes on showing what it did. An
+// engine that shares its images is ae3d's examples/ui/shader_view_vulkan.ae.
+//
+// frame_view_available() is asked first: on macOS, Windows and Android an
+// engine presents into a native_view instead (examples/native_view_demo).
+import ui
+import ui (window, vstack, hstack, text, btn, frame_view, frame_view_widget, frame_view_available, frame_view_show, frame_view_pixels,
+    frame_view_shared, frame_view_error, on_frame_view_realize, on_frame_view_resize, content_inset, enable_test_server,
+    a11y_label, ui_state_s, ui_set_s, bind_text)
+import std.os (os_getenv)
+import std.string
+
+extern calloc(count: int, size: int) -> ptr
+extern free(p: ptr)
+
+// DRM's code for four bytes a pixel, red first and the last unread: 'XB24'.
+const XB24 = 0x34324258
+
+var g_turn = 0
+var g_w = 0
+var g_h = 0
+
+// The colour of quarter `q`, 0 the top left, then clockwise: 0xRRGGBB.
+quarter(q: int) -> int {
+    k = (q + 4 - g_turn) % 4
+    if k == 0 { return 0x10C0C0 }
+    if k == 1 { return 0x10C010 }
+    if k == 2 { return 0x1010E0 }
+    return 0xE0E010
+}
+
+// A frame as an engine would read one back: RGBA, the top row first.
+draw(view: int) -> int {
+    if g_w <= 0 || g_h <= 0 { return 0 }
+    frame = calloc(g_w * g_h, 4)
+    p = frame as byte[]
+    y = 0
+    while y < g_h {
+        x = 0
+        while x < g_w {
+            right = x * 2 >= g_w
+            q = if y * 2 < g_h { if right { 1 } else { 0 } } else { if right { 2 } else { 3 } }
+            c = quarter(q)
+            at = (y * g_w + x) * 4
+            p[at] = c >> 16
+            p[at + 1] = (c >> 8) & 255
+            p[at + 2] = c & 255
+            x = x + 1
+        }
+        y = y + 1
+    }
+    shown = frame_view_pixels(view, frame, g_w, g_h)
+    free(frame)
+    return shown
+}
+
+// Images GTK cannot take, how many it took: planes of a file that is not open,
+// of one that is no image, and in a memory layout nobody has.
+share(view: int) -> int {
+    planes = calloc(3, 4)
+    p = (planes as int[])[0..3]
+    p[1] = g_w * 4
+    p[0] = 0 - 1
+    taken = frame_view_show(view, planes, g_w, g_h, XB24, 0 as long, planes, 1)
+    p[0] = 1
+    taken = taken + frame_view_show(view, planes, g_w, g_h, XB24, 0 as long, planes, 1)
+    taken = taken + frame_view_show(view, planes, g_w, g_h, XB24, 0x7F00000000000001, planes, 1)
+    free(planes)
+    return taken
+}
+
+main() {
+    window("frame view demo", 520, 400) {
+        root = vstack(8) {
+            text("An engine's frames, in a panel the toolkit draws")
+            status = ui_state_s("size: -")
+            bind_text(text(""), status)
+            if frame_view_available() == 1 {
+                view = frame_view(360, 220)
+                a11y_label(frame_view_widget(view), "engine viewport")
+                on_frame_view_realize(view) callback |w: int, h: int| {
+                    g_w = w
+                    g_h = h
+                    shown = draw(view)
+                    ui_set_s(status, "size: ${w}x${h} shown: ${shown} shared: ${frame_view_shared(view)}")
+                }
+                on_frame_view_resize(view) callback |w: int, h: int| {
+                    g_w = w
+                    g_h = h
+                    shown = draw(view)
+                    ui_set_s(status, "size: ${w}x${h} shown: ${shown} shared: ${frame_view_shared(view)}")
+                }
+                hstack(8) {
+                    btn("Turn") callback {
+                        g_turn = (g_turn + 1) % 4
+                        shown = draw(view)
+                        ui_set_s(status, "size: ${g_w}x${g_h} shown: ${shown} shared: ${frame_view_shared(view)} turned: ${g_turn}")
+                    }
+                    btn("Share") callback {
+                        taken = share(view)
+                        said = if string.length(frame_view_error(view)) > 0 { "told why" } else { "not told why" }
+                        ui_set_s(status, "size: ${g_w}x${g_h} taken: ${taken}, ${said} shared: ${frame_view_shared(view)}")
+                    }
+                }
+            } else {
+                text("no frame view on this backend: an engine presents into a native view")
+            }
+        }
+        content_inset(root)
+        test_port = os_getenv("AETHER_UI_TEST_PORT")
+        if test_port != null { enable_test_server(9222) }
+    }
+}

@@ -24,6 +24,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <math.h>
+#include <unistd.h>
 #include <dlfcn.h>        /* a real key for the driver: XTEST, loaded when asked for */
 #include <pango/pangocairo.h>   /* a textarea's line numbers */
 #include <epoxy/gl.h>   /* gpuview (#92): GTK4 already links epoxy for its own GL */
@@ -1119,6 +1120,12 @@ static void aeui_gpu_area_class_init(AeuiGpuAreaClass* k) {
 }
 static void aeui_gpu_area_init(AeuiGpuArea* a) { a->nat_w = a->nat_h = 1; }
 
+// A frame view (its state and drawing are further down, with the GPU view's).
+typedef struct { GtkWidget parent_instance; int nat_w, nat_h, view_id; } AeuiFrameView;
+typedef struct { GtkWidgetClass parent_class; } AeuiFrameViewClass;
+G_DEFINE_TYPE(AeuiFrameView, aeui_frame_view, GTK_TYPE_WIDGET)
+#define AEUI_IS_FRAME_VIEW(w) G_TYPE_CHECK_INSTANCE_TYPE((w), aeui_frame_view_get_type())
+
 // A canvas given a width() or height() is that size, smaller than it was made
 // too. A size request only raises a minimum, so a canvas made 200 x 200 and
 // then pinned to 120 still wanted 200 (GTK 4.6; vg.resize on a scene
@@ -1135,6 +1142,11 @@ static void aeui_drawing_area_pin_size(GtkWidget* w) {
         AeuiGpuArea* a = (AeuiGpuArea*)w;
         if (rw > 0) a->nat_w = rw;
         if (rh > 0) a->nat_h = rh;
+        gtk_widget_queue_resize(w);
+    } else if (AEUI_IS_FRAME_VIEW(w)) {
+        AeuiFrameView* v = (AeuiFrameView*)w;
+        if (rw > 0) v->nat_w = rw;
+        if (rh > 0) v->nat_h = rh;
         gtk_widget_queue_resize(w);
     }
 }
@@ -9582,7 +9594,8 @@ static gboolean gpu_on_render_cb(GtkGLArea* area, GdkGLContext* ctx, gpointer us
  * present into, and neither exists here yet.
  * The contract is to say so (available = 0) rather than fail to link, so an
  * app asks first and keeps its software path. #193 has the shape a real one
- * takes on this backend.
+ * takes on this backend. An engine hands its frames to a frame view meanwhile
+ * (below).
  */
 int   aether_ui_native_view_available_impl(void) { return 0; }
 int   aether_ui_native_view_kind_impl(void) { return 0; }
@@ -9597,6 +9610,302 @@ void  aether_ui_native_view_on_realize_impl(int view_id, void* boxed_closure) {
 }
 void  aether_ui_native_view_on_resize_impl(int view_id, void* boxed_closure) {
     (void)view_id; (void)boxed_closure;
+}
+
+/* --- Frame view ----------------------------------------------------------
+ * What GTK has in place of a native view: a GtkWidget has no window an engine
+ * could present into, but a GdkTexture can be an image in the GPU's memory (a
+ * dmabuf, GTK 4.14), so the engine draws into images of its own and hands them
+ * over. GTK draws the image where the widget is, or gives it to the compositor.
+ *
+ * The app may not draw into an image GTK still reads. GTK says when it is
+ * done, by the texture's destroy notify, and that is passed on as on_done.
+ * ------------------------------------------------------------------------- */
+typedef struct {
+    GtkWidget* view;             /* NULL once it is finalized */
+    int widget_handle;
+    AeClosure* on_realize;
+    AeClosure* on_resize;
+    AeClosure* on_done;
+    GdkTexture* shown;
+    int shared;                  /* shown is a dmabuf */
+    int last_w, last_h;          /* in pixels */
+    char error[240];
+} FrameState;
+
+static FrameState* frame_states = NULL;
+static int frame_state_count = 0;
+static int frame_state_capacity = 0;
+
+static FrameState* frame_state_at(int view_id) {
+    if (view_id < 1 || view_id > frame_state_count) return NULL;
+    return &frame_states[view_id - 1];
+}
+
+/* The panel's size in pixels, told when it is new. GTK 4.12 has the scale the
+ * window is really drawn at, which may be a fraction. */
+static void frame_view_sized(int id) {
+    FrameState* st = frame_state_at(id);
+    if (!st || !st->view) return;
+    double scale = gtk_widget_get_scale_factor(st->view);
+#if GTK_CHECK_VERSION(4, 12, 0)
+    GtkNative* native = gtk_widget_get_native(st->view);
+    GdkSurface* surface = native ? gtk_native_get_surface(native) : NULL;
+    if (surface) scale = gdk_surface_get_scale(surface);
+#endif
+    int w = (int)ceil(gtk_widget_get_width(st->view) * scale - 0.001);
+    int h = (int)ceil(gtk_widget_get_height(st->view) * scale - 0.001);
+    if (w <= 0 || h <= 0 || (w == st->last_w && h == st->last_h)) return;
+    AeClosure* told = st->last_w == 0 ? st->on_realize : st->on_resize;
+    st->last_w = w;
+    st->last_h = h;
+    if (told && told->fn)
+        ((void(*)(void*, intptr_t, intptr_t))told->fn)(told->env, (intptr_t)w, (intptr_t)h);
+}
+
+static void frame_view_rescaled(GObject* from, GParamSpec* what, gpointer user) {
+    (void)from; (void)what;
+    frame_view_sized(((AeuiFrameView*)user)->view_id);
+}
+
+static void aeui_frame_view_measure(GtkWidget* w, GtkOrientation o, int for_size,
+                                    int* min, int* nat, int* min_b, int* nat_b) {
+    (void)for_size;
+    AeuiFrameView* v = (AeuiFrameView*)w;
+    int n = o == GTK_ORIENTATION_HORIZONTAL ? v->nat_w : v->nat_h;
+    *nat = n;
+    *min = aeui_in_scroller(w) ? n : 0;
+    if (min_b) *min_b = -1;
+    if (nat_b) *nat_b = -1;
+}
+static void aeui_frame_view_size_allocate(GtkWidget* w, int width, int height, int baseline) {
+    (void)width; (void)height; (void)baseline;
+    frame_view_sized(((AeuiFrameView*)w)->view_id);
+}
+static void aeui_frame_view_snapshot(GtkWidget* w, GtkSnapshot* s) {
+    FrameState* st = frame_state_at(((AeuiFrameView*)w)->view_id);
+    int width = gtk_widget_get_width(w), height = gtk_widget_get_height(w);
+    if (!st || !st->shown || width <= 0 || height <= 0) return;
+    gtk_snapshot_append_texture(s, st->shown, &GRAPHENE_RECT_INIT(0, 0, width, height));
+}
+static void aeui_frame_view_realize(GtkWidget* w) {
+    GTK_WIDGET_CLASS(aeui_frame_view_parent_class)->realize(w);
+#if GTK_CHECK_VERSION(4, 12, 0)
+    GdkSurface* surface = gtk_native_get_surface(gtk_widget_get_native(w));
+    if (surface)
+        g_signal_connect_object(surface, "notify::scale", G_CALLBACK(frame_view_rescaled), w, 0);
+#endif
+}
+static void aeui_frame_view_unrealize(GtkWidget* w) {
+#if GTK_CHECK_VERSION(4, 12, 0)
+    GdkSurface* surface = gtk_native_get_surface(gtk_widget_get_native(w));
+    if (surface) g_signal_handlers_disconnect_by_func(surface, (gpointer)frame_view_rescaled, w);
+#endif
+    GTK_WIDGET_CLASS(aeui_frame_view_parent_class)->unrealize(w);
+}
+static void aeui_frame_view_dispose(GObject* o) {
+    FrameState* st = frame_state_at(((AeuiFrameView*)o)->view_id);
+    if (st) {
+        GdkTexture* last = st->shown;
+        st->shown = NULL;
+        st->shared = 0;
+        st->view = NULL;
+        if (last) g_object_unref(last);
+    }
+    G_OBJECT_CLASS(aeui_frame_view_parent_class)->dispose(o);
+}
+static void aeui_frame_view_class_init(AeuiFrameViewClass* k) {
+    G_OBJECT_CLASS(k)->dispose = aeui_frame_view_dispose;
+    GTK_WIDGET_CLASS(k)->measure = aeui_frame_view_measure;
+    GTK_WIDGET_CLASS(k)->size_allocate = aeui_frame_view_size_allocate;
+    GTK_WIDGET_CLASS(k)->snapshot = aeui_frame_view_snapshot;
+    GTK_WIDGET_CLASS(k)->realize = aeui_frame_view_realize;
+    GTK_WIDGET_CLASS(k)->unrealize = aeui_frame_view_unrealize;
+}
+static void aeui_frame_view_init(AeuiFrameView* v) { v->nat_w = v->nat_h = 1; }
+
+int aether_ui_frame_view_available_impl(void) { return 1; }
+
+int aether_ui_frame_view_create_impl(int width, int height) {
+    if (frame_state_count >= frame_state_capacity) {
+        int room = frame_state_capacity == 0 ? 4 : frame_state_capacity * 2;
+        FrameState* more = realloc(frame_states, sizeof(FrameState) * room);
+        if (!more) return 0;
+        frame_states = more;
+        frame_state_capacity = room;
+    }
+    AeuiFrameView* v = g_object_new(aeui_frame_view_get_type(), NULL);
+    if (!v) return 0;
+    v->nat_w = width > 0 ? width : 1;
+    v->nat_h = height > 0 ? height : 1;
+    gtk_widget_set_hexpand(GTK_WIDGET(v), TRUE);
+    gtk_widget_set_vexpand(GTK_WIDGET(v), TRUE);
+    FrameState* st = &frame_states[frame_state_count++];
+    memset(st, 0, sizeof(*st));
+    st->view = GTK_WIDGET(v);
+    v->view_id = frame_state_count;
+    g_signal_connect(v, "notify::scale-factor", G_CALLBACK(frame_view_rescaled), v);
+    st->widget_handle = aether_ui_register_widget(v);
+    return v->view_id;
+}
+
+int aether_ui_frame_view_get_widget(int view_id) {
+    FrameState* st = frame_state_at(view_id);
+    return st ? st->widget_handle : 0;
+}
+void aether_ui_frame_view_on_realize_impl(int view_id, void* boxed_closure) {
+    FrameState* st = frame_state_at(view_id);
+    if (st) st->on_realize = (AeClosure*)boxed_closure;
+}
+void aether_ui_frame_view_on_resize_impl(int view_id, void* boxed_closure) {
+    FrameState* st = frame_state_at(view_id);
+    if (st) st->on_resize = (AeClosure*)boxed_closure;
+}
+void aether_ui_frame_view_on_done_impl(int view_id, void* boxed_closure) {
+    FrameState* st = frame_state_at(view_id);
+    if (st) st->on_done = (AeClosure*)boxed_closure;
+}
+
+int aether_ui_frame_view_layouts_impl(int fourcc, void* out, int room) {
+    int found = 0;
+#if GTK_CHECK_VERSION(4, 14, 0)
+    GdkDisplay* dpy = gdk_display_get_default();
+    if (!dpy) return 0;
+    GdkDmabufFormats* all = gdk_display_get_dmabuf_formats(dpy);
+    gsize n = all ? gdk_dmabuf_formats_get_n_formats(all) : 0;
+    for (gsize i = 0; i < n; i++) {
+        guint32 code = 0;
+        guint64 layout = 0;
+        gdk_dmabuf_formats_get_format(all, i, &code, &layout);
+        if (code != (guint32)fourcc) continue;
+        if (out && found < room) ((guint64*)out)[found] = layout;
+        found++;
+    }
+#else
+    (void)fourcc; (void)out; (void)room;
+#endif
+    return found;
+}
+
+/* `next` in place of what the view shows; the reference is the view's. The
+ * old one goes last: letting go of it may call the app. */
+static void frame_view_put(FrameState* st, GdkTexture* next, int shared) {
+    GdkTexture* last = st->shown;
+    st->shown = next;
+    st->shared = shared;
+    st->error[0] = '\0';
+    gtk_widget_queue_draw(st->view);
+    if (last) g_object_unref(last);
+}
+
+#if GTK_CHECK_VERSION(4, 14, 0)
+typedef struct { int view_id; void* frame; } FrameOut;
+
+static gboolean frame_view_done(gpointer user) {
+    FrameOut* o = user;
+    FrameState* st = frame_state_at(o->view_id);
+    AeClosure* done = st ? st->on_done : NULL;
+    void* frame = o->frame;
+    g_free(o);
+    if (done && done->fn) ((void(*)(void*, void*))done->fn)(done->env, frame);
+    return G_SOURCE_REMOVE;
+}
+/* GTK lets go of a texture where its last user was, which need not be the UI
+ * thread; the app is only ever called on that. */
+static void frame_view_released(gpointer user) {
+    if (aether_ui_on_ui_thread_impl()) frame_view_done(user);
+    else g_idle_add(frame_view_done, user);
+}
+#endif
+
+int aether_ui_frame_view_show_impl(int view_id, void* frame, int w, int h, int fourcc,
+                                   long long layout, const int* planes, int count) {
+    FrameState* st = frame_state_at(view_id);
+    if (!st) return 0;
+    if (!st->view || !planes || w <= 0 || h <= 0 || count < 1 || count > 4) {
+        g_strlcpy(st->error, "the view is gone, or the frame has no size or no planes", sizeof st->error);
+        return 0;
+    }
+#if GTK_CHECK_VERSION(4, 14, 0)
+    /* GTK may find out that a plane is no image only as it draws it, and GTK
+     * 4.22 aborts there: a plane that is not open, or ends too soon, is
+     * refused here. A dmabuf tells its size as a file does. */
+    for (int i = 0; i < count; i++) {
+        long long stride = planes[i * 3 + 1], offset = planes[i * 3 + 2];
+        long long size = planes[i * 3] > 0 ? (long long)lseek(planes[i * 3], 0, SEEK_END) : -1;
+        long long needs = layout == 0 && count == 1 ? offset + stride * h : offset + 1;
+        if (size < 0 || stride <= 0 || offset < 0 || size < needs) {
+            g_snprintf(st->error, sizeof st->error, "plane %d is not an image of %d by %d (its file is %lld bytes)", i, w, h, size);
+            return 0;
+        }
+    }
+    GdkDmabufTextureBuilder* b = gdk_dmabuf_texture_builder_new();
+    gdk_dmabuf_texture_builder_set_display(b, gtk_widget_get_display(st->view));
+    gdk_dmabuf_texture_builder_set_width(b, (unsigned)w);
+    gdk_dmabuf_texture_builder_set_height(b, (unsigned)h);
+    gdk_dmabuf_texture_builder_set_fourcc(b, (guint32)fourcc);
+    gdk_dmabuf_texture_builder_set_modifier(b, (guint64)layout);
+    gdk_dmabuf_texture_builder_set_n_planes(b, (unsigned)count);
+    for (int i = 0; i < count; i++) {
+        gdk_dmabuf_texture_builder_set_fd(b, (unsigned)i, planes[i * 3]);
+        gdk_dmabuf_texture_builder_set_stride(b, (unsigned)i, (unsigned)planes[i * 3 + 1]);
+        gdk_dmabuf_texture_builder_set_offset(b, (unsigned)i, (unsigned)planes[i * 3 + 2]);
+    }
+    FrameOut* out = g_new(FrameOut, 1);
+    out->view_id = view_id;
+    out->frame = frame;
+    GError* why = NULL;
+    GdkTexture* t = gdk_dmabuf_texture_builder_build(b, frame_view_released, out, &why);
+    g_object_unref(b);
+    if (!t) {
+        g_free(out);
+        g_strlcpy(st->error, why ? why->message : "GTK refused the frame", sizeof st->error);
+        g_clear_error(&why);
+        return 0;
+    }
+    frame_view_put(st, t, 1);
+    return 1;
+#else
+    (void)frame; (void)fourcc; (void)layout;
+    g_strlcpy(st->error, "this GTK is older than 4.14, which first took shared images", sizeof st->error);
+    return 0;
+#endif
+}
+
+int aether_ui_frame_view_pixels_impl(int view_id, const void* rgba, int w, int h) {
+    FrameState* st = frame_state_at(view_id);
+    if (!st) return 0;
+    if (!st->view || !rgba || w <= 0 || h <= 0 || (gsize)h > G_MAXSIZE / 4 / (gsize)w) {
+        g_strlcpy(st->error, "the view is gone, or the frame has no size or no pixels", sizeof st->error);
+        return 0;
+    }
+    gsize bytes = (gsize)w * (gsize)h * 4;
+    guchar* kept = g_try_malloc(bytes);
+    if (!kept) {
+        g_strlcpy(st->error, "no memory for the frame", sizeof st->error);
+        return 0;
+    }
+    memcpy(kept, rgba, bytes);
+    GdkMemoryFormat format = GDK_MEMORY_R8G8B8A8_PREMULTIPLIED;
+#if GTK_CHECK_VERSION(4, 14, 0)
+    format = GDK_MEMORY_R8G8B8X8;
+#else
+    for (gsize i = 3; i < bytes; i += 4) kept[i] = 255;
+#endif
+    GBytes* held = g_bytes_new_take(kept, bytes);
+    GdkTexture* t = gdk_memory_texture_new(w, h, format, held, (gsize)w * 4);
+    g_bytes_unref(held);
+    frame_view_put(st, t, 0);
+    return 1;
+}
+
+int aether_ui_frame_view_shared_impl(int view_id) {
+    FrameState* st = frame_state_at(view_id);
+    return st && st->shown ? st->shared : 0;
+}
+const char* aether_ui_frame_view_error_impl(int view_id) {
+    FrameState* st = frame_state_at(view_id);
+    return st ? st->error : "no such frame view";
 }
 
 int aether_ui_gpuview_available_impl(void) {
@@ -11932,6 +12241,7 @@ static const char* widget_type_name(GtkWidget* w) {
     if (GTK_IS_BOX(w) && g_object_get_data(G_OBJECT(w), "aeui-tabs")) return "tabs";
     if (GTK_IS_OVERLAY(w)) return "zstack";
     if (GTK_IS_DRAWING_AREA(w)) return "canvas";
+    if (AEUI_IS_FRAME_VIEW(w)) return "frame_view";
     if (GTK_IS_IMAGE(w) || GTK_IS_PICTURE(w)) return "image";
     if (GTK_IS_BOX(w)) {
         GtkOrientation o = aeui_box_orientation(w);

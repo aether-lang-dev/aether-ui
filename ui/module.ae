@@ -164,6 +164,8 @@ exports (
     canvas_widget, canvas_create, canvas_size,
     native_view, native_view_widget, native_view_available, native_view_handle, native_view_kind,
     on_native_view_realize, on_native_view_resize, on_native_view_pixels,
+    frame_view, frame_view_widget, frame_view_available, on_frame_view_realize, on_frame_view_resize,
+    frame_view_layouts, frame_view_show, on_frame_view_done, frame_view_pixels, frame_view_shared, frame_view_error,
     background, background_detached, on_ui_thread,
     background_for, background_cancel, background_cancelled,
     background_keyed, background_keyed_cancel, background_keyed_job,
@@ -783,6 +785,17 @@ extern aether_ui_native_view_kind_impl() -> int
 extern aether_ui_native_view_on_realize_impl(view_id: int, closure: ptr)
 extern aether_ui_native_view_on_resize_impl(view_id: int, closure: ptr)
 extern aether_ui_native_view_on_pixels_impl(view_id: int, closure: ptr)
+extern aether_ui_frame_view_available_impl() -> int
+extern aether_ui_frame_view_create_impl(width: int, height: int) -> int
+extern aether_ui_frame_view_get_widget(view_id: int) -> Widget
+extern aether_ui_frame_view_on_realize_impl(view_id: int, closure: ptr)
+extern aether_ui_frame_view_on_resize_impl(view_id: int, closure: ptr)
+extern aether_ui_frame_view_layouts_impl(fourcc: int, out: ptr, room: int) -> int
+extern aether_ui_frame_view_show_impl(view_id: int, frame: @keep ptr, w: int, h: int, fourcc: int, layout: long, planes: ptr, count: int) -> int
+extern aether_ui_frame_view_on_done_impl(view_id: int, closure: ptr)
+extern aether_ui_frame_view_pixels_impl(view_id: int, rgba: ptr, w: int, h: int) -> int
+extern aether_ui_frame_view_shared_impl(view_id: int) -> int
+extern aether_ui_frame_view_error_impl(view_id: int) -> string
 
 // canvas_widget(canvas_id) -> widget handle. Canvas IDs and widget handles
 // are SEPARATE namespaces; anything that styles or sizes a canvas (width,
@@ -1070,6 +1083,105 @@ on_native_view_resize(view_id: int, cb: fn) {
 // none (an engine reads its last presented frame back).
 on_native_view_pixels(view_id: int, cb: fn) {
     aether_ui_native_view_on_pixels_impl(view_id, box_closure(cb))
+}
+
+// frame_view(w, h) -- a panel an engine hands its finished frames to, for a
+// toolkit that has no window of its own to give it (GTK4, where native_view
+// answers 0). A frame is an image in the GPU's memory that the toolkit draws
+// where it lies, copied nowhere: the engine draws in turn into a few images it
+// has shared as Linux dmabufs, and is told as the toolkit finishes with each.
+//
+//     if frame_view_available() == 1 {
+//         vid = frame_view(880, 620)
+//         on_frame_view_realize(vid) callback |w: int, h: int| {
+//             n = frame_view_layouts(XB24, layouts, 64)  // how to lay them out
+//             engine_open(w, h, layouts, n)
+//         }
+//         on_frame_view_resize(vid) callback |w: int, h: int| { engine_resize(w, h) }
+//         on_frame_view_done(vid) callback |frame: ptr| { engine_may_draw_in(frame) }
+//     }
+//     ...
+//     if frame_view_show(vid, frame, w, h, XB24, layout, planes, count) == 0 {
+//         frame_view_pixels(vid, engine_read_back(), w, h)
+//     }
+//
+// ASK frame_view_available() FIRST: 0 where an engine presents straight into a
+// native_view instead (macOS, Windows, Android).
+frame_view_available() -> int {
+    return aether_ui_frame_view_available_impl()
+}
+
+frame_view(_ctx: ptr, width: int, height: int) -> int {
+    vid = aether_ui_frame_view_create_impl(width, height)
+    if vid == 0 { return 0 }
+    wh = aether_ui_frame_view_get_widget(vid)
+    if _ctx != 0 && wh != 0 {
+        aether_ui_widget_add_child_ctx(_ctx, wh)
+    }
+    return vid
+}
+
+// The widget handle under a frame-view ID, for layout, styling and a11y.
+frame_view_widget(view_id: int) -> Widget {
+    return aether_ui_frame_view_get_widget(view_id)
+}
+
+// Fired once, on the UI thread, when the panel has a size. The closure takes
+// (w, h) in PIXELS.
+on_frame_view_realize(view_id: int, cb: fn) {
+    aether_ui_frame_view_on_realize_impl(view_id, box_closure(cb))
+}
+
+// Every size change after that, in PIXELS. A frame of another size is drawn
+// stretched to the panel until one of the new size comes.
+on_frame_view_resize(view_id: int, cb: fn) {
+    aether_ui_frame_view_on_resize_impl(view_id, box_closure(cb))
+}
+
+// The memory layouts (DRM format modifiers, a long each) in which the toolkit
+// takes a shared image of `fourcc`, a DRM format code: at most `room` of them
+// written to `out`, and how many there are. 0 where it takes none (GTK before
+// 4.14, or no GPU it can import with): show pixels.
+frame_view_layouts(fourcc: int, out: ptr, room: int) -> int {
+    return aether_ui_frame_view_layouts_impl(fourcc, out, room)
+}
+
+// Shows a shared image, its top row first: `planes` is three ints, the fd, the
+// stride and the offset, for each of `count` planes.
+//
+// 1 where it is shown. The image is then the toolkit's: its fds stay open and
+// nothing draws into it until on_frame_view_done hands back `frame`, a pointer
+// of the app's own that is never read here. 0 where it was refused, which
+// frame_view_error explains: the frame is still the app's, and the view goes on
+// showing what it did.
+//
+// The GPU need not have finished the image, if its dmabuf carries the fence.
+frame_view_show(view_id: int, frame: @keep ptr, w: int, h: int, fourcc: int, layout: long, planes: ptr, count: int) -> int {
+    return aether_ui_frame_view_show_impl(view_id, frame, w, h, fourcc, layout, planes, count)
+}
+
+// The toolkit has finished with a frame: the closure takes the pointer it was
+// shown with. On the UI thread, often from within the frame_view_show that
+// replaced it, so mark the image free there and draw at the next frame. The
+// frame on show is held until another replaces it or the view goes.
+on_frame_view_done(view_id: int, cb: fn) {
+    aether_ui_frame_view_on_done_impl(view_id, box_closure(cb))
+}
+
+// Shows w by h pixels, RGBA and the top row first, copied as they are taken
+// and drawn opaque: for an engine that has no image to share. 1 when shown.
+frame_view_pixels(view_id: int, rgba: ptr, w: int, h: int) -> int {
+    return aether_ui_frame_view_pixels_impl(view_id, rgba, w, h)
+}
+
+// 1 when what the view shows is a shared image, 0 for pixels or nothing.
+frame_view_shared(view_id: int) -> int {
+    return aether_ui_frame_view_shared_impl(view_id)
+}
+
+// Why the last frame was refused, "" when it was not.
+frame_view_error(view_id: int) -> string {
+    return aether_ui_frame_view_error_impl(view_id)
 }
 
 gpuview_create(_ctx: ptr, width: int, height: int) -> int {

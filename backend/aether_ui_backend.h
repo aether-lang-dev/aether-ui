@@ -1097,6 +1097,39 @@ void  aether_ui_native_view_on_resize_impl(int surface_id, void* boxed_closure);
  * (aether_ui_test_server.c); _frame calls it. */
 void  aether_ui_native_view_on_pixels_impl(int view_id, void* boxed_closure);
 const unsigned char* aether_ui_native_view_frame(int view_id, int w, int h);
+/* A frame view: a panel an engine hands finished frames to, where the toolkit
+ * has no window of its own to give one (GTK4). A frame is an image in the
+ * GPU's memory, shared as a Linux dmabuf and drawn with no copy, or, where the
+ * two cannot share one, plain pixels.
+ *
+ * Ask _available_impl first: 0 where the engine presents into a native view
+ * instead. IDs are their own space, as native_view's are. */
+int   aether_ui_frame_view_available_impl(void);
+int   aether_ui_frame_view_create_impl(int width, int height);
+int   aether_ui_frame_view_get_widget(int view_id);
+/* Fired once, on the UI thread, when the panel has a size, and then at every
+ * change of it: closures take (w: int, h: int) in PIXELS. */
+void  aether_ui_frame_view_on_realize_impl(int view_id, void* boxed_closure);
+void  aether_ui_frame_view_on_resize_impl(int view_id, void* boxed_closure);
+/* The memory layouts (DRM format modifiers) in which the toolkit takes an
+ * image of `fourcc` (a DRM format code), at most `room` written to `out`: how
+ * many there are, 0 where it takes no shared image. */
+int   aether_ui_frame_view_layouts_impl(int fourcc, void* out, int room);
+/* Shows a shared image. `planes` is fd, stride and offset for each of `count`
+ * planes. 1 where it is shown: `frame`, a pointer of the app's that is never
+ * read, is given back through _on_done_impl once the toolkit has finished with
+ * the image, and until then the fds stay open and the image is not drawn into.
+ * 0 where it was refused, which _error_impl explains: the frame is still the
+ * app's, _on_done_impl is not called for it and the view shows what it did.
+ * The GPU may still be drawing the image if the dmabuf carries its fence. */
+int   aether_ui_frame_view_show_impl(int view_id, void* frame, int w, int h, int fourcc,
+                                     long long layout, const int* planes, int count);
+void  aether_ui_frame_view_on_done_impl(int view_id, void* boxed_closure);
+/* Shows w by h pixels, RGBA, the top row first, drawn opaque. Copied. */
+int   aether_ui_frame_view_pixels_impl(int view_id, const void* rgba, int w, int h);
+/* Whether what it shows is a shared image, and why a frame was refused. */
+int   aether_ui_frame_view_shared_impl(int view_id);
+const char* aether_ui_frame_view_error_impl(int view_id);
 int aether_ui_vg_tooltip_show_impl(int canvas_id, const char* text,
                                    double cx, double cy);
 void aether_ui_vg_tooltip_hide_impl(void);

@@ -1,0 +1,96 @@
+// spec_frame_view_demo.ae: a frame view over the AetherUIDriver.
+//
+// The demo hands the view a frame of four colours at the size in pixels it was
+// told. The spec reads them back from a screenshot, which is what GTK drew, so
+// a frame drawn upside down, mirrored or at the wrong place fails here. A
+// shared image needs a GPU and an engine, so here one is only refused.
+import std.spec
+import uidriver
+import std.string
+import std.os
+
+none_here() -> int { return string.contains(uidriver.get_body("/widgets"), "no frame view on this backend") }
+
+// How much of the quarter of the view at (right, down) is `colour` in a
+// screenshot, in hundredths of the area looked at (its middle); -1 where no
+// screenshot can be read here.
+share_of(colour: string, right: int, down: int) -> int {
+    vid = uidriver.widget_id_of("frame_view", "")
+    x = uidriver.widget_int_field_by_id(vid, "x")
+    y = uidriver.widget_int_field_by_id(vid, "y")
+    w = uidriver.widget_int_field_by_id(vid, "w") / 2
+    h = uidriver.widget_int_field_by_id(vid, "h") / 2
+    bn = uidriver.widget_id_by_text("Under Remote Control")
+    banner = "${uidriver.widget_int_field_by_id(bn, "x")}:${uidriver.widget_int_field_by_id(bn, "y")}:${uidriver.widget_int_field_by_id(bn, "w")}:${uidriver.widget_int_field_by_id(1, "w")}"
+    dir, _me = os.exec("mktemp -d")
+    dir = string.trim(dir)
+    _o, _ce = os.exec("curl -s -o ${dir}/view.png ${uidriver.url_of("/screenshot")}")
+    // The count of that colour's pixels in the box, in window units.
+    bx = x + right * w + 10
+    by = y + down * h + 10
+    got, _e = os.exec("BOX_COLOR=${colour} python3 ../datagrid_demo/redbox.py ${dir}/view.png ${banner} ${bx}:${by}:${w - 20}:${h - 20}")
+    _r, _re = os.exec("rm -r ${dir}")
+    n, err = string.to_int(string.trim(got))
+    if string.length(err) > 0 { return 0 - 1 }
+    return n * 100 / ((w - 20) * (h - 20))
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "frame view over AetherUIDriver") {
+        spec.it("is told its size in pixels, and shows a frame of that size") callback {
+            if none_here() == 1 {
+                spec.assert_true(1 == 1, "the app asked first: there is none on this backend")
+            } else {
+                spec.assert_true(uidriver.wait_body_contains("/widgets", "shown: 1 shared: 0", 30), "a frame of pixels is shown, and is no shared one")
+                spec.assert_false(string.contains(uidriver.get_body("/widgets"), "size: 0x"), "the size is a real one")
+                spec.assert_gt(uidriver.widget_id_of("frame_view", ""), 0, "the view is in the widget tree")
+            }
+        }
+
+        spec.it("refuses an image it cannot take, says so, and keeps what it showed") callback {
+            if none_here() == 1 {
+                spec.assert_true(1 == 1, "no frame view on this backend")
+            } else {
+                uidriver.click_widget(uidriver.widget_id_of("button", "Share"))
+                spec.assert_true(uidriver.wait_body_contains("/widgets", "taken: 0, told why shared: 0", 30), "refused, with a reason")
+            }
+        }
+
+        spec.it("draws the frame the right way up and round") callback {
+            if none_here() == 1 {
+                spec.assert_true(1 == 1, "no frame view on this backend")
+            } else {
+                top_left = share_of("10c0c0", 0, 0)
+                if top_left < 0 {
+                    println("      (no screenshot or no python3: not checked)")
+                } else {
+                    spec.assert_gt(top_left, 95, "cyan at the top left")
+                    spec.assert_gt(share_of("10c010", 1, 0), 95, "green at the top right")
+                    spec.assert_gt(share_of("1010e0", 1, 1), 95, "blue at the bottom right")
+                    spec.assert_gt(share_of("e0e010", 0, 1), 95, "yellow at the bottom left")
+                    uidriver.click_widget(uidriver.widget_id_of("button", "Turn"))
+                    spec.assert_true(uidriver.wait_body_contains("/widgets", "turned: 1", 30), "the next frame is shown")
+                    spec.assert_gt(share_of("e0e010", 0, 0), 95, "yellow at the top left after a turn")
+                }
+            }
+        }
+
+        spec.it("hears of a resize") callback {
+            if none_here() == 1 {
+                spec.assert_true(1 == 1, "no frame view on this backend")
+            } else {
+                vid = uidriver.widget_id_of("frame_view", "")
+                w0 = uidriver.widget_int_field_by_id(vid, "w")
+                uidriver.resize_window(680, 520)
+                _moved = uidriver.wait_int_field_change(vid, "w", w0, 30)
+                w1 = uidriver.widget_int_field_by_id(vid, "w")
+                spec.assert_gt(w1, w0, "the view grew with the window (${w0} -> ${w1})")
+                spec.assert_true(uidriver.wait_body_contains("/widgets", "shown: 1", 30), "and was given a frame of its new size")
+            }
+        }
+    }
+    return spec.run_summary(fw)
+}
