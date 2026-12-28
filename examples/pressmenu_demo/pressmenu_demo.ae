@@ -1,0 +1,64 @@
+// Aether UI press menu: a menu that opens under the pointer at a press and is
+// chosen from by letting go of that same press, as on the Interlisp desktops.
+//
+// The desk and the menu are two canvases of a zstack. A press belongs to the
+// canvas it began on, so the desk hands it on: canvas_pass_press(desk, menu).
+// Letting go outside the menu chooses nothing.
+import ui
+import ui (window, vstack, zstack, zstack_place, zstack_raise, text, weight, canvas_create, canvas_widget, canvas_clear,
+    canvas_fill_rect, canvas_fill_text, canvas_redraw, canvas_on_click, canvas_on_move, canvas_on_release,
+    canvas_pass_press, detach, a11y_label, enable_test_server, ui_state_s, ui_set_s, bind_text)
+import std.os (os_getenv)
+
+const ROW: int = 24
+const WIDE: int = 120
+
+row_name(i: int) -> string { return match i { 0 -> "Move"  1 -> "Shape"  2 -> "Close"  _ -> "nothing" } }
+
+// The row at a point of the menu, -1 outside it.
+row_at(x: float, y: float) -> int {
+    if x < 0.0 || y < 0.0 || x >= WIDE as float || y >= (3 * ROW) as float { return -1 }
+    return y as int / ROW
+}
+
+paint_menu(cid: int, over: int) {
+    canvas_clear(cid)
+    canvas_fill_rect(cid, 0.0, 0.0, WIDE as float, (3 * ROW) as float, 0.95, 0.95, 0.92, 1.0)
+    for (i = 0; i < 3; i++) {
+        y = (i * ROW) as float
+        if i == over { canvas_fill_rect(cid, 0.0, y, WIDE as float, ROW as float, 0.2, 0.4, 0.9, 1.0) }
+        ink = if i == over { 1.0 } else { 0.1 }
+        canvas_fill_text(cid, row_name(i), 10.0, y + 17.0, 13.0, 0, "sans-serif", ink, ink, ink, 1.0)
+    }
+    canvas_redraw(cid)
+}
+
+main() {
+    window("press menu", 420, 320) {
+        said = ui_state_s("press the desk and hold")
+        bind_text(text(""), said)
+        desk = zstack() { weight(1) }
+        wall = canvas_create(desk as int, 400, 260)
+        a11y_label(canvas_widget(wall), "The desk")
+        canvas_fill_rect(wall, 0.0, 0.0, 2000.0, 2000.0, 0.45, 0.55, 0.6, 1.0)
+        canvas_redraw(wall)
+        canvas_on_click(wall) callback |x: float, y: float| {
+            menu = canvas_create(desk as int, WIDE, 3 * ROW)
+            a11y_label(canvas_widget(menu), "The menu")
+            paint_menu(menu, -1)
+            _p = zstack_place(canvas_widget(menu), x as int - 10, y as int - 10)
+            _r = zstack_raise(canvas_widget(menu))
+            canvas_on_move(menu) callback |mx: float, my: float| {
+                paint_menu(menu, row_at(mx, my))
+                ui_set_s(said, "over ${row_name(row_at(mx, my))}")
+            }
+            canvas_on_release(menu) callback |mx: float, my: float| {
+                ui_set_s(said, "chose ${row_name(row_at(mx, my))}")
+                detach(canvas_widget(menu))
+            }
+            canvas_pass_press(wall, menu)
+            ui_set_s(said, "menu open")
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}

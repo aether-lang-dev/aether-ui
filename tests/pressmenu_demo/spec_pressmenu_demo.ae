@@ -1,0 +1,46 @@
+// spec_pressmenu_demo.ae: a press that began on one canvas and was passed on
+// to another (canvas_pass_press): its moves and its release arrive there, in
+// that canvas's units.
+import std.spec
+import std.string
+import uidriver
+
+// The driver speaks for the pointer to the canvas the press began on.
+at(what: string, x: int, y: int) { uidriver.post_ok("/canvas/1/${what}?x=${x}&y=${y}", "POST canvas ${what}") }
+says(s: string) -> int { return uidriver.wait_body_contains("/widgets", "\"${s}\"", 30) }
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    spec.describe(fw, "canvas_pass_press") {
+        spec.it("gives the press's moves to the canvas that opened") callback {
+            at("click", 100, 50)
+            spec.assert_true(says("menu open"), "a press opens the menu")
+            at("move", 110, 55)
+            spec.assert_true(says("over Move"), "its first row")
+            at("move", 110, 80)
+            spec.assert_true(says("over Shape"), "its second")
+        }
+        spec.it("and its release, which chooses") callback {
+            at("release", 110, 100)
+            spec.assert_true(says("chose Close"), "the row let go over")
+            spec.assert_eq(uidriver.widget_id_by_text("The menu") > 0, false, "the menu has gone")
+        }
+        spec.it("wherever it is: outside the menu nothing is chosen") callback {
+            at("click", 200, 100)
+            at("move", 20, 20)
+            spec.assert_true(says("over nothing"), "outside")
+            at("release", 20, 20)
+            spec.assert_true(says("chose nothing"), "let go outside")
+        }
+        spec.it("ends with the release: the next press is the desk's") callback {
+            at("move", 210, 105)
+            spec.assert_true(says("chose nothing"), "a move with no press tells the menu nothing")
+            at("click", 60, 60)
+            spec.assert_true(says("menu open"), "and a press opens another")
+            at("release", 70, 60)
+            spec.assert_true(says("chose Move"), "chosen from as the first was")
+        }
+    }
+    return spec.run_summary(fw)
+}

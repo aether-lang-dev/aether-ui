@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A press can be passed on to a canvas that opened under it**:
+  `canvas_pass_press(from, to)`. Its moves and its release then go to `to`, in
+  its own units, so a menu opened by a press is chosen from by letting go.
+  `examples/pressmenu_demo`. Asked for by Schevana.
 - **A canvas over an engine's panel is clear on Windows too.** In a zstack, a
   canvas over a `native_view` hid the engine's picture behind its own ground; it
   now lets it through and blends over it, as on macOS, and still takes the
@@ -1105,6 +1109,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A press on a canvas stays the canvas's on Windows**: a drag that left it
+  lost its moves and its release, where GTK4 and AppKit keep both.
+- **`widget_rect` of a child just placed in a zstack is right at once on
+  macOS**, not only after the next layout.
 - **A raised panel stays raised on Windows.** Any later layout, moving the
   panel among them, put a zstack's children back in the order they were made.
 - **A native view realizes on Windows when it is laid out at just the size asked

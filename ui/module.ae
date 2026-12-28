@@ -16,7 +16,7 @@ exports (
     window, window_run, render_to, record, surface_diagnostics, flush_deferred,
     register_deferred_flush, canvas_on_resize, canvas_on_click, canvas_on_right_click, canvas_on_double_click, canvas_on_move, canvas_on_key,
     canvas_on_key_release, canvas_on_text, canvas_on_release,
-    canvas_on_right_press, canvas_on_right_release, canvas_on_pointer_delta,
+    canvas_on_right_press, canvas_on_right_release, canvas_pass_press, canvas_on_pointer_delta,
     canvas_capture_pointer, canvas_pointer_captured,
     _surface_window_factory, _surface_render_factory, _surface_record_factory,
     app_run, app_create, app_start,
@@ -1489,7 +1489,12 @@ canvas_on_resize(cid: int, cb: fn) {
 // AeVG's vg{} scope uses this to dispatch_click into its scene and hit-test
 // the tracked shape elements. cb takes the click coords as floats.
 canvas_on_click(cid: int, cb: fn) {
-    boxed = box_closure(cb)
+    p = _press_of(cid)
+    kept = box_closure(cb)
+    boxed = box_closure(|x: float, y: float| {
+        p.to = 0
+        _press_call(unbox_closure(kept), x, y)
+    })
     aether_ui_canvas_on_click_impl(cid, boxed)
 }
 
@@ -1515,7 +1520,13 @@ canvas_on_double_click(cid: int, cb: fn) {
 // motion over the canvas. For hover hit-testing (e.g. a status line tracking
 // the item under the cursor). No-op on backends without live motion delivery.
 canvas_on_move(cid: int, cb: fn) {
-    boxed = box_closure(cb)
+    p = _press_of(cid)
+    kept = box_closure(cb)
+    p.move = kept
+    p.moves = 1
+    boxed = box_closure(|x: float, y: float| {
+        if p.to == 0 { _press_call(unbox_closure(kept), x, y) } else { _press_moves(p, x, y) }
+    })
     aether_ui_canvas_on_move_impl(cid, boxed)
 }
 
@@ -1585,7 +1596,13 @@ canvas_waits_for_focus(cid: int) {
 // -[AetherCanvasView mouseUp:], win32 via WM_LBUTTONUP in canvas_wnd_proc.
 // The "no release bridge yet" this comment used to claim is long stale.
 canvas_on_release(cid: int, cb: fn) {
-    boxed = box_closure(cb)
+    p = _press_of(cid)
+    kept = box_closure(cb)
+    p.release = kept
+    p.releases = 1
+    boxed = box_closure(|x: float, y: float| {
+        if p.to == 0 { _press_call(unbox_closure(kept), x, y) } else { _press_ends(p, x, y) }
+    })
     aether_ui_canvas_on_release_impl(cid, boxed)
 }
 
@@ -1599,11 +1616,94 @@ canvas_on_release(cid: int, cb: fn) {
 // button. The driver's POST /canvas/{id}/rightpress and /rightrelease drive
 // them (?real=1 through the platform's own events where it can make one).
 canvas_on_right_press(cid: int, cb: fn) {
-    aether_ui_canvas_on_right_press_impl(cid, box_closure(cb))
+    p = _press_of(cid)
+    kept = box_closure(cb)
+    aether_ui_canvas_on_right_press_impl(cid, box_closure(|x: float, y: float| {
+        p.to = 0
+        _press_call(unbox_closure(kept), x, y)
+    }))
 }
 
 canvas_on_right_release(cid: int, cb: fn) {
-    aether_ui_canvas_on_right_release_impl(cid, box_closure(cb))
+    p = _press_of(cid)
+    kept = box_closure(cb)
+    p.right_releases = 1
+    aether_ui_canvas_on_right_release_impl(cid, box_closure(|x: float, y: float| {
+        if p.to == 0 { _press_call(unbox_closure(kept), x, y) } else { _press_ends(p, x, y) }
+    }))
+}
+
+// What a canvas was told to do with a press, and the canvas its press was
+// passed on to (canvas_pass_press), 0 for none.
+struct _CanvasPress {
+    cid: int
+    to: int
+    move: ptr       // boxed closures
+    moves: int
+    release: ptr
+    releases: int
+    right_releases: int
+}
+var _presses: ptr[] = []
+
+_press_call(cb: fn, x: float, y: float) { call(cb, x, y) }
+
+_press_of(cid: int) -> *_CanvasPress {
+    for (i = _presses.len - 1; i >= 0; i--) {
+        was = _presses[i] as *_CanvasPress
+        if was.cid == cid { return was }
+    }
+    p = heap.new(_CanvasPress)
+    p.cid = cid
+    p.to = 0
+    p.move = null
+    p.moves = 0
+    p.release = null
+    p.releases = 0
+    p.right_releases = 0
+    _presses.push(p as ptr)
+    return p
+}
+
+// A point of the canvas `from` in the units of the canvas `to`.
+_press_at(from: int, to: int, x: float, y: float) -> (float, float) {
+    fx, fy, _fw, _fh = widget_rect(aether_ui_canvas_get_widget(from))
+    tx, ty, _tw, _th = widget_rect(aether_ui_canvas_get_widget(to))
+    return x + (fx - tx) as float, y + (fy - ty) as float
+}
+
+_press_moves(p: *_CanvasPress, x: float, y: float) {
+    t = _press_of(p.to)
+    if t.moves == 0 { return }
+    tx, ty = _press_at(p.cid, p.to, x, y)
+    _press_call(unbox_closure(t.move), tx, ty)
+}
+
+_press_ends(p: *_CanvasPress, x: float, y: float) {
+    t = _press_of(p.to)
+    tx, ty = _press_at(p.cid, p.to, x, y)
+    p.to = 0   // first: the handler may take either canvas away
+    if t.releases == 1 { _press_call(unbox_closure(t.release), tx, ty) }
+}
+
+// canvas_pass_press(from, to) — the press that is held on canvas `from` is
+// canvas `to`'s from here on: its moves go to to's canvas_on_move and its
+// release, of whichever button, to to's canvas_on_release, in to's own units
+// and wherever the pointer is (outside `to` too, where a menu chooses
+// nothing). It ends with the release. The platforms leave a press with the
+// canvas it began on, so a menu that opens under the pointer could not be
+// chosen from by letting go. Say it when `to` is made, in the press's handler:
+//   canvas_on_click(desk) callback |x: float, y: float| {
+//       menu = open_menu(x, y)
+//       canvas_pass_press(desk, menu)
+//   }
+// `to` is in the same window; 0 gives the press back to `from`.
+canvas_pass_press(from: int, to: int) {
+    p = _press_of(from)
+    if p.moves == 0 { canvas_on_move(from) callback |_x: float, _y: float| { } }
+    if p.releases == 0 { canvas_on_release(from) callback |_x: float, _y: float| { } }
+    if p.right_releases == 0 { canvas_on_right_release(from) callback |_x: float, _y: float| { } }
+    p.to = to
 }
 
 // canvas_on_pointer_delta(cid, cb) — fire cb(dx, dy) in points for every

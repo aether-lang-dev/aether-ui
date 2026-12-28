@@ -5345,6 +5345,7 @@ void aether_ui_zstack_place(int handle, int x, int y) {
         lx.constant = x;
         ly.constant = y;
     }
+    [p setNeedsLayout:YES];   // so that widget_rect knows the frames are owed
 }
 
 // zstack_raise: the last subview is the topmost. They are sorted, not added
@@ -12486,6 +12487,9 @@ int aether_ui_widget_rect_impl(int handle, int part) {
     NSView* v = (__bridge NSView*)aether_ui_get_widget(handle);
     int x = 0, y = 0, w = 0, h = 0;
     if (!v || ![v window] || part < 0 || part > 7) return 0;
+    // What was added or placed this turn counts, as on Win32. Asked of the
+    // parent alone: inside a layout pass there is nothing left to do for it.
+    if ([[v superview] needsLayout]) [[[v window] contentView] layoutSubtreeIfNeeded];
     if (hook_widget_rect(handle, &x, &y, &w, &h) != 0) return 0;
     if (part > 3) {
         if ([v isHiddenOrHasHiddenAncestor]) return 0;

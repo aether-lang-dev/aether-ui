@@ -17303,6 +17303,15 @@ static int w32_canvas_modifier(Canvas* cv, WPARAM vk, LPARAM lp, int down) {
 // pointer goes back to the canvas's centre after every move (and is clipped
 // to the canvas), so no edge stops it; the move that warp makes lands on the
 // centre and only resets the origin. 1 when the move was that warp.
+/* A press on a canvas is the canvas's until it ends, as on the other
+ * backends: its moves and its release come here wherever the pointer goes.
+ * Taken before the press's handler runs, which may want the mouse for
+ * something else (a menu, a modal loop), and left alone where it is taken. */
+static void w32_canvas_hold(HWND hwnd) { if (!GetCapture()) SetCapture(hwnd); }
+static void w32_canvas_let_go(HWND hwnd, WPARAM held) {
+    if (!(held & (MK_LBUTTON | MK_RBUTTON)) && GetCapture() == hwnd) ReleaseCapture();
+}
+
 static int w32_canvas_delta(Canvas* cv, HWND hwnd, int x, int y) {
     RECT rc;
     GetClientRect(hwnd, &rc);
@@ -17463,6 +17472,7 @@ static LRESULT CALLBACK canvas_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             return 0;
         }
         case WM_LBUTTONDOWN: {
+            w32_canvas_hold(hwnd);
             // Pointer press → on_click(x, y). Also grab focus so subsequent
             // keys reach the canvas (mirrors the GTK focus-on-click path).
             int cid = canvas_id_for_hwnd(hwnd);
@@ -17479,6 +17489,7 @@ static LRESULT CALLBACK canvas_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             return 0;
         }
         case WM_LBUTTONUP: {
+            w32_canvas_let_go(hwnd, wp);
             int cid = canvas_id_for_hwnd(hwnd);
             if (cid >= 1) {
                 Canvas* cv = &canvases[cid - 1];
@@ -17492,6 +17503,7 @@ static LRESULT CALLBACK canvas_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             return 0;
         }
         case WM_LBUTTONDBLCLK: {
+            w32_canvas_hold(hwnd);
             // A double-click delivers DOWN, UP, DBLCLK, UP. Apps that treat a
             // fast second click as a "drill" (gp) rely on the second press
             // arriving — synthesize it as another on_click so the double-tap
@@ -17516,6 +17528,7 @@ static LRESULT CALLBACK canvas_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             return 0;
         }
         case WM_RBUTTONDOWN: {
+            w32_canvas_hold(hwnd);
             // The secondary button held (a game's aim): its own press hook.
             int cid = canvas_id_for_hwnd(hwnd);
             if (cid >= 1) {
@@ -17530,6 +17543,7 @@ static LRESULT CALLBACK canvas_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             break;
         }
         case WM_RBUTTONUP: {
+            w32_canvas_let_go(hwnd, wp);
             // The right click, on the button's release (the context-menu
             // convention: DefWindowProc turns this same message into
             // WM_CONTEXTMENU, which still follows when no handler is wired).
