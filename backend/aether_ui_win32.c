@@ -322,6 +322,7 @@ typedef struct {
     int image_fill;       // WK_IMAGE: EFFECTIVE fill 0=original 3=stretch
     int image_fit_w, image_fit_h;   // WK_IMAGE: the box its scaled bitmap was made for, 0 none
     int image_rgn;        // WK_IMAGE: its window region is the picture's shape
+    unsigned long long image_rgn_key;  // which shape that is: the same key, the same shape
     int drag_armed;       // draggable(): the drag-source subclass is installed
     int uia_armed;        // a11y_grid*: the UI Automation provider subclass is installed
     char* cursor_name;    // pointer_cursor's name, or NULL
@@ -595,7 +596,7 @@ static int  w32_own_visible(HWND hwnd);
 static void w32_request_layout(HWND stack_hwnd);
 static HWND w32_child_at(HWND parent, POINT at);
 static int w32_pinch_wheel(HWND under, WPARAM wp, POINT screen); /* fwd; on_pinch */
-static void w32_static_set_bitmap(HWND hwnd, HBITMAP bmp);
+static HBITMAP w32_static_set_bitmap(HWND hwnd, HBITMAP bmp);
 static void w32_image_apply_fill(int handle);
 static void w32_image_release(int handle);
 static long long w32_z_key(HWND hwnd);
@@ -12098,9 +12099,11 @@ static HBITMAP load_image_any_format(const wchar_t* filename) {
 // Gives a STATIC a bitmap that is its alone from here on. Common Controls 6
 // shows a COPY of one that has any transparency and leaves the one it was
 // handed to the caller, who has no use for it.
-static void w32_static_set_bitmap(HWND hwnd, HBITMAP bmp) {
-    SendMessageW(hwnd, STM_SETIMAGE, IMAGE_BITMAP, (LPARAM)bmp);
+// Answers the one it showed until now, which is the caller's to delete.
+static HBITMAP w32_static_set_bitmap(HWND hwnd, HBITMAP bmp) {
+    HBITMAP was = (HBITMAP)SendMessageW(hwnd, STM_SETIMAGE, IMAGE_BITMAP, (LPARAM)bmp);
     if ((HBITMAP)SendMessageW(hwnd, STM_GETIMAGE, IMAGE_BITMAP, 0) != bmp) DeleteObject(bmp);
+    return was;
 }
 
 int aether_ui_image_create(const char* filepath) {
@@ -15049,6 +15052,7 @@ static void w32_image_shape(Widget* w, HBITMAP shown) {
     if (w->corner_radius > 0) { w->image_rgn = 0; return; }
     Widget* pw = widget_at(handle_for_hwnd(GetAncestor(w->hwnd, GA_PARENT)));
     HRGN rgn = NULL;
+    unsigned long long key = 14695981039346656037ULL;   // FNV-1a, over the runs
     int iw = 0, ih = 0, has_alpha = 0;
     unsigned char* px = NULL;
     if (shown && pw && pw->kind == WK_ZSTACK && !w32_own_ground(w, &own))
@@ -15086,14 +15090,38 @@ static void w32_image_shape(Widget* w, HBITMAP shown) {
             rd->rdh.iType = RDH_RECTANGLES;
             rd->rdh.nCount = n;
             SetRect(&rd->rdh.rcBound, 0, 0, iw, ih);
+            const unsigned char* b = (const unsigned char*)rd->Buffer;
+            for (size_t i = 0; i < n * sizeof(RECT); i++) key = (key ^ b[i]) * 1099511628211ULL;
             rgn = n ? ExtCreateRegion(NULL, (DWORD)(sizeof(RGNDATAHEADER) + n * sizeof(RECT)), rd)
                     : CreateRectRgn(0, 0, 0, 0);
             free(rd);
         }
     }
     free(px);
+    if (rgn && w->image_rgn && w->image_rgn_key == key) { DeleteObject(rgn); return; }   /* it has that shape */
     if (rgn || w->image_rgn) SetWindowRgn(w->hwnd, rgn, TRUE);   /* the window owns rgn now */
     w->image_rgn = rgn != NULL;
+    w->image_rgn_key = key;
+}
+
+/* w32_image_shape for a picture copied, drawn and all, from s to d: s's shape
+   is the one, and a d that has it already is left alone. Files of a kind, and
+   kinds drawn on the same sheet of paper, are most of a list. */
+static void w32_image_shape_from(Widget* d, Widget* s, HBITMAP shown) {
+    COLORREF own;
+    Widget* dp = widget_at(handle_for_hwnd(GetAncestor(d->hwnd, GA_PARENT)));
+    if (s->image_rgn && d->corner_radius <= 0 && dp && dp->kind == WK_ZSTACK && !w32_own_ground(d, &own)) {
+        if (d->image_rgn && d->image_rgn_key == s->image_rgn_key) return;
+        HRGN rgn = CreateRectRgn(0, 0, 0, 0);
+        if (rgn && GetWindowRgn(s->hwnd, rgn) != ERROR) {
+            SetWindowRgn(d->hwnd, rgn, TRUE);
+            d->image_rgn = 1;
+            d->image_rgn_key = s->image_rgn_key;
+            return;
+        }
+        if (rgn) DeleteObject(rgn);
+    }
+    w32_image_shape(d, shown);
 }
 
 /* A picture going away: the bitmap it shows and the original kept beside it.
@@ -15127,22 +15155,28 @@ int aether_ui_image_copy_impl(int dst, int src) {
     // all that is under it: once is enough, when the rest of the change is.
     int seen = (GetWindowLongPtrW(d->hwnd, GWL_STYLE) & WS_VISIBLE) != 0;
     if (seen) SendMessageW(d->hwnd, WM_SETREDRAW, FALSE, 0);
-    w32_image_release(dst);
-    w32_imgfill_slots(dst);
-    w32_imgfill_orig[dst - 1] = own;
-    // Drawn at the size and fill this one has: that drawing is copied too.
+    // Drawn at the size and fill this one has: that drawing is copied too, and
+    // takes the place of the one shown, which would else be taken out first.
     HBITMAP shown = (HBITMAP)SendMessageW(s->hwnd, STM_GETIMAGE, IMAGE_BITMAP, 0);
     HBITMAP fit = NULL;
     if (shown && shown != from && s->image_fit_w > 0 && s->image_fill == d->image_fill
         && s->image_fit_w == d->pref_width && s->image_fit_h == d->pref_height)
         fit = (HBITMAP)CopyImage(shown, IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
+    w32_imgfill_slots(dst);
     if (fit) {
-        SetWindowLongPtrW(d->hwnd, GWL_STYLE, GetWindowLongPtrW(d->hwnd, GWL_STYLE) & ~(LONG_PTR)SS_REALSIZECONTROL);
-        w32_image_shape(d, fit);
-        w32_static_set_bitmap(d->hwnd, fit);   // it holds none since the release above
+        HBITMAP old = w32_imgfill_orig[dst - 1];
+        w32_imgfill_orig[dst - 1] = own;
+        LONG_PTR st = GetWindowLongPtrW(d->hwnd, GWL_STYLE);
+        if (st & SS_REALSIZECONTROL) SetWindowLongPtrW(d->hwnd, GWL_STYLE, st & ~(LONG_PTR)SS_REALSIZECONTROL);
+        w32_image_shape_from(d, s, fit);
+        HBITMAP was = w32_static_set_bitmap(d->hwnd, fit);
+        if (was && was != old) DeleteObject(was);
+        if (old) DeleteObject(old);
         d->image_fit_w = d->pref_width;
         d->image_fit_h = d->pref_height;
     } else {
+        w32_image_release(dst);
+        w32_imgfill_orig[dst - 1] = own;
         w32_image_apply_fill(dst);
     }
     if (!seen) return 1;

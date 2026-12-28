@@ -1109,6 +1109,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A grid's cell icons change about twice as fast on Windows**: 54 ms for a
+  screenful of 32 mixed ones where it was 106, on the lab machine. A cell keeps
+  its icon's window shape when the next icon has the same one, and the old
+  picture is not taken out before the new one goes in. Asked for by Grove.
 - **A canvas that is taken away gives its memory back**, on every backend. Its
   commands and their images, the picture kept for reading pixels, its painted
   surface (GTK4, Android) and its input method (GTK4) were kept for as long as
