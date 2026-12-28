@@ -7,10 +7,14 @@
 // refused, the reason is told, and the view goes on showing what it did. An
 // engine that shares its images is ae3d's examples/ui/shader_view_vulkan.ae.
 //
+// A canvas lies over the view, for what an app writes on its picture and for
+// the pointer. It is clear but for a magenta mark at its corner, so the frame
+// shows through it.
+//
 // frame_view_available() is asked first: on macOS, Windows and Android an
 // engine presents into a native_view instead (examples/native_view_demo).
 import ui
-import ui (window, vstack, hstack, text, btn, frame_view, frame_view_widget, frame_view_available, frame_view_show, frame_view_pixels,
+import ui (window, vstack, hstack, zstack, text, btn, weight, canvas_create, canvas_fill_rect, canvas_redraw, canvas_on_click, frame_view, frame_view_widget, frame_view_available, frame_view_show, frame_view_pixels,
     frame_view_shared, frame_view_error, on_frame_view_realize, on_frame_view_resize, content_inset, enable_test_server,
     a11y_label, ui_state_s, ui_set_s, bind_text)
 import std.os (os_getenv)
@@ -82,8 +86,18 @@ main() {
             status = ui_state_s("size: -")
             bind_text(text(""), status)
             if frame_view_available() == 1 {
-                view = frame_view(360, 220)
+                pressed = ui_state_s("canvas: not pressed")
+                view = 0
+                zstack() {
+                    weight(1)
+                    view = frame_view(360, 220)
+                    over = canvas_create(360, 220)
+                    canvas_fill_rect(over, 0.0, 0.0, 8.0, 8.0, 1.0, 0.0, 1.0, 1.0)
+                    canvas_redraw(over)
+                    canvas_on_click(over) callback |x: float, y: float| { ui_set_s(pressed, "canvas: pressed at ${x} ${y}") }
+                }
                 a11y_label(frame_view_widget(view), "engine viewport")
+                bind_text(text(""), pressed)
                 on_frame_view_realize(view) callback |w: int, h: int| {
                     g_w = w
                     g_h = h

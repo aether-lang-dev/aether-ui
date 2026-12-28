@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A frame view's pixels over the driver**: `GET /frameview/{id}/pixel?x=&y=`
+  (`uidriver.frame_view_pixel`, `frame_view_size`) reads the frame on show,
+  shared or copied, as `/gpuview/{id}/pixel` does a GPU view's.
+  `examples/frame_view_demo` now lays a canvas over its view, as an app does for
+  its text and the pointer. Asked for by Schevana.
 - **What the person asked of their system**: `high_contrast()`,
   `reduced_transparency()` and `text_scale()`, and `on_accessibility_change`
   when one of them, or reduced motion, changes while the app runs. macOS has no

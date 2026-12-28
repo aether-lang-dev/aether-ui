@@ -9899,6 +9899,23 @@ int aether_ui_frame_view_pixels_impl(int view_id, const void* rgba, int w, int h
     return 1;
 }
 
+/* The driver's: a pixel of the frame on show, read back from the GPU where it
+ * is a shared one. */
+static int hook_frame_view_pixel(int view_id, int x, int y, unsigned* rgba, int* w, int* h) {
+    FrameState* st = frame_state_at(view_id);
+    if (!st || !st->shown) return 0;
+    *w = gdk_texture_get_width(st->shown);
+    *h = gdk_texture_get_height(st->shown);
+    if (x < 0 || y < 0 || x >= *w || y >= *h) return 1;
+    guint32* all = g_try_new(guint32, (gsize)*w * (gsize)*h);
+    if (!all) return 0;
+    gdk_texture_download(st->shown, (guchar*)all, (gsize)*w * 4);   /* 0xAARRGGBB */
+    guint32 p = all[(gsize)y * (gsize)*w + (gsize)x];
+    g_free(all);
+    *rgba = (p << 8) | (p >> 24);
+    return 1;
+}
+
 int aether_ui_frame_view_shared_impl(int view_id) {
     FrameState* st = frame_state_at(view_id);
     return st && st->shown ? st->shared : 0;
@@ -14414,6 +14431,7 @@ static const AetherDriverHooks gtk4_driver_hooks = {
     .screenshot_png       = hook_screenshot_png,
     // The GTK-specific one macOS and win32 leave NULL.
     .run_on_ui_thread     = hook_run_on_ui_thread,
+    .frame_view_pixel     = hook_frame_view_pixel,
     // Still NULL, each for its own reason:
     //
     //   dispatch_action  its own commit. Must be written BY VERB, never by

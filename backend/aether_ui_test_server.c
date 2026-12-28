@@ -1203,6 +1203,25 @@ static void handle_request_inner(AeuiReply* out,
         char body[96];
         snprintf(body, sizeof(body), "{\"pixel\":%d,\"w\":%d,\"h\":%d}", val, vw, vh);
         send_http(out, 200, "OK", "application/json", body);
+    } else if (method == 0 && strncmp(path, "/frameview/", 11) == 0
+               && strstr(path, "/pixel")) {
+        /* GET /frameview/{id}/pixel?x=&y= -- one pixel of the frame a frame
+         * view shows, shared or copied, packed 0xRRGGBBAA, with the frame's
+         * size: as /nativeview/{id}/pixel answers. What lies over the view is
+         * not in it. -1 when there is no such view or it shows nothing. */
+        int id = extract_id_from_path(path, "/frameview/");
+        const char* xs = extract_query_param(path, "x");
+        const char* ys = extract_query_param(path, "y");
+        int px = xs ? atoi(xs) : 0;
+        int py = ys ? atoi(ys) : 0;
+        int vw = 0, vh = 0, val = -1;
+        unsigned rgba = 0;
+        if (h->frame_view_pixel && h->frame_view_pixel(id, px, py, &rgba, &vw, &vh)
+            && px >= 0 && py >= 0 && px < vw && py < vh) val = (int)rgba;
+        char body[112];
+        snprintf(body, sizeof(body), "{\"pixel\":%d,\"w\":%d,\"h\":%d,\"shared\":%d}", val, vw, vh,
+                 aether_ui_frame_view_shared_impl(id));
+        send_http(out, 200, "OK", "application/json", body);
     } else if (method == 0 && strncmp(path, "/gpuview/", 9) == 0
                && strstr(path, "/pixel")) {
         /* GET /gpuview/{id}/pixel?x=&y= gives one pixel the GPU actually rendered,

@@ -78,6 +78,36 @@ main() {
             }
         }
 
+        spec.it("has its frame read back a pixel at a time") callback {
+            if none_here() == 1 {
+                spec.assert_eq(uidriver.frame_view_pixel(1, 0, 0), -1, "none on this backend")
+            } else {
+                // Turned once by the check before.
+                size = uidriver.frame_view_size(1)
+                w = size / 100000
+                h = size % 100000
+                spec.assert_true(w > 0 && h > 0, "the frame's size: ${w} by ${h}")
+                spec.assert_eq(uidriver.frame_view_pixel(1, 0, 0), 0xE0E010FF, "yellow, and not the canvas's mark")
+                spec.assert_eq(uidriver.frame_view_pixel(1, w - 1, 0), 0x10C0C0FF, "cyan at the top right")
+                spec.assert_eq(uidriver.frame_view_pixel(1, w - 1, h - 1), 0x10C010FF, "green at the bottom right")
+                spec.assert_eq(uidriver.frame_view_pixel(1, 0, h - 1), 0x1010E0FF, "blue at the bottom left")
+                spec.assert_eq(uidriver.frame_view_pixel(1, w, 0), -1, "nothing past its edge")
+                spec.assert_eq(uidriver.frame_view_pixel(9, 0, 0), -1, "nor in a view there is not")
+            }
+        }
+
+        spec.it("shows under a canvas, which has the pointer") callback {
+            if none_here() == 1 {
+                spec.assert_true(1 == 1, "no frame view on this backend")
+            } else {
+                // The colours above were seen through it.
+                spec.assert_eq(uidriver.widget_int_field_by_id(uidriver.widget_id_of("frame_view", ""), "w"),
+                    uidriver.widget_int_field_by_id(uidriver.widget_id_of("canvas", ""), "w"), "one is as wide as the other")
+                uidriver.click(30.0, 40.0)
+                spec.assert_true(uidriver.wait_body_contains("/widgets", "canvas: pressed at 30", 30), "the canvas is pressed")
+            }
+        }
+
         spec.it("hears of a resize") callback {
             if none_here() == 1 {
                 spec.assert_true(1 == 1, "no frame view on this backend")

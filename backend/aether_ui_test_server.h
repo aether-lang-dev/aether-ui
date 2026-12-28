@@ -253,6 +253,10 @@ typedef struct {
     // at for GET /nativeview/{id}/pixel and composited at for /screenshot.
     // 0 when the id is not a native view. NULL where native views are not.
     int (*native_view_size)(int view_id, int* w, int* h);
+
+    // One pixel, 0xRRGGBBAA, of the frame a frame view shows, and that frame's
+    // size: 1, or 0 where it shows none. NULL where frame views are not.
+    int (*frame_view_pixel)(int view_id, int x, int y, unsigned* rgba, int* w, int* h);
 } AetherDriverHooks;
 
 // Spawn the accept-loop thread. Returns immediately. The server stays up

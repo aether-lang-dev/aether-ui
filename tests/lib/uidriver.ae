@@ -16,7 +16,7 @@
 exports(
     url_of, get_body, get_status, post_ok, post_status, post_body, post_answer,
     text_width, text_width_in, font_ascent,
-    click, click_widget, click_widget_mods, toggle_widget, key, move_to, right_press, right_release, pointer_delta, canvas_key_down, canvas_key_up, pointer_captured, native_view_pixel, native_view_size, resize_window, drag_window, wait_int_field_change,
+    click, click_widget, click_widget_mods, toggle_widget, key, move_to, right_press, right_release, pointer_delta, canvas_key_down, canvas_key_up, pointer_captured, native_view_pixel, native_view_size, frame_view_pixel, frame_view_size, resize_window, drag_window, wait_int_field_change,
     hover_widget, unhover, press_widget, release_widget,
     window_key, type_key, wait_text_of, focus_widget, focused_widget, focus_move, focus_move_body, focus_next, focus_prev,
     set_state, state_value_int,
@@ -192,6 +192,19 @@ native_view_pixel(vid: int, x: int, y: int) -> int {
 // the view is not realized or the backend has none.
 native_view_size(vid: int) -> int {
     v, _jerr = json.parse(get_body("/nativeview/${vid}/pixel?x=0&y=0"))
+    if v == null { return 0 }
+    return field_int(v, "w") * 100000 + field_int(v, "h")
+}
+// The same of the frame that frame view `vid` shows, shared or copied: (x, y)
+// in the frame's pixels. What lies over the view is not in it.
+frame_view_pixel(vid: int, x: int, y: int) -> int {
+    v, _jerr = json.parse(get_body("/frameview/${vid}/pixel?x=${x}&y=${y}"))
+    if v == null { return -1 }
+    return field_int(v, "pixel")
+}
+// That frame's size in pixels: w * 100000 + h, 0 when there is none.
+frame_view_size(vid: int) -> int {
+    v, _jerr = json.parse(get_body("/frameview/${vid}/pixel?x=0&y=0"))
     if v == null { return 0 }
     return field_int(v, "w") * 100000 + field_int(v, "h")
 }
