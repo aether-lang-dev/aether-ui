@@ -11184,9 +11184,11 @@ static void on_hover_leave(GtkEventControllerMotion* ctrl, gpointer data) {
 }
 
 // ── on_drag: press, drag and release on any widget ───────────────────
-// GtkGestureDrag reports the press point widget-local and then offsets from
-// it, which is the closure's own shape. The closure is stored on the widget
-// for the driver's /drag route.
+// GtkGestureDrag reports the press point widget-local, as the closure wants
+// it, and then offsets from it that are widget-local too: a widget that moves
+// as it is dragged takes them with it, and went about half as far as the
+// pointer. So the offsets told are measured in the root's coordinates. The
+// closure is stored on the widget for the driver's /drag route.
 static void aeui_drag_call(AeClosure* c, int phase, double x, double y) {
     if (c && c->fn)
         ((void(*)(void*, intptr_t, double, double))c->fn)(c->env, (intptr_t)phase, x, y);
@@ -11205,7 +11207,7 @@ static void aeui_wdrag_tell(GtkGestureDrag* g, gpointer d, int phase, double x, 
 // offset the drag had.
 #define AEUI_WDRAG_LIVE "aeui-wdrag-live"
 #define AEUI_WDRAG_X "aeui-wdrag-x"
-#define AEUI_WDRAG_Y "aeui-wdrag-y"
+#define AEUI_WDRAG_FROM "aeui-wdrag-from"
 static void aeui_wdrag_keep(GtkGestureDrag* g, double x, double y) {
     double* at = g_object_get_data(G_OBJECT(g), AEUI_WDRAG_X);
     if (!at) {
@@ -11221,19 +11223,49 @@ static void aeui_wdrag_finish(GtkGestureDrag* g, gpointer d, double x, double y,
     aeui_wdrag_tell(g, d, 2, x, y);
     aether_ui_drag_end_called_off(0);
 }
+// A point of the gesture's widget, where the widget is now, in its root.
+static void aeui_wdrag_in_root(GtkGestureDrag* g, double* x, double* y) {
+    GtkWidget* w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g));
+    GtkRoot* root = w ? gtk_widget_get_root(w) : NULL;
+    graphene_point_t at = GRAPHENE_POINT_INIT((float)*x, (float)*y), out;
+    if (root && gtk_widget_compute_point(w, GTK_WIDGET(root), &at, &out)) {
+        *x = out.x; *y = out.y;
+    }
+}
+// The offset GTK gave, made the pointer's own. Only while the event that moved
+// the pointer is being handled: GTK read it with the widget where it is now.
+static void aeui_wdrag_offset(GtkGestureDrag* g, double* x, double* y) {
+    double* from = g_object_get_data(G_OBJECT(g), AEUI_WDRAG_FROM);
+    double sx = 0, sy = 0;
+    if (!from || !gtk_gesture_drag_get_start_point(g, &sx, &sy)) return;
+    sx += *x; sy += *y;
+    aeui_wdrag_in_root(g, &sx, &sy);
+    // Through GTK's floats and back: 100 is 100, not 99.99999.
+    *x = round((sx - from[0]) * 256.0) / 256.0;
+    *y = round((sy - from[1]) * 256.0) / 256.0;
+}
 static void on_wdrag_begin(GtkGestureDrag* g, double x, double y, gpointer d) {
+    double* from = g_new(double, 2);
+    from[0] = x; from[1] = y;
+    aeui_wdrag_in_root(g, &from[0], &from[1]);
+    g_object_set_data_full(G_OBJECT(g), AEUI_WDRAG_FROM, from, g_free);
     g_object_set_data(G_OBJECT(g), AEUI_WDRAG_LIVE, GINT_TO_POINTER(1));
     aeui_wdrag_keep(g, 0.0, 0.0);
     aeui_wdrag_tell(g, d, 0, x, y);
 }
 static void on_wdrag_update(GtkGestureDrag* g, double x, double y, gpointer d) {
+    aeui_wdrag_offset(g, &x, &y);
     aeui_wdrag_keep(g, x, y);
     aeui_wdrag_tell(g, d, 1, x, y);
 }
 static void on_wdrag_end(GtkGestureDrag* g, double x, double y, gpointer d) {
     /* Ended by a finger coming down, not by one going up: called off. */
     GdkEvent* ev = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(g));
-    int called_off = ev && gdk_event_get_event_type(ev) == GDK_TOUCH_BEGIN;
+    GdkEventType what = ev ? gdk_event_get_event_type(ev) : GDK_EVENT_LAST;
+    int called_off = what == GDK_TOUCH_BEGIN;
+    double* at = g_object_get_data(G_OBJECT(g), AEUI_WDRAG_X);
+    if (what == GDK_BUTTON_RELEASE || what == GDK_TOUCH_END) aeui_wdrag_offset(g, &x, &y);
+    else if (at) { x = at[0]; y = at[1]; }   // no move of its own: where it had got to
     aeui_wdrag_finish(g, d, x, y, called_off);
 }
 static void on_wdrag_cancel(GtkGesture* g, GdkEventSequence* seq, gpointer d) {

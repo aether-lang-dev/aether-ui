@@ -132,9 +132,10 @@ try:
     time.sleep(0.3)
     cvs = [w for w in widgets() if w.get("type") == "canvas"]
     if DEBUG: print(b.surface, cvs)
-    if len(cvs) != 2: bad.append(f"two canvases wanted, {len(cvs)} found")
+    if len(cvs) != 4: bad.append(f"four canvases wanted, {len(cvs)} found")
     cx, cy = cvs[0]["x"], cvs[0]["y"]       # the canvas with the pointer hooks
     px, py = cvs[1]["x"], cvs[1]["y"]       # the drag pad
+    bx, by = cvs[3]["x"], cvs[3]["y"]       # the box that moves as it is dragged
 
     # One finger down and up: a click and a release, where the finger was.
     # The surface is larger than the window by its shadow, so the first tap
@@ -147,6 +148,7 @@ try:
     except (IndexError, ValueError):
         bad.append(f"a finger down was not a click: '{label('presses')}'"); gx, gy = 60, 60
     cx, cy, px, py = cx + 60 - gx, cy + 60 - gy, px + 60 - gx, py + 60 - gy
+    bx, by = bx + 60 - gx, by + 60 - gy
     b.touch(2, 1, True, cx + 40, cy + 30)
     expect("releases", "releases 1 at 40,30")
     time.sleep(0.6)                          # past the double-click time
@@ -189,9 +191,27 @@ try:
     b.touch(2, 1, True, px + 60, py + 40)
     time.sleep(0.3)
     expect("drags", "drags began 2 ended 2 called off 1")
+
+    # A box that moves under the pointer goes as far as the pointer. (GTK
+    # gives the offset in the box's own coordinates, which move with it: it
+    # went half as far, stuttering.) mouse_x11.py has the mouse.
+    b.touch(0, 1, True, bx + 20, by + 20)
+    for i in range(1, 11): b.touch(1, 1, True, bx + 20 + 10 * i, by + 20 + 3 * i)
+    expect("box", "box moved 100,30")
+    b.touch(2, 1, True, bx + 120, by + 50)
+    expect("box", "box moved 100,30")
+    bx, by = bx + 100, by + 30
+    # Called off by a second finger: it ends where it had got to.
+    b.touch(0, 1, True, bx + 20, by + 20)
+    for i in range(1, 7): b.touch(1, 1, True, bx + 20 - 10 * i, by + 20)
+    b.touch(0, 2, False, px + 10, py + 10)
+    time.sleep(0.3)
+    expect("box", "box moved -60,0")
+    b.touch(2, 2, False, px + 10, py + 10)
+    b.touch(2, 1, True, bx - 40, by + 20)
 finally:
     if app: app.terminate(); app.wait()
     server.terminate(); server.wait()
 for x in bad: print("  FAIL " + x)
-if not bad: print("  OK   a finger is heard by the canvas hooks and on_drag; a second finger calls a drag off")
+if not bad: print("  OK   a finger is heard by the canvas hooks and on_drag; a second finger calls a drag off; a dragged box keeps up with the pointer")
 sys.exit(1 if bad else 0)

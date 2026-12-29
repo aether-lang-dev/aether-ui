@@ -2165,6 +2165,15 @@ if [ "$PLATFORM" = "linux" ] && [ "$LAUNCH_PREFIX" != "SKIP_RUNTIME" ]; then
     python3 "$SCRIPT_DIR/tests/touch_demo/touch_broadway.py" "$(EX_BIN touch_demo)" 9393
     rc=$?
     [ $rc -eq 0 ] || [ $rc -eq 77 ] || FAIL=$((FAIL + 1))
+    # And a real mouse, by XTEST, on a box that moves as it is dragged.
+    echo "--- touch_demo: a real mouse on X11 ---"
+    if [ -n "$LAUNCH_PREFIX" ]; then
+        $LAUNCH_PREFIX python3 "$SCRIPT_DIR/tests/touch_demo/mouse_x11.py" "$(EX_BIN touch_demo)" 9394
+    else
+        python3 "$SCRIPT_DIR/tests/touch_demo/mouse_x11.py" "$(EX_BIN touch_demo)" 9394
+    fi
+    rc=$?
+    [ $rc -eq 0 ] || [ $rc -eq 77 ] || FAIL=$((FAIL + 1))
 fi
 
 echo

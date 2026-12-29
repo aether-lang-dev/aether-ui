@@ -75,6 +75,7 @@
 // ===========================================================================
 
 #import <UIKit/UIKit.h>
+#import <UIKit/UIGestureRecognizerSubclass.h>
 #include <dlfcn.h>
 #import <QuartzCore/QuartzCore.h>
 #import <CoreText/CoreText.h>
@@ -6414,8 +6415,9 @@ int aether_ui_fire_double_click(int handle) {
 
 // Pointer hover (iPad, iOS 13.4+ trackpad/Magic-Keyboard). No-op on plain touch.
 // ── on_drag: press, drag and release on any widget ───────────────────
-// A pan recogniser: the press point is where the touch is less the
-// translation so far (UIKit's coordinates are already top-left).
+// A pan recogniser. It counts its translation from where it was recognised,
+// ten points or more after the press, so what was travelled before that
+// (lead) is added: the offsets are from the press, as on every backend.
 static void aeui_drag_call(AeClosure* c, int phase, double x, double y) {
     if (c && c->fn)
         ((void(*)(void*, intptr_t, double, double))c->fn)(c->env, (intptr_t)phase, x, y);
@@ -6423,8 +6425,14 @@ static void aeui_drag_call(AeClosure* c, int phase, double x, double y) {
 
 @interface AeuiWidgetDrag : UIPanGestureRecognizer
 @property (nonatomic) AeClosure* closure;
+@property (nonatomic) CGPoint downAt;   // in the view
+@property (nonatomic) CGPoint lead;
 @end
 @implementation AeuiWidgetDrag
+- (void)touchesBegan:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
+    if (self.numberOfTouches == 0) self.downAt = [touches.anyObject locationInView:self.view];
+    [super touchesBegan:touches withEvent:event];
+}
 @end
 
 @interface AeuiWidgetDragTarget : NSObject
@@ -6435,10 +6443,14 @@ static void aeui_drag_call(AeClosure* c, int phase, double x, double y) {
     UIView* v = g.view;
     if (!v) return;
     CGPoint t = [g translationInView:v];
+    if (g.state == UIGestureRecognizerStateBegan) {
+        CGPoint at = [g locationInView:v];
+        g.lead = CGPointMake(at.x - g.downAt.x - t.x, at.y - g.downAt.y - t.y);
+    }
+    t.x += g.lead.x; t.y += g.lead.y;
     switch (g.state) {
         case UIGestureRecognizerStateBegan: {
-            CGPoint at = [g locationInView:v];
-            aeui_drag_call(g.closure, 0, at.x - t.x, at.y - t.y);
+            aeui_drag_call(g.closure, 0, g.downAt.x, g.downAt.y);
             aeui_drag_call(g.closure, 1, t.x, t.y);
             break;
         }

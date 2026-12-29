@@ -1127,6 +1127,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A widget that moves as it is dragged keeps up with the pointer on GTK4.**
+  `on_drag` gave the offset in the widget's own coordinates, which move with
+  it, so it stuttered and went about half as far. The offset is now the
+  pointer's, as it was on the other backends. On iOS the offset now counts
+  from the press; it left out the first ten points or so. Found, with the fix, by
+  Schevana. `examples/touch_demo` has a box to drag, and CI drags it with a
+  real finger and a real mouse.
 - **A grid's cell icons change about twice as fast on Windows**: 54 ms for a
   screenful of 32 mixed ones where it was 106, on the lab machine. A cell keeps
   its icon's window shape when the next icon has the same one, and the old
