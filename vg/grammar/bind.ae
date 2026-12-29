@@ -31,7 +31,7 @@
 // initial port.
 
 exports (
-    new_region,
+    new_region, region_free,
     region_set_items, region_set_render, region_set_trackby, region_set_update,
     region_init, refresh_all,
     region_items_cb, region_render_cb, region_trackby_cb, region_update_cb,
@@ -45,6 +45,7 @@ import vg.grammar.context
 import vg.grammar.element
 
 extern malloc(size: int) -> ptr
+extern free(p: ptr)
 
 // ─── BindingRegion ───────────────────────────────────────────────
 
@@ -101,6 +102,23 @@ new_region() -> ptr {
     r.update_cb = null
     r.current = map.new()
     return r
+}
+
+// region_free(r) — the region, its closures and what it knows of each item;
+// the items are the app's and the elements the scene's.
+region_free(rp: ptr) {
+    r = rp as *BindingRegion
+    for c in [r.items_cb, r.render_cb, r.trackby_cb, r.update_cb] {
+        if c != null { release_closure(c) }
+    }
+    ks, _ = map.keys(r.current)
+    for (i = 0; i < map.keys_size(ks); i++) {
+        e, _e = map.get(r.current, map.keys_get(ks, i))
+        if e != null { free(e) }
+    }
+    map.keys_free(ks)
+    map.free(r.current)
+    free(rp)
 }
 
 region_set_items(rp: ptr, cb: @keep fn) {

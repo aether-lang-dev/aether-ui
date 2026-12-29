@@ -29,7 +29,7 @@
 //     (canvas defaults: 400×400)
 
 exports ( load_svg, load_svg_default, register_defs_into,
-    drawing_open, drawing_free, drawing_paint, drawing_w, drawing_h, drawing_spills,
+    drawing_open, drawing_free, ctx_free_defs, drawing_paint, drawing_w, drawing_h, drawing_spills,
           svg_aspect_ratio )
 
 import std.string
@@ -1113,10 +1113,16 @@ drawing_open(svg: string) -> ptr {
 drawing_free(p: ptr) {
     if p == null { return }
     d = p as *Drawing
-    _release_rasters(d.ctx)
-    context.ctx_free(d.ctx, |g: ptr| { defs.gradient_free(g) }, |f: ptr| { free(f) }, |c: ptr| { defs.clip_path_free(c) })
+    ctx_free_defs(d.ctx)
     parser.node_free(d.root)
     free(p)
+}
+
+// ctx_free_defs(ctx) — a context with its definitions and decoded pictures,
+// which are to be its alone (see context.ctx_free).
+ctx_free_defs(ctx: ptr) {
+    _release_rasters(ctx)
+    context.ctx_free(ctx, |g: ptr| { defs.gradient_free(g) }, |f: ptr| { free(f) }, |c: ptr| { defs.clip_path_free(c) })
 }
 
 _release_rasters(ctx: ptr) {

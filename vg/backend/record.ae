@@ -17,7 +17,8 @@
 //   backend_call_count(b) -> int        — how many calls so far
 //   backend_kind(b, i) -> string        — "circle" | "rectangle" | …
 //   backend_opt_get(b, i, key) -> string — read one opt from call `i`
-//   backend_clear(b)                    — reset recording (testing)
+//   backend_clear(b)                    — forget the calls, freeing them
+//   backend_free(b)                     — and the backend too
 //
 //   canvas_circle(b, opts)              — record + return new ptr
 //   canvas_rectangle(b, opts)
@@ -39,7 +40,7 @@
 
 exports (
     backend_new, backend_call_count, backend_kind,
-    backend_opt_get, backend_opt_has, backend_clear,
+    backend_opt_get, backend_opt_has, backend_clear, backend_free,
     canvas_circle, canvas_rectangle, canvas_line,
     canvas_path, canvas_text, canvas_raster, canvas_tappable_raster,
     canvas_group_begin, canvas_group_end
@@ -51,6 +52,7 @@ import std.string
 import vg.backend.dispatch
 
 extern malloc(size: int) -> ptr
+extern free(p: ptr)
 
 // ─── Backend struct ──────────────────────────────────────────────
 //
@@ -148,7 +150,23 @@ backend_opt_has(p: ptr, i: int, key: string) -> int {
 
 backend_clear(p: ptr) {
     b = rec_handle(p) as *Backend
+    for (i = 0; i < list.size(b.calls); i++) {
+        item, _ = list.get(b.calls, i)
+        c = item as *RecordedCall
+        map.free(c.opts)
+        free(item)
+    }
     list.clear(b.calls)
+}
+
+// backend_free(b) — the recording and the backend itself.
+backend_free(p: ptr) {
+    backend_clear(p)
+    h = rec_handle(p)
+    b = h as *Backend
+    list.free(b.calls)
+    free(h)
+    dispatch.backend_free(p)
 }
 
 // ─── Recording entry points ──────────────────────────────────────

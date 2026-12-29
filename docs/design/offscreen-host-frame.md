@@ -90,6 +90,11 @@ What is effective and what was asked for (the house rule):
 - A radial gradient takes its centre and radius. A focal point draws as the
   plain circle, and an elliptical one uses the larger radius.
 
+`offscreen_free(off)` gives a surface back: every scene `frame()` built on it
+with their handlers, the pixels and the draw list. Nothing it handed out may be
+used after, and it is not for one of the surface's own handlers to call.
+`vg/test/test_offscreen_free` holds the heap flat over hundreds of surfaces.
+
 Proof: `vg/test/test_offscreen` (Phase 0, headless) checks pixels for each
 of the above and the whole input model. `examples/offscreen_hud` is a stand-in
 game: a canvas it draws itself, with the HUD's pixels laid over it and its

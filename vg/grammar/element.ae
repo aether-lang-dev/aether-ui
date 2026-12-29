@@ -47,7 +47,7 @@
 
 exports (
     // Construction / destruction
-    element_new, element_release,
+    element_new, element_release, element_release_closures,
 
     // Identity / name
     element_set_name, element_name,
@@ -89,7 +89,7 @@ exports (
     element_set_bounds, element_has_bounds,
     element_bounds_x, element_bounds_y,
     element_bounds_width, element_bounds_height,
-    element_hit_test, element_set_hit_poly,
+    element_hit_test, element_set_hit_poly, element_hit_poly,
 
     // Cached property state — written by element_set_* (both manual
     // user calls and the reactive-binding refresh pass) and read by
@@ -681,6 +681,8 @@ element_set_hit_poly(p: ptr, pp: @keep ptr) {
     e.hit_poly = pp
 }
 
+element_hit_poly(p: ptr) -> ptr { e = p as *AevgElement; return e.hit_poly }
+
 // ─── Cached property setters/getters ─────────────────────────────
 //
 // These are the "current state" cache that the real backend will
@@ -725,6 +727,32 @@ element_release(p: ptr) {
     string_release(e.last_class)
     string_release(e.last_id)
     free(p)
+}
+
+// element_release_closures(p) — give back the handlers, bindings and the
+// visible_when predicate the element was given. For the owner of a whole
+// scene that is going away (vg.scene_free): nothing may call them after.
+element_release_closures(p: ptr) {
+    e = p as *AevgElement
+    for c in [e.click_handler, e.hover_handler, e.drag_handler, e.drag_end_handler,
+              e.scroll_handler, e.double_click_handler, e.right_click_handler,
+              e.fill_binding, e.stroke_binding, e.opacity_binding, e.text_binding,
+              e.pos_binding, e.when_predicate] {
+        if c != null { release_closure(c) }
+    }
+    e.click_handler = null
+    e.hover_handler = null
+    e.drag_handler = null
+    e.drag_end_handler = null
+    e.scroll_handler = null
+    e.double_click_handler = null
+    e.right_click_handler = null
+    e.fill_binding = null
+    e.stroke_binding = null
+    e.opacity_binding = null
+    e.text_binding = null
+    e.pos_binding = null
+    e.when_predicate = null
 }
 
 // element_set_raster(el, pix, w, h, owned) — the pixels an image element

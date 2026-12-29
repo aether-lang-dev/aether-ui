@@ -20,7 +20,7 @@
 // trampoline stays env-aware.
 
 exports (
-    backend_make, backend_self, backend_set_image, backend_set_flat, backend_takes_flat,
+    backend_make, backend_free, backend_self, backend_set_image, backend_set_flat, backend_takes_flat,
     backend_set_owner, backend_owner,
     OP_CIRCLE, OP_RECT, OP_LINE, OP_PATH, OP_TEXT, OP_RASTER, OP_TAPPABLE,
     dispatch_circle, dispatch_rectangle, dispatch_line,
@@ -67,6 +67,15 @@ backend_make(be: @keep ptr, cb: @keep fn) -> ptr {
     d.flat = 0
     d.owner = 0
     return d
+}
+
+// backend_free(d) — the table and its closures given back; what `be` holds is
+// its backend's to free first.
+backend_free(p: ptr) {
+    d = p as *Dispatch
+    release_closure(d.cb)
+    if d.img_cb != null { release_closure(d.img_cb) }
+    free(p)
 }
 
 // backend_set_owner(d, id) — the ops that follow come from the shape `id`
@@ -150,7 +159,7 @@ dispatch_pixels_open(p: ptr, opts: ptr) -> ptr     { return run(p, 12, opts) }
 dispatch_pixels_take(p: ptr) -> ptr                { return run(p, 13, null) }
 dispatch_pixels_free(p: ptr) {
     _ = run(p, 14, null)
-    free(p)
+    backend_free(p)
 }
 
 // dispatch_image(d, opts, rgba, byte_len) — blit an image element's pixels

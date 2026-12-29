@@ -24,6 +24,8 @@
 //   rgba = pixels(off)                      // w*h*4 straight RGBA8, or:
 //   dl = draw_list(off)                     // the ops, for the host's renderer
 //
+// offscreen_free(off) gives it all back.
+//
 // Build once and change it with the reactive verbs (bind_fill, bind_pos,
 // when, element_set_fill …): each pixels() / draw_list() re-evaluates the
 // bindings and advances animations, so a health bar bound to the game's
@@ -40,7 +42,7 @@
 // of its own.
 
 exports (
-    offscreen, frame, offscreen_width, offscreen_height, offscreen_scene,
+    offscreen, offscreen_free, frame, offscreen_width, offscreen_height, offscreen_scene,
     pixels, pixels_premultiplied, pixel_at,
     draw_list, draw_list_text_as_paths, draw_op_count, draw_op_kind, draw_op, draw_op_has,
     input_pointer, input_wheel, input_key, on_key,
@@ -54,16 +56,20 @@ import vg.backend.dispatch
 import vg.grammar.factories
 import vg.grammar.events
 import vg.grammar.shapes
+import std.list
 import std.map
 import std.string
 import std.os (now_monotonic_ms)
 
 extern malloc(size: int) -> ptr
+extern free(p: ptr)
 
 struct Offscreen {
     w: int
     h: int
     scene: ptr       // the vg scene the DSL builds; null until frame()
+    old: ptr         // std.list of the scenes frame() replaced: the app may
+                     //   hold their nodes, so they go when the surface does
     es: ptr          // event state, kept across rebuilds (it holds on_key)
     px: ptr          // the pixels backend (dispatch)
     rec: ptr         // the record backend (dispatch), for draw_list
@@ -86,6 +92,7 @@ offscreen(w: int, h: int) -> ptr {
     o.w = w
     o.h = h
     o.scene = null
+    o.old = list.new()
     o.es = events.event_state_new()
     o.px = pixels.pixels_backend_new(w, h)
     o.rec = record.backend_new()
@@ -106,6 +113,28 @@ offscreen(w: int, h: int) -> ptr {
     return o
 }
 
+// offscreen_free(off) — the surface, every scene frame() built on it and
+// their handlers, given back; null is nothing to do. What it handed out goes
+// too: the pixels (upload or copy them first), the draw list, the nodes of
+// its shapes. Not from inside one of its own handlers: note it there and
+// free it when input_pointer / input_key has returned.
+offscreen_free(p: ptr) {
+    if p == null { return }
+    o = p as *Offscreen
+    vg.scene_free(o.scene)
+    for (i = 0; i < list.size(o.old); i++) {
+        sc, _ = list.get(o.old, i)
+        vg.scene_free(sc)
+    }
+    list.free(o.old)
+    events.event_state_free(o.es)
+    pixels.pixels_close(o.px)
+    dispatch.backend_free(o.rec_paths)
+    record.backend_free(o.rec)
+    if o.key_cb != null { release_closure(o.key_cb) }
+    free(p)
+}
+
 offscreen_width(p: ptr) -> int  { o = p as *Offscreen; return o.w }
 offscreen_height(p: ptr) -> int { o = p as *Offscreen; return o.h }
 
@@ -118,14 +147,15 @@ offscreen_scene(p: ptr) -> ptr { o = p as *Offscreen; return o.scene }
 // pixels: the viewBox is the surface, 0 0 w h.
 frame(p: ptr) -> ptr {
     o = p as *Offscreen
-    fopts = factories.opts_new()
-    factories.opts_set_view_box(fopts, "0 0 ${o.w} ${o.h}")
+    fopts = factories.opts_new()        // (no viewBox is 0 0 w h)
     factories.opts_set_width(fopts, o.w * 1.0)
     factories.opts_set_height(fopts, o.h * 1.0)
     ctx = factories.create_aevg_context(fopts)
+    free(fopts)
     sc = vg.scene_new(ctx, o.px)
     vg.scene_set_deferred(sc, 1)
     vg.scene_set_event_state(sc, o.es)
+    if o.scene != null { _ = list.add(o.old, o.scene) }
     o.scene = sc
     o.built = 0
     return vg.vg_root(sc)
@@ -256,8 +286,10 @@ _text_op_as_path(rec: ptr, opts: ptr) -> ptr {
     factories.opts_set_width(fopts, 1.0)
     factories.opts_set_height(fopts, 1.0)
     ctx = factories.create_aevg_context(fopts)
+    free(fopts)
     po = map.new()
     _ = map.put(po, "points", shapes.mapped_points(ctx, d))
+    vg.context_free(ctx)
     _ = map.put(po, "text", txt)
     color, _c = map.get_string(opts, "color")
     if color == null { color = "black" }

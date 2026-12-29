@@ -42,7 +42,7 @@
 
 exports (
     pixels_backend_new, pixels_open, pixels_clear, pixels_width, pixels_height,
-    pixels_premultiplied, pixels_straight, pixels_at, pixels_set_scale, pixels_scale, pixels_free, pixels_work
+    pixels_premultiplied, pixels_straight, pixels_at, pixels_set_scale, pixels_scale, pixels_free, pixels_close, pixels_work
 , pixels_track, pixels_tracked, pixels_damage_begin, pixels_damage_end, pixels_damage_rect, DAMAGE_NONE, DAMAGE_PART, DAMAGE_ALL )
 
 import std.string
@@ -365,6 +365,8 @@ pixels_free(d: ptr) {
     pixels_clear(d)
     _free_buffers(_px(d) as ptr)
 }
+// pixels_close(d) — pixels_free, and d itself.
+pixels_close(d: ptr) { dispatch.dispatch_pixels_free(d) }
 // The backend with its buffers (dispatch_pixels_free: nobody has it after).
 _free_all(be: ptr) {
     b = be as *PxBackend

@@ -72,7 +72,7 @@ exports (
     bind_to, bind_items, bind_trackby, bind_render, bind_update, bind_start,
     animate, scene_animation_manager, scene_is_animating, scene_tick, scene_advance,
     scene_add_live_region, scene_remove_live_region, scene_live_regions, scene_render_live_draws, render_one_draw,
-    scene_free_recording, scene_clear,
+    scene_free_recording, scene_clear, scene_free, context_free,
     scene_set_refreshing, scene_is_refreshing, scene_eval_bindings,
     scene_set_arm_hook, scene_set_present_hook, scene_set_timer, scene_timer,
     scene_present,
@@ -2437,6 +2437,60 @@ scene_render_live_draws(scene: ptr, t: float) {
     }
 }
 
+// A shape's element, with what a flush keeps on it (the shadow's picture) and
+// the hit outline it was given.
+_shape_el_free(el: ptr) {
+    render_as_raster.shadow_cache_free(element.element_shadow_cache(el))
+    pp = element.element_hit_poly(el)
+    if pp != null { polypath.pp_free(pp) }
+    element.element_release(el)
+}
+
+// scene_free(scene) — a whole scene that is not shown on a canvas, its context
+// with it: the shapes with their handlers and bindings, definitions, kept
+// paths, animations. The backend, the event state and any live regions are
+// the caller's still. No node, element or animation handle of the scene is to
+// be used after, and it is not for one of the scene's own handlers to call.
+scene_free(scene: ptr) {
+    if scene == null { return }
+    s = scene as *VgScene
+    if s.anim_mgr != null { animations.manager_free(s.anim_mgr) }
+    if s.live_regions != null { list.free(s.live_regions) }
+    if s.arm_cb != null { release_closure(s.arm_cb) }
+    if s.present_cb != null { release_closure(s.present_cb) }
+    if s.pending != null {
+        for (i = 0; i < list.size(s.pending); i++) {
+            item, _ = list.get(s.pending, i)
+            pend = item as *VgPending
+            element.element_release_closures(pend.element)
+        }
+    }
+    if s.groups != null {
+        for (i = 0; i < list.size(s.groups); i++) {
+            item, _ = list.get(s.groups, i)
+            grp = item as *VgGroup
+            if grp.el != null { element.element_release_closures(grp.el) }
+        }
+    }
+    if s.root != null && s.nodes == null { free(s.root) }
+    ctx = s.ctx
+    scene_free_recording(scene)
+    for (i = 0; i < context.binding_regions_count(ctx); i++) {
+        bind.region_free(context.binding_regions_at(ctx, i))
+    }
+    context_free(ctx)
+}
+
+// context_free(ctx) — a context from factories.create_aevg_context, with its
+// mapping, definitions and kept paths.
+context_free(ctx: ptr) {
+    flatpath.ctx_drop_paths(ctx)
+    m = context.ctx_mapping(ctx)
+    free(context.mapping_transform(m))
+    free(m)
+    loader.ctx_free_defs(ctx)
+}
+
 // Free a per-frame recording sub-scene: every pending (attrs map, element,
 // owned text string), every tracked VgNode, the pending/node lists, and the
 // scene itself. This is the other half of render_one_draw's fresh-scene-per-
@@ -2455,7 +2509,7 @@ scene_free_recording(scene: ptr) {
             if pend.attrs != null { map.free(pend.attrs) }
             if pend.kind == 4 { string_release(pend.content); string_release(pend.anchor) }
             if pend.kind == 3 && string.length(pend.content) > 0 { string_release(pend.content) }
-            element.element_release(pend.element)
+            _shape_el_free(pend.element)
             free(item)
             i = i + 1
         }
@@ -2500,7 +2554,7 @@ scene_clear(scene: ptr) {
             if pend.attrs != null { map.free(pend.attrs) }
             if pend.kind == 4 { string_release(pend.content); string_release(pend.anchor) }
             if pend.kind == 3 && string.length(pend.content) > 0 { string_release(pend.content) }
-            element.element_release(pend.element)
+            _shape_el_free(pend.element)
             free(item)
             i = i + 1
         }

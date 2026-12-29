@@ -20,7 +20,7 @@
 // transform, compared exactly: nothing is ever drawn from a near match.
 
 exports (
-    path_flat, path_flat_done, ctx_keep_paths, paths_kept, paths_kept_bytes,
+    path_flat, path_flat_done, ctx_keep_paths, ctx_drop_paths, paths_kept, paths_kept_bytes,
     flat_data, flat_count, flat_has_points, flat_min_x, flat_min_y, flat_max_x, flat_max_y,
     flat_points_string, flat_dashed, FLAT_MARK, KEEP_BYTES
 )
@@ -104,6 +104,17 @@ ctx_keep_paths(ctx: ptr) {
     s.young_bytes = 0
     s.old_bytes = 0
     context.ctx_set_path_store(ctx, s)
+}
+
+// ctx_drop_paths(ctx) — let go of every path kept, and keep no more.
+ctx_drop_paths(ctx: ptr) {
+    h = context.ctx_path_store(ctx)
+    if h == null { return }
+    s = h as *PathStore
+    _generation_free(s.young)
+    _generation_free(s.old)
+    free(h)
+    context.ctx_set_path_store(ctx, null)
 }
 
 // How many different path data are kept, and the bytes they take.

@@ -48,6 +48,7 @@ import vg.svg.parser
 import vg.geom.transform
 
 extern malloc(size: int) -> ptr
+extern free(p: ptr)
 
 // ─── AevgOptions struct ───────────────────────────────────────────
 //
@@ -197,6 +198,7 @@ create_aevg_context(opts: ptr) -> ptr {
             vb_min_y = vb4_min_y(vb)
             vb_w = vb4_width(vb)
             vb_h = vb4_height(vb)
+            free(vb)
         }
     }
 
@@ -232,6 +234,8 @@ create_aevg_context(opts: ptr) -> ptr {
     if string.equals(align_y, "Mid") == 1 { ty_vb = (vp_h - vb_h * scale_vb) / 2.0 }
     if string.equals(align_y, "Max") == 1 { ty_vb = vp_h - vb_h * scale_vb }
 
+    utils.aspect_free(par)
+
     // Step 2: viewport → canvas — uniform fit (min scale), centered. Identity
     // when vp == canvas; when the SVG's width/height set a non-canvas viewport,
     // this fits that intrinsic box into the canvas (preserving its aspect).
@@ -247,13 +251,15 @@ create_aevg_context(opts: ptr) -> ptr {
     offset_x = tx_c + scale_c * tx_vb
     offset_y = ty_c + scale_c * ty_vb
 
-    xform = transform.affine_mul(
-        transform.affine_translate(offset_x, offset_y),
-        transform.affine_mul(
-            transform.affine_scale(scale, scale),
-            transform.affine_translate(0.0 - vb_min_x, 0.0 - vb_min_y)
-        )
-    )
+    placed = transform.affine_translate(offset_x, offset_y)
+    scaled = transform.affine_scale(scale, scale)
+    from_min = transform.affine_translate(0.0 - vb_min_x, 0.0 - vb_min_y)
+    sized = transform.affine_mul(scaled, from_min)
+    xform = transform.affine_mul(placed, sized)
+    free(placed)
+    free(scaled)
+    free(from_min)
+    free(sized)
 
     mapping = context.mapping_new(
         vb_min_x, vb_min_y, vb_w, vb_h,

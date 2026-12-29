@@ -40,7 +40,7 @@ exports (
     effective_alpha, effective_stroke_alpha,
     style_num_default,
     // Accessors for the AspectRatio struct and Bounds4 struct.
-    aspect_align_x, aspect_align_y, aspect_meet_or_slice,
+    aspect_align_x, aspect_align_y, aspect_meet_or_slice, aspect_free,
     bounds4_min_x, bounds4_min_y, bounds4_max_x, bounds4_max_y
 )
 
@@ -227,11 +227,19 @@ mk_aspect(ax: string, ay: string, mos: string) -> *AspectRatio {
     return p
 }
 
+// aspect_free(p) — with the three words it holds, so after their last use.
+aspect_free(p: ptr) {
+    v = p as *AspectRatio
+    string_release(v.align_x)
+    string_release(v.align_y)
+    string_release(v.meet_or_slice)
+    free(p)
+}
+
 parse_preserve_aspect_ratio(s: string) -> *AspectRatio {
     t = string.trim(s)
     if string.length(t) == 0 {
         m = string.copy("Mid"); m2 = string.copy("Mid"); mt = string.copy("meet")
-        string_retain(m); string_retain(m2); string_retain(mt)
         return mk_aspect(m, m2, mt)
     }
 
@@ -254,26 +262,17 @@ parse_preserve_aspect_ratio(s: string) -> *AspectRatio {
     if a_caps == null {
         regex.free(a_re)
         m = string.copy("Mid"); m2 = string.copy("Mid")
-        string_retain(m); string_retain(m2); string_retain(mos)
         return mk_aspect(m, m2, mos)
     }
     if regex.capture_count(a_caps) < 3 {
         regex.captures_free(a_caps)
         regex.free(a_re)
         m = string.copy("Mid"); m2 = string.copy("Mid")
-        string_retain(m); string_retain(m2); string_retain(mos)
         return mk_aspect(m, m2, mos)
     }
-    // Copy + retain captures before free — regex.capture returns a
-    // borrow owned by the captures handle. string.copy creates a
-    // heap dup, but Aether's function-exit reclamation would free
-    // the *local* heap string when this fn returns; retain keeps
-    // it alive in the struct that crosses the return.
+    // Copies: regex.capture returns a borrow owned by the captures handle.
     ax = string.copy(regex.capture(a_caps, 1))
     ay = string.copy(regex.capture(a_caps, 2))
-    string_retain(ax)
-    string_retain(ay)
-    string_retain(mos)
     regex.captures_free(a_caps)
     regex.free(a_re)
     return mk_aspect(ax, ay, mos)

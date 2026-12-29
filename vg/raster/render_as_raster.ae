@@ -38,7 +38,7 @@
 // codegen bug (aether/fn_bare_name_env_shift.md). The convention is
 // to always pass a `callback { ... }` block, which works correctly.
 
-exports ( render_as_raster, render_shadow, render_shadow_path )
+exports ( render_as_raster, render_shadow, render_shadow_path, shadow_cache_free )
 
 import std.bytes
 import std.string
@@ -54,6 +54,7 @@ import vg.geom.transform
 import vg.backend.dispatch
 
 extern free(p: ptr)
+extern string_release(s: string)
 extern malloc(size: int) -> ptr
 extern memcpy(dst: ptr, src: ptr, n: int) -> ptr
 extern lrint(x: float) -> long
@@ -288,6 +289,16 @@ render_shadow(ctx: ptr, backend: ptr, kind: int,
                               dx, dy, sigma, color, cache, "")
 }
 
+// shadow_cache_free(c) — let go of what render_shadow_path keeps between
+// paints; null is nothing kept.
+shadow_cache_free(p: ptr) {
+    if p == null { return }
+    c = p as *ShadowCache
+    free(c.raw)
+    string_release(c.b64)
+    free(p)
+}
+
 // Extended form: for kind 3 (path), path_d is the path's `d` string so the
 // shadow silhouette follows the actual outline, not a bbox rect. off_x/off_y
 // place the path so its bbox origin (bx,by) lands at `expand` in the buffer.
@@ -315,6 +326,7 @@ render_shadow_path(ctx: ptr, backend: ptr, kind: int,
     }
 
     if hit == 0 {
+        shadow_cache_free(cache)         // of another size, colour or scale
         px_sigma = sigma * scale
         expand = math.ceil(3.0 * px_sigma)
         px_w = bw * scale
@@ -379,6 +391,7 @@ render_shadow_path(ctx: ptr, backend: ptr, kind: int,
         c.key_scale = scale
         c.key_kind = kind
         c.key_color = color
+        bytes.free(pixels)
     }
 
     // Position (recomputed every call — cheap): element origin + offset.

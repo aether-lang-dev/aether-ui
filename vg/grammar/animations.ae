@@ -40,7 +40,7 @@
 // completed via the accessor functions.
 
 exports (
-    add_animation, add_animation_impl, manager_new,
+    add_animation, add_animation_impl, manager_new, manager_free,
     remove_animation, stop_all_animations,
     is_animating, animation_count, tick_animations,
     handle_id, handle_stopped, handle_completed,
@@ -51,6 +51,7 @@ import std.list
 import std.math
 
 extern malloc(size: int) -> ptr
+extern free(p: ptr)
 
 // ─── AnimationHandle struct ──────────────────────────────────────
 //
@@ -182,6 +183,21 @@ add_animation_impl(mgr: ptr, element: @keep ptr, tick_fn: @keep fn(@keep ptr, fl
                      loop, yoyo)
     _ = list.add(m.animations, anim)
     return h
+}
+
+// manager_free(mgr) — the manager with every animation it has left, their
+// handles and tick closures.
+manager_free(mgr: ptr) {
+    m = mgr as *AnimationManager
+    for (i = 0; i < list.size(m.animations); i++) {
+        item, _ = list.get(m.animations, i)
+        a = item as *ActiveAnimation
+        free(a.handle)
+        a.tick_fn = |el: @keep ptr, t: float| { }   // gives back the one it had
+        free(item)
+    }
+    list.free(m.animations)
+    free(mgr)
 }
 
 // ─── Remove / Stop ───────────────────────────────────────────────
@@ -377,6 +393,9 @@ tick_animations(mgr: ptr, now_ms: long) -> int {
             cur_h = cur_a.handle as *AnimationHandle
             if cur_h.id == rm_id {
                 list.remove(m.animations, k)
+                // It is finished with, but for its handle, which is the app's.
+                cur_a.tick_fn = |el: @keep ptr, t: float| { }
+                free(cur_item)
                 k = 0 - 1  // break
             } else {
                 k = k - 1
@@ -384,6 +403,7 @@ tick_animations(mgr: ptr, now_ms: long) -> int {
         }
         j = j + 1
     }
+    list.free(to_remove)
 
     return invoked
 }

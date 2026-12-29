@@ -42,7 +42,7 @@
 //   event_state_dragged(es) -> ptr
 
 exports (
-    event_state_new,
+    event_state_new, event_state_free,
     event_state_hovered, event_state_dragged,
     track_element,
     dispatch_click, dispatch_hover,
@@ -60,6 +60,7 @@ import vg.grammar.context
 import vg.grammar.element
 
 extern malloc(size: int) -> ptr
+extern free(p: ptr)
 
 // ─── EventState ──────────────────────────────────────────────────
 
@@ -81,6 +82,14 @@ event_state_new() -> ptr {
     s.key_down_handler = null
     s.key_up_handler = null
     return s
+}
+
+// event_state_free(es) — the state and its two key handlers.
+event_state_free(p: ptr) {
+    s = p as *EventState
+    if s.key_down_handler != null { release_closure(s.key_down_handler) }
+    if s.key_up_handler != null { release_closure(s.key_up_handler) }
+    free(p)
 }
 
 event_state_hovered(p: ptr) -> ptr { s = p as *EventState; return s.hovered_element }
