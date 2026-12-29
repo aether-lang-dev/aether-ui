@@ -52,9 +52,12 @@ main() {
     label = uidriver.widget_id_by_text("Show preview")
     said = uidriver.widget_id_by_text("state: ?")
     size = said - 1
-    // GTK draws the title bar itself on Wayland, inside the size asked for.
+    // GTK draws the title bar itself on Wayland, inside the size asked for:
+    // 37 to 41 high, by its version, theme and font.
     bar = 0
-    if string.contains(main_window(), "\"h\":400") == 0 { bar = 39 }
+    for (b = 37; b <= 41; b++) {
+        if string.contains(main_window(), "\"h\":${400 - b}") == 1 { bar = b }
+    }
     tall = 400 - bar
 
     spec.describe(fw, "window state over AetherUIDriver") {
