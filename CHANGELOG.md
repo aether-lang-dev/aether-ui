@@ -1127,6 +1127,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A canvas that moves is no longer painted anew for it on GTK4**, 4.14 and
+  later. GTK's GPU renderers drew a canvas on the CPU and sent it up again on
+  every frame that touched it, also where it had only moved or something over
+  it had. It is now given to them as a texture, kept until the canvas is
+  painted again. Found and first patched by Schevana.
+- **A canvas is sharp on a scaled screen on GTK4.** It was painted at its size
+  in units and blown up.
 - **A widget that moves as it is dragged keeps up with the pointer on GTK4.**
   `on_drag` gave the offset in the widget's own coordinates, which move with
   it, so it stuttered and went about half as far. The offset is now the

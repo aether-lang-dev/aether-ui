@@ -53,6 +53,7 @@ main() {
         }
     }
     canvas_fill_rect(box, 0.0, 0.0, 50.0, 50.0, 0.2, 0.5, 0.9, 1.0)
+    canvas_fill_rect(box, 25.0, 0.0, 0.5, 50.0, 1.0, 1.0, 1.0, 1.0)   // one pixel, at scale 2
     zstack_place(canvas_widget(box), box_x, box_y)
 
     canvas_on_click(cv) callback |x: float, y: float| {

@@ -1088,7 +1088,26 @@ static void aeui_canvas_area_measure(GtkWidget* w, GtkOrientation o, int for_siz
                                                              min, nat, min_b, nat_b);
     if (!aeui_in_scroller(w)) *min = 0;
 }
+// A GtkDrawingArea hands GTK a cairo node, which its GPU renderers draw on the
+// CPU and send up again on every frame that touches it, also where the canvas
+// has only moved or something over it has. The canvas keeps its picture, so it
+// is handed over as a texture, the same one until the canvas is painted again.
+// Not to GTK's cairo renderer (no GPU): it copies a whole texture on every
+// frame, which costs several times what the cairo node does. And not before
+// 4.14, whose GPU renderers kept a cairo node's picture themselves.
+static GdkTexture* canvas_texture(GtkWidget* w, int width, int height);
+static void aeui_canvas_area_snapshot(GtkWidget* w, GtkSnapshot* snap) {
+    int width = gtk_widget_get_width(w), height = gtk_widget_get_height(w);
+    GtkNative* native = gtk_widget_get_native(w);
+    GskRenderer* by = native ? gtk_native_get_renderer(native) : NULL;
+    static int newer = -1;
+    if (newer < 0) newer = gtk_check_version(4, 14, 0) == NULL;
+    GdkTexture* t = newer && by && !GSK_IS_CAIRO_RENDERER(by) ? canvas_texture(w, width, height) : NULL;
+    if (t) gtk_snapshot_append_texture(snap, t, &GRAPHENE_RECT_INIT(0, 0, width, height));
+    else GTK_WIDGET_CLASS(aeui_canvas_area_parent_class)->snapshot(w, snap);
+}
 static void aeui_canvas_area_class_init(AeuiCanvasAreaClass* k) {
+    GTK_WIDGET_CLASS(k)->snapshot = aeui_canvas_area_snapshot;
     GTK_WIDGET_CLASS(k)->measure = aeui_canvas_area_measure;
 }
 static void aeui_canvas_area_init(AeuiCanvasArea* a) { (void)a; }
@@ -8492,7 +8511,9 @@ typedef struct {
     cairo_surface_t* paint_surface;
     int paint_surface_w;
     int paint_surface_h;
+    int paint_surface_scale;     // its pixels to a unit of the widget's
     int paint_surface_dirty;
+    GdkTexture* paint_texture;   // paint_surface as GTK is given it
     int gone;                // its widget is: nothing here is any use
 } CanvasState;
 
@@ -8555,29 +8576,59 @@ static int canvas_has_paint_clip(CanvasState* cs) {
     return cs && cs->paint_clip_count > 0;
 }
 
-static cairo_surface_t* canvas_ensure_paint_surface(CanvasState* cs,
-                                                     int width, int height) {
-    if (!cs || width <= 0 || height <= 0) return NULL;
-    if (cs->paint_surface && cs->paint_surface_w == width &&
-        cs->paint_surface_h == height) {
-        return cs->paint_surface;
-    }
-    if (cs->paint_surface) {
-        cairo_surface_destroy(cs->paint_surface);
-        cs->paint_surface = NULL;
-    }
-    cs->paint_surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
-                                                   width, height);
-    if (cairo_surface_status(cs->paint_surface) != CAIRO_STATUS_SUCCESS) {
-        cairo_surface_destroy(cs->paint_surface);
-        cs->paint_surface = NULL;
-        cs->paint_surface_w = 0;
-        cs->paint_surface_h = 0;
+static void canvas_drop_paint_surface(CanvasState* cs) {
+    g_clear_object(&cs->paint_texture);
+    if (cs->paint_surface) cairo_surface_destroy(cs->paint_surface);
+    cs->paint_surface = NULL;
+    cs->paint_surface_w = cs->paint_surface_h = cs->paint_surface_scale = 0;
+}
+
+static cairo_surface_t* canvas_new_paint_surface(int width, int height, int scale) {
+    cairo_surface_t* s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width * scale, height * scale);
+    if (cairo_surface_status(s) != CAIRO_STATUS_SUCCESS) {
+        cairo_surface_destroy(s);
         return NULL;
     }
+    cairo_surface_set_device_scale(s, scale, scale);   // painted in the widget's units
+    return s;
+}
+
+static cairo_surface_t* canvas_ensure_paint_surface(CanvasState* cs,
+                                                     int width, int height, int scale) {
+    if (!cs || width <= 0 || height <= 0) return NULL;
+    if (cs->paint_surface && cs->paint_surface_w == width &&
+        cs->paint_surface_h == height && cs->paint_surface_scale == scale) {
+        return cs->paint_surface;
+    }
+    canvas_drop_paint_surface(cs);
+    cs->paint_surface = canvas_new_paint_surface(width, height, scale);
+    if (!cs->paint_surface) return NULL;
     cs->paint_surface_w = width;
     cs->paint_surface_h = height;
+    cs->paint_surface_scale = scale;
     return cs->paint_surface;
+}
+
+// The surface to paint anew. A texture made of the last one shares its memory,
+// and GTK takes a texture not to change: while it holds one (the last frame's
+// node does), the painting is into another surface, with the old picture in it
+// first where only a part is painted.
+static cairo_surface_t* canvas_surface_to_paint(CanvasState* cs, int keep) {
+    g_clear_object(&cs->paint_texture);
+    cairo_surface_t* old = cs->paint_surface;
+    if (cairo_surface_get_reference_count(old) == 1) return old;
+    cairo_surface_t* s = canvas_new_paint_surface(cs->paint_surface_w, cs->paint_surface_h,
+                                                  cs->paint_surface_scale);
+    if (!s) return old;
+    if (keep) {
+        cairo_surface_flush(s);
+        memcpy(cairo_image_surface_get_data(s), cairo_image_surface_get_data(old),
+               (size_t)cairo_image_surface_get_stride(old) * cairo_image_surface_get_height(old));
+        cairo_surface_mark_dirty(s);
+    }
+    cairo_surface_destroy(old);
+    cs->paint_surface = s;
+    return s;
 }
 
 static void canvas_clear_current_clip(cairo_t* cr) {
@@ -9079,10 +9130,9 @@ static void canvas_area_resized(GtkDrawingArea* area, int width, int height,
     aeui_soon(canvas_resize_idle, (gpointer)(intptr_t)canvas_id);
 }
 
-static void canvas_draw_func(GtkDrawingArea* area, cairo_t* cr,
-                              int width, int height, gpointer data) {
-    (void)area;
-    int canvas_id = (int)(intptr_t)data;
+// The canvas's picture, painted if it has changed; NULL when there is no
+// memory for one.
+static cairo_surface_t* canvas_paint(int canvas_id, int width, int height, int scale) {
     CanvasState* cs = get_canvas_state(canvas_id);
     // AEUI_CANVAS_DEBUG=1 traces the canvas frame lifecycle to stderr:
     // draw / clear / redraw with the command-buffer count at each. This
@@ -9090,10 +9140,13 @@ static void canvas_draw_func(GtkDrawingArea* area, cairo_t* cr,
     // alternating 8414 commands / 2 commands on ONE physical click) —
     // keep it: paint bugs that only appear under a real pointer cannot
     // be seen any other way, and the gate costs nothing when unset.
+    // Onto a screen of another scale: there is no old picture to paint a part of.
+    if (cs && cs->paint_surface && cs->paint_surface_scale != scale) cs->paint_clip_count = 0;
     int clipped = canvas_has_paint_clip(cs);
     int must_repaint_surface = cs &&
         (cs->paint_surface_dirty || !cs->paint_surface ||
-         cs->paint_surface_w != width || cs->paint_surface_h != height);
+         cs->paint_surface_w != width || cs->paint_surface_h != height ||
+         cs->paint_surface_scale != scale);
     if (cs) {
         cs->last_paint_w = width;
         cs->last_paint_h = height;
@@ -9118,44 +9171,58 @@ static void canvas_draw_func(GtkDrawingArea* area, cairo_t* cr,
     // receives (w, h) and must rebuild the command buffer (clear + re-dispatch);
     // it must NOT queue another draw (we're already drawing).
     canvas_fire_resize(cs, width, height);
-    if (cs) {
-        cairo_surface_t* surf = canvas_ensure_paint_surface(cs, width, height);
-        if (!surf) {
-            if (must_repaint_surface && clipped) {
-                cairo_save(cr);
-                canvas_apply_paint_clip(cr, cs);
-                canvas_replay(cr, cs);
-                cairo_restore(cr);
-                cs->paint_clip_count = 0;
-            } else {
-                canvas_replay(cr, cs);
-            }
-            return;
-        }
-        if (must_repaint_surface) {
-            cairo_t* bcr = cairo_create(surf);
-            if (clipped) {
-                cairo_save(bcr);
-                canvas_apply_paint_clip(bcr, cs);
-                canvas_clear_current_clip(bcr);
-                canvas_replay(bcr, cs);
-                cairo_restore(bcr);
-                cs->paint_clip_count = 0;
-            } else {
-                cairo_save(bcr);
-                cairo_set_operator(bcr, CAIRO_OPERATOR_CLEAR);
-                cairo_paint(bcr);
-                cairo_restore(bcr);
-                canvas_replay(bcr, cs);
-            }
-            cairo_destroy(bcr);
-            cairo_surface_flush(surf);
-            cs->paint_surface_dirty = 0;
-        }
+    cs = get_canvas_state(canvas_id);   // the hook may have made a canvas, or taken this one away
+    cairo_surface_t* surf = canvas_ensure_paint_surface(cs, width, height, scale);
+    if (!surf || !must_repaint_surface) return surf;
+    surf = canvas_surface_to_paint(cs, clipped);
+    cairo_t* bcr = cairo_create(surf);
+    if (clipped) {
+        cairo_save(bcr);
+        canvas_apply_paint_clip(bcr, cs);
+        canvas_clear_current_clip(bcr);
+        canvas_replay(bcr, cs);
+        cairo_restore(bcr);
+        cs->paint_clip_count = 0;
+    } else {
+        cairo_save(bcr);
+        cairo_set_operator(bcr, CAIRO_OPERATOR_CLEAR);
+        cairo_paint(bcr);
+        cairo_restore(bcr);
+        canvas_replay(bcr, cs);
+    }
+    cairo_destroy(bcr);
+    cairo_surface_flush(surf);
+    cs->paint_surface_dirty = 0;
+    return surf;
+}
+
+static GdkTexture* canvas_texture(GtkWidget* w, int width, int height) {
+    int canvas_id = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "aeui-canvas-id"));
+    cairo_surface_t* surf = canvas_paint(canvas_id, width, height, gtk_widget_get_scale_factor(w));
+    CanvasState* cs = get_canvas_state(canvas_id);
+    if (!surf || !cs) return NULL;
+    if (!cs->paint_texture) {
+        int stride = cairo_image_surface_get_stride(surf), h = cairo_image_surface_get_height(surf);
+        GBytes* held = g_bytes_new_with_free_func(cairo_image_surface_get_data(surf), (gsize)stride * h,
+            (GDestroyNotify)cairo_surface_destroy, cairo_surface_reference(surf));
+        cs->paint_texture = gdk_memory_texture_new(cairo_image_surface_get_width(surf), h,
+                                                   GDK_MEMORY_DEFAULT, held, stride);
+        g_bytes_unref(held);
+    }
+    return cs->paint_texture;
+}
+
+static void canvas_draw_func(GtkDrawingArea* area, cairo_t* cr,
+                              int width, int height, gpointer data) {
+    int canvas_id = (int)(intptr_t)data;
+    cairo_surface_t* surf = canvas_paint(canvas_id, width, height,
+                                         gtk_widget_get_scale_factor(GTK_WIDGET(area)));
+    CanvasState* cs = get_canvas_state(canvas_id);
+    if (surf) {
         cairo_set_source_surface(cr, surf, 0, 0);
         cairo_paint(cr);
-    } else {
-        canvas_replay(cr, cs);
+    } else if (cs) {
+        canvas_replay(cr, cs);   // no memory for a picture
     }
 }
 
@@ -9574,7 +9641,7 @@ static void canvas_widget_gone(gpointer data, GObject* where) {
     canvas_free_cmds(cs);
     free(cs->cmds);
     free(cs->paint_clip_rects);
-    if (cs->paint_surface) cairo_surface_destroy(cs->paint_surface);
+    canvas_drop_paint_surface(cs);
     if (cs->replay_cache) cairo_surface_destroy(cs->replay_cache);
     if (cs->im) {
         gtk_im_context_set_client_widget(cs->im, NULL);
@@ -9649,6 +9716,7 @@ int aether_ui_canvas_create_impl(int width, int height) {
     int canvas_id = canvas_state_count; // 1-based
 
     cs->widget_handle = aether_ui_register_widget(da);
+    g_object_set_data(G_OBJECT(da), "aeui-canvas-id", GINT_TO_POINTER(canvas_id));
 
     gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(da), canvas_draw_func,
                                     (gpointer)(intptr_t)canvas_id, NULL);
