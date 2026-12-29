@@ -710,6 +710,17 @@ char* aether_ui_clipboard_read_files_impl(void);
 int   aether_ui_clipboard_cut_files(const char* joined);
 int   aether_ui_clipboard_files_cut(void);
 int   aether_ui_clipboard_files_cut_impl(void);
+/* A picture on the clipboard, as a screenshot or a browser's Copy Image puts
+   one there. The read gives the bytes of a PNG whatever format the system
+   holds it in, malloc'd, *out_len of them; NULL and 0 for none. The write
+   takes a PNG's bytes: 1 when the clipboard has the picture, 0 when it could
+   not be written or is no PNG. Shared, as the files are: under a test they go
+   to the driver's buffer, else to the backend's _impl, which is only ever
+   given a PNG. Phones have none. */
+int            aether_ui_clipboard_write_png(const unsigned char* png, int len);
+unsigned char* aether_ui_clipboard_read_png(int* out_len);
+int            aether_ui_clipboard_write_png_impl(const unsigned char* png, int len);
+unsigned char* aether_ui_clipboard_read_png_impl(int* out_len);
 /* Show a file, selected, in the system's file manager: 1 when that was asked
    for, 0 for no such file or no file manager (phones). Headless it is
    recorded ("reveal:PATH" in GET /opened_urls). */

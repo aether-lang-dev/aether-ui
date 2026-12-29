@@ -115,7 +115,7 @@ exports (
     edge_insets, content_inset, width, height, style_width, style_height, distribution, alignment,
     fill_width, fill_height, margin, margin_of,
     keep_screen_on, screen_kept_on, battery_level, plugged_in, haptic,
-    alert, clipboard_write, clipboard_read, clipboard_write_files, clipboard_read_files, clipboard_cut_files, clipboard_files_cut, reveal, open_url, print_pdf, open_file, save_file,
+    alert, clipboard_write, clipboard_read, clipboard_write_files, clipboard_read_files, clipboard_cut_files, clipboard_files_cut, clipboard_read_png, clipboard_write_png, reveal, open_url, print_pdf, open_file, save_file,
     open_file_types, open_files, save_file_types,
     pick_folder,
     is_dark_mode, set_appearance, chosen_appearance, reduced_motion, os_reduced_motion,
@@ -297,6 +297,7 @@ import std.longarr (longarr_new_raw, longarr_get_raw, longarr_set_raw)   // the 
 import std.fs      // load_styles (AeCS theme files)
 import std.worker  // background(): work off the UI thread, completion back on it
 import std.mem
+import std.bytes (string_from_slice)   // clipboard_read_png
 import std.encoding (base64_decode)   // datagrid_cell_picture's pictures
 import ui.contrast (contrast_ratio)    // scheme_contrast_issues
 import ui.keys (key_canon, keys_canon, key_is_plain, key_mods, key_is_modifier_name, key_event_name,
@@ -619,6 +620,8 @@ extern aether_ui_clipboard_write_files(joined: string) -> int
 extern aether_ui_clipboard_read_files() -> string @heap
 extern aether_ui_clipboard_cut_files(joined: string) -> int
 extern aether_ui_clipboard_files_cut() -> int
+extern aether_ui_clipboard_read_png(out_len: ptr) -> ptr
+extern aether_ui_clipboard_write_png(png: ptr, len: int) -> int
 extern aether_ui_reveal(path: string) -> int
 extern aether_ui_open_with(path: string, app: string) -> int
 extern aether_ui_file_open(title: string, start_dir: string) -> string @heap
@@ -7211,6 +7214,33 @@ _paths_join(paths: string[]) -> string {
 clipboard_read_files() -> string[] {
     return _paths_split(aether_ui_clipboard_read_files())
 }
+
+// A picture on the clipboard, as a screenshot, a browser's Copy Image or an
+// image editor's Copy puts one there: the bytes of a PNG, whatever format the
+// system holds it in, and none (len 0) when there is no picture:
+//
+//   png = clipboard_read_png()
+//   if png.len > 0 { err = fs.write_binary("pasted.png", png) }
+//
+// A picture's file, copied in a file manager, is a file: clipboard_read_files.
+// clipboard_write_png(png) puts one there, in place of what it held, for
+// anything that takes a picture: 1 when it is there, 0 when the system would
+// not take it or the bytes are no PNG. Phones have none: 0, and len 0. On
+// Windows a picture another program left as a plain bitmap comes without its
+// transparency. On the UI thread; the read waits up to three seconds on Linux
+// for the program that has it. In a spec, GET /clipboard/picture and
+// POST /clipboard/picture?file=PATH.
+clipboard_read_png() -> byte[] {
+    n = malloc(4)
+    p = aether_ui_clipboard_read_png(n)
+    len = mem.get_int(n, 0)
+    free(n)
+    if p == null { return string.bytes("") }
+    png = string_from_slice((p as byte[])[0..len])
+    free(p)
+    return string.bytes(png)
+}
+clipboard_write_png(png: byte[]) -> int { return aether_ui_clipboard_write_png(png, png.len) }
 
 // Show a file or folder, selected, in the system's file manager ("Show in
 // Finder"): 1 when that was asked for, 0 for no such file, or on a phone.

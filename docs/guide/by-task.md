@@ -71,6 +71,7 @@ The in-block words and their handle forms are tabled in
 | A context menu | `examples/context_menu` |
 | A drawn menu that opens at a press and is chosen from by letting go | `examples/pressmenu_demo`: `canvas_pass_press(from, to)` |
 | An engine's picture (Vulkan, D3D, Metal) in a panel, with your own drawing over it; panels that overlap, move and are raised | `examples/enginepanel_demo`: `native_view`, or `frame_view` on GTK4, under a `canvas_create` in a `zstack` |
+| Paste a screenshot, copy a picture | `examples/clipboard`: `clipboard_read_png`, `clipboard_write_png` |
 | Copy and paste files, show one in Finder or Explorer | `examples/clipboard`: `clipboard_write_files`, `clipboard_read_files`, `reveal` |
 | A middle click, a mouse's back and forward buttons | `examples/secondary_demo`: `on_middle_click`, `window_on_nav` |
 | A question before a window closes | `examples/windowstate_demo`: `window_may_close` |

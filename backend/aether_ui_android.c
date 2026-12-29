@@ -6640,6 +6640,8 @@ char* aether_ui_clipboard_read_impl(void) {
 int aether_ui_clipboard_write_files_impl(const char* joined, int cut) { (void)joined; (void)cut; return 0; }
 int aether_ui_clipboard_files_cut_impl(void) { return 0; }
 char* aether_ui_clipboard_read_files_impl(void) { return strdup(""); }
+int aether_ui_clipboard_write_png_impl(const unsigned char* png, int len) { (void)png; (void)len; return 0; }
+unsigned char* aether_ui_clipboard_read_png_impl(int* out_len) { *out_len = 0; return NULL; }
 int aether_ui_reveal_impl(const char* path) { (void)path; return 0; }
 int aether_ui_open_with_impl(const char* path, const char* app) { (void)path; (void)app; return 0; }
 

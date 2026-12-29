@@ -2808,7 +2808,7 @@ if [ "$SPEC_OK" -eq 1 ]; then
     run_server_test "$(EX_BIN clipboard)" \
                     "$SCRIPT_DIR/tests/run_spec.sh" clipboard || FAIL=$((FAIL + 1))
     if [ "$PLATFORM" = "linux" ] && [ "$LAUNCH_PREFIX" != "SKIP_RUNTIME" ]; then
-        # And files on the real one, from one program to another.
+        # And files and a picture on the real one, from one program to another.
         # shellcheck disable=SC2086
         $LAUNCH_PREFIX python3 "$SCRIPT_DIR/tests/clipboard/files_x11.py" "$(EX_BIN clipboard)" 9394
         rc=$?

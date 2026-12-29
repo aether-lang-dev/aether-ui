@@ -650,7 +650,9 @@ int aether_ui_prompt_queue_answer(const char* kind_name, const char* value) {
 // --- headless clipboard (see the header) ---
 
 static char* g_headless_clip = NULL;
-static char* g_headless_clip_files = NULL;   // one or the other, as on a real clipboard
+static char* g_headless_clip_files = NULL;   // one of the three, as on a real clipboard
+static unsigned char* g_headless_clip_png = NULL;
+static int g_headless_clip_png_len = 0;
 
 int aether_ui_clipboard_is_headless(void) {
     const char* v = getenv("AETHER_UI_HEADLESS");
@@ -663,11 +665,15 @@ void aether_ui_clipboard_headless_write(const char* text) {
     PROMPT_LOCK();
     char* old = g_headless_clip;
     char* files = g_headless_clip_files;
+    unsigned char* png = g_headless_clip_png;
     g_headless_clip = copy;
     g_headless_clip_files = NULL;
+    g_headless_clip_png = NULL;
+    g_headless_clip_png_len = 0;
     PROMPT_UNLOCK();
     free(old);
     free(files);
+    free(png);
 }
 
 // The backend's (aether_ui_backend.h).
@@ -708,6 +714,44 @@ char* aether_ui_clipboard_read_files(void) {
     PROMPT_LOCK();
     char* out = prompt_dup(g_headless_clip_files);
     PROMPT_UNLOCK();
+    return out;
+}
+
+static int clip_is_png(const unsigned char* p, int len) {
+    return p && len > 8 && memcmp(p, "\x89PNG\r\n\x1a\n", 8) == 0;
+}
+
+int aether_ui_clipboard_write_png(const unsigned char* png, int len) {
+    if (!clip_is_png(png, len)) return 0;
+    if (!aether_ui_clipboard_is_headless()) return aether_ui_clipboard_write_png_impl(png, len);
+    unsigned char* copy = (unsigned char*)malloc((size_t)len);
+    if (!copy) return 0;
+    memcpy(copy, png, (size_t)len);
+    aether_ui_clipboard_headless_write("");
+    PROMPT_LOCK();
+    unsigned char* old = g_headless_clip_png;
+    g_headless_clip_png = copy;
+    g_headless_clip_png_len = len;
+    PROMPT_UNLOCK();
+    free(old);
+    return 1;
+}
+
+unsigned char* aether_ui_clipboard_read_png(int* out_len) {
+    int len = 0;
+    unsigned char* out = NULL;
+    if (!aether_ui_clipboard_is_headless()) {
+        out = aether_ui_clipboard_read_png_impl(&len);
+        if (!clip_is_png(out, len)) { free(out); out = NULL; }
+    } else {
+        PROMPT_LOCK();
+        if (g_headless_clip_png && (out = (unsigned char*)malloc((size_t)g_headless_clip_png_len))) {
+            len = g_headless_clip_png_len;
+            memcpy(out, g_headless_clip_png, (size_t)len);
+        }
+        PROMPT_UNLOCK();
+    }
+    if (out_len) *out_len = out ? len : 0;
     return out;
 }
 

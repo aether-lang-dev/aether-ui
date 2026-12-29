@@ -19722,6 +19722,169 @@ unsigned char* aether_ui_image_decode_rgba_impl(const unsigned char* data, int l
     return out;
 }
 
+// A picture on the clipboard. Programs that keep transparency put a PNG there
+// under a registered name; the rest, and Print Screen, leave a bitmap, which
+// Windows gives as a CF_DIB whatever kind it was: a .bmp file without its
+// first 14 bytes, so with those it is one GDI+ reads.
+static UINT w32_clip_png_format(int i) {
+    return RegisterClipboardFormatW(i == 0 ? L"PNG" : L"image/png");
+}
+
+static unsigned char* w32_clip_bytes(UINT format, size_t* n) {
+    HANDLE mem = GetClipboardData(format);
+    size_t size = mem ? GlobalSize(mem) : 0;
+    unsigned char* out = NULL;
+    const void* p = size ? GlobalLock(mem) : NULL;
+    if (p) {
+        out = (unsigned char*)malloc(size);
+        if (out) { memcpy(out, p, size); *n = size; }
+        GlobalUnlock(mem);
+    }
+    return out;
+}
+
+// The end of a PNG: what a global memory block has after it is padding.
+static size_t w32_png_length(const unsigned char* p, size_t n) {
+    size_t at = 8;
+    while (at + 12 <= n) {
+        size_t len = ((size_t)p[at] << 24) | ((size_t)p[at + 1] << 16) | ((size_t)p[at + 2] << 8) | p[at + 3];
+        if (len > n - at - 12) break;
+        int end = memcmp(p + at + 4, "IEND", 4) == 0;
+        at += 12 + len;
+        if (end) return at;
+    }
+    return n;
+}
+
+static unsigned char* w32_png_from_dib(const unsigned char* dib, size_t n, size_t* png_n) {
+    BITMAPINFOHEADER bi;
+    if (n < sizeof(bi)) return NULL;
+    memcpy(&bi, dib, sizeof(bi));
+    if (bi.biSize < sizeof(bi) || bi.biSize > n) return NULL;
+    size_t colours = bi.biClrUsed ? bi.biClrUsed : (bi.biBitCount <= 8 ? (size_t)1 << bi.biBitCount : 0);
+    size_t masks = bi.biSize > sizeof(bi) ? 0 : bi.biCompression == BI_BITFIELDS ? 12 : bi.biCompression == 6 ? 16 : 0;
+    if (colours > 256) return NULL;
+    size_t bits = bi.biSize + masks + colours * 4;
+    if (bits >= n) return NULL;
+    BITMAPFILEHEADER fh;
+    memset(&fh, 0, sizeof(fh));
+    fh.bfType = 0x4D42;   // "BM"
+    fh.bfSize = (DWORD)(sizeof(fh) + n);
+    fh.bfOffBits = (DWORD)(sizeof(fh) + bits);
+    ensure_gdiplus();
+    if (!gdiplus_started) return NULL;
+    unsigned char* out = NULL;
+    IStream *in = NULL, *to = NULL;
+    void* picture = NULL;
+    if (CreateStreamOnHGlobal(NULL, TRUE, &in) != S_OK) return NULL;
+    ULONG wrote = 0;
+    in->lpVtbl->Write(in, &fh, sizeof(fh), &wrote);
+    in->lpVtbl->Write(in, dib, (ULONG)n, &wrote);
+    LARGE_INTEGER start; start.QuadPart = 0;
+    in->lpVtbl->Seek(in, start, STREAM_SEEK_SET, NULL);
+    if (GdipCreateBitmapFromStream(in, &picture) == 0 && picture) {
+        GUID png_clsid = {0x557cf406, 0x1a04, 0x11d3,
+                          {0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e}};
+        HGLOBAL mem = NULL;
+        if (CreateStreamOnHGlobal(NULL, TRUE, &to) == S_OK
+            && GdipSaveImageToStream(picture, to, &png_clsid, NULL) == 0
+            && GetHGlobalFromStream(to, &mem) == S_OK) {
+            size_t size = GlobalSize(mem);
+            const unsigned char* p = (const unsigned char*)GlobalLock(mem);
+            if (p) {
+                out = (unsigned char*)malloc(size);
+                if (out) { memcpy(out, p, size); *png_n = w32_png_length(out, size); }
+                GlobalUnlock(mem);
+            }
+        }
+        GdipDisposeImage(picture);
+    }
+    if (to) to->lpVtbl->Release(to);
+    in->lpVtbl->Release(in);
+    return out;
+}
+
+static int w32_open_clipboard(void) {
+    for (int i = 0; i < 10; i++) {
+        if (OpenClipboard(NULL)) return 1;
+        Sleep(10);
+    }
+    return 0;
+}
+
+unsigned char* aether_ui_clipboard_read_png_impl(int* out_len) {
+    UINT named[2] = { w32_clip_png_format(0), w32_clip_png_format(1) };
+    if (!IsClipboardFormatAvailable(CF_DIB) && !IsClipboardFormatAvailable(named[0])
+        && !IsClipboardFormatAvailable(named[1])) return NULL;
+    if (!w32_open_clipboard()) return NULL;
+    size_t n = 0;
+    unsigned char *out = NULL, *dib = NULL;
+    for (int i = 0; i < 2 && !out; i++) {
+        out = w32_clip_bytes(named[i], &n);
+        if (out && (n < 8 || memcmp(out, "\x89PNG\r\n\x1a\n", 8) != 0)) { free(out); out = NULL; }
+    }
+    if (out) n = w32_png_length(out, n);
+    else dib = w32_clip_bytes(CF_DIB, &n);
+    CloseClipboard();
+    if (dib) {   // made into one with the clipboard given back
+        size_t of = n;
+        n = 0;
+        out = w32_png_from_dib(dib, of, &n);
+        free(dib);
+    }
+    if (out && n > INT_MAX) { free(out); out = NULL; }
+    if (out) *out_len = (int)n;
+    return out;
+}
+
+// Both kinds: the PNG, and for programs that know only bitmaps (Paint) the
+// picture on white, since a bitmap there has no transparency to speak of.
+static HGLOBAL w32_dib_on_white(const unsigned char* png, int len) {
+    int w = 0, h = 0;
+    unsigned char* px = aether_ui_image_decode_rgba_impl(png, len, &w, &h);
+    if (!px) return NULL;
+    size_t row = ((size_t)w * 3 + 3) & ~(size_t)3;
+    HGLOBAL mem = GlobalAlloc(GHND, sizeof(BITMAPINFOHEADER) + row * (size_t)h);
+    unsigned char* at = mem ? (unsigned char*)GlobalLock(mem) : NULL;
+    if (at) {
+        BITMAPINFOHEADER* bi = (BITMAPINFOHEADER*)at;
+        bi->biSize = sizeof(*bi);
+        bi->biWidth = w;
+        bi->biHeight = h;   // bottom row first
+        bi->biPlanes = 1;
+        bi->biBitCount = 24;
+        bi->biSizeImage = (DWORD)(row * (size_t)h);
+        for (int y = 0; y < h; y++) {
+            const unsigned char* s = px + (size_t)(h - 1 - y) * (size_t)w * 4;
+            unsigned char* d = at + sizeof(*bi) + (size_t)y * row;
+            for (int x = 0; x < w; x++, s += 4, d += 3)
+                for (int k = 0; k < 3; k++)
+                    d[k] = (unsigned char)((s[2 - k] * s[3] + 255 * (255 - s[3]) + 127) / 255);
+        }
+        GlobalUnlock(mem);
+    }
+    free(px);
+    return mem;
+}
+
+int aether_ui_clipboard_write_png_impl(const unsigned char* png, int len) {
+    HGLOBAL dib = w32_dib_on_white(png, len);
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (size_t)len);
+    void* p = mem ? GlobalLock(mem) : NULL;
+    if (p) { memcpy(p, png, (size_t)len); GlobalUnlock(mem); }
+    int taken = 0;
+    if (p && w32_open_clipboard()) {
+        EmptyClipboard();
+        taken = SetClipboardData(w32_clip_png_format(0), mem) != NULL;
+        if (taken) mem = NULL;   // the clipboard's now
+        if (dib && SetClipboardData(CF_DIB, dib)) dib = NULL;
+        CloseClipboard();
+    }
+    if (mem) GlobalFree(mem);
+    if (dib) GlobalFree(dib);
+    return taken;
+}
+
 void aether_ui_canvas_draw_image_impl_ptr(int canvas_id, double x, double y,
                                           int iw, int ih,
                                           const unsigned char* rgba, int byte_len) {

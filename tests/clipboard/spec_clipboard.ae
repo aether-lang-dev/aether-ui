@@ -5,6 +5,12 @@
 import std.spec
 import uidriver
 import std.string
+import std.fs
+import std.os (os_getenv)
+import std.encoding (base64_decode)
+
+// A 7 x 2 PNG.
+const OTHER: string = "iVBORw0KGgoAAAANSUhEUgAAAAcAAAACCAYAAACUn8ZgAAAAEklEQVR42mPg5OT8jwsz4JMEAKtXD21+lDWCAAAAAElFTkSuQmCC"
 
 main() {
     fw = spec.init()
@@ -49,6 +55,36 @@ main() {
             spec.assert_true(uidriver.wait_body_contains("/widgets", "files: 1 [/a/one.txt] to move", 20), "moved")
             uidriver.set_clipboard("text")
             spec.assert_true(uidriver.wait_body_contains("/clipboard/files/cut", "0", 20), "text took their place")
+        }
+        spec.it("a picture, the app's to the driver") callback {
+            uidriver.set_clipboard("text")
+            spec.assert_eq(uidriver.get_status("/clipboard/picture"), 404, "none yet")
+            uidriver.click_widget(uidriver.widget_id_by_text("Paste a picture"))
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "no picture", 20), "nor for the app")
+            uidriver.click_widget(uidriver.widget_id_by_text("Copy a picture"))
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "copied picture: 1", 20), "taken")
+            spec.assert_eq(uidriver.get_status("/clipboard/picture"), 200, "there")
+            spec.assert_str_eq(uidriver.clipboard(), "", "and no text")
+        }
+        spec.it("a picture, the driver's to the app") callback {
+            dir = os_getenv("TEMP")
+            if dir == null { dir = "/tmp" }
+            file = "${dir}/aeui_spec_clipboard.png"
+            png, _e = base64_decode(OTHER)
+            spec.assert_str_eq(fs.write_binary(file, string.bytes(png)), "", "a picture to give it")
+            uidriver.post_ok("/clipboard/picture?file=${file}", "as if copied")
+            uidriver.click_widget(uidriver.widget_id_by_text("Paste a picture"))
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "picture: 7 x 2", 20), "pasted")
+            _ = fs.delete(file)
+            uidriver.set_clipboard("text")
+            uidriver.click_widget(uidriver.widget_id_by_text("Paste a picture"))
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "no picture", 20), "text took its place")
+        }
+        spec.it("what is no PNG is refused, and what was there stays") callback {
+            uidriver.click_widget(uidriver.widget_id_by_text("Copy no picture"))
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "copied picture: 0", 20), "by the app")
+            spec.assert_eq(uidriver.post_status("/clipboard/picture?file=/no/such.png"), 400, "by the driver")
+            spec.assert_str_eq(uidriver.clipboard(), "text", "the text is still there")
         }
         spec.it("a file shown in the file manager is recorded") callback {
             uidriver.click_widget(uidriver.widget_id_by_text("Show in the file manager"))

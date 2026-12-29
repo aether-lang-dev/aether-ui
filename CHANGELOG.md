@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Pictures on the clipboard**: `clipboard_read_png()` gives a screenshot, or a
+  picture copied in a browser or an editor, as a PNG's bytes whatever format
+  the system holds it in, and `clipboard_write_png(png)` puts one there, on
+  Linux, macOS and Windows. The driver has `/clipboard/picture`.
+  `examples/clipboard`. Asked for by RexxAE.
+- **An offscreen vg surface can be given back**: `offscreen_free(off)`.
 - **Blend modes on a canvas and in vg.** `canvas_group_end_blend(c, alpha,
   "multiply")` lays a group down by one of the twelve modes of the W3C (screen,
   overlay, darken, lighten, color-dodge, color-burn, hard-light, soft-light,

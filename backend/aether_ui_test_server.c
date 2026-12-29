@@ -41,6 +41,7 @@
 #endif
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
 #include <stdint.h>
 
 #ifdef _WIN32
@@ -355,6 +356,18 @@ static void send_http(AeuiReply* out, int status, const char* status_text,
         status, status_text, content_type, bodylen);
     send_all(out, header, hlen);
     if (body && bodylen > 0) send_all(out, body, bodylen);
+}
+
+static void send_png(AeuiReply* out, const unsigned char* data, size_t len) {
+    char header[256];
+    int hlen = snprintf(header, sizeof(header),
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: image/png\r\n"
+        "Content-Length: %lu\r\n"
+        "Access-Control-Allow-Origin: *\r\n"
+        "Connection: close\r\n\r\n", (unsigned long)len);
+    send_all(out, header, hlen);
+    send_all(out, (const char*)data, (int)len);  // PNG can be large
 }
 
 // Append `s` to body at pos as a quoted JSON string, escaping '"', '\\' and
@@ -1108,15 +1121,7 @@ static void handle_request_inner(AeuiReply* out,
                 }
                 free(data);
             } else if (shot) {
-                char header[256];
-                int hlen = snprintf(header, sizeof(header),
-                    "HTTP/1.1 200 OK\r\n"
-                    "Content-Type: image/png\r\n"
-                    "Content-Length: %lu\r\n"
-                    "Access-Control-Allow-Origin: *\r\n"
-                    "Connection: close\r\n\r\n", (unsigned long)len);
-                send_all(out, header, hlen);
-                send_all(out, (const char*)data, (int)len);  // PNG can be large
+                send_png(out, data, len);
                 free(data);
             } else {
                 send_http(out, 500, "Error", "text/plain",
@@ -2534,6 +2539,34 @@ static void handle_request_inner(AeuiReply* out,
             int r = cut && atoi(cut) ? aether_ui_clipboard_cut_files(paths) : aether_ui_clipboard_write_files(paths);
             free(paths);
             send_http(out, r ? 200 : 400, r ? "OK" : "Bad Request", "text/plain", r ? "set" : "need paths");
+        }
+
+    // GET /clipboard/picture → the picture on it, a PNG; 404 when there is
+    // none. POST /clipboard/picture?file=PATH → put that PNG file's picture on
+    // it, as a screenshot does. The same buffer's rules.
+    } else if (strcmp(path, "/clipboard/picture") == 0 || strncmp(path, "/clipboard/picture?", 19) == 0) {
+        if (!aether_ui_clipboard_is_headless()) {
+            send_http(out, 409, "Conflict", "text/plain", "the clipboard is the system's unless AETHER_UI_HEADLESS or AETHER_UI_TEST_CLIPBOARD is set");
+        } else if (method == 0) {
+            int len = 0;
+            unsigned char* png = aether_ui_clipboard_read_png(&len);
+            if (png) send_png(out, png, (size_t)len);
+            else send_http(out, 404, "Not Found", "text/plain", "no picture on the clipboard");
+            free(png);
+        } else {
+            char file[4096] = "";
+            query_param_decoded(path, "file", file, sizeof(file), 1);
+            long len = 0;
+            unsigned char* png = NULL;
+            FILE* f = file[0] ? fopen(file, "rb") : NULL;
+            if (f) {
+                if (fseek(f, 0, SEEK_END) == 0 && (len = ftell(f)) > 0 && len <= INT_MAX && fseek(f, 0, SEEK_SET) == 0
+                    && (png = (unsigned char*)malloc((size_t)len))) len = (long)fread(png, 1, (size_t)len, f);
+                fclose(f);
+            }
+            int r = png ? aether_ui_clipboard_write_png(png, (int)len) : 0;
+            free(png);
+            send_http(out, r ? 200 : 400, r ? "OK" : "Bad Request", "text/plain", r ? "set" : "need file, a PNG the app can read");
         }
 
     // --- /system ---

@@ -6627,6 +6627,34 @@ char* aether_ui_clipboard_read_files_impl(void) {
     return strdup([paths componentsJoinedByString:@"\n"].UTF8String ?: "");
 }
 
+// A PNG as it is; else the TIFF, which is what a screenshot to the clipboard
+// and Preview leave. Not when files are on it: Finder's Copy puts the file's
+// icon there as a TIFF, which is no picture of anything.
+unsigned char* aether_ui_clipboard_read_png_impl(int* out_len) {
+    @autoreleasepool {
+        NSPasteboard* pb = [NSPasteboard generalPasteboard];
+        NSString* has = [pb availableTypeFromArray:@[NSPasteboardTypePNG, NSPasteboardTypeTIFF]];
+        if (!has || [pb availableTypeFromArray:@[NSPasteboardTypeFileURL]]) return NULL;
+        NSData* d = [pb dataForType:has];
+        if (d.length && ![has isEqualToString:NSPasteboardTypePNG])
+            d = [[NSBitmapImageRep imageRepWithData:d] representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        if (!d.length || d.length > INT_MAX) return NULL;
+        unsigned char* out = (unsigned char*)malloc(d.length);
+        if (!out) return NULL;
+        memcpy(out, d.bytes, d.length);
+        *out_len = (int)d.length;
+        return out;
+    }
+}
+
+int aether_ui_clipboard_write_png_impl(const unsigned char* png, int len) {
+    @autoreleasepool {
+        NSPasteboard* pb = [NSPasteboard generalPasteboard];
+        [pb clearContents];
+        return [pb setData:[NSData dataWithBytes:png length:(NSUInteger)len] forType:NSPasteboardTypePNG];
+    }
+}
+
 int aether_ui_reveal_impl(const char* path) {
     NSString* p = [NSString stringWithUTF8String:path];
     if (!p || ![[NSFileManager defaultManager] fileExistsAtPath:p]) return 0;

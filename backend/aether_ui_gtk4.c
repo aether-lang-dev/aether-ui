@@ -5897,6 +5897,99 @@ int aether_ui_clipboard_files_cut_impl(void) {
     return cut;
 }
 
+// A picture on it: the PNG as it is where there is one, else whichever other
+// format is there, decoded and made one. The whole of it is read without
+// blocking the loop, since the owner may be this program, and given up after
+// three seconds: a picture is large, and many programs make it only now.
+typedef struct {
+    GMainLoop* loop;
+    GOutputStream* into;
+    GBytes* got;
+    gboolean finished, abandoned;
+} AeuiPicRead;
+
+static void aeui_pic_read_end(AeuiPicRead* c) {
+    if (c->abandoned) {      // the caller gave up: ours to free
+        if (c->got) g_bytes_unref(c->got);
+        g_object_unref(c->into);
+        g_free(c);
+        return;
+    }
+    c->finished = TRUE;
+    g_main_loop_quit(c->loop);
+}
+static void aeui_pic_read_all(GObject* src, GAsyncResult* res, gpointer data) {
+    AeuiPicRead* c = (AeuiPicRead*)data;
+    if (g_output_stream_splice_finish(G_OUTPUT_STREAM(src), res, NULL) > 0)
+        c->got = g_memory_output_stream_steal_as_bytes(G_MEMORY_OUTPUT_STREAM(src));
+    aeui_pic_read_end(c);
+}
+static void aeui_pic_read_open(GObject* src, GAsyncResult* res, gpointer data) {
+    AeuiPicRead* c = (AeuiPicRead*)data;
+    GInputStream* in = gdk_clipboard_read_finish(GDK_CLIPBOARD(src), res, NULL, NULL);
+    if (!in) { aeui_pic_read_end(c); return; }
+    g_output_stream_splice_async(c->into, in,
+        G_OUTPUT_STREAM_SPLICE_CLOSE_SOURCE | G_OUTPUT_STREAM_SPLICE_CLOSE_TARGET,
+        G_PRIORITY_DEFAULT, NULL, aeui_pic_read_all, c);
+    g_object_unref(in);      // the splice holds it
+}
+static gboolean aeui_pic_read_timeout(gpointer data) {
+    g_main_loop_quit(((AeuiPicRead*)data)->loop);
+    return G_SOURCE_CONTINUE;   // removed by the caller
+}
+
+unsigned char* aether_ui_clipboard_read_png_impl(int* out_len) {
+    ensure_gtk_init();
+    GdkDisplay* display = gdk_display_get_default();
+    if (!display) return NULL;
+    GdkClipboard* clip = gdk_display_get_clipboard(display);
+    static const char* kinds[] = { "image/png", "image/tiff", "image/bmp", "image/x-bmp",
+                                   "image/webp", "image/jpeg", "image/gif", NULL };
+    GdkContentFormats* on = gdk_clipboard_get_formats(clip);
+    int any = 0;
+    for (int i = 0; kinds[i] && !any; i++) any = gdk_content_formats_contain_mime_type(on, kinds[i]);
+    if (!any) return NULL;
+    AeuiPicRead* c = g_new0(AeuiPicRead, 1);
+    GMainLoop* loop = c->loop = g_main_loop_new(NULL, FALSE);
+    c->into = g_memory_output_stream_new_resizable();
+    guint timeout = g_timeout_add(3000, aeui_pic_read_timeout, c);
+    gdk_clipboard_read_async(clip, kinds, G_PRIORITY_DEFAULT, NULL, aeui_pic_read_open, c);
+    g_main_loop_run(loop);
+    g_source_remove(timeout);
+    g_main_loop_unref(loop);
+    if (!c->finished) { c->abandoned = TRUE; return NULL; }   // the callback frees it
+    GBytes* b = c->got;
+    g_object_unref(c->into);
+    g_free(c);
+    if (!b) return NULL;
+    gsize n = 0;
+    const unsigned char* p = g_bytes_get_data(b, &n);
+    if (n < 8 || memcmp(p, "\x89PNG\r\n\x1a\n", 8) != 0) {
+        GdkTexture* t = gdk_texture_new_from_bytes(b, NULL);
+        g_bytes_unref(b);
+        if (!t) return NULL;
+        b = gdk_texture_save_to_png_bytes(t);
+        g_object_unref(t);
+        p = b ? g_bytes_get_data(b, &n) : NULL;
+    }
+    unsigned char* out = p && n && n <= G_MAXINT ? (unsigned char*)malloc(n) : NULL;
+    if (out) { memcpy(out, p, n); *out_len = (int)n; }
+    if (b) g_bytes_unref(b);
+    return out;
+}
+
+int aether_ui_clipboard_write_png_impl(const unsigned char* png, int len) {
+    ensure_gtk_init();
+    GdkDisplay* display = gdk_display_get_default();
+    if (!display) return 0;
+    GBytes* b = g_bytes_new(png, (gsize)len);
+    GdkContentProvider* p = gdk_content_provider_new_for_bytes("image/png", b);
+    int ok = gdk_clipboard_set_content(gdk_display_get_clipboard(display), p);
+    g_object_unref(p);
+    g_bytes_unref(b);
+    return ok;
+}
+
 // The desktop's file manager, asked over D-Bus to show the file; without one
 // that answers, the folder it is in is opened.
 static void aeui_reveal_done(GObject* src, GAsyncResult* res, gpointer data) {
