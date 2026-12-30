@@ -12,7 +12,10 @@ import std.spec
 import uidriver
 import std.string
 import std.fs
+import std.os (os_getenv)
 import std.os
+
+extern sleep(ms: int)
 
 main() {
     fw = spec.init()
@@ -112,6 +115,29 @@ main() {
             spec.assert_true(ok, "Actual Size's closure ran via label=Actual+Size")
             st = uidriver.post_status("/menu/${vh}/activate?label=Actual%20Size")
             spec.assert_eq(st, 200, "the %20 spelling of a space resolves too")
+        }
+
+        // Command-A, -C and -V reach a field on macOS by an Edit menu only, and
+        // the app's own one, with an Undo and a Redo, left them doing nothing.
+        // Select All stands for them: a real copy is on the person's clipboard.
+        spec.it("a field has its Select All key, whatever the Edit menu has") callback {
+            // Elsewhere the toolkit's own field takes the key, menu or none.
+            if string.contains(uidriver.get_body("/system"), "\"toolkit\":\"appkit\"") == 0 { return }
+            v = os_getenv("SCREEN_LOCKED")
+            if v != null { if string.equals(v, "1") == 1 {
+                println("      SKIPPED: the screen is locked")
+                return
+            } }
+            _f = uidriver.post_body("/window/front")
+            field = uidriver.widget_id_of("textfield", "")
+            uidriver.post_ok("/widget/${field}/set_text?v=twice", "a text")
+            uidriver.focus_widget(field)
+            sleep(200)
+            _e = uidriver.type_key("Right")
+            sleep(200)
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "\"sel_start\":5,\"sel_end\":5", 20), "a caret, to start")
+            _a = uidriver.type_key("Primary%2BA")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "\"sel_start\":0,\"sel_end\":5", 20), "all of it selected")
         }
 
         spec.it("an unknown label still answers 404") callback {

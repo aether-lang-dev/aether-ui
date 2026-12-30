@@ -20,6 +20,8 @@ main() {
         ui.text_bound(counter, "Actions taken: ", "")
         ui.divider()
         ui.text("(Click a menu item to bump the counter.)")
+        // The app's Edit menu has no Copy or Paste: a field has its keys still.
+        ui.textfield("a field") callback |t: string| { }
     }
 
     app = ui.app_create("Menu Demo", 500, 260)

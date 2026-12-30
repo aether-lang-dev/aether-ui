@@ -1133,6 +1133,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- macOS: an app with an "Edit" menu of its own has Command-C, -V, -X, -A and -Z
+  in its text fields again. That menu took the standard one's place, keys and
+  all, also when it had no Copy.
 - **A canvas that moves is no longer painted anew for it on GTK4**, 4.14 and
   later. GTK's GPU renderers drew a canvas on the CPU and sent it up again on
   every frame that touched it, also where it had only moved or something over

@@ -2605,7 +2605,9 @@ echo "=== Phase 5k2: AetherUIDriver menu-bar spec ==="
 # /menu/{h}/activate fires the item's real closure (native GTK4 GAction /
 # NSMenu / win32), with the effect observable in the bound counter.
 if [ "$SPEC_OK" -eq 1 ]; then
-    UI_SPEC=menu/spec_menu \
+    LOCKED=0
+    if [ "$PLATFORM" = macos ] && ioreg -n Root -d1 | grep -q '"CGSSessionScreenIsLocked"=Yes'; then LOCKED=1; fi
+    SCREEN_LOCKED="$LOCKED" UI_SPEC=menu/spec_menu \
     run_server_test "$(EX_BIN menu)" \
                     "$SCRIPT_DIR/tests/run_spec.sh" menu || FAIL=$((FAIL + 1))
 fi

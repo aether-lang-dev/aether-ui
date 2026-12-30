@@ -1027,14 +1027,24 @@ static BOOL aeui_menu_uses_key(NSMenu* m, NSString* key, NSEventModifierFlags ma
 }
 
 // The standard Edit menu's items keep a key equivalent only while none of the
-// app's own items has it: AppKit runs the FIRST item with a key, and the Edit
+// app's own items has it: AppKit runs the FIRST item with a key, and that Edit
 // menu sits before the app's menus, so it would otherwise take an app's own
 // Command-C. Each item keeps its own key in representedObject, so the key
-// comes back if the app's item with it goes.
+// comes back if the app's item with it goes. Beside an "Edit" menu of the
+// app's own the standard one is not shown, and only its keys are there: that
+// menu need not have a Copy, nor a key for it, and a text field still wants
+// Command-C.
 static void aeui_edit_menu_dedupe(NSMenu* bar) {
     NSInteger i = [bar indexOfItemWithTag:AEUI_EDIT_MENU_TAG];
     if (i < 0) return;
+    BOOL own = NO;
+    for (NSMenuItem* it in [bar itemArray])
+        if ([it tag] != AEUI_EDIT_MENU_TAG && ([[it title] isEqualToString:@"Edit"]
+            || [[[it submenu] title] isEqualToString:@"Edit"])) own = YES;
+    [[bar itemAtIndex:i] setHidden:own];
+    [[bar itemAtIndex:i] setAllowsKeyEquivalentWhenHidden:YES];
     for (NSMenuItem* it in [[[bar itemAtIndex:i] submenu] itemArray]) {
+        [it setAllowsKeyEquivalentWhenHidden:YES];
         NSString* key = [it representedObject];
         if (![key isKindOfClass:[NSString class]]) continue;
         NSEventModifierFlags mask = NSEventModifierFlagCommand;
@@ -1051,12 +1061,10 @@ static void aeui_edit_menu_dedupe(NSMenu* bar) {
 // The standard Edit menu, sent to the first responder: without it macOS has
 // no Command-C, -V, -X, -A or -Z for any text field or text_editor (AppKit
 // gives those keys to text views through the main menu's key equivalents,
-// not the view's own key handling). Not added when the app's bar has an
+// not the view's own key handling). Not shown when the app's bar has an
 // "Edit" menu of its own.
 static void aeui_bar_with_edit_menu(NSMenu* bar) {
     if ([bar indexOfItemWithTag:AEUI_EDIT_MENU_TAG] >= 0) { aeui_edit_menu_dedupe(bar); return; }
-    for (NSMenuItem* it in [bar itemArray])
-        if ([[it title] isEqualToString:@"Edit"] || [[[it submenu] title] isEqualToString:@"Edit"]) return;
     NSMenu* edit = [[NSMenu alloc] initWithTitle:@"Edit"];
     static const struct { NSString* __unsafe_unretained t; const char* sel; NSString* __unsafe_unretained k; } I[] = {
         {@"Undo", "undo:", @"z"}, {@"Redo", "redo:", @"Z"}, {nil, NULL, nil},
