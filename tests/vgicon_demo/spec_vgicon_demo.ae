@@ -47,6 +47,12 @@ main() {
     uidriver.wait_server()
 
     spec.describe(fw, "SVG icons and turned pictures over AetherUIDriver") {
+        spec.it("an SVG's drop shadow, and its colours changed by a filter") callback {
+            is(22, 74, 255, 0, 0, "the shape")
+            is(35, 80, 0, 0, 255, "its shadow, down and right of it")
+            is(12, 82, 255, 255, 255, "and none on the left")
+            is(55, 76, 142, 142, 142, "orange as grey")
+        }
         spec.it("draws every part of an icon in the one colour") callback {
             is(34, 46, 37, 99, 235, "the gradient bar")
             is(34, 20, 37, 99, 235, "the arrow's line")
