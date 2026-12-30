@@ -316,7 +316,7 @@ and nothing caught it because the reference backend agreed with librsvg on
 the common case. Fixing it moved GTK4 too: accessible.svg 17.87 -> 0.39,
 ruby 4.95 -> 0.05, paths-data-09-t 13.54 -> 6.51.
 
-The same fault runs the other way as well: `vg/grammar/defs.ae` collapses
+The same fault runs the other way as well: `deps/ae2d/vg/grammar/defs.ae` collapses
 `gradientTransform` to `affine_average_scale`, so a non-uniform matrix is
 lossy *before any backend sees it*. All three are equally crippled by one
 Aether-side decision. That is the top remaining GDI+ gap (`python.svg`,
@@ -334,7 +334,7 @@ geometry and paint state, the backend only draws it. Concretely:
    upstream — carry the full matrix to the brush), radial gradient geometry
    (`CanvasCmd` carries a scalar `gr` that cannot describe an ellipse).
 
-   **Started.** `vg/test/test_gradient_transform.ae` (in `ci.sh`) pins the
+   **Started.** `deps/ae2d/vg/test/test_gradient_transform.ae` (in `ci.sh`) pins the
    `gradientTransform` half. It is a vg-layer test linking no backend,
    because the loss happens upstream of all three. Nine assertions pass —
    they guard the uniform case, which must not move — and **three are
@@ -738,7 +738,7 @@ Run both lanes for any of it: `aelane aether-linux` and
 ## Nice to have: `scene_refresh` repaints once per frame
 
 From sae's spreadsheet work (2026-10-10), filed as a nice-to-have, not owed
-work. `scene_refresh` (`vg/module.ae`) flushes, re-evaluates bindings,
+work. `scene_refresh` (`deps/ae2d/vg/module.ae`) flushes, re-evaluates bindings,
 flushes again and presents immediately, every time it is called. An app that
 refreshes in a loop (a column resize setting ~50 nodes, each followed by a
 refresh) pays for a full flush and present per call. sae coalesces its own

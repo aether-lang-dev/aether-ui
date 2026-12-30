@@ -1,6 +1,6 @@
 # vg_bench: what vg's own rasteriser takes
 
-`sh benchmarks/vg_bench.sh` draws each reference scene (`vg/test/scenes.ae`)
+`sh benchmarks/vg_bench.sh` draws each reference scene (`deps/ae2d/vg/test/scenes.ae`)
 with `vg.backend.pixels`, the pure-Aether rasteriser, on one thread, and gives
 the fastest of its runs. Milliseconds a frame; 16.7 is 60 a second.
 

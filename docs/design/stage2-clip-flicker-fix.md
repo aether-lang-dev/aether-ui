@@ -13,7 +13,7 @@ reasoning, not the conclusions.
 
 **The win32 blank-canvas bug is fixed, and it was never in the win32
 backend.** The toolchain on that box had been built without pcre2.
-`vg/svg/normalizer.ae:172` parses every SVG path `d` string through
+`deps/ae2d/vg/svg/normalizer.ae:172` parses every SVG path `d` string through
 `std.regex`, so `regex.compile` failed at runtime, `parse_path` returned zero
 commands, and **every `path()` in vg silently became a no-op** while rects
 and lines still drew. The signature is distinctive: windows open, gestures
@@ -516,7 +516,7 @@ libpcre2-8"*. The Aether toolchain on that box was built without pcre2, so
 **every `path()` in vg silently rendered nothing** while `rect`/line
 drawing still worked. Hence "black canvas with no cube" and "frames with no
 content": frame chrome is rects, the cubes inside are paths.
-`vg/svg/normalizer.ae:172` is the call.
+`deps/ae2d/vg/svg/normalizer.ae:172` is the call.
 
 The fix was to the machine, not the repo: rebuild 0.478.0 with pcre2. Three
 traps, each costing real time — `make` alone reuses `.o` files and ignores

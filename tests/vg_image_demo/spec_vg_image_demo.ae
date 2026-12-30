@@ -4,7 +4,7 @@
 // Pixels are read back through the driver's /canvas/{id}/pixel route (the
 // offscreen replay of the canvas's commands), which is what makes this a
 // check of the BLIT on this backend and not of the vg bookkeeping the
-// Phase 0 unit test (vg/test/test_vg_image.ae) already pins. Probes are in
+// Phase 0 unit test (deps/ae2d/vg/test/test_vg_image.ae) already pins. Probes are in
 // viewBox units (0..100) and mapped to canvas pixels the way the scene maps
 // them: the viewBox scaled uniformly to fit the canvas's actual allocation
 // and centred, since a layout may hand the canvas more than it asked for.

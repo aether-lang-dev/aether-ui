@@ -341,10 +341,9 @@ run_smoke_test() {
     return 1
 }
 
-# AeVG port unit tests — pure Aether (no GTK/display), so they run even
-# under SKIP_RUNTIME. Each is a self-contained `main()` that exits non-zero
-# on the first failed assertion. Append new modules' tests here as they land.
-AEVG_TESTS=(test_paint_memory test_flatpath test_font test_text_path test_transform test_normalizer test_easing test_parser test_bbox test_region test_rasterize test_grammar_utils test_chrome test_grammar_context test_grammar_element test_grammar_rendering test_grammar_style test_grammar_shapes test_grammar_factories test_grammar_animations test_loader test_grammar_defs test_grammar_text test_grammar_css test_grammar_events test_path_builder test_polypath test_vg3d test_render_as_raster test_grammar_bind test_grammar_reactive test_gradient_transform test_font_family test_refresh test_reactive_bindpos test_backend_dispatch test_raster_roundtrip test_filter_routing test_gradient_fill test_vg test_transpiler test_grammar_interaction test_vg_interactive test_vg_when test_vg_bindto test_vg_bindpos test_vg_clock test_vg_hidpi test_vg_anim test_live_region test_effects test_behavior test_base64 test_vg_image test_vg_live_paint test_offscreen test_offscreen_free test_glass test_icon test_image_turned test_pixels_invariants test_pixels_property test_records test_gpu_scenes test_dash test_svg_mask test_svg_filters test_blend)
+# The AeVG tests that need this toolkit's modules (ui.chrome) but no display.
+# vg's own went with it to deps/ae2d (vg/test there), whose ci.sh runs them.
+AEVG_TESTS=(test_chrome)
 # Tests that exercise the REAL cairo text metrics — linked against the GTK4
 # backend (the pure-Aether AEVG_TESTS link with $(ae cflags) only).
 AEVG_GTK_TESTS=(test_text_metrics test_group_pixels)
@@ -468,11 +467,9 @@ for t in "${AEVG_TESTS[@]}"; do
         FAIL=$((FAIL + 1))
         continue
     fi
-    # vg/module.ae declares the cairo text-metric externs; pure-Aether tests
-    # link no GTK backend, so a zero-returning stub resolves those symbols
-    # (tests importing vg never call them — test_text_metrics uses the real
-    # backend via AEVG_GTK_TESTS below).
-    if ! "$HOST_CC" "$cfile" vg/test/text_metrics_stub.c $(ae cflags) -o "$bin" >> "/tmp/ci_aevg_${t}.log" 2>&1; then
+    # What vg asks of its host (deps/ae2d/vg/host.ae) is this toolkit's to
+    # answer; with no backend linked, the stub does.
+    if ! "$HOST_CC" "$cfile" deps/ae2d/vg/test/text_metrics_stub.c $(ae cflags) -o "$bin" >> "/tmp/ci_aevg_${t}.log" 2>&1; then
         echo "  FAIL $t (link)"
         tail -15 "/tmp/ci_aevg_${t}.log" | sed 's/^/       /'
         FAIL=$((FAIL + 1))
@@ -487,11 +484,12 @@ for t in "${AEVG_TESTS[@]}"; do
     fi
 done
 
-# ae2d (deps/ae2d, a git submodule) is the 2D kernel vg draws with: scenes as
-# records, the CPU rasteriser, the GPU consumer. It is a package of its own,
-# so that an engine can use it without this toolkit; its own ci.sh holds it
-# to standing by itself, runs its tests with nothing linked but libaether,
-# and runs ae2d.gl on this machine's OpenGL where there is one.
+# ae2d (deps/ae2d, a git submodule) is the 2D kernel (scenes as records, the
+# CPU rasteriser, the GPU consumer) and vg's drawing layer over it, with their
+# tests, the reference scenes' bytes and budgets among them. It is a package of
+# its own, so that an engine can use it without this toolkit; its own ci.sh
+# holds it to standing by itself, and runs ae2d.gl on this machine's OpenGL
+# where there is one.
 if [ ! -f deps/ae2d/ae2d/scene.ae ]; then
     echo "  FAIL deps/ae2d is empty: git submodule update --init"
     FAIL=$((FAIL + 1))
@@ -502,17 +500,7 @@ else
     FAIL=$((FAIL + 1))
 fi
 
-# vg's own rasteriser draws the reference scenes to the same bytes whatever
-# the machine, the compiler or the optimisation level (trace_pixels.golden),
-# and holds its invariants on each of them. Both before any cache or faster
-# fill: they are what such a change gets wrong first.
-for flags in "-O2" "-O0"; do
-    if ! CC="$HOST_CC" TRACE_CFLAGS="$flags" sh vg/test/trace_pixels.sh; then FAIL=$((FAIL + 1)); fi
-done
-# What each of those scenes asks of it (fills, edges, rows, pixels) is held
-# to budget_pixels.golden: exact on every machine, where a time is not.
-if ! CC="$HOST_CC" sh vg/test/budget_pixels.sh; then FAIL=$((FAIL + 1)); fi
-# And its drawing of the vendored SVGs is scored against librsvg's, each file
+# vg's own drawing of the vendored SVGs is scored against librsvg's, each file
 # held to its line in svg-scores-pixels.csv. Skipped (77) without
 # rsvg-convert and Pillow, which the GitHub runners lack and the lab's Linux
 # machine has.
@@ -574,7 +562,7 @@ for t in "${CHART_TESTS[@]}"; do
     if ! aetherc --lib "$ROOT" --lib "$ROOT/deps/ae2d" "$src" "$cfile" > "/tmp/ci_chart_${t}.log" 2>&1; then
         echo "  FAIL $t (compile)"; tail -15 "/tmp/ci_chart_${t}.log" | sed 's/^/       /'; FAIL=$((FAIL + 1)); continue
     fi
-    if ! "$HOST_CC" "$cfile" vg/test/text_metrics_stub.c $(ae cflags) -o "$bin" >> "/tmp/ci_chart_${t}.log" 2>&1; then
+    if ! "$HOST_CC" "$cfile" deps/ae2d/vg/test/text_metrics_stub.c $(ae cflags) -o "$bin" >> "/tmp/ci_chart_${t}.log" 2>&1; then
         echo "  FAIL $t (link)"; tail -15 "/tmp/ci_chart_${t}.log" | sed 's/^/       /'; FAIL=$((FAIL + 1)); continue
     fi
     if "$bin" > "/tmp/ci_chart_${t}_run.log" 2>&1; then

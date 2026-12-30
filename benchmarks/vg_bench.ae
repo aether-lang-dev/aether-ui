@@ -1,5 +1,5 @@
 // vg_bench.ae — how long vg's own rasteriser (vg.backend.pixels) takes to
-// draw each reference scene (vg/test/scenes.ae), at three sizes.
+// draw each reference scene (deps/ae2d/vg/test/scenes.ae), at three sizes.
 //
 // No window and no toolkit: a scene is built once on a buffer and
 // rendered again and again. Each line is one scene at one size:

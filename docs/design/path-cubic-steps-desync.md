@@ -58,7 +58,7 @@ pixel today and stops the next person walking into the same hole.
 
 ## The constant
 
-`vg/grammar/shapes.ae`:
+`deps/ae2d/vg/grammar/shapes.ae`:
 
 ```aether
 const PATH_CUBIC_STEPS: int = 16
@@ -156,7 +156,7 @@ notably that `apply_gradient` is called AFTER `replay_path` in
 ## Reproduction
 
 ```bash
-sed -i 's/PATH_CUBIC_STEPS: int = 16/PATH_CUBIC_STEPS: int = 64/' vg/grammar/shapes.ae
+sed -i 's/PATH_CUBIC_STEPS: int = 16/PATH_CUBIC_STEPS: int = 64/' deps/ae2d/vg/grammar/shapes.ae
 aeb apps/svg_render_png/.build.ae
 python3 vg/test/svg-compare-aevg.py --svg-dir ~/scm/tsyne/tsyne/cosyne/test/svg python.svg
 # 3.1 -> 56.3

@@ -306,7 +306,7 @@ import std.os
 
 extern aether_mem_ptr_to_long(p: ptr) -> long   // ambient grid verbs tell a grid _ctx from a widget handle
 extern exit(code: int)   // on_open_link: a second copy has handed its link over
-extern malloc(size: int) -> ptr   // EachGroup allocation (house pattern, vg/module.ae:84)
+extern malloc(size: int) -> ptr   // EachGroup allocation (house pattern, deps/ae2d/vg/module.ae:84)
 extern free(p: ptr)               // derived-view rows the toolkit mints per rebuild
 
 // ---------------------------------------------------------------------------
@@ -833,7 +833,7 @@ canvas_widget(canvas_id: int) -> Widget {
 // hardware-rendered viewport next to ordinary native chrome (#92). Before
 // this, a GPU renderer had to run in its own GLFW window and give up panels,
 // inspectors, menus and dialogs, or fall back to the CPU painter in
-// vg/render3d.ae.
+// deps/ae2d/vg/render3d.ae.
 //
 // Returns a GPU ID in its own numbering space, exactly as canvas_create does,
 // so gpuview_widget(id) is what every widget function takes. That boundary

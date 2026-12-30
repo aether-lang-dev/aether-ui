@@ -8748,7 +8748,7 @@ static void canvas_clear_current_clip(cairo_t* cr) {
    Before this the family was DISCARDED upstream -- shapes.ae reduced
    font-family to a single is_monospace() bit -- so every backend invented
    its own face: cairo's generic "sans-serif" here, hardcoded "Segoe UI" on
-   win32, systemFontOfSize on macOS. See vg/test/test_font_family.ae. */
+   win32, systemFontOfSize on macOS. See deps/ae2d/vg/test/test_font_family.ae. */
 static void canvas_select_font_family(cairo_t* cr, int flags, const char* fam) {
     const char* family = (fam && fam[0]) ? fam
                        : ((flags & 1) ? "monospace" : "sans-serif");

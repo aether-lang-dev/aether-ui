@@ -28,7 +28,7 @@ versions of the widgets (the vg-drawn controls fork has drawn faces for
 button and toggle only, `docs/design/vg-drawn-controls.md`).
 
 What does go offscreen today is **vg**: a vg scene is drawn through a backend
-(`vg/backend/dispatch.ae`), hit-tested by vg itself (`vg/grammar/events.ae`),
+(`deps/ae2d/vg/backend/dispatch.ae`), hit-tested by vg itself (`deps/ae2d/vg/grammar/events.ae`),
 and kept current by vg's bindings. Nothing in it needs a toolkit except the
 backend, so a backend that draws into memory takes it out of the window.
 
@@ -57,7 +57,7 @@ rgba = pixels(hud)                       // w*h*4 straight RGBA8: a texture
 dl = draw_list(hud)                      // or the ops, for the host's renderer
 ```
 
-- **Pixels**: `vg/backend/pixels.ae`, a third vg backend beside `record` and
+- **Pixels**: `deps/ae2d/vg/backend/pixels.ae`, a third vg backend beside `record` and
   `gtk`. Pure Aether, so the same on every OS, and it needs no display.
   It anti-aliases with four sub-scanlines a row, each exact along x. Fills
   take nonzero or even-odd. Strokes become polygons, with miter, round or bevel
@@ -93,9 +93,9 @@ What is effective and what was asked for (the house rule):
 `offscreen_free(off)` gives a surface back: every scene `frame()` built on it
 with their handlers, the pixels and the draw list. Nothing it handed out may be
 used after, and it is not for one of the surface's own handlers to call.
-`vg/test/test_offscreen_free` holds the heap flat over hundreds of surfaces.
+`deps/ae2d/vg/test/test_offscreen_free` holds the heap flat over hundreds of surfaces.
 
-Proof: `vg/test/test_offscreen` (Phase 0, headless) checks pixels for each
+Proof: `deps/ae2d/vg/test/test_offscreen` (Phase 0, headless) checks pixels for each
 of the above and the whole input model. `examples/offscreen_hud` is a stand-in
 game: a canvas it draws itself, with the HUD's pixels laid over it and its
 canvas input handed on. `tests/offscreen_hud` drives that round trip.

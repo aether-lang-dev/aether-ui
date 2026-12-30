@@ -16,16 +16,16 @@ Status 2026-12-25: tier 2 exists behind a flag; native stays the default.
 
 ## What is checked
 
-- `vg/test/trace_pixels.sh`: a checksum of each reference scene
-  (`vg/test/scenes.ae`) against `trace_pixels.golden`. The same on arm64 and
+- `deps/ae2d/vg/test/trace_pixels.sh`: a checksum of each reference scene
+  (`deps/ae2d/vg/test/scenes.ae`) against `trace_pixels.golden`. The same on arm64 and
   x86-64, clang and gcc, -O0 and -O2, with and without AVX2 and FMA: `ae
   cflags` carries `-ffp-contract=off`. With `-ffp-contract=fast` on arm64 the
   trace still passed, so on these scenes a fused multiply-add changes no byte;
   the flag stays for the scene where it would.
-- `vg/test/test_pixels_invariants.ae`: drawn twice, the same bytes; moved by
+- `deps/ae2d/vg/test/test_pixels_invariants.ae`: drawn twice, the same bytes; moved by
   whole pixels, the pixels move; drawn at scale 2 by
   the backend, the picture of the scene laid out at 2.
-- `vg/test/test_pixels_property.ae`: scenes made from seeds (shapes, text,
+- `deps/ae2d/vg/test/test_pixels_property.ae`: scenes made from seeds (shapes, text,
   shadows, gradients, groups at an opacity, clips). Kept, changed and drawn
   again, a scene is the bytes of one made anew; and taken through a run of
   changes with only the damage drawn each time, it is after each the bytes
@@ -84,9 +84,9 @@ What it does not do:
 
 The envy document's E-R1, built to be judged by running it and not by
 reading about it: `deps/ae2d/ae2d/scene.ae` (its header is the description),
-`deps/ae2d/ae2d/draw.ae`, `deps/ae2d/ae2d/batch.ae`, and `vg/backend/records.ae`, which
+`deps/ae2d/ae2d/draw.ae`, `deps/ae2d/ae2d/batch.ae`, and `deps/ae2d/vg/backend/records.ae`, which
 keeps a vg scene that way. It sits beside `vg.backend.pixels`, which is
-untouched: `vg/live.ae` and `vg/offscreen.ae` do not use it.
+untouched: `vg/live.ae` and `deps/ae2d/vg/offscreen.ae` do not use it.
 
 Against the damage described above it gives the ops once a frame and not
 twice, finds a shape by what it is and not by its place, keeps several

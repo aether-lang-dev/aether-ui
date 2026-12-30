@@ -31,7 +31,7 @@ import vg (rect, path, text_sized, fill, stroke, opacity,
            scene_add_live_region, scene_remove_live_region)
 // The live-region module. Note vg.geom.region above is a DIFFERENT module
 // (rectangle set algebra) imported selectively, so the bare `region.` name
-// is free for this one -- the same form vg/live.ae and vg/module.ae use.
+// is free for this one -- the same form vg/live.ae and deps/ae2d/vg/module.ae use.
 import vg.region
 import ui (canvas_cmd_count, canvas_render_range_rgba)
 import std.bytes

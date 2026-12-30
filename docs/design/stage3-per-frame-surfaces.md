@@ -82,7 +82,7 @@ that is present:
 - **`canvas_write_png`** proves each backend can render a command buffer into
   an offscreen surface headlessly (cairo image surface / `CGBitmapContext` /
   `CreateCompatibleBitmap` + DIB).
-- **The live-region raster path** (`vg/region.ae`, `LIVE_RASTER`,
+- **The live-region raster path** (`deps/ae2d/vg/region.ae`, `LIVE_RASTER`,
   `region_push`/`region_frame`) already models "a rectangle of the scene whose
   pixels are produced independently and blitted in Z order". `_blit_one_raster`
   in `vg/live.ae` does the blit. **This is the closest existing analogue to
@@ -107,7 +107,7 @@ per-frame command buffer sitting there waiting to be replayed offscreen, so
 "render this frame to its own surface" has no seam to cut at as written.
 
 **But the seam does exist, one layer down.** `render_one_draw`
-(`vg/module.ae`) already renders a DRAW region's callback as an independent
+(`deps/ae2d/vg/module.ae`) already renders a DRAW region's callback as an independent
 **sub-scene**: `scene_new` → invoke the callback → `vg_flush` →
 `scene_free_recording`. That is exactly "produce this rectangle's contents
 independently", and it is the mechanism Stage 3 should generalise — the
@@ -162,7 +162,7 @@ DBG cid=1 cmdcount=2   (identical for every frame, every paint)
 ```
 
 **The live `vg` path runs the scene DEFERRED** (`scene_set_deferred(sub, 1)`
-in `render_one_draw`; `deferred = 1` in `vg/module.ae`). Shapes are recorded
+in `render_one_draw`; `deferred = 1` in `deps/ae2d/vg/module.ae`). Shapes are recorded
 into a `pending` list during the block and dispatched to the canvas by
 `vg_flush` only *after* the whole callback returns. So while `frames_draw` is
 running, **no frame's commands exist in the canvas buffer yet** — there is
@@ -306,7 +306,7 @@ was missing was somewhere durable to put the pixels — regions are that place.
 **Open questions to settle before coding.**
 
 - **Region rects are immutable and regions cannot be removed.** Checked:
-  `vg/region.ae` exports `region_set_z` but no `region_set_x/y/w/h`, and
+  `deps/ae2d/vg/region.ae` exports `region_set_z` but no `region_set_x/y/w/h`, and
   there is no `region_free`/`scene_remove_region` anywhere. A frame that
   moves, resizes or closes therefore has no way to update or retire its
   region. **This is the one genuine blocker for attempt 3** — dragging is

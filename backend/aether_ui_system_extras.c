@@ -1696,7 +1696,7 @@ const char* aether_ui_undo_label_impl(void) {
 
 // ─── what vg asks of its host ────────────────────────────────────────────
 // vg (the ae2d package's drawing layer) calls out by these names only
-// (vg/host.ae); its own weak ones answer nothing. Here they are this
+// (deps/ae2d/vg/host.ae); its own weak ones answer nothing. Here they are this
 // toolkit's.
 double aether_ui_font_ascent(double size);
 double aether_ui_font_descent(double size);

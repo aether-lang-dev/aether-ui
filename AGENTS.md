@@ -66,15 +66,19 @@ nobody looks. What replaces branch review is `./ci.sh` green BEFORE the push.
 - **Bootstrap**: If Aether is missing from `/usr/local/`, use `./bootstrap_aether.sh` to fetch and build it locally.
 
 ## Files/dirs worth knowing
-- `deps/ae2d`: **a git submodule** (`git submodule update --init`), the 2D
-  kernel vg draws with: scenes as records, the CPU rasteriser, the GPU
-  consumer. It was `vgcore/` here until 2026-12-26 and is a package of its own
-  (`aether-lang-dev/ae2d`) so that Ae3D can use it without this toolkit and
-  this toolkit never depends on Ae3D. Change it THERE, push, then move the
-  submodule here. Every compile that reaches vg needs its root on the module
-  path: `--lib <aether-ui> --lib <aether-ui>/deps/ae2d` (`build.sh`, `ci.sh`
-  and `aether.toml`'s `[patch]` do it; a downstream project names it itself,
-  since a dependency's manifest does not reach its consumer).
+- `deps/ae2d`: **a git submodule** (`git submodule update --init`), two layers:
+  `ae2d/`, the 2D kernel (scenes as records, the CPU rasteriser, the GPU
+  consumer), and `vg/`, AeVG's drawing language over it. They are a package of
+  their own (`aether-lang-dev/ae2d`) so that Ae3D can use them without this
+  toolkit and this toolkit never depends on Ae3D. Change them THERE, push, then
+  move the submodule here. Every compile that reaches vg needs its root on the
+  module path: `--lib <aether-ui> --lib <aether-ui>/deps/ae2d` (`build.sh`,
+  `ci.sh` and `aether.toml`'s `[patch]` do it; a downstream project names it
+  itself, since a dependency's manifest does not reach its consumer).
+- `vg/`: the part of AeVG that needs a window: `vg.live`, `vg.backend.canvas`,
+  `vg.chart`. It and `deps/ae2d/vg` are one package on the module path, so a
+  module's name is in one of them only. What vg asks of its host is
+  `vg_host_*`, answered in `backend/aether_ui_system_extras.c`.
 - `ui/module.ae`: The Aether-facing surface (imports, DSL wrappers).
 - `backend/aether_ui_backend.h`: The backend ABI.
 - `backend/aether_ui_<platform>.c/m`: The native platform implementations.

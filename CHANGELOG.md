@@ -1030,6 +1030,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **AeVG is in the ae2d package now, and needs no toolkit.** `vg` moved to
+  `deps/ae2d/vg` with its history, so that Ae3D, a server or a test can draw
+  with it and link nothing of aether-ui. An app's source is as it was
+  (`import vg`, `import vg.live`); its build must have both folders on the
+  module path, `--lib <aether-ui> --lib <aether-ui>/deps/ae2d`, which any app
+  that shows a vg scene already has. A symlink to aether-ui's `vg` folder no
+  longer finds all of it. What stays here is what needs a window: `vg.live`,
+  `vg.backend.canvas`, `vg.chart`. New with it: `into(off, scene)` in
+  `vg.offscreen` puts a surface's drawing in an ae2d scene of the program's.
 - **`vgcore/` is now `ae2d`, a package of its own** (`aether-lang-dev/ae2d`),
   here as the git submodule `deps/ae2d`: the modules are `ae2d.scene`,
   `ae2d.draw`, `ae2d.gpu` and the rest, with their history. It is a separate
@@ -1139,6 +1148,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`bind_text` and `bind_stroke` in vg work on a shape that has no other
+  binding or handler**: it was never asked again, so the words stood still.
 - macOS: an app with an "Edit" menu of its own has Command-C, -V, -X, -A and -Z
   in its text fields again. That menu took the standard one's place, keys and
   all, also when it had no Copy.

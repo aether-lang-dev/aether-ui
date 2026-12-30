@@ -65,7 +65,7 @@ controls in the tree today**:
   with scanline fill and clip masks, a `PathBuilder`, blur. Drawing a rounded-
   rect button with a shadow and centered measured text uses only primitives
   that already exist and are unit-tested headless (vg Phase 0).
-- **`vg/region.ae`** — a non-overlapping-rectangle region type already exists
+- **`deps/ae2d/vg/region.ae`** — a non-overlapping-rectangle region type already exists
   (also the seed of the retained compositor, see below).
 
 So the fork is not "build a widget renderer from scratch." The renderer, the
@@ -194,7 +194,7 @@ The retained compositor (`retained-compositor.md`) and this fork are
 (dirty-region + occlusion, so a drawn scene repaints only what changed); drawn
 controls make *what's drawn* include the widgets. Drawn chrome would be a
 natural consumer of the compositor (a hovered button dirties only its bounds),
-and `vg/region.ae` already seeds both. But neither requires the other: drawn
+and `deps/ae2d/vg/region.ae` already seeds both. But neither requires the other: drawn
 chrome works on today's immediate-mode canvas (controls are small; whole-canvas
 replay is fine at control scale), and the compositor is worth building for
 live/animated scenes regardless of whether controls are ever drawn.
