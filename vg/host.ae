@@ -1,0 +1,93 @@
+// vg/host.ae: what vg asks of the program it is in.
+//
+// vg draws by itself, on any of its backends. A few things are the host's to
+// know: how wide its own text is, which file a font is in, how to read a
+// picture file, whether the person wants less movement, and whether a test
+// driver is asking what is on a canvas. All of them are here, and nothing
+// else in vg calls out.
+//
+// They are C functions named vg_host_*. aether-ui defines them, so an app
+// with a window has its toolkit's. host.c has weak ones that say "no answer",
+// so that a program with no toolkit (an engine, a server, a test) links with
+// nothing more, and then:
+//
+//   text        is measured in the face vg itself would draw it in (vg.faces)
+//   pictures    in files are not read (vg.image_pixels takes pixels)
+//   movement    is not held back
+//
+// A host of another kind defines the ones it has answers to, and leaves the
+// rest.
+
+@source("host.c")
+
+exports ( text_width, font_ascent, font_descent, font_height, image_decode, reduced_motion, nodes_wanted, nodes_publish, string_bytes )
+
+import std.string
+import vg.font
+import vg.faces
+
+extern vg_host_text_width(size: float, text: string, flags: int, family: string) -> float
+extern vg_host_font_ascent(size: float) -> float
+extern vg_host_font_descent(size: float) -> float
+extern vg_host_font_height(size: float) -> float
+extern vg_host_image_decode(data: ptr, length: int, out_w: ptr, out_h: ptr) -> ptr
+extern vg_host_reduced_motion() -> int
+extern vg_host_nodes_wanted() -> int
+extern vg_host_nodes_publish(canvas_id: int, json: string)
+extern aether_string_raw_ptr(s: ptr) -> ptr
+
+// The advance of `text` at `size` in a font-family (a CSS list). flags: 1
+// monospace, 2 bold, 4 italic, added up.
+text_width(size: float, text: string, flags: int, family: string) -> float {
+    w = vg_host_text_width(size, text, flags, family)
+    if w >= 0.0 { return w }
+    ptr face = null
+    if faces.font_chosen() == 1 { face = faces.outline_font() } else {
+        face = faces.text_face(family, (flags >> 1) & 1, (flags >> 2) & 1, flags & 1)
+        if face == null { face = faces.outline_font() }
+    }
+    if face == null { return 0.0 }
+    return font.font_text_width(face, text) * size / (font.font_upem(face) * 1.0)
+}
+
+// The default face at `size`: above the baseline, below it, and a line of it.
+font_ascent(size: float) -> float {
+    v = vg_host_font_ascent(size)
+    if v >= 0.0 { return v }
+    face = _plain()
+    if face == null { return 0.0 }
+    return font.font_ascender(face) * size / (font.font_upem(face) * 1.0)
+}
+font_descent(size: float) -> float {
+    v = vg_host_font_descent(size)
+    if v >= 0.0 { return v }
+    face = _plain()
+    if face == null { return 0.0 }
+    d = font.font_descender(face) * size / (font.font_upem(face) * 1.0)
+    if d < 0.0 { return 0.0 - d }
+    return d
+}
+font_height(size: float) -> float {
+    v = vg_host_font_height(size)
+    if v >= 0.0 { return v }
+    return font_ascent(size) + font_descent(size)
+}
+
+_plain() -> ptr {
+    if faces.font_chosen() == 1 { return faces.outline_font() }
+    face = faces.system_face(0, 0, 0)
+    if face != null { return face }
+    return faces.outline_font()
+}
+
+// A picture file's bytes as straight RGBA8, the caller's to free, with its
+// size in the two ints; null when the host cannot read it.
+image_decode(data: ptr, length: int, out_w: ptr, out_h: ptr) -> ptr { return vg_host_image_decode(data, length, out_w, out_h) }
+
+reduced_motion() -> int { return vg_host_reduced_motion() }
+
+nodes_wanted() -> int { return vg_host_nodes_wanted() }
+nodes_publish(canvas_id: int, json: string) { vg_host_nodes_publish(canvas_id, json) }
+
+// Where a string's bytes are. The string's: they go when it does.
+string_bytes(s: string) -> ptr { return aether_string_raw_ptr(s) }

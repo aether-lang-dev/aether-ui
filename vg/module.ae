@@ -111,6 +111,8 @@ import vg.grammar.animations
 import vg.region
 import vg.svg.parser
 import vg.font
+import vg.faces
+import vg.host
 import vg.svg.loader
 import vg.grammar.defs as vgdefs
 import vg.grammar.utils
@@ -122,25 +124,6 @@ extern lrint(x: float) -> long
 extern free(p: ptr)
 extern string_retain(s: string)
 extern string_release(s: string)
-
-// Text metrics, real on every backend. canvas_text_width = pen advance at
-// `size`px in the face a run is drawn in; font_* = vertical extents of the
-// toolkit's default face at `size`px.
-extern aether_ui_canvas_text_width_impl(font_size: float, text: string, font_flags: int, font_family: string) -> float
-extern aether_ui_font_file_impl(font_family: string, font_flags: int, face_index: ptr) -> string
-extern aether_ui_font_ascent(size: float) -> float
-extern aether_ui_font_descent(size: float) -> float
-extern aether_ui_font_height(size: float) -> float
-extern aether_ui_canvas_nodes_wanted() -> int
-extern aether_ui_canvas_nodes_publish(canvas_id: int, json: string)
-// Image decoding (vg.image_bytes): the backend's own decoder (GdkTexture,
-// ImageIO, GDI+, UIImage, BitmapFactory) to straight RGBA8, malloc'd; null
-// when the bytes are not an image it can read. aether_ui_string_ptr is the
-// shared identity cast an Aether string needs to reach a ptr-taking entry.
-extern aether_ui_image_decode_rgba_impl(data: ptr, length: int, out_w: ptr, out_h: ptr) -> ptr
-extern aether_ui_string_ptr(s: string) -> ptr
-// Reduced motion (toolkit-envy T2): the OS setting or a spec's, as ui's.
-extern aether_ui_reduced_motion_impl() -> int
 
 // ─── VgScene: the shared drawing target ──────────────────────────
 //
@@ -735,7 +718,7 @@ _image_decode(_ctx: ptr, data: ptr, len: int, as_mask: int) -> int {
     wh = malloc(8)
     mem.set_int(wh, 0, 0)
     mem.set_int(wh, 4, 0)
-    pix = aether_ui_image_decode_rgba_impl(data, len, wh, mem.long_to_ptr(mem.ptr_to_long(wh) + 4))
+    pix = host.image_decode(data, len, wh, mem.long_to_ptr(mem.ptr_to_long(wh) + 4))
     w = mem.get_int(wh, 0)
     h = mem.get_int(wh, 4)
     free(wh)
@@ -759,14 +742,14 @@ image_mask(_ctx: ptr, rgba: @keep ptr, pw: int, ph: int) {
 // The mask from PNG (or other) bytes: 1 when decoded, as image_bytes.
 image_mask_bytes(_ctx: ptr, data: ptr, len: int) -> int { return _image_decode(_ctx, data, len, 1) }
 image_mask_bytes_str(_ctx: ptr, data: string, len: int) -> int {
-    return _image_decode(_ctx, aether_ui_string_ptr(data), len, 1)
+    return _image_decode(_ctx, host.string_bytes(data), len, 1)
 }
 image_set_bytes(node: ptr, data: ptr, len: int) -> int { return image_bytes(node, data, len) }
 
 // The same for bytes held in an Aether string (std.fs.read, an http body):
 // the length is explicit because image bytes contain zeros.
 image_bytes_str(_ctx: ptr, data: string, len: int) -> int {
-    return image_bytes(_ctx, aether_ui_string_ptr(data), len)
+    return image_bytes(_ctx, host.string_bytes(data), len)
 }
 
 // image_fit(mode) — how the pixels fill the box: "stretch" (the default:
@@ -855,334 +838,39 @@ image_box(node: ptr, x: float, y: float, w: float, h: float) {
 // (x, y) is the BASELINE origin, matching text()/SVG semantics; size is the
 // em height in viewBox units. UTF-8 runs, pair-kerned (`kern` format 0).
 //
-// The font is process-wide (a C-side holder — Aether has no module
-// globals): use_font(path) sets it explicitly; otherwise the first
+// The font is process-wide: use_font(path) sets it explicitly; otherwise the first
 // text-path call lazy-loads the vendored default ($AEVG_FONT override,
 // then fonts/DejaVuSans-Bold.ttf, then DejaVu, macOS and Windows system
-// faces — see _tp_font_candidate).
-var g_font_chosen = 0
-var g_faces: ptr = null         // 8 font handles, by style (system_face)
-var g_faces_tried: ptr = null
-var g_named: ptr = null         // 28 more, by name and style (text_face)
-var g_named_tried: ptr = null
-var g_asked: ptr = null         // the system's answers: stack and style -> face (text_face)
-var g_files: ptr = null         // and the files they name: face number and path -> face
-extern aether_ui_vgfont_get() -> ptr
-extern aether_ui_vgfont_set(f: ptr)
+// faces: vg.faces).
+// (vg.faces has the finding of it.)
 
 // Load a TTF/TTC and make it the outline font. Returns 1 on success.
-use_font(path: string) -> int {
-    if _use_font(path) == 1 {
-        g_font_chosen = 1
-        return 1
-    }
-    return 0
-}
+use_font(path: string) -> int { return faces.use_font(path) }
 
 // 1 once the program has chosen its outline font itself (use_font): every
 // text is then in that face, as it asked. 0 while the font is only the one
 // found for it, when a backend that draws text itself may pick a face for
-// each text's own weight and slant (system_face).
-font_chosen() -> int { return g_font_chosen }
+// each text's own weight and slant.
+font_chosen() -> int { return faces.font_chosen() }
 
-_use_font(path: string) -> int {
-    fh = font.font_load(path)
-    if font.font_ok(fh) == 1 {
-        aether_ui_vgfont_set(fh)
-        return 1
-    }
-    return 0
-}
-
-// system_face(bold, italic, monospace) — a face of the machine's own for a
-// text of that weight, slant and pitch, as an outline font: DejaVu on Linux
-// and FreeBSD, Arial and Courier New on macOS and Windows (system_face_of
-// has serif ones too). Found once and
-// kept. Null when the machine has none of them (the callers fall back to the
-// one outline font). What it is not: the platform's own UI face, a family
-// asked for by name, or any shaping.
-system_face(bold: int, italic: int, monospace: int) -> ptr {
-    return system_face_of(bold, italic, monospace, 0)
-}
-
-// The same with a serif face asked for (DejaVu Serif; Times New Roman), for
-// a text whose family says so. A monospace one is monospace whatever else.
-system_face_of(bold: int, italic: int, monospace: int, serif: int) -> ptr {
-    k = 0
-    if bold == 1 { k = k + 1 }
-    if italic == 1 { k = k + 2 }
-    if monospace == 1 { k = k + 4 }
-    if serif == 1 && monospace == 0 { k = k + 8 }
-    if g_faces == null {
-        g_faces = malloc(12 * 8)
-        g_faces_tried = malloc(12 * 8)
-        for (i = 0; i < 12; i++) {
-            _z1 = mem.set_ptr_unchecked(g_faces, i * 8, null)
-            _z2 = mem.set_long_unchecked(g_faces_tried, i * 8, 0)
-        }
-    }
-    if mem.get_long_unchecked(g_faces_tried, k * 8) == 1 { return mem.get_ptr_unchecked(g_faces, k * 8) }
-    _t = mem.set_long_unchecked(g_faces_tried, k * 8, 1)
-    for (i = 0; i < 7; i++) {
-        path = _system_face_path(k, i)
-        if string.length(path) == 0 { continue }
-        fh = font.font_load(path)
-        if font.font_ok(fh) == 1 {
-            _s = mem.set_ptr_unchecked(g_faces, k * 8, fh)
-            return fh
-        }
-    }
-    return null
-}
-
-// The i-th place to look for style k (1 bold, 2 italic, 4 monospace, 8 serif).
-_system_face_path(k: int, i: int) -> string {
-    dj = "DejaVuSans"
-    if k == 8 { dj = "DejaVuSerif" }
-    if k == 9 { dj = "DejaVuSerif-Bold" }
-    if k == 10 { dj = "DejaVuSerif-Italic" }
-    if k == 11 { dj = "DejaVuSerif-BoldItalic" }
-    if k == 1 { dj = "DejaVuSans-Bold" }
-    if k == 2 { dj = "DejaVuSans-Oblique" }
-    if k == 3 { dj = "DejaVuSans-BoldOblique" }
-    if k == 4 { dj = "DejaVuSansMono" }
-    if k == 5 { dj = "DejaVuSansMono-Bold" }
-    if k == 6 { dj = "DejaVuSansMono-Oblique" }
-    if k == 7 { dj = "DejaVuSansMono-BoldOblique" }
-    if i == 0 { return "/usr/share/fonts/truetype/dejavu/${dj}.ttf" }   // Debian, Ubuntu
-    if i == 1 { return "/usr/share/fonts/dejavu/${dj}.ttf" }            // Fedora
-    if i == 2 { return "/usr/share/fonts/TTF/${dj}.ttf" }               // Arch
-    if i == 3 { return "/usr/local/share/fonts/dejavu/${dj}.ttf" }      // FreeBSD
-    mac = "Arial"
-    win = "arial"
-    if k == 1 { mac = "Arial Bold"; win = "arialbd" }
-    if k == 2 { mac = "Arial Italic"; win = "ariali" }
-    if k == 3 { mac = "Arial Bold Italic"; win = "arialbi" }
-    if k == 4 { mac = "Courier New"; win = "cour" }
-    if k == 5 { mac = "Courier New Bold"; win = "courbd" }
-    if k == 6 { mac = "Courier New Italic"; win = "couri" }
-    if k == 7 { mac = "Courier New Bold Italic"; win = "courbi" }
-    if k == 8 { mac = "Times New Roman"; win = "times" }
-    if k == 9 { mac = "Times New Roman Bold"; win = "timesbd" }
-    if k == 10 { mac = "Times New Roman Italic"; win = "timesi" }
-    if k == 11 { mac = "Times New Roman Bold Italic"; win = "timesbi" }
-    if i == 4 { return "/System/Library/Fonts/Supplemental/${mac}.ttf" }
-    if i == 5 { return "C:/Windows/Fonts/${win}.ttf" }
-    return ""
-}
-
-// text_face(family, bold, italic, monospace): the face for a text whose
-// font-family is `family`, a list in the order it would have them, as CSS
-// has it: the one the system itself draws that text in
-// (aether_ui_font_file_impl). Where the system names no file, the file is of
-// a kind std.truetype does not read, or it is a variable font whose plain
-// outlines are not of the weight asked for, the face is looked for here, and
-// the first name in the list this machine can answer decides:
-//   Arial, Helvetica, Times, Courier, Georgia: that face, or on Linux and
-//     FreeBSD the one drawn to stand in for it. For Helvetica, Times and
-//     Courier that is URW's Nimbus, as fontconfig has it, and without it
-//     what the Microsoft names get: FreeMono for Courier New, whose thin
-//     strokes it has; Liberation, which has the widths of the others;
-//   serif, sans-serif, monospace: system_face_of.
-// Any other name is passed over. With no name answered, the kind of face the
-// names suggest. Null when the machine has none of them.
-text_face(family: string, bold: int, italic: int, monospace: int) -> ptr {
-    fh = _asked_face(family, bold, italic, monospace)
-    if fh != null && font.font_plain_is(fh, bold, italic) == 1 { return fh }
-    listed = _listed_face(family, bold, italic, monospace)
-    if listed != null { return listed }
-    return fh
-}
-
-// The face the system has for the stack, from the file it names, or null
-// when it names none, or one that cannot be read. Kept by stack and style,
-// and each file read once however many stacks lead to it.
-_asked_face(family: string, bold: int, italic: int, monospace: int) -> ptr {
-    if g_asked == null {
-        g_asked = map.new()
-        g_files = map.new()
-    }
-    style = monospace + 2 * bold + 4 * italic
-    key = "${style} ${family}"
-    if map.has(g_asked, key) == 1 { return map.get_raw(g_asked, key) }
-    at = malloc(4)
-    mem.set_int(at, 0, 0)
-    path = string.concat(aether_ui_font_file_impl(family, style, at), "")
-    index = mem.get_int(at, 0)
-    free(at)
-    ptr fh = null
-    if string.length(path) > 0 {
-        file = "${index} ${path}"
-        if map.has(g_files, file) == 1 { fh = map.get_raw(g_files, file) } else {
-            fh = font.font_load_face(path, index)
-            _f = map.put(g_files, file, fh)
-        }
-    }
-    _a = map.put(g_asked, key, fh)
-    return fh
-}
-
-// text_face from the lists of places below, for a face the system does not
-// name or this cannot read.
-_listed_face(family: string, bold: int, italic: int, monospace: int) -> ptr {
-    low = string.to_lower(family)
-    names = string.split(low, ",")
-    n = string.string_array_size(names)
-    for (i = 0; i < n; i++) {
-        name = string.trim(string.string_replace_all(string.string_replace_all(string.string_array_get(names, i), "\"", ""), "'", ""))
-        ptr got = null
-        if name == "serif" { got = system_face_of(bold, italic, 0, 1) }
-        if name == "sans-serif" { got = system_face_of(bold, italic, 0, 0) }
-        if name == "monospace" { got = system_face_of(bold, italic, 1, 0) }
-        g = -1
-        if name == "arial" { g = 0 }
-        if name == "times new roman" { g = 1 }
-        if name == "courier new" { g = 2 }
-        if name == "helvetica" { got = _postscript_face(0, bold, italic) }
-        if name == "times" { got = _postscript_face(1, bold, italic) }
-        if name == "courier" { got = _postscript_face(2, bold, italic) }
-        if name == "georgia" { g = 3 }
-        if g >= 0 { got = _named_face(g, bold, italic) }
-        if got != null {
-            string.string_array_free(names)
-            return got
-        }
-    }
-    string.string_array_free(names)
-    serif = 0
-    if string.contains(low, "times") == 1 || string.contains(low, "georgia") == 1 { serif = 1 }
-    if string.contains(low, "serif") == 1 && string.contains(low, "sans") == 0 { serif = 1 }
-    return system_face_of(bold, italic, monospace, serif)
-}
-
-// Helvetica (0), Times (1) or Courier (2): PostScript's own names, for which
-// Linux and FreeBSD have URW's Nimbus fonts, .otf files with CFF outlines.
-// Where there are none, or the Aether this was built with does not read CFF,
-// the face its Microsoft likeness gets.
-_postscript_face(g: int, bold: int, italic: int) -> ptr {
-    fh = _named_face(4 + g, bold, italic)
-    if fh != null { return fh }
-    return _named_face(g, bold, italic)
-}
-
-// Face `g` (0 Arial, 1 Times New Roman, 2 Courier New, 3 Georgia; Nimbus 4
-// Sans, 5 Roman, 6 Mono) in a weight
-// and slant, looked for once and kept; null when it is not here.
-_named_face(g: int, bold: int, italic: int) -> ptr {
-    k = g * 4 + bold + italic * 2
-    if g_named == null {
-        g_named = malloc(28 * 8)
-        g_named_tried = malloc(28 * 8)
-        for (i = 0; i < 28; i++) {
-            _z1 = mem.set_ptr_unchecked(g_named, i * 8, null)
-            _z2 = mem.set_long_unchecked(g_named_tried, i * 8, 0)
-        }
-    }
-    if mem.get_long_unchecked(g_named_tried, k * 8) == 1 { return mem.get_ptr_unchecked(g_named, k * 8) }
-    _t = mem.set_long_unchecked(g_named_tried, k * 8, 1)
-    for (i = 0; i < 10; i++) {
-        path = _named_face_path(g, bold + italic * 2, i)
-        if string.length(path) == 0 { continue }
-        fh = font.font_load(path)
-        if font.font_ok(fh) == 1 {
-            _s = mem.set_ptr_unchecked(g_named, k * 8, fh)
-            return fh
-        }
-    }
-    return null
-}
-
-// The i-th place to look for named face `g` in style `st` (1 bold, 2 italic).
-_named_face_path(g: int, st: int, i: int) -> string {
-    if g >= 4 {
-        nim = "NimbusSans"
-        if g == 5 { nim = "NimbusRoman" }
-        if g == 6 { nim = "NimbusMonoPS" }
-        style = "Regular"
-        if st == 1 { style = "Bold" }
-        if st == 2 { style = "Italic" }
-        if st == 3 { style = "BoldItalic" }
-        if i == 0 { return "/usr/share/fonts/opentype/urw-base35/${nim}-${style}.otf" }  // Debian, Ubuntu
-        if i == 1 { return "/usr/share/fonts/urw-base35/${nim}-${style}.otf" }           // Fedora
-        if i == 2 { return "/usr/share/fonts/gsfonts/${nim}-${style}.otf" }              // Arch
-        if i == 3 { return "/usr/local/share/fonts/urw-base35/${nim}-${style}.otf" }     // FreeBSD
-        return ""
-    }
-    mac = "Arial"; win = "arial"; lib = "LiberationSans"; dir = "sans"
-    if g == 1 { mac = "Times New Roman"; win = "times"; lib = "LiberationSerif"; dir = "serif" }
-    if g == 2 { mac = "Courier New"; win = "cour"; lib = "LiberationMono"; dir = "mono" }
-    if g == 3 { mac = "Georgia"; win = "georgia"; lib = "" }
-    long_tail = ""; tail = "-Regular"; wtail = ""; free_tail = ""
-    if st == 1 { long_tail = " Bold"; tail = "-Bold"; wtail = "bd"; free_tail = "Bold" }
-    if st == 2 { long_tail = " Italic"; tail = "-Italic"; wtail = "i"; free_tail = "Oblique" }
-    if st == 3 { long_tail = " Bold Italic"; tail = "-BoldItalic"; wtail = "bi"; free_tail = "BoldOblique" }
-    if g == 3 && st == 1 { wtail = "b" }
-    if g == 3 && st == 3 { wtail = "z" }
-    if i == 0 { return "/System/Library/Fonts/Supplemental/${mac}${long_tail}.ttf" }
-    if i == 1 { return "C:/Windows/Fonts/${win}${wtail}.ttf" }
-    if g == 2 {
-        if i == 2 { return "/usr/share/fonts/truetype/freefont/FreeMono${free_tail}.ttf" }   // Debian, Ubuntu
-        if i == 3 { return "/usr/share/fonts/gnu-free/FreeMono${free_tail}.ttf" }            // Fedora
-        if i == 4 { return "/usr/local/share/fonts/freefont-ttf/FreeMono${free_tail}.ttf" }  // FreeBSD
-    }
-    if string.length(lib) == 0 { return "" }
-    if i == 5 { return "/usr/share/fonts/truetype/liberation/${lib}${tail}.ttf" }            // Debian, Ubuntu
-    if i == 6 { return "/usr/share/fonts/truetype/liberation2/${lib}${tail}.ttf" }
-    if i == 7 { return "/usr/share/fonts/liberation/${lib}${tail}.ttf" }                     // Arch
-    if i == 8 { return "/usr/share/fonts/liberation-${dir}/${lib}${tail}.ttf" }              // Fedora
-    if i == 9 { return "/usr/local/share/fonts/Liberation/${lib}${tail}.ttf" }               // FreeBSD
-    return ""
-}
-
-_tp_font() -> ptr {
-    fh = aether_ui_vgfont_get()
-    if fh != null { return fh }
-    envp = os_getenv("AEVG_FONT")
-    if envp != null {
-        if _use_font(envp) == 1 { return aether_ui_vgfont_get() }
-    }
-    // The vendored face first (when run from the repo), then each OS's own:
-    // DejaVu where distros put it, then the macOS and Windows stock faces,
-    // so an app launched from anywhere on any desktop still gets outlines.
-    n = _tp_font_candidate_count()
-    i = 0
-    while i < n {
-        if _use_font(_tp_font_candidate(i)) == 1 { return aether_ui_vgfont_get() }
-        i = i + 1
-    }
-    // None of those (a phone): whatever the system has.
-    any = text_face("sans-serif", 1, 0, 0)
-    if any != null { aether_ui_vgfont_set(any) }
-    return any
-}
-
-_tp_font_candidate_count() -> int { return 11 }
-
-_tp_font_candidate(i: int) -> string {
-    if i == 0 { return "fonts/DejaVuSans-Bold.ttf" }
-    if i == 1 { return "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" }  // Debian, Ubuntu
-    if i == 2 { return "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf" }           // Fedora
-    if i == 3 { return "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf" }              // Arch
-    if i == 4 { return "/usr/local/share/fonts/dejavu/DejaVuSans-Bold.ttf" }     // FreeBSD
-    if i == 5 { return "/System/Library/Fonts/Supplemental/Arial Bold.ttf" }     // macOS
-    if i == 6 { return "/System/Library/Fonts/Supplemental/Arial.ttf" }
-    if i == 7 { return "/System/Library/Fonts/Helvetica.ttc" }
-    if i == 8 { return "/Library/Fonts/Arial.ttf" }
-    if i == 9 { return "C:/Windows/Fonts/arialbd.ttf" }                          // Windows
-    return "C:/Windows/Fonts/arial.ttf"
-}
+// A face of the machine's own as an outline font, null when it has none:
+// for a weight, a slant and a pitch; the same with a serif one asked for; and
+// for a font-family, a list as CSS has it. vg.faces says where from.
+system_face(bold: int, italic: int, monospace: int) -> ptr { return faces.system_face(bold, italic, monospace) }
+system_face_of(bold: int, italic: int, monospace: int, serif: int) -> ptr { return faces.system_face_of(bold, italic, monospace, serif) }
+text_face(family: string, bold: int, italic: int, monospace: int) -> ptr { return faces.text_face(family, bold, italic, monospace) }
 
 // The current outline font, as use_font set it (or the first one found,
 // as text_paths would use), for vg.font's questions about it; null when no
 // font could be loaded.
 outline_font() -> ptr {
-    return _tp_font()
+    return faces.outline_font()
 }
 
 // The current outline font's full face name ("DejaVu Sans Bold"), or ""
 // when no font could be loaded — show it wherever text_path type appears.
 typeface() -> string {
-    fh = _tp_font()
+    fh = faces.outline_font()
     if fh == null { return "" }
     return font.font_name(fh)
 }
@@ -1191,7 +879,7 @@ typeface() -> string {
 // height `size`. Counters keep their winding — nonzero fill cuts the holes.
 // "" when no outline font could be loaded (callers degrade gracefully).
 text_paths(txt: string, x: float, y: float, size: float) -> string {
-    return text_paths_in(_tp_font(), txt, x, y, size)
+    return text_paths_in(faces.outline_font(), txt, x, y, size)
 }
 
 // The same in a font of the caller's own, from font_open: an app of more
@@ -1220,7 +908,7 @@ font_open(path: string) -> ptr {
 // this once per (text, size) and map points each frame instead of
 // re-outlining the font. Caller frees with polypath.pp_free.
 text_polypath(txt: string, x: float, y: float, size: float) -> ptr {
-    return text_polypath_in(_tp_font(), txt, x, y, size)
+    return text_polypath_in(faces.outline_font(), txt, x, y, size)
 }
 
 text_polypath_in(fh: ptr, txt: string, x: float, y: float, size: float) -> ptr {
@@ -1231,7 +919,7 @@ text_polypath_in(fh: ptr, txt: string, x: float, y: float, size: float) -> ptr {
 // `chords` (text_polypath's 4 suit text of ordinary sizes; a backend that
 // knows the pixels it draws in asks for what those need).
 text_polypath_chords(txt: string, x: float, y: float, size: float, chords: int) -> ptr {
-    return text_polypath_chords_in(_tp_font(), txt, x, y, size, chords)
+    return text_polypath_chords_in(faces.outline_font(), txt, x, y, size, chords)
 }
 text_polypath_chords_in(fh: ptr, txt: string, x: float, y: float, size: float, chords: int) -> ptr {
     if chords < 1 { chords = 1 }
@@ -1265,7 +953,7 @@ _text_polypath(fh: ptr, txt: string, x: float, y: float, size: float, chords: in
 // Advance width of txt at `size` (viewBox units), kerning included — the
 // layout companion to text_paths.
 text_paths_width(txt: string, size: float) -> float {
-    return text_paths_width_in(_tp_font(), txt, size)
+    return text_paths_width_in(faces.outline_font(), txt, size)
 }
 
 text_paths_width_in(fh: ptr, txt: string, size: float) -> float {
@@ -1276,9 +964,9 @@ text_paths_width_in(fh: ptr, txt: string, size: float) -> float {
 // How far the outline font rises above the baseline, and falls below it,
 // at `size` (viewBox units), from the face's own `hhea`: a line of
 // text_path type is their sum high, with its baseline the ascent down.
-text_paths_ascent(size: float) -> float { return text_paths_ascent_in(_tp_font(), size) }
+text_paths_ascent(size: float) -> float { return text_paths_ascent_in(faces.outline_font(), size) }
 
-text_paths_descent(size: float) -> float { return text_paths_descent_in(_tp_font(), size) }
+text_paths_descent(size: float) -> float { return text_paths_descent_in(faces.outline_font(), size) }
 
 text_paths_ascent_in(fh: ptr, size: float) -> float {
     if fh == null { return 0.0 }
@@ -1559,7 +1247,7 @@ backdrop_blur(_ctx: ptr, blur: float) {
 // (the person's OS setting, or AETHER_UI_NO_ANIMATION for deterministic
 // specs) makes it a no-op: every change is instant (toolkit-envy T2).
 behavior(_ctx: ptr, prop: string, ms: long, easing: string) {
-    if aether_ui_reduced_motion_impl() != 0 { return }
+    if host.reduced_motion() != 0 { return }
     el = node_payload(_ctx)
     if el == null { return }
     ease = 0
@@ -2008,8 +1696,8 @@ vg_flush(scene: ptr) {
     // While the driver runs, publish what was drawn for GET
     // /canvas/{id}/nodes (built only then: a release build has no server).
     if s.canvas_id > 0 {
-        if aether_ui_canvas_nodes_wanted() == 1 {
-            aether_ui_canvas_nodes_publish(s.canvas_id, _nodes_json(s))
+        if host.nodes_wanted() == 1 {
+            host.nodes_publish(s.canvas_id, _nodes_json(s))
         }
     }
 }
@@ -2018,8 +1706,8 @@ vg_flush(scene: ptr) {
 // what the driver's GET /canvas/{id}/nodes answers for it, a JSON array in the
 // shape a scene's nodes have. nodes_wanted() is 0 when no driver could ask,
 // so an app need not build it then.
-nodes_wanted() -> int { return aether_ui_canvas_nodes_wanted() }
-nodes_publish(canvas_id: int, json: string) { aether_ui_canvas_nodes_publish(canvas_id, json) }
+nodes_wanted() -> int { return host.nodes_wanted() }
+nodes_publish(canvas_id: int, json: string) { host.nodes_publish(canvas_id, json) }
 
 // The scene's nodes as JSON, in draw order: kind, visibility, canvas-px
 // bounds (as hit-testing has them), paint, classes and, for a text, its text. What a
@@ -3029,7 +2717,7 @@ _text_bounds(ctx: ptr, pend: *VgPending, el: ptr, tx: float, ty: float) {
     x = pt_x
     if string.equals(pend.anchor, "middle") == 1 { x = x - w / 2.0 }
     if string.equals(pend.anchor, "end") == 1 { x = x - w }
-    element.element_set_bounds(el, x, pt_y - aether_ui_font_ascent(size), w, aether_ui_font_height(size))
+    element.element_set_bounds(el, x, pt_y - host.font_ascent(size), w, host.font_height(size))
 }
 
 flush_text(ctx: ptr, be: ptr, p: ptr) {
@@ -3164,22 +2852,22 @@ put_f(m: ptr, k: string, v: float) {
 
 // text_extent(size, s) -> (width, height, ascent). width = pen advance;
 // height = font line height; ascent = top-to-baseline (draw at
-// y=box_top+ascent to seat the baseline). Real on every backend: cairo
-// (GTK4), CoreText (AppKit, UIKit), GDI (Win32), Paint (Android).
+// y=box_top+ascent to seat the baseline). The host's own measure (cairo,
+// CoreText, GDI, Paint under aether-ui), and with none the face's (vg.host).
 text_extent(size: float, s: string, family: string = "serif", flags: int = 0) -> (float, float, float) {
     w = text_width(size, s, family, flags)
-    h = aether_ui_font_height(size)
-    a = aether_ui_font_ascent(size)
+    h = host.font_height(size)
+    a = host.font_ascent(size)
     return w, h, a
 }
 
 text_width(size: float, s: string, family: string = "serif", flags: int = 0) -> float {
-    return aether_ui_canvas_text_width_impl(size, s, flags, family)
+    return host.text_width(size, s, flags, family)
 }
 
-font_ascent(size: float) -> float  { return aether_ui_font_ascent(size) }
-font_descent(size: float) -> float { return aether_ui_font_descent(size) }
-font_height(size: float) -> float  { return aether_ui_font_height(size) }
+font_ascent(size: float) -> float  { return host.font_ascent(size) }
+font_descent(size: float) -> float { return host.font_descent(size) }
+font_height(size: float) -> float  { return host.font_height(size) }
 
 // ellipsize(size, s, max_w) -> s clipped to fit max_w px, with a trailing
 // "…" when it doesn't. Greedy: measure the whole string first (common case

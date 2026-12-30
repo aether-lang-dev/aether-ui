@@ -1694,13 +1694,30 @@ const char* aether_ui_undo_label_impl(void) {
     return undo_cursor > 0 ? undo_stack[undo_cursor - 1].label : "";
 }
 
-// ─── vg outline-font holder ──────────────────────────────────────────────
-// Aether has no module-level mutable globals, so vg/module.ae's text-path
-// verbs keep the current outline font (a vg.font TtfFont*) here. Process-
-// wide by design: one font serves every scene, use_font() swaps it.
-static void* g_aeui_vgfont = 0;
-void* aether_ui_vgfont_get(void) { return g_aeui_vgfont; }
-void aether_ui_vgfont_set(void* f) { g_aeui_vgfont = f; }
+// ─── what vg asks of its host ────────────────────────────────────────────
+// vg (the ae2d package's drawing layer) calls out by these names only
+// (vg/host.ae); its own weak ones answer nothing. Here they are this
+// toolkit's.
+double aether_ui_font_ascent(double size);
+double aether_ui_font_descent(double size);
+double aether_ui_font_height(double size);
+int aether_ui_canvas_nodes_wanted(void);
+void aether_ui_canvas_nodes_publish(int canvas_id, const char* json);
+double vg_host_text_width(double size, const char* text, int flags, const char* family) {
+    return aether_ui_canvas_text_width_impl(size, text, flags, family);
+}
+double vg_host_font_ascent(double size) { return aether_ui_font_ascent(size); }
+double vg_host_font_descent(double size) { return aether_ui_font_descent(size); }
+double vg_host_font_height(double size) { return aether_ui_font_height(size); }
+const char* vg_host_font_file(const char* family, int flags, int* face_index) {
+    return aether_ui_font_file_impl(family, flags, face_index);
+}
+unsigned char* vg_host_image_decode(const unsigned char* data, int length, int* out_w, int* out_h) {
+    return aether_ui_image_decode_rgba_impl(data, length, out_w, out_h);
+}
+int vg_host_reduced_motion(void) { return aether_ui_reduced_motion_impl(); }
+int vg_host_nodes_wanted(void) { return aether_ui_canvas_nodes_wanted(); }
+void vg_host_nodes_publish(int canvas_id, const char* json) { aether_ui_canvas_nodes_publish(canvas_id, json); }
 
 // ---------------------------------------------------------------------------
 // Image bytes: shared pieces of the vg image element (aether_ui_backend.h).

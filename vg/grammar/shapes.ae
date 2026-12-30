@@ -51,6 +51,7 @@ import vg.grammar.utils
 import vg.grammar.element
 import vg.geom.transform
 import vg.backend.dispatch
+import vg.host
 import vg.grammar.flatpath
 import std.strbuilder
 import vg.raster.render_as_raster
@@ -65,7 +66,6 @@ extern free(p: ptr)
 // Real text advance width (canvas px) for text-anchor centring, in the face
 // the run is drawn in; headless recording tests link a 0-returning stub, so
 // centring is a no-op there (they assert opts, not pixels).
-extern aether_ui_canvas_text_width_impl(font_size: float, text: string, font_flags: int, font_family: string) -> float
 
 // The canvas's font flags: 1 monospace, 2 bold, 4 italic.
 font_flags(bold: int, italic: int, monospace: int) -> int {
@@ -1069,7 +1069,7 @@ shape_text(ctx: ptr, backend: ptr, node_h: ptr) -> ptr {
     // left edge. Measured width falls back to a char estimate when the
     // backend has no metrics (headless stub → 0), so a corpus render under
     // GTK centres correctly and headless opt-tests stay stable.
-    adv = aether_ui_canvas_text_width_impl(text_size, content, font_flags(bold, italic, monospace), ff)
+    adv = host.text_width(text_size, content, font_flags(bold, italic, monospace), ff)
     if adv <= 0.0 { adv = string.length(content) * text_size * 0.6 }
     dx = mx
     if string.equals(alignment, "center") == 1   { dx = mx - adv / 2.0 }

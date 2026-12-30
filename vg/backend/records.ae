@@ -44,6 +44,7 @@ import std.truetype
 import vg
 import vg.raster.rasterize
 import vg.backend.dispatch
+import vg.host
 import vg.backend.pixels
 import vg.grammar.utils
 import vg.geom.polypath
@@ -57,8 +58,6 @@ import vg.font
 
 extern malloc(size: int) -> ptr
 extern free(p: ptr)
-extern aether_ui_string_ptr(s: string) -> ptr
-extern aether_ui_canvas_text_width_impl(font_size: float, text: string, font_flags: int, font_family: string) -> float
 
 const MITER_LIMIT: float = 4.0
 const GLYPH_MOST_EM: float = 64.0
@@ -545,7 +544,7 @@ rec_text(b: *RecBackend, opts: ptr) -> ptr {
     }
     if k > 0.0 {
         fl = _oi(opts, "monospace", 0) + 2 * _oi(opts, "bold", 0) + 4 * _oi(opts, "italic", 0)
-        adv = aether_ui_canvas_text_width_impl(size, txt, fl, _os(opts, "fontFamily"))
+        adv = host.text_width(size, txt, fl, _os(opts, "fontFamily"))
         if adv <= 0.0 { adv = string.length(txt) * size * 0.6 }
         own = 0.0
         if face != null { own = vg.text_paths_width_in(face, txt, size) } else { own = vg.text_paths_width(txt, size) }
@@ -653,7 +652,7 @@ rec_raster(b: *RecBackend, opts: ptr) -> ptr {
         pixels, n, e = utils.base64_decode(raw)
         if e != "" { return _fresh() }
         if n < w * h * 4 { return _fresh() }
-        res = scene.scene_res(b.sc, aether_ui_string_ptr(pixels), w, h, w * h * 4, 0, 1)
+        res = scene.scene_res(b.sc, host.string_bytes(pixels), w, h, w * h * 4, 0, 1)
     }
     _r = scene.scene_raster(b.sc, res, _of(opts, "x", 0.0), _of(opts, "y", 0.0))
     return _fresh()

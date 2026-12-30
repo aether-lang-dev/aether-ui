@@ -51,6 +51,7 @@ import vg.grammar.clips
 import vg.raster.layers
 import vg.raster.filters
 import vg.backend.dispatch
+import vg.host
 import std.math
 import std.mem
 import std.fs
@@ -58,8 +59,6 @@ import std.encoding
 
 extern malloc(size: int) -> ptr
 extern free(p: ptr)
-extern aether_ui_image_decode_rgba_impl(data: ptr, length: int, out_w: ptr, out_h: ptr) -> ptr
-extern aether_ui_string_ptr(s: string) -> ptr
 
 extern malloc(size: int) -> ptr
 
@@ -744,7 +743,7 @@ _image_element(ctx: ptr, node_h: ptr, attrs: ptr) -> ptr {
         if string.index_of(string.substring(href, 0, comma), ";base64") < 0 { return el }
         bytes, err = encoding.base64_decode(string.substring(href, comma + 1, string.length(href)))
         if err != "" { return el }
-        _image_decode_into(el, aether_ui_string_ptr(bytes), string.length(bytes))
+        _image_decode_into(el, host.string_bytes(bytes), string.length(bytes))
         return el
     }
     if string.starts_with(href, "http:") == 1 || string.starts_with(href, "https:") == 1 { return el }
@@ -752,7 +751,7 @@ _image_element(ctx: ptr, node_h: ptr, attrs: ptr) -> ptr {
     if string.starts_with(path, "file://") == 1 { path = string.substring(path, 7, string.length(path)) }
     data, len, ferr = fs.read_binary(path)
     if ferr != "" { return el }
-    _image_decode_into(el, aether_ui_string_ptr(data), len)
+    _image_decode_into(el, host.string_bytes(data), len)
     return el
 }
 
@@ -761,7 +760,7 @@ _image_decode_into(el: ptr, data: ptr, len: int) {
     wh = malloc(8)
     mem.set_int(wh, 0, 0)
     mem.set_int(wh, 4, 0)
-    pix = aether_ui_image_decode_rgba_impl(data, len, wh, mem.long_to_ptr(mem.ptr_to_long(wh) + 4))
+    pix = host.image_decode(data, len, wh, mem.long_to_ptr(mem.ptr_to_long(wh) + 4))
     w = mem.get_int(wh, 0)
     h = mem.get_int(wh, 4)
     free(wh)
