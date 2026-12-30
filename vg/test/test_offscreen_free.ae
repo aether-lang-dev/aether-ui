@@ -20,18 +20,19 @@ var g_clicks: int = 0
 flat(label: string, round: fn) {
     for (i = 0; i < 40; i++) { round(i) }
     if mem.heap_in_use() < 0 { println("  SKIP: ${label}: run, not counted"); return }
-    // What is lost each round grows the heap in every batch. macOS 26 counts
-    // whole pages it keeps for later too, so one batch may grow by some with
-    // nothing lost: two in a row that do not are what is asked for.
+    // What is lost each round grows the heap by as much in every batch. The
+    // figure itself is uneven, by up to 100 KB either way on macOS 26, which
+    // counts whole pages it keeps for later: so the growth is shared out over
+    // the batches, and there are more of them while it looks like too much.
+    long h0 = mem.heap_in_use()
     long grew = 0
-    still = 0
-    for (batch = 0; batch < 8 && still < 2; batch++) {
-        long h0 = mem.heap_in_use()
+    fine = 0
+    for (batch = 1; batch <= 16 && fine == 0; batch++) {
         for (i = 0; i < ROUNDS; i++) { round(i) }
-        grew = mem.heap_in_use() - h0
-        if grew < 16384 { still = still + 1 } else { still = 0 }
+        grew = (mem.heap_in_use() - h0) / batch
+        if batch >= 4 && grew < 16384 { fine = 1 }
     }
-    if still == 2 { println("  PASS: ${label}") }
+    if fine == 1 { println("  PASS: ${label}") }
     else { println("  FAIL: ${label}: ${grew} bytes more after each ${ROUNDS} rounds"); g_fail = g_fail + 1 }
 }
 
