@@ -40,7 +40,7 @@ exports (
     parse_filter,
     filter_region_x, filter_region_y,
     filter_region_width, filter_region_height,
-    filter_has_blur, filter_only_blurs, filter_in_user_space, filter_blur_sigma_x, filter_blur_sigma_y,
+    filter_free, filter_steps, filter_region_given, filter_has_blur, filter_only_blurs, filter_in_user_space, filter_blur_sigma_x, filter_blur_sigma_y,
 
     parse_clip_path,
     CLIP_SHAPE_RECT, CLIP_SHAPE_CIRCLE,
@@ -59,6 +59,7 @@ import std.regex
 import vg.svg.parser
 import vg.grammar.context
 import vg.grammar.utils
+import vg.raster.filters
 import vg.geom.transform
 import std.math
 
@@ -429,6 +430,8 @@ struct FilterDef {
     blur_sigma_y: float
     steps: int          // how many primitives (<fe…>) it is made of
     user_space: int     // 1: filterUnits="userSpaceOnUse", the region not in parts of the box
+    region_given: int   // 1: all four of the region are there, and none a percentage
+    graph: ptr          // its primitives (raster/filters.ae), null: some are not drawn here
 }
 
 mk_filter_def() -> *FilterDef {
@@ -441,6 +444,8 @@ mk_filter_def() -> *FilterDef {
     f.has_blur = 0
     f.steps = 0
     f.user_space = 0
+    f.graph = null
+    f.region_given = 0
     f.blur_sigma_x = 0.0
     f.blur_sigma_y = 0.0
     return f
@@ -452,6 +457,14 @@ filter_region_width(p: ptr) -> float  { f = p as *FilterDef; return f.region_w }
 filter_region_height(p: ptr) -> float { f = p as *FilterDef; return f.region_h }
 // 1: the blur is all it does, so blurring the element is drawing it.
 filter_only_blurs(p: ptr) -> int      { f = p as *FilterDef; if f.has_blur == 1 && f.steps == 1 { return 1 }; return 0 }
+filter_region_given(p: ptr) -> int   { f = p as *FilterDef; return f.region_given }
+filter_steps(p: ptr) -> ptr          { f = p as *FilterDef; return f.graph }
+filter_free(p: ptr) {
+    if p == null { return }
+    f = p as *FilterDef
+    filters.steps_free(f.graph)
+    free(p)
+}
 filter_in_user_space(p: ptr) -> int   { f = p as *FilterDef; return f.user_space }
 filter_has_blur(p: ptr) -> int        { f = p as *FilterDef; return f.has_blur }
 filter_blur_sigma_x(p: ptr) -> float  { f = p as *FilterDef; return f.blur_sigma_x }
@@ -505,6 +518,9 @@ parse_filter(ctx: ptr, node: ptr) -> ptr {
         f.region_h = utils.parse_filter_region(parser.node_attr(node, "height"), 1.2)
     }
 
+    f.graph = filters.steps_parse(node)
+    f.region_given = _plain(node, "x") * _plain(node, "y") * _plain(node, "width") * _plain(node, "height")
+
     // Walk children for <feGaussianBlur stdDeviation="...">.
     n = parser.node_child_count(node)
     i = 0
@@ -527,10 +543,17 @@ parse_filter(ctx: ptr, node: ptr) -> ptr {
     return f
 }
 
+// 1: the attribute is there, and is no percentage.
+_plain(node: ptr, name: string) -> int {
+    v = attr_keep(node, name)
+    if string.length(v) == 0 || string.contains(v, "%") == 1 { return 0 }
+    return 1
+}
+
 replace_filter(ctx: ptr, id: string, f: @keep ptr) {
     replaced = context.get_filter(ctx, id)
     context.register_filter(ctx, id, f)
-    if replaced != null { free(replaced) }
+    filter_free(replaced)
 }
 
 // ─── ClipPathDef ─────────────────────────────────────────────────

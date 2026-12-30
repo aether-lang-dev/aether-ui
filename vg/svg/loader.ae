@@ -49,6 +49,7 @@ import vg.geom.transform
 import vg.grammar.raster
 import vg.grammar.clips
 import vg.raster.layers
+import vg.raster.filters
 import vg.backend.dispatch
 import std.math
 import std.mem
@@ -106,8 +107,8 @@ walk_node(ctx: ptr, backend: ptr, node_h: ptr) {
 // what it inherits changes. A backend with no pixels to give (record.ae)
 // is given the element without its mask or its blur.
 //
-// Of filters only a lone feGaussianBlur is drawn: one that is a step of a
-// longer filter would blur what the filter keeps sharp.
+// A filter is drawn whole or not at all: raster/filters.ae says of which
+// steps. A lone feGaussianBlur goes by the way it had before that.
 
 _with_effects(ctx: ptr, backend: ptr, node_h: ptr, tag: string, attrs: ptr) -> int {
     cls = _attr_or(attrs, "class", "")
@@ -123,7 +124,7 @@ _with_effects(ctx: ptr, backend: ptr, node_h: ptr, tag: string, attrs: ptr) -> i
     blur_def = null
     if string.length(blur) > 0 {
         blur_def = context.get_filter(ctx, blur)
-        if blur_def != null { if defs.filter_only_blurs(blur_def) == 0 { blur_def = null } }
+        if blur_def != null { if defs.filter_only_blurs(blur_def) == 0 && defs.filter_steps(blur_def) == null { blur_def = null } }
     }
     if string.length(clip) == 0 && mask_node == null && blur_def == null { return 0 }
 
@@ -178,24 +179,31 @@ _draw_layer(ctx: ptr, backend: ptr, node_h: ptr, tag: string, attrs: ptr, mask_n
     if cw < 1.0 || ch < 1.0 { return 0 }
     pushed = shapes.maybe_push_transform(ctx, attrs)
     unit = rendering.map_length(ctx, 1.0) * transform.affine_average_scale_p(rendering.current_transform(ctx))
+    // Which way the element's x and y go on the canvas, and how far.
+    ox, oy = rendering.map_xy(ctx, 0.0, 0.0)
+    ax, ay = rendering.map_xy(ctx, 1.0, 0.0)
+    cx, cy = rendering.map_xy(ctx, 0.0, 1.0)
     shapes.maybe_pop_transform(ctx, pushed)
     sx = 0.0
     sy = 0.0
+    steps = null
     if blur_def != null {
+        if defs.filter_only_blurs(blur_def) == 0 { steps = defs.filter_steps(blur_def) }
         sx = defs.filter_blur_sigma_x(blur_def) * unit
         sy = defs.filter_blur_sigma_y(blur_def) * unit
     }
     // Two pixels to a canvas px, for a screen that has them, but where a blur
     // leaves nothing as fine to see, or the canvas is a huge one.
     s = 2.0
-    if sx > 3.0 || sy > 3.0 || cw * ch > 4000000.0 { s = 1.0 }
+    if (steps == null && (sx > 3.0 || sy > 3.0)) || cw * ch > 4000000.0 { s = 1.0 }
 
     el = _layer_element(ctx, node_h)
     key = _layer_key(ctx, cw, ch, s)
     pix = element.element_masked(el, key)
     if pix == null {
         if context.ctx_layer_enter(ctx) == 0 { return 0 }
-        pix = _layer_pixels(ctx, backend, el, node_h, tag, attrs, mask_node, blur_def, cw, ch, s, sx * s, sy * s)
+        pix = _layer_pixels(ctx, backend, el, node_h, tag, attrs, mask_node, blur_def, cw, ch, s, sx * s, sy * s,
+                            steps, (ax - ox) * s, (ay - oy) * s, (cx - ox) * s, (cy - oy) * s, unit * s)
         context.ctx_layer_leave(ctx)
         if pix == null { return 0 }
         element.element_set_masked(el, key, pix)
@@ -256,7 +264,8 @@ _pixels_for(backend: ptr, cw: float, ch: float, s: float) -> ptr {
 // The picture, straight RGBA8, and its place on the canvas in the element's
 // bounds (0 wide: nothing of it shows). null: the backend gives no pixels.
 _layer_pixels(ctx: ptr, backend: ptr, el: ptr, node_h: ptr, tag: string, attrs: ptr, mask_node: ptr, blur_def: ptr,
-              cw: float, ch: float, s: float, sx: float, sy: float) -> ptr {
+              cw: float, ch: float, s: float, sx: float, sy: float,
+              steps: ptr, xx: float, xy: float, yx: float, yy: float, unit: float) -> ptr {
     px = _pixels_for(backend, cw, ch, s)
     if px == null { return null }
     // Drawn at another scale than the scene's: curves cut for this one, and
@@ -272,11 +281,27 @@ _layer_pixels(ctx: ptr, backend: ptr, el: ptr, node_h: ptr, tag: string, attrs: 
     _walk_plain(ctx, px, node_h, tag, attrs)
     pad = 0
     if blur_def != null { pad = math.ceil(3.0 * math.max_float(sx, sy)) as int }
+    region = ""
+    if steps != null {
+        pad = math.ceil(filters.steps_reach(steps) * unit) as int
+        region = _filter_region(ctx, blur_def, has, bx, by, bw, bh)
+    }
     x, y, lw, lh = layers.layer_box(dispatch.dispatch_pixels_take(px), w, h, pad)
+    // A step that paints where nothing was needs all of the region.
+    fills = 0
+    if steps != null && string.length(region) > 0 { fills = filters.steps_flood(steps) }
+    if fills == 1 { x = 0; y = 0; lw = w; lh = h }
     out = null
     if lw > 0 {
         layer = layers.layer_crop(dispatch.dispatch_pixels_take(px), w, x, y, lw, lh)
-        if blur_def != null {
+        if steps != null {
+            made = filters.steps_run(steps, layer, lw, lh, xx, xy, yx, yy, unit)
+            free(layer)
+            layer = made
+            if string.length(region) > 0 && (fills == 1 || defs.filter_in_user_space(blur_def) == 1 || _has_exact_box(tag) == 1) {
+                _mask_with(ctx, backend, attrs, layer, x, y, lw, lh, cw, ch, s, null, region, 0, bx, by, bw, bh)
+            }
+        } else if blur_def != null {
             layers.layer_blur(layer, lw, lh, sx, sy)
             // What the filter does ends at its region.
             if has == 1 && defs.filter_in_user_space(blur_def) == 0 && _has_exact_box(tag) == 1 {
@@ -306,6 +331,22 @@ _layer_pixels(ctx: ptr, backend: ptr, el: ptr, node_h: ptr, tag: string, attrs: 
 _has_exact_box(tag: string) -> int {
     if string.equals(tag, "text") == 1 || string.equals(tag, "g") == 1 || string.equals(tag, "use") == 1 || string.equals(tag, "svg") == 1 { return 0 }
     return 1
+}
+
+// The part of the canvas a filter has any say in, as an outline in the
+// element's user space; "" for no bound.
+_filter_region(ctx: ptr, f: ptr, has: int, bx: float, by: float, bw: float, bh: float) -> string {
+    x = defs.filter_region_x(f)
+    y = defs.filter_region_y(f)
+    w = defs.filter_region_width(f)
+    h = defs.filter_region_height(f)
+    if defs.filter_in_user_space(f) == 1 {
+        // Left out, or in parts of the drawing: no number of units is known.
+        if defs.filter_region_given(f) == 0 { return "" }
+        return _outline(x, y, w, h)
+    }
+    if has == 0 { return "" }
+    return _outline(bx + bw * x, by + bh * y, bw * w, bh * h)
 }
 
 // The part of the canvas a <mask> has any say in, as an outline in the
@@ -1122,7 +1163,7 @@ drawing_free(p: ptr) {
 // which are to be its alone (see context.ctx_free).
 ctx_free_defs(ctx: ptr) {
     _release_rasters(ctx)
-    context.ctx_free(ctx, |g: ptr| { defs.gradient_free(g) }, |f: ptr| { free(f) }, |c: ptr| { defs.clip_path_free(c) })
+    context.ctx_free(ctx, |g: ptr| { defs.gradient_free(g) }, |f: ptr| { defs.filter_free(f) }, |c: ptr| { defs.clip_path_free(c) })
 }
 
 _release_rasters(ctx: ptr) {

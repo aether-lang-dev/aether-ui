@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **An SVG's drop shadows and colour filters are painted.** Of `<filter>` only a
+  lone blur was; now also `feDropShadow`, `feOffset`, `feFlood`, `feMerge`,
+  `feComposite`, `feBlend`, `feColorMatrix` and `feComponentTransfer`, in any
+  order, so a shadow comes out however the program that wrote the file spells
+  it. A filter with a step that is not among these leaves its element as it is.
+  For drawings that are loaded; the converter's (`--transpile`) are as they were.
 - **Pictures on the clipboard**: `clipboard_read_png()` gives a screenshot, or a
   picture copied in a browser or an editor, as a PNG's bytes whatever format
   the system holds it in, and `clipboard_write_png(png)` puts one there, on

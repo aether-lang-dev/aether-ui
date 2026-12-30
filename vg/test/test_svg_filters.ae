@@ -1,0 +1,118 @@
+// vg/test/test_svg_filters.ae — an SVG's <filter> of more than one step, or of
+// other than a blur: the shadows, as the several programs write them, and the
+// changes of colour. The values are a browser's own, to a few in 255.
+import std.string
+import std.mem
+import vg
+import vg (icon)
+import vg.offscreen
+import vg.svg.loader
+import vg.backend.pixels
+
+extern exit(code: int)
+
+const ROOMY: string = "x='-50%' y='-50%' width='200%' height='200%'"
+var g_fail: int = 0
+
+// A 40 x 30 square of `colour` at 30, 30 of a 100 x 100 drawing, filtered.
+filtered(attrs: string, steps: string, colour: string) -> ptr {
+    return drawn("<filter id='f' ${attrs}>${steps}</filter><rect x='30' y='30' width='40' height='30' fill='${colour}' filter='url(#f)'/>")
+}
+drawn(body: string) -> ptr {
+    px = pixels.pixels_backend_new(100, 100)
+    _c = loader.load_svg(px, "<svg viewBox='0 0 100 100' width='100' height='100'>${body}</svg>", 100.0, 100.0)
+    return px
+}
+
+near(a: int, b: int, by: int) -> int { d = a - b; if d < 0 { d = -d }; if d <= by { return 1 }; return 0 }
+
+at(px: ptr, x: int, y: int, r: int, g: int, b: int, a: int, what: string) {
+    r1, g1, b1, a1 = pixels.pixels_at(px, x, y)
+    ok = near(a1, a, 5)
+    if a > 0 && (near(r1, r, 5) == 0 || near(g1, g, 5) == 0 || near(b1, b, 5) == 0) { ok = 0 }
+    if ok == 1 { println("  PASS: ${what}"); return }
+    println("  FAIL: ${what}: at ${x},${y} rgba ${r1},${g1},${b1},${a1}, not ${r},${g},${b},${a}")
+    g_fail = g_fail + 1
+}
+bare(px: ptr, x: int, y: int, what: string) { at(px, x, y, 0, 0, 0, 0, what) }
+
+shadow(px: ptr, how: string) {
+    at(px, 50, 45, 255, 0, 0, 255, "${how}: the shape as it was")
+    at(px, 55, 65, 0, 0, 255, 128, "${how}: its shadow, down and right of it")
+    bare(px, 25, 28, "${how}: none on the other side")
+}
+
+main() {
+    println("=== test_svg_filters ===")
+    shadow(filtered(ROOMY, "<feDropShadow dx='8' dy='10' stdDeviation='0' flood-color='blue' flood-opacity='.5'/>", "red"), "feDropShadow")
+    shadow(filtered(ROOMY, "<feOffset in='SourceAlpha' dx='8' dy='10' result='o'/><feFlood style='flood-color: blue; flood-opacity: .5'/><feComposite in2='o' operator='in' result='s'/><feMerge><feMergeNode in='s'/><feMergeNode in='SourceGraphic'/></feMerge>", "red"), "step by step")
+    shadow(filtered("x='0' y='0' width='100' height='100' filterUnits='userSpaceOnUse' color-interpolation-filters='sRGB'", "<feFlood flood-opacity='0' result='bg'/><feColorMatrix in='SourceAlpha' values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0'/><feOffset dx='8' dy='10'/><feColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 .5 0'/><feBlend in2='bg' result='d'/><feBlend in='SourceGraphic' in2='d'/>", "red"), "by matrices")
+
+    p = filtered(ROOMY, "<feDropShadow dx='8' dy='10' stdDeviation='3'/>", "red")
+    at(p, 57, 55, 255, 0, 0, 255, "a soft shadow: the shape stays sharp")
+    at(p, 57, 70, 0, 0, 0, 111, "about half as dark at the edge of the shadow")
+    p = drawn("<filter id='f' ${ROOMY}><feDropShadow dx='10' dy='0' stdDeviation='0'/></filter><rect x='-10' y='-10' width='20' height='20' fill='red' transform='translate(50 50) rotate(90)' filter='url(#f)'/>")
+    at(p, 50, 65, 0, 0, 0, 255, "a turned shape's shadow is turned with it")
+    bare(p, 65, 50, "and not where it would have been")
+    p = drawn("<filter id='f' ${ROOMY}><feDropShadow dx='8' dy='8' stdDeviation='0' flood-opacity='.5'/></filter><g filter='url(#f)'><rect x='20' y='20' width='30' height='30' fill='red'/><rect x='40' y='40' width='30' height='30' fill='lime'/></g>")
+    at(p, 45, 54, 0, 255, 0, 255, "a group's shadow is under all of it")
+    at(p, 54, 36, 0, 0, 0, 128, "and one shadow, no darker for two shapes")
+    p = filtered("", "<feDropShadow dx='30' dy='0' stdDeviation='0'/>", "red")
+    at(p, 72, 45, 0, 0, 0, 255, "a filter's region holds a tenth more than the shape")
+    bare(p, 80, 45, "and ends there")
+    p = filtered("", "<feFlood flood-color='lime'/>", "red")
+    at(p, 28, 45, 0, 255, 0, 255, "a flood fills the region")
+    bare(p, 20, 45, "and no more")
+
+    p = filtered(ROOMY, "<feColorMatrix type='saturate' values='0'/>", "#e67e22")
+    at(p, 50, 45, 153, 153, 153, 255, "grey, in linear light")
+    p = filtered("${ROOMY} color-interpolation-filters='sRGB'", "<feColorMatrix type='saturate' values='0'/>", "#e67e22")
+    at(p, 50, 45, 142, 142, 142, 255, "grey, in the screen's own colours")
+    p = filtered("${ROOMY} color-interpolation-filters='sRGB'", "<feColorMatrix type='hueRotate' values='180'/>", "red")
+    at(p, 50, 45, 0, 109, 109, 255, "the hue half way round")
+    p = filtered(ROOMY, "<feColorMatrix type='luminanceToAlpha'/>", "white")
+    at(p, 50, 45, 0, 0, 0, 255, "white is all alpha")
+    p = filtered(ROOMY, "<feComponentTransfer><feFuncR type='table' tableValues='1 0'/><feFuncG type='table' tableValues='1 0'/><feFuncB type='table' tableValues='1 0'/></feComponentTransfer>", "red")
+    at(p, 50, 45, 0, 255, 255, 255, "a negative")
+    p = filtered("${ROOMY} color-interpolation-filters='sRGB'", "<feComponentTransfer><feFuncR type='discrete' tableValues='0 .5 1'/><feFuncG type='linear' slope='.5' intercept='.2'/><feFuncA type='linear' slope='.5'/></feComponentTransfer>", "#558800")
+    at(p, 50, 45, 128, 119, 0, 128, "a value on a step's edge is in the step above; a line; half as much alpha")
+    p = filtered("${ROOMY} color-interpolation-filters='sRGB'", "<feFlood flood-color='#808080' result='g'/><feBlend mode='multiply' in='SourceGraphic' in2='g'/>", "#e67e22")
+    at(p, 50, 45, 115, 63, 17, 255, "multiplied by a grey")
+    p = filtered(ROOMY, "<feOffset dx='20' result='o'/><feComposite operator='out' in='SourceGraphic' in2='o'/>", "red")
+    at(p, 40, 45, 255, 0, 0, 255, "what is not under the other")
+    bare(p, 60, 45, "is all that is left")
+
+    p = filtered(ROOMY, "<feTurbulence baseFrequency='.1'/><feBlend in='SourceGraphic'/>", "red")
+    at(p, 50, 45, 255, 0, 0, 255, "a filter with a step not drawn here leaves the shape as it is")
+    bare(p, 20, 45, "and paints nothing round it")
+    p = drawn("<rect x='30' y='30' width='40' height='30' fill='red' filter='url(#later)'/><filter id='later' ${ROOMY}><feOffset dy='20'/></filter>")
+    at(p, 50, 70, 255, 0, 0, 255, "a filter defined after its use")
+
+    // A drawing opened, painted and let go of, its filter with it.
+    if mem.heap_in_use() >= 0 {
+        src = "<svg viewBox='0 0 40 40'><filter id='f' ${ROOMY}><feOffset in='SourceAlpha' dx='2' result='o'/><feComponentTransfer><feFuncA type='linear' slope='.5'/></feComponentTransfer><feMerge><feMergeNode/><feMergeNode in='SourceGraphic'/></feMerge></filter><rect x='9' y='9' width='9' height='9' filter='url(#f)'/></svg>"
+        shown = 1
+        long least = 1000000000
+        for (batch = 0; batch < 6; batch++) {
+            long h0 = mem.heap_in_use()
+            for (i = 0; i < 60; i++) {
+                off = offscreen.offscreen(40, 40)
+                d = loader.drawing_open(src)
+                offscreen.frame(off) { icon(d, 0, 0, 40, 40) }
+                _p = offscreen.pixels(off)
+                _r, _g, _b, a = offscreen.pixel_at(off, 19, 14)
+                if near(a, 128, 5) == 0 { shown = 0 }
+                offscreen.offscreen_free(off)
+                loader.drawing_free(d)
+            }
+            long grew = mem.heap_in_use() - h0
+            if grew < least { least = grew }
+        }
+        if shown == 1 { println("  PASS: painted on a surface of its own") }
+        else { println("  FAIL: no shadow on a surface of its own"); g_fail = g_fail + 1 }
+        if least < 4096 { println("  PASS: nothing kept of a filter let go of") }
+        else { println("  FAIL: ${least} bytes more after each 60 drawings"); g_fail = g_fail + 1 }
+    }
+    if g_fail > 0 { println("${g_fail} failed"); exit(1) }
+    println("=== test_svg_filters passed ===")
+}

@@ -201,6 +201,7 @@ get_stroke_width(node: ptr) -> float {
 
 // ─── transform_bounds: apply *Affine to the 4 corners ────────────
 
+// `b` is taken: given back, or freed for the one that is.
 transform_bounds(b: *Bounds, t: ptr) -> *Bounds {
     if transform.affine_is_identity_p(t) == 1 { return b }
     // 4 corners.
@@ -228,6 +229,8 @@ transform_bounds(b: *Bounds, t: ptr) -> *Bounds {
     if y1 > maxy { maxy = y1 }
     if y2 > maxy { maxy = y2 }
     if y3 > maxy { maxy = y3 }
+    free(p0 as ptr); free(p1 as ptr); free(p2 as ptr); free(p3 as ptr)
+    free(b as ptr)
     return mk_bounds_from(minx, miny, maxx, maxy)
 }
 
@@ -436,14 +439,24 @@ _bounds_of(node: ptr, parent_t: ptr, strokes: int) -> *Bounds {
     if is_skip_tag(tag) == 1 { return mk_bounds() }
 
     // local transform = parent * (this node's transform="..." if any)
-    local_t = parent_t
     if parent_t == null {
-        local_t = transform.affine_identity()
-    } else if parser.node_has_attr(node, "transform") == 1 {
-        nt = transform.parse_transform(parser.node_attr(node, "transform"))
-        local_t = transform.affine_mul_p(parent_t, nt)
+        id = transform.affine_identity()
+        b = _bounds_in(node, tag, id as ptr, strokes)
+        free(id as ptr)
+        return b
     }
+    if parser.node_has_attr(node, "transform") == 1 {
+        nt = transform.parse_transform(parser.node_attr(node, "transform"))
+        own = transform.affine_mul_p(parent_t, nt)
+        free(nt as ptr)
+        b = _bounds_in(node, tag, own as ptr, strokes)
+        free(own as ptr)
+        return b
+    }
+    return _bounds_in(node, tag, parent_t, strokes)
+}
 
+_bounds_in(node: ptr, tag: string, local_t: ptr, strokes: int) -> *Bounds {
     sw = 0.0
     if strokes == 1 { sw = get_stroke_width(node) }
 
@@ -465,6 +478,7 @@ _bounds_of(node: ptr, parent_t: ptr, strokes: int) -> *Bounds {
         child = parser.node_child_at(node, k)
         cb = _bounds_of(child, local_t, strokes)
         union_into(acc, cb)
+        free(cb as ptr)
         k = k + 1
     }
     return acc
@@ -481,7 +495,9 @@ compute_content_bounds(root: ptr) -> *Bounds {
         child = parser.node_child_at(root, k)
         cb = node_bounds(child, identity)
         union_into(acc, cb)
+        free(cb as ptr)
         k = k + 1
     }
+    free(identity as ptr)
     return acc
 }
