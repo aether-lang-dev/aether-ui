@@ -15,6 +15,7 @@
 
 exports ( enable )
 
+import std.math (lrint)
 import ui
 import ui (NO_WIDGET, canvas_widget, button_set_content, Widget)
 import ui.chrome (chrome_tokens, chrome_measure, chrome_control,
@@ -24,7 +25,6 @@ import vg.backend.canvas (canvas_backend_new)
 import vg.grammar.factories
 import std.string
 
-extern lrint(x: float) -> long
 extern box_closure(f: fn) -> ptr
 extern unbox_closure(boxed: ptr) -> fn
 extern aether_ui_chrome_face_set_impl(boxed: ptr)

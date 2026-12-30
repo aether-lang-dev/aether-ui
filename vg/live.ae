@@ -43,6 +43,7 @@
 exports ( vg, vg_px, vg_redraw, video_region, video_source, canvas_region, vg_flush_live, region_set_animated,
           vg_renderer, vg_renderer_effective, vg_damage_frames )
 
+import std.math (lrint)
 import ui
 import vg
 import vg.grammar.factories
@@ -650,7 +651,6 @@ _blit_one_raster(scene: ptr, canvas_id: int, rg: ptr) {
     ui.canvas_draw_image_scaled(canvas_id, cx0, cy0, dw, dh, pw, ph, frame, flen)
 }
 
-extern lrint(x: float) -> long
 int_of(f: float) -> int { return lrint(f) }
 
 // Monotonic ms (long) → seconds (float). A continuously-growing clock for the

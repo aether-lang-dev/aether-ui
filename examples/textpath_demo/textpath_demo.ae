@@ -13,6 +13,7 @@
 //
 // Run: DISPLAY=:0 ./target/build/examples/textpath_demo/bin/textpath_demo
 
+import std.math (lrint)
 import ui (
     window, vstack, text, enable_test_server,
     ui_state_s, ui_set_s, bind_text
@@ -25,7 +26,6 @@ import vg (
 import std.string
 import std.os (os_getenv)
 
-extern lrint(x: float) -> long
 
 main() {
     status = ui_state_s("textpath: pending")

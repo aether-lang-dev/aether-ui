@@ -20,6 +20,7 @@ exports (
     frames_on_click, frames_on_move, frames_on_release
 )
 
+import std.math (lrint)
 import std.list
 import std.string
 import vg.geom.region (
@@ -379,7 +380,6 @@ frames_clear_dirty(host: ptr) {
     rgn_sub_rect(hst.dirty, hst.x, hst.y, hst.w, hst.h)
 }
 
-extern lrint(x: float) -> long
 _ceil_i(v: float) -> int {
     i = lrint(v) as int
     if i < 0 { return 0 }

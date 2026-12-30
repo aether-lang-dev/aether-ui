@@ -16,6 +16,7 @@
 //
 // Run: DISPLAY=:0 ./target/build/examples/vg3d_demo/bin/vg3d_demo
 
+import std.math (lrint)
 import ui (
     window, vstack, hstack, text, btn, enable_test_server,
     canvas_read_pixel, ui_state_s, ui_set_s, bind_text
@@ -37,7 +38,6 @@ import std.os (os_getenv)
 import std.string
 
 extern malloc(size: int) -> ptr
-extern lrint(x: float) -> long
 
 const V3D_W: int = 320
 const V3D_H: int = 240

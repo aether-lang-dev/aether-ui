@@ -13662,7 +13662,12 @@ static void aeui_composite_native_view(CGContextRef cg, NSView* root, int ch, Ae
 static void aeui_composite_engine_views(CGContextRef cg, NSView* root, int ch, NSView* v) {
     if ([v isHidden]) return;
     if ([v isKindOfClass:[AetherNativeView class]]) aeui_composite_native_view(cg, root, ch, (AetherNativeView*)v);
+    /* An engine's own view may be a plain NSOpenGLView; the class is only
+     * named here, so the deprecation is let by for this line alone. */
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
     else if ([v isKindOfClass:[NSOpenGLView class]]) aeui_composite_gpu_view(cg, root, ch, v);
+#pragma clang diagnostic pop
     for (NSView* sub in [v subviews]) aeui_composite_engine_views(cg, root, ch, sub);
 }
 

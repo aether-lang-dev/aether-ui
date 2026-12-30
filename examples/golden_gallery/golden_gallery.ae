@@ -55,7 +55,6 @@ import std.string
 import std.os (os_getenv)
 
 extern malloc(size: int) -> ptr
-extern lrint(x: float) -> long
 
 const GG_W: int = 240
 const GG_H: int = 160
