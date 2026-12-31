@@ -1153,6 +1153,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A key typed at a sheet stays with it in a hidden window on Windows.** The
+  focus was left in the window behind, so what goes by the focus, a grid's keys
+  among it, still heard it there. Only tests saw it. Found by Grove.
 - **`bind_text` and `bind_stroke` in vg work on a shape that has no other
   binding or handler**: it was never asked again, so the words stood still.
 - macOS: an app with an "Edit" menu of its own has Command-C, -V, -X, -A and -Z

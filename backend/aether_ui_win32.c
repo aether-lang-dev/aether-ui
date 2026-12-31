@@ -12270,6 +12270,14 @@ void aether_ui_sheet_present_impl(int handle) {
         }
     }
     aether_ui_window_show_impl(handle);
+    // Shown, a window takes the focus as it is made active. Hidden it does
+    // not, and what goes by the focus (on_key: a grid's keys) still heard,
+    // in the window behind, what was typed at the sheet.
+    if (w && aeui_is_headless()) {
+        HWND f = GetFocus();
+        if (f != w->hwnd && !IsChild(w->hwnd, f)) SetFocus(w->hwnd);
+        w32_focus_poll();
+    }
 }
 
 void aether_ui_sheet_dismiss_impl(int handle) {

@@ -45,6 +45,7 @@ main() {
             sleep(200)
             uidriver.post_ok("/window/key?combo=Down&real=1", "Down, no sheet")
             spec.assert_true(uidriver.wait_body_contains("/widgets", "behind: 1 Down", 30), "the window's canvas hears it")
+            spec.assert_contains(uidriver.get_body("/widgets"), "scoped: 1 Down", "and the handler that goes by its focus")
             o = uidriver.widget_id_by_text("open sheet")
             uidriver.post_ok("/widget/${o}/click", "open the sheet")
             spec.assert_true(uidriver.wait_body_contains("/widgets", "status: open", 20), "the sheet is up")
@@ -52,6 +53,8 @@ main() {
             uidriver.post_ok("/window/key?combo=Down&real=1", "and again")
             sleep(300)
             spec.assert_true(string.contains(uidriver.get_body("/widgets"), "behind: 1 Down"), "the canvas behind heard neither")
+            // (Win32, hidden: the focus stayed behind, and with it a grid's keys.)
+            spec.assert_contains(uidriver.get_body("/widgets"), "scoped: 1 Down", "nor did the handler")
             // Dismissed from inside itself, the focus is back where it was:
             // nothing here focuses the canvas again. (Win32 left it on
             // nothing, and the next key went nowhere.)
