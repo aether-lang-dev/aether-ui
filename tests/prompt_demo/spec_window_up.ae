@@ -1,0 +1,41 @@
+// spec_window_up.ae: AETHER_UI_HEADLESS=window. On Linux a headless window is
+// never put up, so nothing is under the pointer in it and no real key reaches
+// it; without the variable the window is up, and a dialog opens for real. This
+// is both: the window up, and what the app asks of the desktop recorded.
+//
+// ci.sh runs it on Linux, on a virtual screen. Elsewhere "window" is headless
+// as ever: a hidden window there is hit-tested and typed into all the same.
+//
+// Falsify: with AETHER_UI_HEADLESS=1 the window is not mapped, the pick finds
+// nothing and the key presses no button; with none the dialog opens, and
+// /prompts stays empty.
+import std.spec
+import std.string
+import uidriver
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "headless, with its window up") {
+        spec.it("the window is on the screen") callback {
+            spec.assert_true(uidriver.wait_body_contains("/windows", "\"mapped\":true", 40), "mapped")
+        }
+
+        spec.it("the pointer finds what is under it") callback {
+            b = uidriver.widget_id_by_text("Open a song")
+            x = uidriver.widget_int_field_by_id(b, "x") + uidriver.widget_int_field_by_id(b, "w") / 2
+            y = uidriver.widget_int_field_by_id(b, "y") + uidriver.widget_int_field_by_id(b, "h") / 2
+            spec.assert_contains(uidriver.get_body("/window/pick?x=${x}&y=${y}"), "\"handle\":${b},", "the button at ${x},${y}")
+        }
+
+        spec.it("a real key reaches the widget with the focus, and its dialog is only recorded") callback {
+            result = uidriver.widget_id_by_text("result: none")
+            uidriver.focus_widget(uidriver.widget_id_by_text("Open a song"))
+            uidriver.post_ok("/window/key?combo=space&real=1", "press Space")
+            spec.assert_true(uidriver.wait_text_of(result, "open: cancelled", 40), "the button was pressed, and its dialog cancelled at once")
+            spec.assert_contains(uidriver.prompts(), "\"title\":\"Choose a song\"", "what it asked for is in /prompts")
+        }
+    }
+    return spec.run_summary(fw)
+}

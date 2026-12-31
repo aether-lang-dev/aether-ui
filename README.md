@@ -1104,7 +1104,9 @@ reference and end-to-end examples in
 [`tests/test_driver.sh`](tests/test_driver.sh) (curl against every route)
 and the Aether specs under [`tests/`](tests) driven by
 [`tests/lib/uidriver.ae`](tests/lib/uidriver.ae). Set `AETHER_UI_HEADLESS=1`
-to run any of them with no window on screen.
+to run any of them with no window on screen. On Linux a window that is not up
+has nothing under the pointer and gets no real key: `AETHER_UI_HEADLESS=window`,
+on a virtual screen (`xvfb-run`), puts it up and keeps the rest headless.
 
 For most native UI frameworks you have to bolt on Selenium/Appium. With
 Aether UI it's part of the framework and works identically on macOS,

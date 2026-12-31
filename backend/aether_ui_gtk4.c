@@ -127,6 +127,13 @@ static int aeui_is_headless(void) {
     const char* v = getenv("AETHER_UI_HEADLESS");
     return v && v[0] && v[0] != '0';
 }
+// AETHER_UI_HEADLESS=window: headless in all of that, with the windows put up
+// all the same. GTK has nothing under the pointer in a window that is not, and
+// gives it no key, so a test that drops a file or presses a real key needs one
+// up, on a virtual screen (xvfb-run), and its dialogs still only recorded.
+static int aeui_windows_hidden(void) {
+    return aeui_is_headless() && strcmp(getenv("AETHER_UI_HEADLESS"), "window") != 0;
+}
 
 // ---------------------------------------------------------------------------
 // Widget registry — flat array of GtkWidget*, 1-based handles.
@@ -633,9 +640,7 @@ static void on_activate(GtkApplication* gtk_app, gpointer user_data) {
     // is realized, the event loop still pumps, and the test server still
     // responds — but the window is never presented. Matches the Win32
     // backend's SW_HIDE semantics.
-    const char* headless = getenv("AETHER_UI_HEADLESS");
-    int is_headless = headless && headless[0] && headless[0] != '0';
-    if (is_headless) {
+    if (aeui_windows_hidden()) {
         gtk_widget_realize(window);
     } else {
         gtk_window_present(GTK_WINDOW(window));
@@ -7734,7 +7739,7 @@ static void on_window_fullscreened(GtkWindow* w, GParamSpec* spec, gpointer data
 // "suspended" (nobody can see it: minimised, on another workspace, the screen
 // locked) from GTK 4.12 on; X11 that it is minimised.
 static void aeui_app_look(void) {
-    if (aeui_is_headless()) return;
+    if (aeui_windows_hidden()) return;
     int open = 0, seen = 0;
     for (int id = 1; id <= aether_ui_window_count_impl(); id++) {
         GtkWindow* w = aeui_window_by_id(id);
@@ -7769,7 +7774,7 @@ void aether_ui_window_apply_impl(int id, int what) {
     if (!w) return;
     if (what & AEUI_WINDOW_WANT_MIN_SIZE) aeui_window_apply_min(w, id);
     // Kept on top: GTK 4 has no such request, so window_on_top says 0.
-    if (!(what & AEUI_WINDOW_WANT_STATE) || aeui_is_headless()) return;
+    if (!(what & AEUI_WINDOW_WANT_STATE) || aeui_windows_hidden()) return;
     int want = aether_ui_window_wants(id, 2);
     int now = aether_ui_window_state_now_impl(id);
     if (want == AEUI_WINDOW_NORMAL && now < 0) return;
@@ -7783,7 +7788,7 @@ void aether_ui_window_apply_impl(int id, int what) {
 
 int aether_ui_window_state_now_impl(int id) {
     GtkWindow* w = aeui_window_by_id(id);
-    GdkSurface* s = w && gtk_widget_get_mapped(GTK_WIDGET(w)) && !aeui_is_headless()
+    GdkSurface* s = w && gtk_widget_get_mapped(GTK_WIDGET(w)) && !aeui_windows_hidden()
         ? gtk_native_get_surface(GTK_NATIVE(w)) : NULL;
     if (!s || !GDK_IS_TOPLEVEL(s)) return -1;
     GdkToplevelState st = gdk_toplevel_get_state(GDK_TOPLEVEL(s));
@@ -7826,7 +7831,7 @@ static gboolean aeui_link_comes(gint listener, GIOCondition cond, gpointer data)
     while (link->len < 65536 && (n = read(fd, part, sizeof part)) > 0) g_string_append_len(link, part, n);
     if (link->len > 0) {
         if (send(fd, "1", 1, MSG_NOSIGNAL) < 0) { /* it gave up waiting: the link is here all the same */ }
-        if (primary_window && !aeui_is_headless()) gtk_window_present(primary_window);
+        if (primary_window && !aeui_windows_hidden()) gtk_window_present(primary_window);
         aether_ui_app_link(link->str);
     }
     close(fd);
@@ -7917,8 +7922,7 @@ void aether_ui_window_set_body_impl(int win_handle, int root_handle) {
 
 void aether_ui_window_show_impl(int win_handle) {
     if (win_handle < 1 || win_handle > extra_window_count || !extra_windows[win_handle - 1].live) return;
-    const char* headless = getenv("AETHER_UI_HEADLESS");
-    if (headless && headless[0] && headless[0] != '0') {
+    if (aeui_windows_hidden()) {
         gtk_widget_realize(GTK_WIDGET(extra_windows[win_handle - 1].window));
     } else {
         aeui_window_is_front(extra_windows[win_handle - 1].window);
@@ -8047,8 +8051,7 @@ void aether_ui_sheet_present_impl(int handle) {
        against a contract tests/test_widgets.c states in its own header and
        names sheet_present in. Realize without mapping, so the widgets inside
        are laid out and reachable but nothing appears. */
-    const char* headless = getenv("AETHER_UI_HEADLESS");
-    if (headless && headless[0] && headless[0] != '0') {
+    if (aeui_windows_hidden()) {
         gtk_widget_realize(win);
         g_set_weak_pointer(&aeui_sheet_headless, GTK_WINDOW(win));
         return;
@@ -15562,13 +15565,10 @@ void aether_ui_menu_popup_at(int menu_handle, int anchor_widget, double x, doubl
 static void aeui_menu_show(int menu_handle, int anchor_widget, const graphene_point_t* place) {
     // A standalone popup of a menu's GMenu model, anchored under the widget.
     // Like the win32 TrackPopupMenu / macOS popUpMenuPositioningItem paths,
-    // this shows real UI, so it's a no-op under headless (CI, smoke tests) —
+    // this shows real UI, so it's a no-op where the windows are hidden —
     // there's no seat to dismiss it and no user to see it. The items remain
     // reachable via the /menu/{h}/activate driver route regardless.
-    {
-        const char* hl = getenv("AETHER_UI_HEADLESS");
-        if (hl && hl[0] && hl[0] != '0') return;
-    }
+    if (aeui_windows_hidden()) return;
     GtkMenuEntry* e = gtk_menu_at(menu_handle);
     GtkWidget* anchor = aether_ui_get_widget(anchor_widget);
     if (!e || !e->model || !anchor) return;

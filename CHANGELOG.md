@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`AETHER_UI_HEADLESS=window`: headless, with the windows up.** On Linux a
+  headless window is never put up, so a test could drop nothing on it and no
+  real key reached it; without the variable its dialogs and links opened for
+  real. Now both: run it on a virtual screen. macOS and Windows take it as `1`.
+  Asked for by Grove.
 - **An SVG's drop shadows and colour filters are painted.** Of `<filter>` only a
   lone blur was; now also `feDropShadow`, `feOffset`, `feFlood`, `feMerge`,
   `feComposite`, `feBlend`, `feColorMatrix` and `feComponentTransfer`, in any
@@ -1170,7 +1175,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A grid's cell icons change about twice as fast on Windows**: 54 ms for a
   screenful of 32 mixed ones where it was 106, on the lab machine. A cell keeps
   its icon's window shape when the next icon has the same one, and the old
-  picture is not taken out before the new one goes in. Asked for by Grove.
+  picture is not taken out before the new one goes in. Then again: cells that
+  show the same icon share its picture, a hidden window is not told to paint,
+  and a label given the text it has is left alone. The same jump, 160 cells:
+  29 ms from 62 in a hidden window, 209 from 248 on screen, painting included.
+  Asked for by Grove.
 - **A canvas that is taken away gives its memory back**, on every backend. Its
   commands and their images, the picture kept for reading pixels, its painted
   surface (GTK4, Android) and its input method (GTK4) were kept for as long as

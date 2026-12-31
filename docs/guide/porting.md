@@ -146,10 +146,12 @@ types into them, and reads their state back.
   in its window block; the variable's port wins over the 9222.
 - macOS and Windows: add `AETHER_UI_HEADLESS=1`. The window is laid out but
   never shown, and modal dialogs are answered by the driver instead.
-- Linux (GTK): run under Xvfb **without** `AETHER_UI_HEADLESS`
-  (`xvfb-run -a -s "-screen 0 1600x1000x24" ./app`). Headless on GTK the
-  window is never presented, so points picked in it (`/window/pick`) and
-  real input find nothing. Dialogs still need answering through the driver.
+- Linux (GTK): run under Xvfb with `AETHER_UI_HEADLESS=window`
+  (`AETHER_UI_HEADLESS=window xvfb-run -a -s "-screen 0 1600x1000x24" ./app`).
+  With `=1` the window is never presented on GTK, so points picked in it
+  (`/window/pick`) and real input find nothing. `=window` puts it up, and
+  dialogs, links and the clipboard are still the driver's. macOS and Windows
+  take `=window` as `=1`, so one runner script can say it everywhere.
 - One runner script (`tests/run.sh`) builds the app, starts it on a free
   port, waits for its "AetherUIDriver: listening" line, runs every spec,
   and stops the app by its PID. A spec that leaves the app running failed.

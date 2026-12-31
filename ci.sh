@@ -2816,6 +2816,12 @@ if [ "$SPEC_OK" -eq 1 ]; then
     AETHER_UI_HEADLESS=1 UI_SPEC=prompt_demo/spec_prompt_demo \
     run_server_test "$(EX_BIN prompt_demo)" \
                     "$SCRIPT_DIR/tests/run_spec.sh" prompt_demo || FAIL=$((FAIL + 1))
+    # Headless with the window up, which GTK needs for the pointer and real keys.
+    if [ "$PLATFORM" = linux ]; then
+        AETHER_UI_HEADLESS=window UI_SPEC=prompt_demo/spec_window_up \
+        run_server_test "$(EX_BIN prompt_demo)" \
+                        "$SCRIPT_DIR/tests/run_spec.sh" prompt_demo || FAIL=$((FAIL + 1))
+    fi
     # GTK's own dialogs, opened and answered with a keyboard: what they offer.
     if [ "$PLATFORM" = linux ]; then
         # shellcheck disable=SC2086

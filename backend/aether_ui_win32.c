@@ -599,6 +599,7 @@ static int w32_pinch_wheel(HWND under, WPARAM wp, POINT screen); /* fwd; on_pinc
 static HBITMAP w32_static_set_bitmap(HWND hwnd, HBITMAP bmp);
 static void w32_image_apply_fill(int handle);
 static void w32_image_release(int handle);
+static void w32_orig_unshare(int handle);
 static long long w32_z_key(HWND hwnd);
 static void w32_set_alpha(HWND hwnd, double v);
 static int w32_holds_native_view(HWND hwnd);
@@ -2204,6 +2205,17 @@ static void w32_set_text(Widget* w, const char* text) {
     // A button whose face is a picture keeps its caption as text (the cache,
     // the accessible name) and does not draw it.
     if (w->kind == WK_BUTTON && w->face) { w32_cache_text(w, text); return; }
+    if (w->kind == WK_TEXT) {
+        // The same text again is nothing to do. On screen the STATIC paints the
+        // new one at once, which costs less than a WM_PAINT for it later
+        // (measured, a grid's 160 cells: 158 ms against 208); hidden, it is
+        // the window's text and no more.
+        if (w->text_cache && strcmp(w->text_cache, text ? text : "") == 0) return;
+        if (IsWindowVisible(w->hwnd)) SetWindowTextW(w->hwnd, utf8_to_wide(text));
+        else DefWindowProcW(w->hwnd, WM_SETTEXT, 0, (LPARAM)utf8_to_wide(text));
+        w32_cache_text(w, text);
+        return;
+    }
     w32_text_set_depth++;
     SetWindowTextW(w->hwnd, utf8_to_wide(text));
     w32_text_set_depth--;
@@ -12685,6 +12697,8 @@ void aether_ui_image_set_tint(int handle, int on, double r, double g, double b) 
             HBITMAP cur = (HBITMAP)SendMessageW(w->hwnd, STM_GETIMAGE,
                                                 IMAGE_BITMAP, 0);
             if (!cur) return;
+            w32_orig_unshare(handle);
+            cur = (HBITMAP)SendMessageW(w->hwnd, STM_GETIMAGE, IMAGE_BITMAP, 0);
             base = cur;
         }
         w32_tint_base[handle - 1] = base;
@@ -15237,6 +15251,54 @@ static void w32_imgfill_slots(int handle) {
     w32_imgfill_len = want;
 }
 
+/* An undrawn original that several images show, and how many (from two): a
+   list's icons are few, and a copy for each cell is slow to make. */
+typedef struct { HBITMAP bmp; int n; } W32SharedOrig;
+static W32SharedOrig* w32_shared_orig = NULL;
+static int w32_shared_orig_len = 0, w32_shared_orig_cap = 0;
+
+static W32SharedOrig* w32_shared_orig_of(HBITMAP bmp) {
+    for (int i = 0; i < w32_shared_orig_len; i++)
+        if (w32_shared_orig[i].bmp == bmp) return &w32_shared_orig[i];
+    return NULL;
+}
+
+static int w32_orig_share(HBITMAP bmp) {
+    W32SharedOrig* o = w32_shared_orig_of(bmp);
+    if (o) { o->n++; return 1; }
+    if (w32_shared_orig_len == w32_shared_orig_cap) {
+        int cap = w32_shared_orig_cap ? w32_shared_orig_cap * 2 : 16;
+        W32SharedOrig* more = (W32SharedOrig*)realloc(w32_shared_orig, sizeof(W32SharedOrig) * (size_t)cap);
+        if (!more) return 0;
+        w32_shared_orig = more;
+        w32_shared_orig_cap = cap;
+    }
+    w32_shared_orig[w32_shared_orig_len].bmp = bmp;
+    w32_shared_orig[w32_shared_orig_len++].n = 2;
+    return 1;
+}
+
+/* One image is done with it; the last one's going deletes it. */
+static void w32_orig_drop(HBITMAP bmp) {
+    W32SharedOrig* o = w32_shared_orig_of(bmp);
+    if (!o) { DeleteObject(bmp); return; }
+    if (--o->n == 1) *o = w32_shared_orig[--w32_shared_orig_len];
+}
+
+/* A tint keeps the bitmap shown as its own to free, and that may be the
+   original (stretch): one of this image's alone from here on. */
+static void w32_orig_unshare(int handle) {
+    HBITMAP was = handle <= w32_imgfill_len ? w32_imgfill_orig[handle - 1] : NULL;
+    Widget* w = widget_at(handle);
+    if (!was || !w || !w32_shared_orig_of(was)) return;
+    HBITMAP own = (HBITMAP)CopyImage(was, IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
+    if (!own) return;
+    w32_imgfill_orig[handle - 1] = own;
+    if ((HBITMAP)SendMessageW(w->hwnd, STM_GETIMAGE, IMAGE_BITMAP, 0) == was)
+        SendMessageW(w->hwnd, STM_SETIMAGE, IMAGE_BITMAP, (LPARAM)own);
+    w32_orig_drop(was);
+}
+
 /* A bitmap's pixels as 32bpp rows from the top (malloc'd), and whether any
    has an alpha: a bitmap without the channel reads 0 in every one. */
 static unsigned char* w32_bitmap_pixels(HBITMAP bmp, int* w, int* h, int* has_alpha) {
@@ -15329,22 +15391,24 @@ static void w32_image_shape(Widget* w, HBITMAP shown) {
 
 /* w32_image_shape for a picture copied, drawn and all, from s to d: s's shape
    is the one, and a d that has it already is left alone. Files of a kind, and
-   kinds drawn on the same sheet of paper, are most of a list. */
-static void w32_image_shape_from(Widget* d, Widget* s, HBITMAP shown) {
+   kinds drawn on the same sheet of paper, are most of a list. Answers whether
+   the shape changed; what that uncovers is the caller's to paint. */
+static int w32_image_shape_from(Widget* d, Widget* s, HBITMAP shown) {
     COLORREF own;
     Widget* dp = widget_at(handle_for_hwnd(GetAncestor(d->hwnd, GA_PARENT)));
     if (s->image_rgn && d->corner_radius <= 0 && dp && dp->kind == WK_ZSTACK && !w32_own_ground(d, &own)) {
-        if (d->image_rgn && d->image_rgn_key == s->image_rgn_key) return;
+        if (d->image_rgn && d->image_rgn_key == s->image_rgn_key) return 0;
         HRGN rgn = CreateRectRgn(0, 0, 0, 0);
         if (rgn && GetWindowRgn(s->hwnd, rgn) != ERROR) {
-            SetWindowRgn(d->hwnd, rgn, TRUE);
+            SetWindowRgn(d->hwnd, rgn, FALSE);
             d->image_rgn = 1;
             d->image_rgn_key = s->image_rgn_key;
-            return;
+            return 1;
         }
         if (rgn) DeleteObject(rgn);
     }
     w32_image_shape(d, shown);
+    return 1;
 }
 
 /* A picture going away: the bitmap it shows and the original kept beside it.
@@ -15358,52 +15422,58 @@ static void w32_image_release(int handle) {
         if (shown && shown != orig) DeleteObject(shown);
     }
     if (orig) {
-        DeleteObject(orig);
+        w32_orig_drop(orig);
         w32_imgfill_orig[handle - 1] = NULL;
     }
 }
 
-// Each STATIC owns its picture, so this is a copy of the undrawn one.
+// What s shows, in d too: the undrawn original is the same one, and the
+// drawing of it (which Common Controls 6 copies for itself) is not made again.
 int aether_ui_image_copy_impl(int dst, int src) {
     Widget* d = widget_at(dst);
     Widget* s = widget_at(src);
     if (dst == src || !d || !s || d->kind != WK_IMAGE || s->kind != WK_IMAGE || !d->hwnd || !s->hwnd) return 0;
-    if ((GetWindowLongPtrW(s->hwnd, GWL_STYLE) & SS_TYPEMASK) != SS_BITMAP
-        || (GetWindowLongPtrW(d->hwnd, GWL_STYLE) & SS_TYPEMASK) != SS_BITMAP) return 0;
+    LONG_PTR st = GetWindowLongPtrW(d->hwnd, GWL_STYLE);
+    if ((GetWindowLongPtrW(s->hwnd, GWL_STYLE) & SS_TYPEMASK) != SS_BITMAP || (st & SS_TYPEMASK) != SS_BITMAP) return 0;
     HBITMAP from = src <= w32_imgfill_len ? w32_imgfill_orig[src - 1] : NULL;
-    if (!from) from = (HBITMAP)SendMessageW(s->hwnd, STM_GETIMAGE, IMAGE_BITMAP, 0);
-    HBITMAP own = from ? (HBITMAP)CopyImage(from, IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION) : NULL;
-    if (!own) return 0;
-    // A STATIC paints at once for each picture it is given, none included, and
-    // all that is under it: once is enough, when the rest of the change is.
-    int seen = (GetWindowLongPtrW(d->hwnd, GWL_STYLE) & WS_VISIBLE) != 0;
-    if (seen) SendMessageW(d->hwnd, WM_SETREDRAW, FALSE, 0);
-    // Drawn at the size and fill this one has: that drawing is copied too, and
-    // takes the place of the one shown, which would else be taken out first.
     HBITMAP shown = (HBITMAP)SendMessageW(s->hwnd, STM_GETIMAGE, IMAGE_BITMAP, 0);
-    HBITMAP fit = NULL;
-    if (shown && shown != from && s->image_fit_w > 0 && s->image_fill == d->image_fill
-        && s->image_fit_w == d->pref_width && s->image_fit_h == d->pref_height)
-        fit = (HBITMAP)CopyImage(shown, IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
+    HBITMAP own = NULL;
+    if (from && from != shown) { if (w32_orig_share(from)) own = from; }
+    else if (shown) own = (HBITMAP)CopyImage(shown, IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
+    if (!own) return 0;
     w32_imgfill_slots(dst);
-    if (fit) {
+    // On screen or not: a window that is hidden, or in one that is, has
+    // nothing to paint, and each of these is a call into the system.
+    int seen = IsWindowVisible(d->hwnd);
+    if (own == from && shown && s->image_fit_w > 0 && s->image_fill == d->image_fill
+        && s->image_fit_w == d->pref_width && s->image_fit_h == d->pref_height) {
+        // Drawn at the size and fill this one has. Its new picture takes the
+        // old one's place in one step, so it paints once.
         HBITMAP old = w32_imgfill_orig[dst - 1];
         w32_imgfill_orig[dst - 1] = own;
-        LONG_PTR st = GetWindowLongPtrW(d->hwnd, GWL_STYLE);
         if (st & SS_REALSIZECONTROL) SetWindowLongPtrW(d->hwnd, GWL_STYLE, st & ~(LONG_PTR)SS_REALSIZECONTROL);
-        w32_image_shape_from(d, s, fit);
-        HBITMAP was = w32_static_set_bitmap(d->hwnd, fit);
+        int reshaped = w32_image_shape_from(d, s, shown);
+        HBITMAP was = (HBITMAP)SendMessageW(d->hwnd, STM_SETIMAGE, IMAGE_BITMAP, (LPARAM)shown);
+        if ((HBITMAP)SendMessageW(d->hwnd, STM_GETIMAGE, IMAGE_BITMAP, 0) == shown) {
+            // No transparency, and no copy made: s's is still s's.
+            HBITMAP fit = (HBITMAP)CopyImage(shown, IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
+            SendMessageW(d->hwnd, STM_SETIMAGE, IMAGE_BITMAP, (LPARAM)fit);
+        }
         if (was && was != old) DeleteObject(was);
-        if (old) DeleteObject(old);
+        if (old) w32_orig_drop(old);
         d->image_fit_w = d->pref_width;
         d->image_fit_h = d->pref_height;
+        if (!reshaped) return 1;
     } else {
+        // A STATIC paints at once for each picture it is given, none included,
+        // and all that is under it: once is enough, when the rest is done.
+        if (seen) SendMessageW(d->hwnd, WM_SETREDRAW, FALSE, 0);
         w32_image_release(dst);
         w32_imgfill_orig[dst - 1] = own;
         w32_image_apply_fill(dst);
+        if (seen) SendMessageW(d->hwnd, WM_SETREDRAW, TRUE, 0);
     }
     if (!seen) return 1;
-    SendMessageW(d->hwnd, WM_SETREDRAW, TRUE, 0);
     // The last picture's shape may have been the larger: what was under it too.
     HWND parent = GetParent(d->hwnd);
     RECT at;
