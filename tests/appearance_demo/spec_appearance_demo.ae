@@ -7,6 +7,8 @@
 //
 //   AETHER_UI_TEST_PORT=9222 ./build/appearance_demo &
 //   UI_SPEC=appearance_demo/spec_appearance_demo tests/run_spec.sh
+// With APPEARANCE=dark exported to both, the app starts dark and the first
+// case checks that it is drawn so.
 import std.spec
 import uidriver
 import std.string
@@ -80,6 +82,16 @@ drawn(name: string, dark: int) {
         if i == 1 { least = 35 }   // a hint is meant to be faint (UIKit's own is 58)
         spec.assert_gt(d, least, "${names[i]} can be read on it")
     }
+    // The grid's two scroll bars, standalone scrollbar widgets: their track
+    // takes the appearance too (on Windows with no visual themes it stayed the
+    // classic light grey under a dark grid).
+    bars = [uidriver.widget_id_of("scrollbar", ""), uidriver.widget_id_last_of("scrollbar", "")]
+    bar_names = ["the horizontal scroll bar", "the vertical scroll bar"]
+    spec.assert_true(bars[0] > 0 && bars[1] != bars[0], "the grid has its two scroll bars")
+    for (i = 0; i < 2; i++) {
+        g, _d = tones(png, bars[i])
+        if dark == 1 { spec.assert_true(g < 100, "${bar_names[i]} is dark (${g})") } else { spec.assert_true(g > 170, "${bar_names[i]} is light (${g})") }
+    }
 }
 
 field_at() -> int {
@@ -112,33 +124,47 @@ headers_of(want: string) -> (int, int) {
     return n, ok
 }
 
+// 1 when the app was started dark (APPEARANCE=dark, given to the app and to
+// this spec): it then heard one change more by the time it is first made light.
+started_dark() -> int {
+    start = os.os_getenv("APPEARANCE")
+    if start != null { if string.equals(start, "dark") == 1 { return 1 } }
+    return 0
+}
+
 main() {
     fw = spec.init()
     uidriver.wait_server()
 
     spec.describe(fw, "an app's own appearance") {
+        // APPEARANCE=dark (the app's and this spec's) starts it dark: what it
+        // was built in is drawn so before any switch.
+        spec.it("drawn as it started") callback {
+            uidriver.post_ok("/window/front", "in front")
+            drawn("appearance-start", started_dark())
+        }
         spec.it("light and dark by its choice, drawn so, and heard once a change") callback {
             press("Light")
             uidriver.post_ok("/window/front", "in front")
-            says("dark 0, chosen light, changes 0")
+            says("dark 0, chosen light, changes ${0 + started_dark()}")
             drawn("appearance-light", 0)
             press("Dark")
-            says("dark 1, chosen dark, changes 1")
+            says("dark 1, chosen dark, changes ${1 + started_dark()}")
             spec.assert_contains(uidriver.get_body("/appearance"), "\"dark\":1,\"chosen\":\"dark\"", "the driver says so too")
             drawn("appearance-dark", 1)
             press("Dark")
-            says("dark 1, chosen dark, changes 1")
+            says("dark 1, chosen dark, changes ${1 + started_dark()}")
         }
         spec.it("a flip of the OS's is not the app's while it has chosen, and is again after") callback {
             uidriver.post_ok("/appearance?dark=0", "the OS goes light")
             sleep(200)
             spec.assert_contains(uidriver.get_body("/appearance"), "\"dark\":1", "still dark")
             press("System")
-            says("dark 0, chosen system, changes 2")
+            says("dark 0, chosen system, changes ${2 + started_dark()}")
             uidriver.post_ok("/appearance?dark=1", "the OS goes dark")
             sleep(300)
             press("System")
-            says("dark 1, chosen system, changes 3")
+            says("dark 1, chosen system, changes ${3 + started_dark()}")
         }
         spec.it("a cell's text and a header's are half way down their boxes") callback {
             png = shot("appearance-middle")

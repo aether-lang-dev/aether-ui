@@ -5435,6 +5435,150 @@ static int w32_other_button(const MSG* m) {
     return 0;
 }
 
+// A dark scrollbar where the system draws no themes. DarkMode_Explorer
+// (w32_system_dark_control) is what darkens a scrollbar, and a theme is all it
+// is: in a session with no visual styles -- one started over SSH, session 0,
+// where every headless capture is taken, or a desktop with them turned off --
+// the SCROLLBAR control draws the classic one, a light grey track with raised
+// light buttons, whatever the appearance, under a dark grid. There the bar is
+// drawn here instead while the appearance is dark: the track in the dark
+// theme's ground, the arrows as glyphs, the thumb a dark grey bar, where
+// GetScrollBarInfo says they are. Light, or themed, the control draws itself.
+// The classic control also draws outside WM_PAINT (a click, a drag, an arrow's
+// repeat, the focus blink, a new position), so after each of those this paints
+// again, at once.
+static int aeui_sb_drawn_here(HWND h) {
+    return h && !IsAppThemed() && aether_ui_dark_mode_check();
+}
+
+#define AEUI_SB_TRACK   RGB(0x17, 0x17, 0x17)
+#define AEUI_SB_ARROW   RGB(0x9e, 0x9e, 0x9e)
+#define AEUI_SB_OFF     RGB(0x50, 0x50, 0x50)
+#define AEUI_SB_THUMB   RGB(0x4d, 0x4d, 0x4d)
+#define AEUI_SB_PRESSED RGB(0x7a, 0x7a, 0x7a)
+
+static void aeui_sb_fill(HDC dc, int l, int t, int r, int b, COLORREF c) {
+    RECT rc = { l, t, r, b };
+    HBRUSH br = CreateSolidBrush(c);
+    FillRect(dc, &rc, br);
+    DeleteObject(br);
+}
+
+// An arrow's glyph: a solid triangle in the button square at (l, t), size s,
+// pointing up/down (vertical) or left/right; `first` is the top or left one.
+static void aeui_sb_arrow(HDC dc, int l, int t, int s, int vertical, int first, COLORREF c) {
+    int cx = l + s / 2, cy = t + s / 2;
+    int a = s / 4 > 2 ? s / 4 : 2;       // half the glyph's base
+    int d = a / 2 + 1;                   // half its height
+    POINT p[3];
+    if (vertical) {
+        int tip = first ? cy - d : cy + d, base = first ? cy + d : cy - d;
+        p[0].x = cx;     p[0].y = tip;
+        p[1].x = cx - a; p[1].y = base;
+        p[2].x = cx + a; p[2].y = base;
+    } else {
+        int tip = first ? cx - d : cx + d, base = first ? cx + d : cx - d;
+        p[0].x = tip;  p[0].y = cy;
+        p[1].x = base; p[1].y = cy - a;
+        p[2].x = base; p[2].y = cy + a;
+    }
+    HBRUSH br = CreateSolidBrush(c);
+    HPEN pen = CreatePen(PS_SOLID, 1, c);
+    HGDIOBJ ob = SelectObject(dc, br), op = SelectObject(dc, pen);
+    Polygon(dc, p, 3);
+    SelectObject(dc, ob);
+    SelectObject(dc, op);
+    DeleteObject(br);
+    DeleteObject(pen);
+}
+
+static void aeui_sb_paint(HWND h, HDC dc) {
+    RECT rc;
+    GetClientRect(h, &rc);
+    int vertical = (GetWindowLongPtrW(h, GWL_STYLE) & SBS_VERT) != 0;
+    aeui_sb_fill(dc, 0, 0, rc.right, rc.bottom, AEUI_SB_TRACK);
+    SCROLLBARINFO sbi;
+    memset(&sbi, 0, sizeof(sbi));
+    sbi.cbSize = sizeof(sbi);
+    if (!GetScrollBarInfo(h, OBJID_CLIENT, &sbi)) return;
+    int off = (sbi.rgstate[0] & STATE_SYSTEM_UNAVAILABLE) || !IsWindowEnabled(h);
+    int across = vertical ? rc.right : rc.bottom;
+    int along = vertical ? rc.bottom : rc.right;
+    int btn = sbi.dxyLineButton > 0 ? sbi.dxyLineButton : across;
+    if (btn * 2 > along) btn = along / 2;
+    // rgstate: 1 the top (left) arrow, 3 the thumb, 5 the bottom (right) arrow.
+    for (int i = 0; i < 2; i++) {
+        int at = i == 0 ? 0 : along - btn;
+        int pressed = (sbi.rgstate[i == 0 ? 1 : 5] & STATE_SYSTEM_PRESSED) != 0;
+        if (pressed) {
+            if (vertical) aeui_sb_fill(dc, 0, at, across, at + btn, AEUI_SB_THUMB);
+            else aeui_sb_fill(dc, at, 0, at + btn, across, AEUI_SB_THUMB);
+        }
+        COLORREF ink = off ? AEUI_SB_OFF : (pressed ? RGB(0xff, 0xff, 0xff) : AEUI_SB_ARROW);
+        if (vertical) aeui_sb_arrow(dc, (across - btn) / 2, at, btn, 1, i == 0, ink);
+        else aeui_sb_arrow(dc, at, (across - btn) / 2, btn, 0, i == 0, ink);
+    }
+    if (!off && sbi.xyThumbBottom > sbi.xyThumbTop) {
+        int inset = across / 4 > 2 ? across / 4 : 2;
+        COLORREF c = (sbi.rgstate[3] & STATE_SYSTEM_PRESSED) ? AEUI_SB_PRESSED : AEUI_SB_THUMB;
+        if (vertical) aeui_sb_fill(dc, inset, sbi.xyThumbTop, across - inset, sbi.xyThumbBottom, c);
+        else aeui_sb_fill(dc, sbi.xyThumbTop, inset, sbi.xyThumbBottom, across - inset, c);
+    }
+}
+
+static void aeui_sb_paint_now(HWND h) {
+    if (!aeui_sb_drawn_here(h)) return;
+    // Anything the control left owed is ours to paint, not its.
+    ValidateRect(h, NULL);
+    HDC dc = GetDC(h);
+    if (!dc) return;
+    aeui_sb_paint(h, dc);
+    ReleaseDC(h, dc);
+}
+
+static LRESULT CALLBACK aeui_sb_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp,
+                                     UINT_PTR id, DWORD_PTR ref) {
+    (void)ref;
+    switch (msg) {
+        case WM_PAINT:
+            if (aeui_sb_drawn_here(h)) {
+                PAINTSTRUCT ps;
+                HDC dc = BeginPaint(h, &ps);
+                aeui_sb_paint(h, dc);
+                EndPaint(h, &ps);
+                return 0;
+            }
+            break;
+        case WM_ERASEBKGND:
+            if (aeui_sb_drawn_here(h)) return 1;
+            break;
+        case WM_PRINTCLIENT:
+            if (aeui_sb_drawn_here(h)) { aeui_sb_paint(h, (HDC)wp); return 0; }
+            break;
+        case WM_PRINT:
+            // A capture (w32_print_children): the bar has no frame to print.
+            if (aeui_sb_drawn_here(h)) {
+                if (lp & PRF_CLIENT) aeui_sb_paint(h, (HDC)wp);
+                return 0;
+            }
+            break;
+        // What the classic control paints for itself, outside WM_PAINT.
+        case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_LBUTTONDBLCLK:
+        case WM_MOUSEMOVE: case WM_TIMER: case WM_KEYDOWN: case WM_KEYUP:
+        case WM_SETFOCUS: case WM_KILLFOCUS: case WM_ENABLE: case WM_SIZE:
+        case SBM_SETSCROLLINFO: case SBM_SETPOS: case SBM_SETRANGE:
+        case SBM_SETRANGEREDRAW: case SBM_ENABLE_ARROWS: {
+            LRESULT r = DefSubclassProc(h, msg, wp, lp);
+            aeui_sb_paint_now(h);
+            return r;
+        }
+        case WM_NCDESTROY:
+            RemoveWindowSubclass(h, aeui_sb_proc, id);
+            break;
+    }
+    return DefSubclassProc(h, msg, wp, lp);
+}
+
 // Scrollbar -- a windowing slider: the SCROLLBAR control, its range in
 // AEUI_SB_UNITS so a fractional range keeps its precision, its thumb
 // (nPage) the window's share. The state and its rules are shared
@@ -5452,8 +5596,12 @@ static void aeui_sb_render(AeuiScrollbar* s) {
     si.nMax = AEUI_SB_UNITS;
     si.nPage = (UINT)(aeui_sb_proportion(s) * AEUI_SB_UNITS + 0.5);
     si.nPos = span > 0 ? (int)((s->value - s->min) / span * AEUI_SB_UNITS + 0.5) : 0;
-    SetScrollInfo(w->hwnd, SB_CTL, &si, TRUE);
+    // Drawn by aeui_sb_proc instead of the classic control: told without a
+    // redraw (the control's own would paint over ours) and painted after.
+    int own = aeui_sb_drawn_here(w->hwnd);
+    SetScrollInfo(w->hwnd, SB_CTL, &si, own ? FALSE : TRUE);
     EnableWindow(w->hwnd, aeui_sb_proportion(s) < 1.0);
+    if (own) aeui_sb_paint_now(w->hwnd);
 }
 
 int aether_ui_scrollbar_create(int vertical, double min, double max, double page,
@@ -5466,6 +5614,7 @@ int aether_ui_scrollbar_create(int vertical, double min, double max, double page
         0, 0, 0, 0, widget_holder, NULL, GetModuleHandleW(NULL), NULL);
     if (!h) return 0;
     w32_system_dark_control(h);
+    SetWindowSubclass(h, aeui_sb_proc, 1, 0);
     int handle = register_widget_typed(h, WK_SCROLLBAR);
     Widget* w = widget_at(handle);
     if (w) w->u.slider.vertical = vertical ? 1 : 0;
