@@ -206,6 +206,7 @@ row_list_sheet(box: Widget, px: int) {
 _row(l: *RowList, i: int) -> Widget { return intarr_get_raw(l.made, i % l.seats) as Widget }
 
 _make(l: *RowList, i: int) {
+    a11y_next_role("listitem")
     row = vstack(l.sheet as int, 0)
     intarr_set_raw(l.made, i % l.seats, row as int)
     style_width(row, l.wide)

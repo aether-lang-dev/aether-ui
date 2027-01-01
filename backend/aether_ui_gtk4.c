@@ -2088,10 +2088,16 @@ static void aeui_flex_layout_allocate(GtkLayoutManager* lm, GtkWidget* widget,
     AeClosure* oc = (AeClosure*)g_object_get_data(G_OBJECT(widget),
                                                   "aeui-onlayout-closure");
     if (oc) {
-        // The frame, insets included (see aeui_frame_insets).
+        // The frame, insets and border included, as widget_rect has it (see
+        // aeui_frame_insets, which knows no border).
         int it, ir, ib, il;
         aeui_frame_insets(widget, &it, &ir, &ib, &il);
         int fw = width + il + ir, fh = height + it + ib;
+        graphene_rect_t own;
+        if (gtk_widget_compute_bounds(widget, widget, &own)) {
+            fw = (int)(own.size.width + 0.5f);
+            fh = (int)(own.size.height + 0.5f);
+        }
         int lw = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(widget), "aeui-onlayout-w"));
         int lh = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(widget), "aeui-onlayout-h"));
         if (lw != fw || lh != fh) {

@@ -1,0 +1,147 @@
+// spec_board_demo.ae -- a board: its cards are widgets with names, and a drag or
+// a key with Ctrl moves them, which the app hears of and shows.
+import std.spec
+import uidriver
+import std.string
+
+// A card, by the words on it.
+card(words: string) -> int {
+    b = uidriver.get_body("/widgets")
+    i = string.index_of(b, "\"text\":\"${words}")
+    if i < 0 { return -1 }
+    // The text's own object says which widget it is in.
+    from = i
+    while string.char_at(b, from) != 123 { from-- }
+    o = string.substring(b, from, string.string_index_of_from(b, "}", i))
+    p = string.index_of(o, "\"parent\":")
+    n, _e = string.to_int(string.substring(o, p + 9, string.string_index_of_from(o, ",", p)))
+    return n
+}
+at(words: string, field: string) -> int { return uidriver.widget_int_field_by_id(card(words), field) }
+// Which column a card is in: they are 250 wide.
+column(words: string) -> int { return if at(words, "x") < 0 { -1 } else { at(words, "x") / 250 } }
+said(want: string) {
+    for (i = 0; i < 20 && uidriver.widget_id_by_text(want) < 1; i++) { sleep(50) }
+    spec.assert_gt(uidriver.widget_id_by_text(want), 0, "the app heard: ${want}")
+    sleep(150)
+}
+drag(words: string, dx: int, dy: int) {
+    uidriver.post_ok("/widget/${card(words)}/drag?x=20&y=10&dx=${dx}&dy=${dy}", "drag ${words}")
+}
+// That a comes right above b, as far off as cards are.
+next_to(a: string, b: string) {
+    spec.assert_eq(at(b, "y") - at(a, "y") - at(a, "h"), 8, "${b} right under ${a}")
+    spec.assert_eq(at(b, "x"), at(a, "x"), "in the same column")
+}
+focused_is(words: string) { spec.assert_eq(uidriver.focused_widget(), card(words), "the focus is on ${words}") }
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    sleep(700)
+
+    spec.describe(fw, "a board over AetherUIDriver") {
+        spec.it("shows each column's cards one under the other, as high as their words") callback {
+            next_to("Draw the map", "Mend the gate")
+            next_to("Mend the gate", "Order seed")
+            next_to("Write to Ada", "Count the jars")
+            spec.assert_gt(at("Mend the gate", "h"), at("Draw the map", "h") + 10, "one of more lines is higher")
+            spec.assert_eq(column("Order seed"), 0, "in the first")
+            spec.assert_eq(column("Count the jars"), 1, "in the second")
+        }
+
+        spec.it("has names for a screen reader") callback {
+            b = uidriver.get_body("/widget/${card("Order seed")}/a11y")
+            spec.assert_true(string.contains(b, "\"Order seed\"") == 1, b)
+            spec.assert_true(string.contains(b, "listitem") == 1, "an item of a list")
+            b = uidriver.get_body("/widgets")
+            spec.assert_true(string.contains(b, "Add a job: Doing") == 1 || uidriver.widget_id_by_text("+") > 0, "the +")
+        }
+
+        spec.it("moves a card to another column by a drag") callback {
+            drag("Order seed", 250, at("Count the jars", "y") - at("Order seed", "y"))
+            said("moved 3 to 1 before 9")
+            next_to("Write to Ada", "Order seed")
+            next_to("Order seed", "Count the jars")
+            next_to("Mend the gate", "Call the vet")
+        }
+
+        spec.it("into one with nothing in it") callback {
+            drag("Fix the lamp", 250, -40)
+            said("moved 10 to 2 before 0")
+            spec.assert_eq(column("Fix the lamp"), 2, "it is there")
+        }
+
+        spec.it("and up and down its own") callback {
+            drag("Draw the map", 0, at("Mend the gate", "h"))
+            said("moved 1 to 0 before 4")
+            next_to("Mend the gate", "Draw the map")
+            next_to("Draw the map", "Call the vet")
+        }
+
+        spec.it("leaves one let go where it was, or outside") callback {
+            press = card("Sharpen the saw")
+            uidriver.post_ok("/widget/${press}/drag?x=20&y=10&dx=2&dy=2", "a press")
+            said("chose 7")
+            drag("Sharpen the saw", 0, 12)
+            drag("Sharpen the saw", 0, 2000)
+            sleep(200)
+            spec.assert_gt(uidriver.widget_id_by_text("chose 7"), 0, "no move was told of")
+            next_to("Clear the gutter", "Sharpen the saw")
+            focused_is("Sharpen the saw")
+        }
+
+        spec.it("goes from card to card by the arrows") callback {
+            uidriver.window_key("Up")
+            said("chose 6")
+            focused_is("Clear the gutter")
+            uidriver.window_key("Home")
+            said("chose 2")
+            uidriver.window_key("Right")
+            said("chose 8")
+            uidriver.window_key("Right")
+            said("chose 10")
+            uidriver.window_key("Right")
+            sleep(200)
+            focused_is("Fix the lamp")
+            uidriver.window_key("Return")
+            said("edit 10")
+        }
+
+        spec.it("moves the card itself with Ctrl, which keeps the focus") callback {
+            uidriver.window_key("Ctrl+Left")
+            said("moved 10 to 1 before 8")
+            next_to("Fix the lamp", "Write to Ada")
+            focused_is("Fix the lamp")
+            b = uidriver.get_body("/widget/${card("Fix the lamp")}/a11y")
+            spec.assert_true(string.contains(b, "Doing, 1/4") == 1, "a screen reader hears where: ${b}")
+            uidriver.window_key("Ctrl+Down")
+            said("moved 10 to 1 before 3")
+            next_to("Write to Ada", "Fix the lamp")
+            focused_is("Fix the lamp")
+            uidriver.window_key("Ctrl+End")
+            said("moved 10 to 1 before 0")
+            next_to("Count the jars", "Fix the lamp")
+        }
+
+        spec.it("adds one, and has it in view") callback {
+            plus = uidriver.widget_id_of("button", "+")
+            for (i = 0; i < 6; i++) { uidriver.click_widget(plus); sleep(120) }
+            said("added 16 to 0")
+            sleep(300)
+            bottom = at("Another thing (16)", "y") + at("Another thing (16)", "h")
+            view = uidriver.widget_id_of("scrollview", "")
+            end = uidriver.widget_int_field_by_id(view, "y") + uidriver.widget_int_field_by_id(view, "h")
+            spec.assert_true(bottom <= end, "its bottom, ${bottom}, is over the column's, ${end}")
+            spec.assert_gt(uidriver.widget_int_field_by_id(view, "value"), 0, "the column has scrolled")
+        }
+
+        spec.it("tells of a double click and a right click") callback {
+            uidriver.post_ok("/widget/${card("Count the jars")}/double_click", "double click")
+            said("edit 9")
+            uidriver.post_ok("/widget/${card("Count the jars")}/secondary_click", "right click")
+            said("menu of 9")
+        }
+    }
+    return spec.run_summary(fw)
+}

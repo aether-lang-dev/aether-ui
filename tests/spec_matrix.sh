@@ -196,6 +196,7 @@ SUITES=(
   "textpath|examples/textpath_demo|textpath_demo/spec_textpath_demo|"
   "textline|examples/text_line_demo|text_line_demo/spec_text_line_demo|"
   "rowlist|examples/rowlist_demo|rowlist_demo/spec_rowlist_demo|"
+  "board|examples/board_demo|board_demo/spec_board_demo|"
   "pills|examples/pills_demo|pills_demo/spec_pills_demo|"
   "icons|examples/icons_demo|icons_demo/spec_icons_demo|"
   "disclosure|examples/disclosure_demo|disclosure_demo/spec_disclosure_demo|"

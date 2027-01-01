@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pop-up beside a widget that a press outside closes, with nothing dimmed
   (`overlay_material`'s new `"clear"`). `widget_window(w)` is the window a
   widget is in, and `sheet_color(sel, prop)` what the current sheet says.
+- **A board of cards in columns**, `ui.board`: `board() callback |id, card, wide|
+  { … }` fills a card, `board_column` and `board_cards` say which are where, and
+  `on_drop(b) callback |id, column, before| { … }` hears where one was dragged,
+  or moved by Ctrl, Alt or Command with an arrow key. Cards are widgets with
+  names, each column scrolls, and the focus and a screen reader follow a card
+  that moves. `ui.lanes` has the arithmetic and needs no widget. By example:
+  `board_demo`. From Schevana (MIT).
 - **A list whose rows are each of their own height**, `ui.rowlist`:
   `row_list(60, count) callback |i, row| { … }`. Only the rows near the view are
   made, of any number, and what is being read stays where it is while rows above
@@ -1211,6 +1218,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   follows them, where it was cut off at each.
 - GTK4: a pop-up opened beside a widget is placed by its size with its padding
   and its outline, which were not counted when they had just been set.
+- **GTK4: `on_layout` left a stack's border out** of the size it gave, which
+  `widget_rect` and the other platforms count: 4 points with a border of 2.
 - **GTK4: `zstack_place` on the first child** of a `zstack` placed nothing: the
   child filled the stack instead.
 - **Text on a canvas that its font has not got.** On Linux Japanese, Hebrew,

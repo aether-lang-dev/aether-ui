@@ -1,8 +1,8 @@
 // A list whose rows are each as high as what is in them: ten thousand
 // messages, a few dozen of them widgets at any time.
 //
-//   AetherUIDriver: set AETHER_UI_TEST_PORT. POST /widget/{id}/scroll?... on
-//   the scroll view scrolls it.
+//   AetherUIDriver: set AETHER_UI_TEST_PORT. POST
+//   /widget/{id}/set_value?v=PX on the scroll view scrolls it.
 
 import ui
 import ui (Widget, window, vstack, hstack, text, text_wrapped, btn, bind_text, style_weight,

@@ -1,0 +1,87 @@
+// tests/pure_helpers/test_lanes.ae — ui.lanes: where a board's cards lie, and
+// where one that is moved lands. After Schevana's tests/unit/spec_lanes.ae
+// (MIT, Copyright (c) 2026 Pavel Uvarov; ui/LICENSE-schevana).
+//
+// Pure Aether: links libaether only.
+
+import ui.lanes (*)
+
+extern exit(code: int)
+
+var failed: int = 0
+var passed: int = 0
+
+eq(label: string, got: int, want: int) {
+    if got == want { passed++ } else {
+        failed++
+        println("  FAIL: ${label}: got ${got} want ${want}")
+    }
+}
+
+main() {
+    // Three cards 40, 60 and 40 high, 10 apart: at 10, 60 and 130, 180 in all.
+    l = lane_new(10)
+    lane_add(l, 7, 40)
+    lane_add(l, 8, 60)
+    lane_add(l, 9, 40)
+
+    eq("the first", lane_place(l, 0, 0, -1, 0), 10)
+    eq("the second", lane_place(l, 1, 0, -1, 0), 60)
+    eq("the third", lane_place(l, 2, 0, -1, 0), 130)
+    eq("all of it", lane_end(l, 0, -1, 0), 180)
+    eq("found", lane_find(l, 9), 2)
+    eq("not there", lane_find(l, 5), -1)
+    eq("no such card", lane_id(l, 3), 0)
+
+    // Another column's card, 20 high, held over this one.
+    eq("over all", lane_before(l, lane_slot(l, -5, 0), 0), 7)
+    eq("in the first's upper half", lane_before(l, lane_slot(l, 29, 0), 0), 7)
+    eq("in its lower half", lane_before(l, lane_slot(l, 31, 0), 0), 8)
+    eq("under all: at the end", lane_before(l, lane_slot(l, 999, 0), 0), 0)
+    eq("room before the second", lane_place(l, 1, 0, 1, 20), 90)
+    eq("the first is where it was", lane_place(l, 0, 0, 1, 20), 10)
+    eq("room at the end", lane_end(l, 0, 3, 20), 210)
+    eq("and where it is", lane_top(l, 3, 0), 180)
+
+    // The second, held: the third moves up, and the room is for it.
+    eq("closed up", lane_place(l, 2, 8, -1, 0), 60)
+    eq("back in its own place", lane_place(l, 2, 8, 1, 60), 130)
+    eq("the same height", lane_end(l, 8, 1, 60), 180)
+    eq("over the first", lane_slot(l, 10, 8), 0)
+    eq("between them", lane_slot(l, 60, 8), 1)
+    eq("and so before the third", lane_before(l, 1, 8), 9)
+    eq("last", lane_before(l, lane_slot(l, 90, 8), 8), 0)
+    eq("its place's top", lane_top(l, 1, 8), 60)
+
+    // Into view, and only as far as it must.
+    eq("it is in view", lane_reveal(l, 0, 0, 100), 0)
+    eq("up from below", lane_reveal(l, 1, 0, 100), 30)
+    eq("the last", lane_reveal(l, 2, 0, 100), 80)
+    eq("down from above", lane_reveal(l, 0, 80, 100), 0)
+    eq("higher than the view: its top", lane_reveal(l, 1, 0, 50), 50)
+    eq("no such card: where it is", lane_reveal(l, 5, 20, 100), 20)
+
+    eq("a step down", lane_step(l, 0, 1), 1)
+    eq("none past the end", lane_step(l, 2, 1), 2)
+    eq("nor the start", lane_step(l, 0, -1), 0)
+
+    // Four columns in 450, 10 apart: 100 each, at 10, 120, 230 and 340.
+    eq("each", lanes_wide(450, 4, 10), 100)
+    eq("the first's end", lane_across(114, 450, 4, 10), 0)
+    eq("the second's start", lane_across(115, 450, 4, 10), 1)
+    eq("left of all", lane_across(-50, 450, 4, 10), 0)
+    eq("right of all", lane_across(999, 450, 4, 10), 3)
+    eq("no columns", lanes_wide(450, 0, 10), 0)
+
+    // More than it was made with.
+    lane_clear(l)
+    for (i = 1; i <= 100; i++) { lane_add(l, i, 20) }
+    eq("a hundred", lane_count(l), 100)
+    eq("the last of them", lane_id(l, 99), 100)
+    eq("how high", lane_end(l, 0, -1, 0), 3010)
+    lane_set_height(l, 0, 50)
+    eq("one grew", lane_place(l, 1, 0, -1, 0), 70)
+
+    println("lanes: ${passed} passed, ${failed} failed")
+    if failed > 0 { exit(1) }
+}

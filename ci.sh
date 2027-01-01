@@ -79,7 +79,7 @@ fi
 # -------------------------------------------------------------------------
 
 # All examples that must compile in Phase 1.
-EXAMPLES=(datefield_demo dragout_demo aecs_dark_demo disclosure_demo icons_demo pills_demo textpath_demo counter form picker styled system canvas testable calculator context_menu overlay_demo vg_tooltip each_demo rebuild_demo fileicon_demo richtext_demo scrollbg_demo dropon_demo markdown_demo scrollwide_demo keyhandler_demo focus_order_demo focusable_demo selfrebuild_demo scrollcanvas_demo imagefill_demo filedrop_demo barfill_demo listbox_demo table_demo transitions_demo split_demo fixed_scene_resize splitreenter_demo bindings_demo tabs_demo tabsfill_demo scrollbar_demo secondary_demo typography_demo menu rbind_demo typo_demo multiselect_demo selmode_demo dblclick_demo tree_demo tabledeleg_demo weightclamp_demo splithold_demo fillacross_demo fillnest_demo splitfill_demo splitcol_demo splitpins_demo splitask_demo gridfill_demo flexround_demo shortcut_demo polish_demo vlist_demo wshortcut_demo multiwindow_demo timer_demo settle_demo frametick_demo clock_demo keycontext_demo stall_demo background_demo canvasscroll_demo touch_demo canvasover_demo canvasinput_demo canvasclip_demo canvasresetclip_demo styledbg_demo gpuview_demo gpuscene_demo gameinput_demo gpuanim_demo native_view_demo frame_view_demo enginepanel_demo pressmenu_demo panelcanvas_demo resizecb_demo splitcanvas_demo quit_demo panelsize_demo pinsize_demo cssbatch_demo insets_demo blitborrow_demo groupalpha_demo offscreen_hud hoverpaint_demo gradspread_demo placeholder_demo button_content_demo textarea_demo multikey_demo sheet_demo winmenu_demo reorder_demo reorderable_demo overlaytr_demo a11y_demo material_demo themes_demo csssem_demo zen_demo states_demo undo_demo roles_demo command_demo palette_demo popover_demo numberfield_demo toolbar_demo clipboard window_title openurl_demo prompt_demo raise_demo canvasgone_demo glass_demo windowstate_demo titlebar_demo text_line_demo rowlist_demo vgicon_demo device_demo appearance_demo drawnbar_demo submenu_demo settings_demo blend_demo applink_demo)
+EXAMPLES=(datefield_demo dragout_demo aecs_dark_demo disclosure_demo icons_demo pills_demo textpath_demo counter form picker styled system canvas testable calculator context_menu overlay_demo vg_tooltip each_demo rebuild_demo fileicon_demo richtext_demo scrollbg_demo dropon_demo markdown_demo scrollwide_demo keyhandler_demo focus_order_demo focusable_demo selfrebuild_demo scrollcanvas_demo imagefill_demo filedrop_demo barfill_demo listbox_demo table_demo transitions_demo split_demo fixed_scene_resize splitreenter_demo bindings_demo tabs_demo tabsfill_demo scrollbar_demo secondary_demo typography_demo menu rbind_demo typo_demo multiselect_demo selmode_demo dblclick_demo tree_demo tabledeleg_demo weightclamp_demo splithold_demo fillacross_demo fillnest_demo splitfill_demo splitcol_demo splitpins_demo splitask_demo gridfill_demo flexround_demo shortcut_demo polish_demo vlist_demo wshortcut_demo multiwindow_demo timer_demo settle_demo frametick_demo clock_demo keycontext_demo stall_demo background_demo canvasscroll_demo touch_demo canvasover_demo canvasinput_demo canvasclip_demo canvasresetclip_demo styledbg_demo gpuview_demo gpuscene_demo gameinput_demo gpuanim_demo native_view_demo frame_view_demo enginepanel_demo pressmenu_demo panelcanvas_demo resizecb_demo splitcanvas_demo quit_demo panelsize_demo pinsize_demo cssbatch_demo insets_demo blitborrow_demo groupalpha_demo offscreen_hud hoverpaint_demo gradspread_demo placeholder_demo button_content_demo textarea_demo multikey_demo sheet_demo winmenu_demo reorder_demo reorderable_demo overlaytr_demo a11y_demo material_demo themes_demo csssem_demo zen_demo states_demo undo_demo roles_demo command_demo palette_demo popover_demo numberfield_demo toolbar_demo clipboard window_title openurl_demo prompt_demo raise_demo canvasgone_demo glass_demo windowstate_demo titlebar_demo text_line_demo rowlist_demo board_demo vgicon_demo device_demo appearance_demo drawnbar_demo submenu_demo settings_demo blend_demo applink_demo)
 # Examples without a test server — Phase 2 smoke-launches each.
 # calculator and testable are exercised through their HTTP drivers in
 # Phases 3-4, so they are not smoke-tested here.
@@ -576,9 +576,9 @@ done
 # ui.civildate; ui.mdtext, F2.5; from moi: ui.motion, ui.formrules,
 # ui.contrast): modules that import no widget, so their tests link libaether
 # alone. That they link with no backend is itself part of the test.
-PURE_HELPER_TESTS=(test_pagination test_avatar test_civildate test_month test_mdtext test_motion test_formrules test_contrast test_keys test_rowheights)
+PURE_HELPER_TESTS=(test_pagination test_avatar test_civildate test_month test_mdtext test_motion test_formrules test_contrast test_keys test_rowheights test_lanes)
 echo
-echo "=== Phase 0: ui pure helpers (pagination, avatar, civildate, month, mdtext, motion, formrules, contrast, keys, row heights) ==="
+echo "=== Phase 0: ui pure helpers (pagination, avatar, civildate, month, mdtext, motion, formrules, contrast, keys, row heights, lanes) ==="
 for t in "${PURE_HELPER_TESTS[@]}"; do
     src="tests/pure_helpers/${t}.ae"; cfile="build/ph_${t}.c"; bin="build/ph_${t}"
     if ! aetherc --lib "$ROOT" --lib "$ROOT/deps/ae2d" "$src" "$cfile" > "/tmp/ci_ph_${t}.log" 2>&1; then
@@ -2870,6 +2870,9 @@ if [ "$SPEC_OK" -eq 1 ]; then
     ROWLIST_SHEET=1 UI_SPEC=rowlist_demo/spec_rowlist_demo \
     run_server_test "$(EX_BIN rowlist_demo)" \
                     "$SCRIPT_DIR/tests/run_spec.sh" rowlist_demo || FAIL=$((FAIL + 1))
+    UI_SPEC=board_demo/spec_board_demo \
+    run_server_test "$(EX_BIN board_demo)" \
+                    "$SCRIPT_DIR/tests/run_spec.sh" board_demo || FAIL=$((FAIL + 1))
     UI_SPEC=pills_demo/spec_pills_demo \
     run_server_test "$(EX_BIN pills_demo)" \
                     "$SCRIPT_DIR/tests/run_spec.sh" pills_demo || FAIL=$((FAIL + 1))

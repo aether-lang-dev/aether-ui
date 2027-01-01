@@ -1,0 +1,160 @@
+// ui/lanes.ae — where the cards of a board lie, and where one that is moved
+// lands: columns side by side, in each its cards one under the other. It knows
+// no widget. ui.board is drawn by it, and a board of another kind may be.
+//
+// A Lane holds a column's cards from its top: each one's number (the app's, not
+// 0) and height, `gap` apart, the first `gap` down. Everything is in points.
+//
+// From Schevana's sch_lanes (MIT, Copyright (c) 2026 Pavel Uvarov;
+// ui/LICENSE-schevana), to which the moves by a key are added.
+
+exports (Lane, lane_new, lane_clear, lane_add, lane_count, lane_id, lane_height,
+         lane_set_height, lane_place, lane_top, lane_end, lane_slot, lane_before,
+         lane_reveal, lane_find, lane_step, lane_across, lanes_wide)
+
+import std.heap
+import std.intarr (intarr_new_raw, intarr_get_raw, intarr_set_raw, intarr_free)
+
+struct Lane {
+    ids: ptr             // std.intarr, `room` long
+    heights: ptr
+    count: int
+    room: int
+    gap: int
+}
+
+lane_new(gap: int) -> *Lane {
+    l = heap.new(Lane)
+    l.room = 16
+    l.ids = intarr_new_raw(l.room)
+    l.heights = intarr_new_raw(l.room)
+    l.count = 0
+    l.gap = gap
+    return l
+}
+
+lane_clear(l: *Lane) { l.count = 0 }
+
+lane_add(l: *Lane, id: int, height: int) {
+    if l.count == l.room {
+        ids = intarr_new_raw(l.room * 2)
+        heights = intarr_new_raw(l.room * 2)
+        for (i = 0; i < l.count; i++) {
+            intarr_set_raw(ids, i, lane_id(l, i))
+            intarr_set_raw(heights, i, lane_height(l, i))
+        }
+        intarr_free(l.ids)
+        intarr_free(l.heights)
+        l.ids = ids
+        l.heights = heights
+        l.room = l.room * 2
+    }
+    intarr_set_raw(l.ids, l.count, id)
+    intarr_set_raw(l.heights, l.count, height)
+    l.count = l.count + 1
+}
+
+lane_count(l: *Lane) -> int { return l.count }
+lane_id(l: *Lane, i: int) -> int { return if i < 0 || i >= l.count { 0 } else { intarr_get_raw(l.ids, i) } }
+lane_height(l: *Lane, i: int) -> int { return intarr_get_raw(l.heights, i) }
+lane_set_height(l: *Lane, i: int, height: int) { intarr_set_raw(l.heights, i, height) }
+
+// Which card of the lane that is, from 0, or -1.
+lane_find(l: *Lane, id: int) -> int {
+    for (i = 0; i < l.count; i++) { if intarr_get_raw(l.ids, i) == id { return i } }
+    return -1
+}
+
+// The top of card i as the lane is shown: without the card `without` (0 for
+// none), which is being moved, and with room `high` for it at place `slot` of
+// the others (-1 for none).
+lane_place(l: *Lane, i: int, without: int, slot: int, high: int) -> int {
+    y = l.gap
+    nth = 0
+    for (k = 0; k < l.count && k <= i; k++) {
+        if lane_id(l, k) != without {
+            if nth == slot { y = y + high + l.gap }
+            if k == i { return y }
+            y = y + lane_height(l, k) + l.gap
+            nth = nth + 1
+        }
+    }
+    if nth == slot { y = y + high + l.gap }
+    return y
+}
+
+// The top of place `slot` among the cards other than `without`.
+lane_top(l: *Lane, slot: int, without: int) -> int {
+    y = l.gap
+    nth = 0
+    for (k = 0; k < l.count; k++) {
+        if lane_id(l, k) != without {
+            if nth == slot { return y }
+            y = y + lane_height(l, k) + l.gap
+            nth = nth + 1
+        }
+    }
+    return y
+}
+
+// How high the whole is, as lane_place has it.
+lane_end(l: *Lane, without: int, slot: int, high: int) -> int {
+    return lane_place(l, l.count, without, slot, high)
+}
+
+// The place of a card let go at y: after those whose middle is above it.
+lane_slot(l: *Lane, y: int, without: int) -> int {
+    top = l.gap
+    nth = 0
+    for (k = 0; k < l.count; k++) {
+        if lane_id(l, k) != without {
+            if top + lane_height(l, k) / 2 > y { return nth }
+            top = top + lane_height(l, k) + l.gap
+            nth = nth + 1
+        }
+    }
+    return nth
+}
+
+// The card that one put at that place goes before, or 0 at the end.
+lane_before(l: *Lane, slot: int, without: int) -> int {
+    nth = 0
+    for (k = 0; k < l.count; k++) {
+        if lane_id(l, k) != without {
+            if nth == slot { return lane_id(l, k) }
+            nth = nth + 1
+        }
+    }
+    return 0
+}
+
+// Where a view `view` high, scrolled to `pos`, goes to have card i in it: no
+// further than it must.
+lane_reveal(l: *Lane, i: int, pos: int, view: int) -> int {
+    if i < 0 || i >= l.count { return pos }
+    top = lane_place(l, i, 0, -1, 0) - l.gap
+    end = top + lane_height(l, i) + 2 * l.gap
+    if top < pos || end - top > view { return top }
+    if end > pos + view { return end - view }
+    return pos
+}
+
+// The card a step up (-1) or down (1) from card i, which stays where it is at
+// either end.
+lane_step(l: *Lane, i: int, by: int) -> int {
+    to = i + by
+    if to < 0 { return 0 }
+    if to >= l.count { return l.count - 1 }
+    return to
+}
+
+// n columns in `w`, `gap` apart and from the edges: how wide each is.
+lanes_wide(w: int, n: int, gap: int) -> int { return if n < 1 { 0 } else { (w - (n + 1) * gap) / n } }
+
+// The column at x, or the nearest: a card moved past the last still has one.
+lane_across(x: int, w: int, n: int, gap: int) -> int {
+    each_ = lanes_wide(w, n, gap) + gap
+    i = if each_ < 1 { 0 } else { (x - gap / 2) / each_ }
+    if i < 0 || x < 0 { return 0 }
+    return if i >= n { n - 1 } else { i }
+}

@@ -1,0 +1,662 @@
+// ui/board.ae — a board: columns side by side with cards in them, which a person
+// drags from one to another or moves by the keyboard.
+//
+//   tasks = board() callback |id: int, card: Widget, wide: int| {
+//       text_wrapped(card as int, title_of(id), wide)
+//       a11y_label(card, title_of(id))
+//   }
+//   style_weight(tasks, 1)
+//   todo = board_column(tasks, "To do", "Add a task")
+//   done = board_column(tasks, "Done", "")            // no + on this one
+//   board_cards(tasks, todo, ids_of(todo))
+//   on_drop(tasks) callback |id: int, column: int, before: int| {
+//       move_task(id, column, before)                 // then show what there is
+//       board_cards(tasks, todo, ids_of(todo))
+//       board_cards(tasks, done, ids_of(done))
+//   }
+//
+// The callback fills a card, a vstack with `wide` points for what is in it; the
+// board draws its ground and edge. Cards are the app's numbers, any but 0, and
+// columns are numbered from 0 as they are made.
+//
+// The board changes nothing of the app's. It says what a person did, and shows
+// what board_cards gives it, which keeps the cards it has and makes the new ones:
+//
+//   on_choose(b) callback |id| { … }                  a press, or an arrow key
+//   on_edit(b) callback |id| { … }                    a double click, or Return
+//   on_add(b) callback |column| { … }                 its +
+//   on_drop(b) callback |id, column, before| { … }    before which card, 0: the end
+//   on_menu(b) callback |id, card, x, y| { … }        a right click, or the menu
+//                                 key: menu_popup_at(menu, card, x, y)
+//   board_choose(b, id)           one chosen and in view (0: none); no callback
+//   board_chosen(b)
+//   board_changed(b, id)          what is in the card is another: made again
+//   board_restyle(b)              after another sheet, or light turned dark
+//
+// The keyboard: Tab comes to the chosen card, the arrows go to the next, over to
+// another column too, Home and End to a column's ends; with Ctrl, Alt or Command
+// held they move the card itself. Escape drops a card being dragged back where it
+// was. Each column scrolls by itself, and while a card is held near its end.
+//
+// What it does follows Schevana's board (MIT, Copyright (c) 2026 Pavel Uvarov;
+// ui/LICENSE-schevana); where things are is ui.lanes'. Every card is a widget, so
+// it is for hundreds of cards, not for tens of thousands.
+
+exports (board, board_column, board_cards, board_choose, board_chosen,
+         board_changed, board_restyle, on_choose, on_edit, on_add, on_drop, on_menu)
+
+import ui (Widget, NO_WIDGET, hstack, vstack, zstack, text, btn, spacer, scrollview,
+    scrollview_scroll_to, scrollview_pos, scrollview_range, scrollview_on_scroll,
+    set_text, style_width, style_height, style_weight, style_bg_color,
+    style_text_color, style_font_bold, style_border, style_corner_radius,
+    edge_insets, set_hidden, zstack_place, zstack_raise, click_through,
+    remove_child, on_layout, on_drag, drag_cancelled, on_hover, on_double_click,
+    on_secondary_click, on_key, key_claim, set_focusable, focus, focused_widget,
+    widget_rect, timer, timer_cancel, a11y_role, a11y_next_role, a11y_label,
+    a11y_announce, is_dark_mode, sheet_color)
+import ui.lanes (*)
+import std.heap
+import std.list
+import std.string
+
+const GAP: int = 8           // between cards, and between columns
+const INSET: int = 10        // in a card, its edge with it
+const AWAY: int = -20000     // where nothing is seen
+const DRAGS_FROM: int = 4    // a press that has moved this far drags the card
+const NEAR: int = 28         // this near a column's end, a held card scrolls it
+
+struct Column {
+    b: *Board
+    nth: int
+    title: string
+    lane: *Lane
+    cards: ptr           // a Card for each of the lane's, in its order
+    box: Widget
+    head: Widget
+    count: Widget
+    scroll: Widget
+    sheet: Widget
+    gap: Widget          // where the held card would go
+}
+struct Card {
+    id: int
+    w: Widget
+}
+struct Board {
+    box: Widget
+    over: Widget         // what the held card is drawn on
+    row: Widget
+    columns: ptr
+    wide: int            // a card's width, once known
+    chosen: int
+    stop: int            // the card that Tab comes to
+    chase: int           // one to have in view when its place is known
+    refocus: int         // one to have the focus when it is made
+    held: int
+    moving: bool
+    shade: Widget        // the held card, as it is dragged
+    press_x: int         // in the board
+    press_y: int
+    at_x: int
+    at_y: int
+    grip_x: int          // in the card
+    grip_y: int
+    target: int
+    slot: int
+    again: int           // a card to be made again once it is let go
+    ticking: int
+    ground: int
+    ink: int
+    fill: int
+    draw: fn
+    choose: fn
+    edit: fn
+    add: fn
+    drop: fn
+    menu: fn
+}
+
+var _boards: ptr = null
+
+_of(box: Widget) -> *Board {
+    n = if _boards == null { 0 } else { list.size(_boards) }
+    for (i = 0; i < n; i++) {
+        it, _e = list.get(_boards, i)
+        if (it as *Board).box == box { return it as *Board }
+    }
+    return null
+}
+_columns(b: *Board) -> int { return list.size(b.columns) }
+_column(b: *Board, i: int) -> *Column {
+    it, _e = list.get(b.columns, i)
+    return it as *Column
+}
+_card(c: *Column, i: int) -> *Card {
+    it, _e = list.get(c.cards, i)
+    return it as *Card
+}
+
+board(_ctx: ptr, draw: @keep fn) -> Widget {
+    b = heap.new(Board)
+    b.columns = list.new()
+    b.wide = 0
+    b.chosen = 0
+    b.stop = 0
+    b.chase = 0
+    b.refocus = 0
+    b.held = 0
+    b.moving = false
+    b.shade = NO_WIDGET
+    b.target = 0
+    b.slot = -1
+    b.again = 0
+    b.ticking = 0
+    b.draw = draw
+    b.choose = |_id: int| { _nothing() }
+    b.edit = |_id: int| { _nothing() }
+    b.add = |_c: int| { _nothing() }
+    b.drop = |_id: int, _c: int, _before: int| { _nothing() }
+    b.menu = |_id: int, _w: Widget, _x: float, _y: float| { _nothing() }
+    _colours(b)
+    b.box = vstack(_ctx, 0)
+    b.over = zstack(b.box as int)
+    style_weight(b.over, 1)
+    b.row = hstack(b.over as int, GAP)
+    edge_insets(b.row, GAP as float, GAP as float, GAP as float, GAP as float)
+    if _boards == null { _boards = list.new() }
+    _ = list.add(_boards, b as ptr)
+    on_key(b.box, |k: string, m: int| { _key(b, k, m) })
+    return b.box
+}
+_nothing() { }
+
+on_choose(box: Widget, cb: @keep fn) { b = _of(box); if b != null { b.choose = cb } }
+on_edit(box: Widget, cb: @keep fn) { b = _of(box); if b != null { b.edit = cb } }
+on_add(box: Widget, cb: @keep fn) { b = _of(box); if b != null { b.add = cb } }
+on_drop(box: Widget, cb: @keep fn) { b = _of(box); if b != null { b.drop = cb } }
+on_menu(box: Widget, cb: @keep fn) { b = _of(box); if b != null { b.menu = cb } }
+
+// A column more, with a + that says `add` to a screen reader ("": without one).
+// Which it is, from 0.
+board_column(box: Widget, title: string, add: string) -> int {
+    b = _of(box)
+    if b == null { return -1 }
+    c = heap.new(Column)
+    c.b = b
+    c.nth = _columns(b)
+    c.title = string.copy(title)
+    c.lane = lane_new(GAP)
+    c.cards = list.new()
+    c.box = vstack(b.row as int, 0)
+    style_weight(c.box, 1)
+    style_corner_radius(c.box, 8.0)
+    top = hstack(c.box as int, 6)
+    edge_insets(top, 4.0, 8.0, 0.0, 10.0)
+    style_height(top, 36)   // as high without a + as with one
+    c.head = text(top as int, title)
+    style_font_bold(c.head)
+    c.count = text(top as int, "0")
+    spacer(top as int)
+    if string.length(add) > 0 {
+        nth = c.nth
+        plus = btn(top as int, "+", || { f = b.add; call(f, nth) })
+        a11y_label(plus, "${add}: ${title}")
+    }
+    c.scroll = scrollview(c.box as int)
+    style_weight(c.scroll, 1)
+    a11y_next_role("list")
+    inner = vstack(c.scroll as int, 0)
+    a11y_role(inner, "list")
+    a11y_label(inner, title)
+    c.sheet = zstack(inner as int)
+    c.gap = vstack(c.sheet as int, 0)
+    a11y_role(c.gap, "none")
+    style_corner_radius(c.gap, 8.0)
+    zstack_place(c.gap, AWAY, 0)
+    _ = list.add(b.columns, c as ptr)
+    _paint_column(c)
+    on_layout(inner, |w: int, _h: int| {
+        wide = w - 2 * GAP
+        if c.nth == 0 && wide > 0 && wide != b.wide { b.wide = wide; _remake(b) }
+    })
+    scrollview_on_scroll(c.scroll, |_pos: int, _range: int| { _chase(b) })
+    return c.nth
+}
+
+// The cards of a column, in their order.
+board_cards(box: Widget, column: int, ids: int[]) {
+    b = _of(box)
+    if b == null || column < 0 || column >= _columns(b) { return }
+    c = _column(b, column)
+    had = focused_widget()
+    old = c.cards
+    c.cards = list.new()
+    was = c.lane
+    c.lane = lane_new(GAP)
+    for id in ids {
+        k = lane_find(was, id)
+        if k >= 0 {
+            it, _e = list.get(old, k)
+            _ = list.add(c.cards, it)
+            lane_add(c.lane, id, lane_height(was, k))
+        } else {
+            _ = list.add(c.cards, _make(c, id) as ptr)
+            lane_add(c.lane, id, 0)
+        }
+    }
+    for (k = 0; k < lane_count(was); k++) {
+        id = lane_id(was, k)
+        if lane_find(c.lane, id) < 0 {
+            it, _e = list.get(old, k)
+            w = (it as *Card).w
+            if w == had { b.refocus = id }
+            if b.held == id { _let_go(b) }
+            remove_child(c.sheet, w)
+        }
+    }
+    // The order Tab and a screen reader go in is that of the sheet's children.
+    same = lane_count(was) <= lane_count(c.lane)
+    for (k = 0; k < lane_count(was) && same; k++) { if lane_id(was, k) != lane_id(c.lane, k) { same = false } }
+    if !same { for (k = 0; k < lane_count(c.lane); k++) { zstack_raise(_card(c, k).w) } }
+    list.free(old)
+    set_text(c.count, "${ids.len}")
+    a11y_label(c.count, "${ids.len}")
+    _show(b)
+    _rove(b)
+    at, k = _find(b, b.refocus)
+    if at == column && b.refocus != 0 {
+        focus(_card(c, k).w)
+        b.refocus = 0
+    }
+}
+
+board_chosen(box: Widget) -> int { b = _of(box); return if b == null { 0 } else { b.chosen } }
+board_choose(box: Widget, id: int) {
+    b = _of(box)
+    if b != null { _choose(b, id) }
+}
+board_changed(box: Widget, id: int) {
+    b = _of(box)
+    if b == null { return }
+    if b.held == id { b.again = id; return }
+    at, k = _find(b, id)
+    if at < 0 { return }
+    c = _column(b, at)
+    card = _card(c, k)
+    had = card.w == focused_widget()
+    remove_child(c.sheet, card.w)
+    card.w = _widget(c, id)
+    for (i = k + 1; i < lane_count(c.lane); i++) { zstack_raise(_card(c, i).w) }
+    _show(b)
+    _rove(b)
+    if had { focus(card.w) }
+}
+board_restyle(box: Widget) {
+    b = _of(box)
+    if b == null { return }
+    _colours(b)
+    for (i = 0; i < _columns(b); i++) { _paint_column(_column(b, i)) }
+    _remake(b)
+}
+
+// Which column a card is in, and where in it, from 0; -1 for neither.
+_find(b: *Board, id: int) -> (int, int) {
+    if id != 0 {
+        for (i = 0; i < _columns(b); i++) {
+            k = lane_find(_column(b, i).lane, id)
+            if k >= 0 { return i, k }
+        }
+    }
+    return -1, -1
+}
+_widget_of(b: *Board, id: int) -> Widget {
+    at, k = _find(b, id)
+    return if at < 0 { NO_WIDGET } else { _card(_column(b, at), k).w }
+}
+
+// ---- how it looks
+
+_rgb(c: int) -> (float, float, float) {
+    return ((c >> 16) & 255) / 255.0, ((c >> 8) & 255) / 255.0, (c & 255) / 255.0
+}
+_ground(w: Widget, c: int) { r, g, b = _rgb(c); style_bg_color(w, r, g, b, 1.0) }
+_ink(w: Widget, c: int) { r, g, b = _rgb(c); style_text_color(w, r, g, b) }
+_edge(w: Widget, c: int) { r, g, b = _rgb(c); style_border(w, 2.0, r, g, b) }
+// a's and b's colour, `part` in 100 of the way from a.
+_between(a: int, b: int, part: int) -> int {
+    out = 0
+    for (s = 16; s >= 0; s -= 8) {
+        x = (a >> s) & 255
+        out = out | ((x + (((b >> s) & 255) - x) * part / 100) << s)
+    }
+    return out
+}
+_said(first: int, or_else: int) -> int { return if first >= 0 { first } else { or_else } }
+_colours(b: *Board) {
+    dark = is_dark_mode() == 1
+    b.ground = _said(sheet_color("container", "bg"), _said(sheet_color("root", "bg"), if dark { 0x2A2A2D } else { 0xFFFFFF }))
+    b.ink = _said(sheet_color("root", "color"), if dark { 0xF0F0F2 } else { 0x1C1C1E })
+    b.fill = _said(sheet_color("button", "bg"), 0x1F66D0)
+}
+_paint_column(c: *Column) {
+    b = c.b
+    _ground(c.box, _between(b.ground, b.ink, 6))
+    _ink(c.head, b.ink)
+    _ink(c.count, _between(b.ground, b.ink, 62))
+    _ground(c.gap, _between(b.ground, b.ink, 14))
+}
+_edge_of(b: *Board, id: int, w: Widget, under: bool) {
+    _edge(w, if id == b.chosen { b.fill } else if under { _between(b.ground, b.ink, 40) } else { _between(b.ground, b.ink, 18) })
+}
+
+// A card's widget, on `into`, with what the app puts in it.
+_drawn(b: *Board, into: Widget, id: int) -> Widget {
+    a11y_next_role("listitem")
+    w = vstack(into as int, 4)
+    a11y_role(w, "listitem")
+    if b.wide > 0 { style_width(w, b.wide) }
+    edge_insets(w, INSET as float, INSET as float, INSET as float, INSET as float)
+    _ground(w, b.ground)
+    style_corner_radius(w, 8.0)
+    _edge_of(b, id, w, false)
+    draw = b.draw
+    call(draw, id, w, if b.wide > 0 { b.wide - 2 * INSET } else { 200 })
+    return w
+}
+_make(c: *Column, id: int) -> *Card {
+    card = heap.new(Card)
+    card.id = id
+    card.w = _widget(c, id)
+    return card
+}
+_widget(c: *Column, id: int) -> Widget {
+    b = c.b
+    w = _drawn(b, c.sheet, id)
+    zstack_place(w, AWAY, 0)
+    on_layout(w, |_w: int, h: int| {
+        k = lane_find(c.lane, id)
+        if k >= 0 && _card(c, k).w == w && lane_height(c.lane, k) != h {
+            lane_set_height(c.lane, k, h)
+            _show(b)
+        }
+    })
+    on_drag(w, |phase: int, x: float, y: float| { _dragged(b, id, phase, x as int, y as int) })
+    on_double_click(w, || { f = b.edit; call(f, id) })
+    on_secondary_click(w, |x: float, y: float| {
+        _chosen_by_person(b, id)
+        f = b.menu
+        call(f, id, w, x, y)
+    })
+    on_hover(w, |inside: int| { _edge_of(b, id, w, inside == 1) })
+    return w
+}
+
+// Every card made again: another width, or other colours.
+_remake(b: *Board) {
+    _let_go(b)
+    had = focused_widget()
+    for (i = 0; i < _columns(b); i++) {
+        c = _column(b, i)
+        for (k = 0; k < lane_count(c.lane); k++) {
+            card = _card(c, k)
+            if card.w == had { b.refocus = card.id }
+            remove_child(c.sheet, card.w)
+            card.w = _widget(c, card.id)
+            lane_set_height(c.lane, k, 0)
+        }
+    }
+    _show(b)
+    _rove(b)
+    if b.refocus != 0 {
+        w = _widget_of(b, b.refocus)
+        b.refocus = 0
+        if w != NO_WIDGET { focus(w) }
+    }
+}
+
+// Each card where it is now, and the room for the one that is held.
+_show(b: *Board) {
+    gone = if b.moving { b.held } else { 0 }
+    high = _held_height(b)
+    for (i = 0; i < _columns(b); i++) {
+        c = _column(b, i)
+        slot = if b.moving && i == b.target { b.slot } else { -1 }
+        for (k = 0; k < lane_count(c.lane); k++) {
+            id = lane_id(c.lane, k)
+            // One whose height is not known yet is not shown: the next layout.
+            unseen = id == gone || lane_height(c.lane, k) == 0
+            zstack_place(_card(c, k).w, if unseen { AWAY } else { GAP }, lane_place(c.lane, k, gone, slot, high))
+        }
+        if slot >= 0 {
+            style_width(c.gap, b.wide)
+            style_height(c.gap, high)
+            zstack_place(c.gap, GAP, lane_top(c.lane, slot, gone))
+        } else { zstack_place(c.gap, AWAY, 0) }
+        style_height(c.sheet, lane_end(c.lane, gone, slot, high))
+    }
+    _chase(b)
+}
+_held_height(b: *Board) -> int {
+    at, k = _find(b, b.held)
+    return if at < 0 { 0 } else { lane_height(_column(b, at).lane, k) }
+}
+
+// The card that is wanted in view, once the column can go there.
+_chase(b: *Board) {
+    if b.chase == 0 || b.moving { return }
+    at, k = _find(b, b.chase)
+    if at < 0 { return }
+    c = _column(b, at)
+    for (i = 0; i <= k; i++) { if lane_height(c.lane, i) == 0 { return } }
+    _x, _y, _w, view = widget_rect(c.scroll)
+    if view < 1 { return }
+    pos = scrollview_pos(c.scroll)
+    to = lane_reveal(c.lane, k, pos, view)
+    if to > scrollview_range(c.scroll) { return }
+    b.chase = 0
+    if to != pos { scrollview_scroll_to(c.scroll, to) }
+}
+
+// ---- which one
+
+_choose(b: *Board, id: int) {
+    was = b.chosen
+    b.chosen = id
+    if was != id {
+        w = _widget_of(b, was)
+        if w != NO_WIDGET { _edge_of(b, was, w, false) }
+        w = _widget_of(b, id)
+        if w != NO_WIDGET { _edge_of(b, id, w, false) }
+    }
+    if id != 0 { b.chase = id; _rove(b); _chase(b) }
+}
+_chosen_by_person(b: *Board, id: int) {
+    was = b.chosen
+    _choose(b, id)
+    if was != id {
+        f = b.choose
+        call(f, id)
+    }
+}
+// One card that Tab comes to: the chosen one, or the first there is.
+_rove(b: *Board) {
+    at, _k = _find(b, b.chosen)
+    stop = if at >= 0 { b.chosen } else { 0 }
+    for (i = 0; i < _columns(b) && stop == 0; i++) { stop = lane_id(_column(b, i).lane, 0) }
+    b.stop = stop
+    for (i = 0; i < _columns(b); i++) {
+        c = _column(b, i)
+        for (k = 0; k < lane_count(c.lane); k++) {
+            set_focusable(_card(c, k).w, if lane_id(c.lane, k) == stop { 1 } else { 0 })
+        }
+    }
+}
+
+// ---- the keyboard
+
+const MOVES: int = 14    // Ctrl, Alt or Command
+
+_key(b: *Board, k: string, m: int) {
+    if b.held != 0 {
+        if string.equals(k, "Escape") == 1 { key_claim(); _let_go(b) }
+        return
+    }
+    at, i = _find(b, b.stop)
+    if at < 0 || _card(_column(b, at), i).w != focused_widget() { return }
+    l = _column(b, at).lane
+    down = if string.equals(k, "Down") == 1 { 1 } else if string.equals(k, "Up") == 1 { -1 } else { 0 }
+    side = if string.equals(k, "Right") == 1 { 1 } else if string.equals(k, "Left") == 1 { -1 } else { 0 }
+    if string.equals(k, "Home") == 1 { down = -l.count }
+    if string.equals(k, "End") == 1 { down = l.count }
+    if down != 0 {
+        key_claim()
+        to = lane_step(l, i, down)
+        if to == i { return }
+        if (m & MOVES) != 0 { _move(b, b.stop, at, to) } else { _go(b, lane_id(l, to)) }
+        return
+    }
+    if side != 0 {
+        key_claim()
+        if (m & MOVES) != 0 {
+            if at + side < 0 || at + side >= _columns(b) { return }
+            n = lane_count(_column(b, at + side).lane)
+            _move(b, b.stop, at + side, if i < n { i } else { n })
+            return
+        }
+        // The next column with a card in it.
+        for (c = at + side; c >= 0 && c < _columns(b); c = c + side) {
+            there = _column(b, c).lane
+            if there.count > 0 {
+                _go(b, lane_id(there, if i < there.count { i } else { there.count - 1 }))
+                return
+            }
+        }
+        return
+    }
+    if string.equals(k, "Return") == 1 || string.equals(k, "KP_Enter") == 1 {
+        key_claim()
+        f = b.edit
+        call(f, b.stop)
+        return
+    }
+    if string.equals(k, "Menu") == 1 || (string.equals(k, "F10") == 1 && (m & 1) != 0) {
+        key_claim()
+        id = b.stop
+        _chosen_by_person(b, id)
+        f = b.menu
+        call(f, id, _widget_of(b, id), INSET as float, INSET as float)
+    }
+}
+_go(b: *Board, id: int) {
+    _chosen_by_person(b, id)
+    w = _widget_of(b, id)
+    if w != NO_WIDGET { focus(w) }
+}
+// The app is told of the move; what it then shows has the focus on the card and
+// the card in view, and a screen reader hears where it is.
+_move(b: *Board, id: int, column: int, slot: int) {
+    b.refocus = id
+    b.chase = id
+    f = b.drop
+    call(f, id, column, lane_before(_column(b, column).lane, slot, id))
+    at, k = _find(b, id)
+    if at < 0 { return }
+    b.chase = id
+    _chase(b)
+    c = _column(b, at)
+    w = _card(c, k).w
+    if focused_widget() != w { focus(w) }
+    b.refocus = 0
+    a11y_announce(w, "${c.title}, ${k + 1}/${c.lane.count}")
+}
+
+// ---- the drag
+
+_dragged(b: *Board, id: int, phase: int, x: int, y: int) {
+    if phase == 0 {
+        w = _widget_of(b, id)
+        if w == NO_WIDGET { return }
+        cx, cy, _cw, _ch = widget_rect(w)
+        bx, by, _bw, _bh = widget_rect(b.over)
+        b.held = id
+        b.moving = false
+        b.grip_x = x
+        b.grip_y = y
+        b.press_x = cx - bx + x
+        b.press_y = cy - by + y
+        _chosen_by_person(b, id)
+        focus(_widget_of(b, id))
+        return
+    }
+    if b.held != id { return }
+    b.at_x = b.press_x + x
+    b.at_y = b.press_y + y
+    if phase == 1 {
+        if !b.moving {
+            if x < DRAGS_FROM && x > -DRAGS_FROM && y < DRAGS_FROM && y > -DRAGS_FROM { return }
+            b.moving = true
+            b.shade = _drawn(b, b.over, id)
+            a11y_role(b.shade, "none")
+            click_through(b.shade, 1)
+            b.ticking = timer(30, || { _near_an_end(b) })
+        }
+        _held_over(b)
+        return
+    }
+    moved = b.moving && drag_cancelled() == 0
+    to = b.target
+    _bx, _by, bw, bh = widget_rect(b.over)
+    inside = b.at_x >= 0 && b.at_x < bw && b.at_y >= 0 && b.at_y < bh
+    if moved { _held_over(b) }
+    to = b.target
+    slot = b.slot
+    _let_go(b)
+    if !moved || !inside { return }
+    at, k = _find(b, id)
+    if at < 0 || (at == to && slot == k) { return }
+    b.refocus = id
+    f = b.drop
+    call(f, id, to, lane_before(_column(b, to).lane, slot, id))
+    b.refocus = 0
+}
+
+// Where the held card is drawn, and where it would go.
+_held_over(b: *Board) {
+    _bx, by, bw, _bh = widget_rect(b.over)
+    zstack_place(b.shade, b.at_x - b.grip_x, b.at_y - b.grip_y)
+    b.target = lane_across(b.at_x, bw, _columns(b), GAP)
+    c = _column(b, b.target)
+    _sx, sy, _sw, _sh = widget_rect(c.sheet)
+    b.slot = lane_slot(c.lane, by + b.at_y - sy, b.held)
+    _show(b)
+}
+_near_an_end(b: *Board) {
+    if !b.moving { return }
+    c = _column(b, b.target)
+    _bx, by, _bw, _bh = widget_rect(b.over)
+    _sx, sy, _sw, sh = widget_rect(c.scroll)
+    y = by + b.at_y - sy
+    step = if y < NEAR { -8 } else if y > sh - NEAR { 8 } else { 0 }
+    if step == 0 { return }
+    pos = scrollview_pos(c.scroll)
+    to = pos + step
+    if to < 0 { to = 0 }
+    if to > scrollview_range(c.scroll) { to = scrollview_range(c.scroll) }
+    if to == pos { return }
+    scrollview_scroll_to(c.scroll, to)
+    _held_over(b)
+}
+// The held card back in its column, and what is there shown as it is.
+_let_go(b: *Board) {
+    if b.held == 0 { return }
+    b.held = 0
+    b.moving = false
+    if b.ticking != 0 { timer_cancel(b.ticking); b.ticking = 0 }
+    if b.shade != NO_WIDGET { remove_child(b.over, b.shade); b.shade = NO_WIDGET }
+    _show(b)
+    if b.again != 0 {
+        id = b.again
+        b.again = 0
+        board_changed(b.box, id)
+    }
+}

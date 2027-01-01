@@ -1,0 +1,85 @@
+// board_demo — ui.board: cards in columns, dragged from one to another or moved
+// by the keyboard (Ctrl, Alt or Command with the arrows). The app keeps which
+// card is where; the board says what was done and shows what it is given.
+import ui
+import ui (Widget, window, vstack, text, text_wrapped, bind_text, style_weight, ui_state_s, ui_set_s,
+    a11y_label, enable_test_server)
+import ui.board (*)
+import std.heap
+import std.os (os_getenv)
+
+const JOBS: int = 10
+const TITLES[] = ["Draw the map", "Mend the gate, and while there see whether the post will stand another winter",
+        "Order seed", "Call the vet", "Paint the shed", "Clear the gutter", "Sharpen the saw",
+        "Write to Ada about the spring market and what we could bring to it", "Count the jars", "Fix the lamp"]
+
+struct Farm {
+    where: int[]         // card i + 1's column
+    order: int[]         // the cards, each column's in this order
+    shown: Widget
+}
+
+// The cards of a column.
+in_column(f: *Farm, c: int) -> int[] {
+    out = make([]int, 0)
+    for id in f.order { if f.where[id - 1] == c { out.push(id) } }
+    return out
+}
+show(f: *Farm) { for (c = 0; c < 3; c++) { board_cards(f.shown, c, in_column(f, c)) } }
+
+// Card `id` into column c, before another or (0) last.
+move(f: *Farm, id: int, c: int, before: int) {
+    out = make([]int, 0)
+    for it in f.order {
+        if it == before { out.push(id) }
+        if it != id { out.push(it) }
+    }
+    if before == 0 { out.push(id) }
+    f.order = out
+    f.where[id - 1] = c
+}
+
+title_of(f: *Farm, id: int) -> string {
+    return if id <= JOBS { TITLES[id - 1] } else { "Another thing (${id})" }
+}
+
+main() {
+    f = heap.new(Farm)
+    f.where = make([]int, 0)
+    f.order = make([]int, 0)
+    for (i = 0; i < JOBS; i++) { f.where.push(if i < 7 { 0 } else { 1 }); f.order.push(i + 1) }
+    said = ui_state_s("")
+
+    window("Board", 760, 420) {
+        vstack(6) {
+            f.shown = board() callback |id: int, card: Widget, wide: int| {
+                text_wrapped(card as int, title_of(f, id), wide)
+                a11y_label(card, title_of(f, id))
+            }
+            style_weight(f.shown, 1)
+            board_column(f.shown, "To do", "Add a job")
+            board_column(f.shown, "Doing", "Add a job")
+            board_column(f.shown, "Done", "")
+            show(f)
+
+            on_choose(f.shown) callback |id: int| { ui_set_s(said, "chose ${id}") }
+            on_edit(f.shown) callback |id: int| { ui_set_s(said, "edit ${id}") }
+            on_menu(f.shown) callback |id: int, _card: Widget, _x: float, _y: float| { ui_set_s(said, "menu of ${id}") }
+            on_add(f.shown) callback |column: int| {
+                f.where.push(column)
+                id = f.where.len
+                f.order.push(id)
+                show(f)
+                board_choose(f.shown, id)
+                ui_set_s(said, "added ${id} to ${column}")
+            }
+            on_drop(f.shown) callback |id: int, column: int, before: int| {
+                move(f, id, column, before)
+                show(f)
+                ui_set_s(said, "moved ${id} to ${column} before ${before}")
+            }
+            bind_text(text(""), said)
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}
