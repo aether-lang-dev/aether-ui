@@ -1,0 +1,35 @@
+// spec_inspector.ae -- the inspector, looking at semantics_demo (which says
+// some things wrong, SEMANTICS_WRONG=1): what is drawn on the other app's
+// canvas is listed under it, and what is wrong there is marked.
+import std.spec
+import uidriver
+import std.string
+
+lists(row: string) -> bool { return uidriver.widget_id_by_text(row) > 0 }
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    uidriver.press("button", "Refresh")
+    sleep(1500)
+    b = uidriver.get_body("/widgets")
+
+    spec.describe(fw, "the inspector, on an app that draws its controls") {
+        spec.it("counts what it found") callback {
+            spec.assert_true(string.contains(b, "11 things drawn on canvases, 5 problems") != 0, "eleven things, five wrong")
+        }
+        spec.it("lists what is drawn, under its canvas") callback {
+            spec.assert_true(lists("            scroll \"Tasks\""), "the list")
+            spec.assert_true(lists("                checkbox \"Walk\"  not checked"), "what is in it, further in")
+            spec.assert_true(lists("                checkbox \"Write\"  checked"), "ticked")
+            spec.assert_true(lists("                checkbox \"Call\"  not checked  (out of view)"), "scrolled away")
+            spec.assert_true(lists("            textbox \"Password\"  protected"), "a password, and not what it is")
+        }
+        spec.it("marks a control with no name") callback {
+            spec.assert_true(lists("            ! used twice  ! a button with no name  button \"\""), "the nameless button")
+            spec.assert_true(lists("            slider \"Volume\"  = 40 %"), "and not the slider that has its id")
+            spec.assert_true(string.contains(b, "no role is called knob") != 0, "and a role nobody knows")
+        }
+    }
+    return spec.run_summary(fw)
+}

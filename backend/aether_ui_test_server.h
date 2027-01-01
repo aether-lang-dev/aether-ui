@@ -272,6 +272,13 @@ void aether_ui_test_server_start(int port, const AetherDriverHooks* hooks);
 // each flush while the server runs (wanted() says whether it does).
 int  aether_ui_canvas_nodes_wanted(void);
 void aether_ui_canvas_nodes_publish(int canvas_id, const char* json);
+// What the things drawn on canvases are (ui/semantics.ae). The reader is a
+// boxed closure |what, canvas, a, b, c| the server asks, on the UI thread, and
+// that answers, before it returns, with a status and a JSON body: what 1 is a
+// canvas's list, 2 an action (a the id, b the action, c its value), 3 those
+// of a role a and a name b on any canvas (a JSON array with no brackets).
+void aether_ui_semantics_reader(void* boxed_closure);
+void aether_ui_semantics_answer(int status, const char* json);
 
 // Banner + seal management. Implemented in aether_ui_test_server.c and
 // callable from backends that need to query sealed state (e.g., when

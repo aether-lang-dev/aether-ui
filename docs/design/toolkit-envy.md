@@ -1378,6 +1378,11 @@ hand-written per-backend paths (`docs/design/accessibility.md`). The drawn
 half — canvases, vg scenes, `chromed` faces, any future C3 stamp — has no
 nodes at all.
 
+**Done for tests, not yet for screen readers:** `ui.canvas_semantics` and the
+driver's `/find` ([accessibility.md](accessibility.md)). The list is `ui`'s and
+not vg's, since a canvas drawn without vg needs it as much, and every host of vg
+would have to answer for it. What follows is how the platform half was seen.
+
 **Shape.** The vg layer emits flat semantics nodes `{id, parent, role, name,
 value, bounds, actions}` in Aether, above the ABI; each backend gains one
 call that publishes a canvas's nodes as the platform's *virtual children*.

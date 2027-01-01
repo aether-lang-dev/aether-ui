@@ -1,0 +1,472 @@
+// ui/semantics.ae — what the things drawn on a canvas are: a button called
+// Save, a checkbox that is ticked, and where each is. These are the words an
+// app says it in, inside ui.canvas_semantics (which see), and the list they
+// make: what is wrong with it, and how it is written out.
+//
+// An entry is made in the block of the one it is in, and the words in its own
+// block say the rest of it:
+//
+//   semantics(all, "walk", "group", "Walk") {
+//       semantics_bounds(16.0, 120.0, 328.0, 84.0)
+//       semantics("walk/done", "checkbox", "Walk") {
+//           semantics_bounds(48.0, 155.0, 20.0, 20.0)
+//           semantics_state("checked", 1)
+//           semantics_takes("press")
+//       }
+//   }
+//
+// Given a handle they do the same with no block: w = semantics(all, …), then
+// semantics_bounds(w, …), and semantics(w, …) for one that is in it.
+
+exports (semantics, semantics_description, semantics_value, semantics_range, semantics_state,
+         semantics_place, semantics_bounds, semantics_visible, semantics_takes,
+         SemList, sem_list_new, sem_list_free, sem_list_root, sem_list_clip,
+         sem_list_entries, sem_list_errors, sem_list_hits, sem_list_act, sem_list_size, sem_quoted)
+
+import std.string
+import std.strbuilder
+import std.list
+import std.map
+import std.json
+
+const ROLES[] = ["button", "checkbox", "radio", "switch", "link", "tab", "menuitem", "textbox", "slider",
+    // those above are controls, which need a name; those below hold others
+    "group", "scroll", "list", "listitem", "tablist", "menu", "toolbar", "dialog", "alert", "table", "grid", "row", "gridcell",
+    "heading", "image", "text", "progressbar", "columnheader", "none"]
+const CONTROLS = 9
+const HOLDERS = 22
+const ROLE_COUNT = 28
+const STATES[] = ["focused", "disabled", "selected", "checked", "expanded", "invalid", "protected"]
+const STATE_COUNT = 7
+const DISABLED = 1
+const PROTECTED = 6
+const ACTIONS[] = ["press", "increase", "decrease", "set_value", "scroll", "focus", "expand", "collapse", "show"]
+const ACTION_COUNT = 9
+const SHOW = 8
+
+struct SemList {
+    items: ptr           // a list of *SemItem, in the order they were made
+    root: ptr            // what those in nothing are in
+    clip: int            // whether only this much of the canvas shows
+    cx: float
+    cy: float
+    cw: float
+    ch: float
+    wrong: ptr           // a list of *SemWrong: a word nobody knows
+}
+
+struct SemWrong { at: int, id: string, what: string }
+
+struct SemItem {
+    all: ptr             // the *SemList
+    at: int              // where it is in the list, -1 for the root
+    up: int              // and where the one it is in is
+    id: string
+    role: int
+    name: string
+    about: string
+    value: string
+    states: int[7]       // -1 when it is not one it can have, 0, 1, 2 for mixed
+    actions: int         // a bit for each
+    ranged: int
+    low: float
+    high: float
+    now: float
+    step: float
+    index: int
+    count: int
+    placed: int
+    x: float
+    y: float
+    w: float
+    h: float
+    shown: int           // semantics_visible said how much of it shows
+    sx: float
+    sy: float
+    sw: float
+    sh: float
+}
+
+_place_of(words: string[], n: int, word: string) -> int {
+    for (i = 0; i < n; i++) { if string.equals(words[i], word) == 1 { return i } }
+    return -1
+}
+
+_item(up: int, at: int, id: string, role: int, name: string) -> *SemItem {
+    it = heap.new(SemItem)
+    it.at = at
+    it.up = up
+    it.id = string.concat(id, "")
+    it.role = role
+    it.name = string.concat(name, "")
+    it.about = ""
+    it.value = ""
+    for (i = 0; i < STATE_COUNT; i++) { it.states[i] = -1 }
+    it.actions = 0
+    it.ranged = 0
+    it.index = -1
+    it.count = 0
+    it.placed = 0
+    it.shown = 0
+    return it
+}
+
+sem_list_new() -> *SemList {
+    l = heap.new(SemList)
+    l.items = list.new()
+    l.wrong = list.new()
+    l.clip = 0
+    r = _item(-1, -1, "", ROLE_COUNT - 1, "")
+    r.all = l as ptr
+    l.root = r as ptr
+    return l
+}
+
+sem_list_free(l: *SemList) {
+    for (i = 0; i < list.size(l.items); i++) { heap.free(list.list_get_raw(l.items, i) as *SemItem) }
+    for (i = 0; i < list.size(l.wrong); i++) { heap.free(list.list_get_raw(l.wrong, i) as *SemWrong) }
+    list.free(l.items)
+    list.free(l.wrong)
+    heap.free(l.root as *SemItem)
+    heap.free(l)
+}
+
+// What the first entries are made in.
+sem_list_root(l: *SemList) -> ptr { return l.root }
+
+// How much of the canvas shows, in its own points: nothing outside it does.
+sem_list_clip(l: *SemList, x: float, y: float, w: float, h: float) {
+    l.clip = 1
+    l.cx = x
+    l.cy = y
+    l.cw = w
+    l.ch = h
+}
+
+_say_wrong(all: ptr, at: int, id: string, what: string) {
+    l = all as *SemList
+    e = heap.new(SemWrong)
+    e.at = at
+    e.id = string.concat(id, "")
+    e.what = string.concat(what, "")
+    _ = list.add(l.wrong, e as ptr)
+}
+
+// ── What an entry is told ────────────────────────────────────────────
+
+// One thing a person would name. `id` is the app's own key for it, the same
+// each time and no other's on this canvas: never its place in a list, which
+// another thing may have tomorrow. `role` is one of a11y_role's words, or
+// switch, text or scroll. One whose role is none is not in the list, and what
+// is in it is in the one round it.
+semantics(_ctx: ptr, id: string, role: string, name: string) -> ptr {
+    up = _ctx as *SemItem
+    r = _place_of(ROLES, ROLE_COUNT, role)
+    if r < 0 {
+        _say_wrong(up.all, list.size((up.all as *SemList).items), id, "no role is called ${role}")
+        r = _place_of(ROLES, ROLE_COUNT, "group")
+    }
+    l = up.all as *SemList
+    it = _item(up.at, list.size(l.items), id, r, name)
+    it.all = up.all
+    _ = list.add(l.items, it as ptr)
+    return it as ptr
+}
+
+semantics_description(_ctx: ptr, words: string) { (_ctx as *SemItem).about = string.concat(words, "") }
+
+// What it holds, as it is read out: "40 %", or a field's text. A password's is
+// not written out, whatever is given here: say semantics_state("protected", 1).
+semantics_value(_ctx: ptr, words: string) { (_ctx as *SemItem).value = string.concat(words, "") }
+
+// A slider's or a progress bar's numbers. `step` is 0 for none.
+semantics_range(_ctx: ptr, low: float, high: float, now: float, step: float) {
+    it = _ctx as *SemItem
+    it.ranged = 1
+    it.low = low
+    it.high = high
+    it.now = now
+    it.step = step
+}
+
+// focused, disabled, selected, checked, expanded, invalid or protected, and
+// whether it is: 1, 0, or 2 for a checkbox that is neither. To say 0 is to say
+// it could be; a thing that cannot be ticked says nothing of "checked".
+semantics_state(_ctx: ptr, state: string, holds: int) {
+    it = _ctx as *SemItem
+    k = _place_of(STATES, STATE_COUNT, state)
+    if k < 0 { _say_wrong(it.all, it.at, it.id, "no state is called ${state}"); return }
+    it.states[k] = holds
+}
+
+// It is the index-th (from 0) of count, when not all of them are here.
+semantics_place(_ctx: ptr, index: int, count: int) {
+    it = _ctx as *SemItem
+    it.index = index
+    it.count = count
+}
+
+// Where it is, in points from the canvas's top left.
+semantics_bounds(_ctx: ptr, x: float, y: float, w: float, h: float) {
+    it = _ctx as *SemItem
+    it.placed = 1
+    it.x = x
+    it.y = y
+    it.w = w
+    it.h = h
+}
+
+// How much of it shows, when that is not simply what is inside the scrolling
+// areas it is in and on the canvas. All 0 for one that is there and does not.
+semantics_visible(_ctx: ptr, x: float, y: float, w: float, h: float) {
+    it = _ctx as *SemItem
+    it.shown = 1
+    it.sx = x
+    it.sy = y
+    it.sw = w
+    it.sh = h
+}
+
+// What can be done with it, in one go: semantics_takes("press focus"). The
+// words are press, increase, decrease, set_value, scroll, focus, expand,
+// collapse and show (which scrolls to it).
+semantics_takes(_ctx: ptr, actions: string) {
+    it = _ctx as *SemItem
+    rest = string.concat(actions, " ")
+    while string.length(rest) > 0 {
+        at = string.index_of(rest, " ")
+        word = string.substring(rest, 0, at)
+        rest = string.substring(rest, at + 1, string.length(rest))
+        if string.length(word) > 0 {
+            k = _place_of(ACTIONS, ACTION_COUNT, word)
+            if k < 0 { _say_wrong(it.all, it.at, it.id, "no action is called ${word}") }
+            else { it.actions = it.actions | (1 << k) }
+        }
+    }
+}
+
+// ── What the list says ───────────────────────────────────────────────
+
+_at(l: *SemList, i: int) -> *SemItem { return list.list_get_raw(l.items, i) as *SemItem }
+_listed(it: *SemItem) -> bool { return it.role != ROLE_COUNT - 1 }
+
+sem_list_size(l: *SemList) -> int {
+    n = 0
+    for (i = 0; i < list.size(l.items); i++) { if _listed(_at(l, i)) { n++ } }
+    return n
+}
+
+// The id of the nearest one round it that holds others, "" for none.
+_parent(l: *SemList, it: *SemItem) -> string {
+    at = it.up
+    while at >= 0 {
+        up = _at(l, at)
+        if up.role >= CONTROLS && up.role < HOLDERS { return up.id }
+        at = up.up
+    }
+    return ""
+}
+
+_cut(ax: float, aw: float, bx: float, bw: float) -> (float, float) {
+    from = if ax > bx { ax } else { bx }
+    to = if ax + aw < bx + bw { ax + aw } else { bx + bw }
+    if to <= from { return 0.0, 0.0 }
+    return from, to - from
+}
+
+// The part of it that shows: 0 by 0 when none does.
+_visible(l: *SemList, it: *SemItem) -> (float, float, float, float) {
+    x = it.x
+    y = it.y
+    w = it.w
+    h = it.h
+    if it.placed == 0 { return 0.0, 0.0, 0.0, 0.0 }
+    if it.shown == 1 {
+        x = it.sx
+        y = it.sy
+        w = it.sw
+        h = it.sh
+    } else {
+        at = it.up
+        while at >= 0 {
+            up = _at(l, at)
+            if string.equals(ROLES[up.role], "scroll") == 1 && up.placed == 1 {
+                x, w = _cut(x, w, up.x, up.w)
+                y, h = _cut(y, h, up.y, up.h)
+            }
+            at = up.up
+        }
+    }
+    if l.clip == 1 {
+        x, w = _cut(x, w, l.cx, l.cw)
+        y, h = _cut(y, h, l.cy, l.ch)
+    }
+    if w <= 0.0 || h <= 0.0 { return 0.0, 0.0, 0.0, 0.0 }
+    return x, y, w, h
+}
+
+sem_quoted(s: string) -> string {
+    v = json.str(s)
+    out, _e = json.encode(v)
+    json.free(v)
+    return out
+}
+
+// A number to a hundredth, and a whole one whole.
+_num(f: float) -> string {
+    sign = ""
+    v = f
+    if v < 0.0 {
+        sign = "-"
+        v = 0.0 - v
+    }
+    n = (v * 100.0 + 0.5) as long
+    if n == 0 { return "0" }
+    part = (n % 100) as int
+    if part == 0 { return "${sign}${n / 100}" }
+    if part % 10 == 0 { return "${sign}${n / 100}.${part / 10}" }
+    if part < 10 { return "${sign}${n / 100}.0${part}" }
+    return "${sign}${n / 100}.${part}"
+}
+
+_put(b: ptr, s: string) { _ = strbuilder.append(b, s) }
+
+_rect(b: ptr, key: string, x: float, y: float, w: float, h: float) {
+    _put(b, ",\"${key}\":[${_num(x)},${_num(y)},${_num(w)},${_num(h)}]")
+}
+
+_write(b: ptr, l: *SemList, it: *SemItem) {
+    _put(b, "{\"id\":${sem_quoted(it.id)},\"parent\":${sem_quoted(_parent(l, it))},\"role\":\"${ROLES[it.role]}\",\"name\":${sem_quoted(it.name)}")
+    if string.length(it.about) > 0 { _put(b, ",\"description\":${sem_quoted(it.about)}") }
+    if it.states[PROTECTED] == 1 { _put(b, ",\"value\":\"\"") }
+    else if string.length(it.value) > 0 { _put(b, ",\"value\":${sem_quoted(it.value)}") }
+    if it.ranged == 1 {
+        _put(b, ",\"min\":${_num(it.low)},\"max\":${_num(it.high)},\"now\":${_num(it.now)}")
+        if it.step > 0.0 { _put(b, ",\"step\":${_num(it.step)}") }
+    }
+    _put(b, ",\"states\":{")
+    some_ = 0
+    for (k = 0; k < STATE_COUNT; k++) {
+        v = it.states[k]
+        if v >= 0 {
+            if some_ == 1 { _put(b, ",") }
+            some_ = 1
+            _put(b, "\"${STATES[k]}\":")
+            if v == 0 { _put(b, "false") } else if v == 2 { _put(b, "\"mixed\"") } else { _put(b, "true") }
+        }
+    }
+    _put(b, "}")
+    if it.index >= 0 { _put(b, ",\"index\":${it.index},\"count\":${it.count}") }
+    _rect(b, "bounds", it.x, it.y, it.w, it.h)
+    vx, vy, vw, vh = _visible(l, it)
+    _rect(b, "visible", vx, vy, vw, vh)
+    _put(b, ",\"actions\":[")
+    some_ = 0
+    for (k = 0; k < ACTION_COUNT; k++) {
+        if (it.actions & (1 << k)) != 0 {
+            if some_ == 1 { _put(b, ",") }
+            some_ = 1
+            _put(b, "\"${ACTIONS[k]}\"")
+        }
+    }
+    _put(b, "]}")
+}
+
+// The entries, as a JSON array.
+sem_list_entries(l: *SemList) -> string {
+    b = strbuilder.new(4096)
+    _put(b, "[")
+    first = 1
+    for (i = 0; i < list.size(l.items); i++) {
+        it = _at(l, i)
+        if _listed(it) {
+            if first == 0 { _put(b, ",") }
+            first = 0
+            _write(b, l, it)
+        }
+    }
+    _put(b, "]")
+    return strbuilder.finish(b)
+}
+
+// What is wrong with it, as a JSON array of {"entry", "id", "problem"}, the
+// first being which of the entries it is, from 0: an id used twice, a control with no name, one with no place, a word nobody knows.
+sem_list_errors(l: *SemList) -> string {
+    b = strbuilder.new(256)
+    _put(b, "[")
+    first = 1
+    seen = map.new()
+    n = 0
+    for (i = 0; i < list.size(l.items); i++) {
+        it = _at(l, i)
+        if _listed(it) {
+            if string.length(it.id) == 0 { first = _wrong(b, first, n, it.id, "it has no id") }
+            else if map.has(seen, it.id) == 1 { first = _wrong(b, first, n, it.id, "used twice") }
+            _ = map.put(seen, it.id, it as ptr)
+            if it.role < CONTROLS && string.length(it.name) == 0 { first = _wrong(b, first, n, it.id, "a ${ROLES[it.role]} with no name") }
+            if it.placed == 0 { first = _wrong(b, first, n, it.id, "it has no bounds") }
+            n++
+        }
+    }
+    map.free(seen)
+    for (i = 0; i < list.size(l.wrong); i++) {
+        e = list.list_get_raw(l.wrong, i) as *SemWrong
+        n = 0
+        for (k = 0; k < e.at; k++) { if _listed(_at(l, k)) { n++ } }
+        first = _wrong(b, first, n, e.id, e.what)
+    }
+    _put(b, "]")
+    return strbuilder.finish(b)
+}
+
+_wrong(b: ptr, first: int, entry: int, id: string, what: string) -> int {
+    if first == 0 { _put(b, ",") }
+    _put(b, "{\"entry\":${entry},\"id\":${sem_quoted(id)},\"problem\":${sem_quoted(what)}}")
+    return 0
+}
+
+// Those of a role and a name ("" for any), each as a JSON object with the
+// canvas it is on and its place in the window, whose canvas is at ox, oy. They
+// are apart by commas, with no brackets round them.
+sem_list_hits(l: *SemList, role: string, name: string, canvas: int, ox: float, oy: float) -> string {
+    b = strbuilder.new(256)
+    first = 1
+    for (i = 0; i < list.size(l.items); i++) {
+        it = _at(l, i)
+        of_role = string.length(role) == 0 || string.equals(ROLES[it.role], role) == 1
+        of_name = string.length(name) == 0 || string.equals(it.name, name) == 1
+        if _listed(it) && of_role && of_name {
+            _vx, _vy, vw, _vh = _visible(l, it)
+            seen = if vw > 0.0 { "true" } else { "false" }
+            if first == 0 { _put(b, ",") }
+            first = 0
+            _put(b, "{\"canvas\":${canvas},\"id\":${sem_quoted(it.id)},\"role\":\"${ROLES[it.role]}\",\"name\":${sem_quoted(it.name)},\"visible\":${seen}")
+            _put(b, ",\"x\":${_num(it.x + ox)},\"y\":${_num(it.y + oy)},\"w\":${_num(it.w)},\"h\":${_num(it.h)}}")
+        }
+    }
+    return strbuilder.finish(b)
+}
+
+// Whether `action` may be done to the one called `id` now: 200, or why not, as
+// the driver answers it. 404 none has the id; 400 no such action; 409 it is
+// there but disabled, or does not show, or does not take it.
+sem_list_act(l: *SemList, id: string, action: string) -> (int, string) {
+    k = _place_of(ACTIONS, ACTION_COUNT, action)
+    if k < 0 { return 400, "no action is called ${action}" }
+    found = null as *SemItem
+    for (i = 0; i < list.size(l.items); i++) {
+        it = _at(l, i)
+        if _listed(it) && string.equals(it.id, id) == 1 {
+            if found != null { return 409, "more than one is called ${id}" }
+            found = it
+        }
+    }
+    if found == null { return 404, "nothing is called ${id}" }
+    if found.states[DISABLED] == 1 { return 409, "${id} is disabled" }
+    if (found.actions & (1 << k)) == 0 { return 409, "${id} does not take ${action}" }
+    if k != SHOW {
+        _vx, _vy, vw, _vh = _visible(l, found)
+        if vw <= 0.0 { return 409, "${id} is not in view" }
+    }
+    return 200, ""
+}

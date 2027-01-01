@@ -1,0 +1,120 @@
+// spec_semantics_demo.ae -- what is drawn on a canvas, found by role and name
+// and worked by its id: no coordinates, and no pixels read.
+import std.spec
+import uidriver
+import std.string
+
+list_() -> string { return uidriver.get_body("/canvas/1/semantics") }
+// The entry called `id`, as it was sent.
+entry(id: string) -> string {
+    b = list_()
+    at = string.index_of(b, "{\"id\":\"${id}\"")
+    if at < 0 { return "" }
+    rest = string.substring(b, at, string.length(b))
+    return string.substring(rest, 0, string.index_of(rest, "]}") + 2)
+}
+has(id: string, what: string) -> bool { return string.contains(entry(id), what) != 0 }
+frame() -> string {
+    b = list_()
+    at = string.index_of(b, "\"frame\":")
+    rest = string.substring(b, at + 8, at + 20)
+    return string.substring(rest, 0, string.index_of(rest, ","))
+}
+act(id: string, action: string) -> int { return uidriver.semantics_do(1, id, action, "") }
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    sleep(500)
+
+    spec.describe(fw, "what is drawn on a canvas, over AetherUIDriver") {
+        spec.it("says what is there, in order, and nothing is wrong with it") callback {
+            b = list_()
+            spec.assert_true(string.contains(b, "\"errors\":[]") != 0, "no errors")
+            spec.assert_true(string.index_of(b, "task/Walk") < string.index_of(b, "task/Write"), "in reading order")
+            spec.assert_true(has("task/Walk", "\"parent\":\"tasks\",\"role\":\"checkbox\",\"name\":\"Walk\""), "a checkbox in the list")
+            spec.assert_true(has("task/Walk", "\"checked\":false"), "not ticked, which it could be")
+            spec.assert_true(has("task/Write", "\"checked\":true"), "ticked")
+            spec.assert_true(has("task/Write", "\"index\":1,\"count\":6"), "the second of six")
+            spec.assert_true(!has("volume", "checked"), "a slider cannot be ticked")
+            spec.assert_true(has("volume", "\"value\":\"40 %\",\"min\":0,\"max\":100,\"now\":40,\"step\":10"), "its numbers")
+        }
+
+        spec.it("does not tell a password") callback {
+            spec.assert_true(has("secret", "\"protected\":true"), "it is one")
+            spec.assert_true(has("secret", "\"value\":\"\""), "and is empty")
+            spec.assert_true(string.contains(list_(), "hunter2") == 0, "nowhere")
+        }
+
+        spec.it("finds by role and name, real or drawn, and presses") callback {
+            n, cv, id = uidriver.found("checkbox", "Walk")
+            spec.assert_eq(n, 1, "one Walk")
+            spec.assert_eq(cv, 1, "on the canvas")
+            spec.assert_str_eq(id, "task/Walk", "its id")
+            n2, cv2, _id2 = uidriver.found("button", "Lock the volume")
+            spec.assert_eq(n2 * 10 + cv2, 10, "one button, which is a widget")
+            n3, _cv3, _id3 = uidriver.found("checkbox", "")
+            spec.assert_eq(n3, 6, "all the checkboxes")
+            n4, _cv4, _id4 = uidriver.found("button", "Walk")
+            spec.assert_eq(n4, 0, "no button is called Walk")
+            was = frame()
+            uidriver.press("checkbox", "Walk")
+            spec.assert_true(has("task/Walk", "\"checked\":true"), "now it is ticked")
+            spec.assert_true(string.equals(frame(), was) == 0, "and the frame is another")
+            spec.assert_str_eq(frame(), frame(), "which it is not when nothing changed")
+            spec.assert_gt(uidriver.widget_id_by_text("press task/Walk "), 0, "the app was told once")
+        }
+
+        spec.it("lists what is scrolled away, which is shown before it is pressed") callback {
+            spec.assert_true(has("task/Rest", "\"visible\":[20,110,200,10]"), "the fourth is cut by the list")
+            spec.assert_true(has("task/Call", "\"visible\":[0,0,0,0]"), "the last is out of view")
+            spec.assert_eq(act("task/Call", "press"), 409, "and cannot be pressed")
+            spec.assert_eq(act("task/Call", "show"), 200, "until it is shown")
+            spec.assert_eq(act("task/Call", "press"), 200, "then it can")
+            spec.assert_true(has("task/Call", "\"checked\":true"), "and is ticked")
+        }
+
+        spec.it("sets a value, and refuses what cannot be done") callback {
+            spec.assert_eq(uidriver.semantics_do(1, "volume", "set_value", "70"), 200, "set")
+            spec.assert_true(has("volume", "\"now\":70"), "to 70")
+            spec.assert_eq(act("volume", "increase"), 200, "up")
+            spec.assert_true(has("volume", "\"now\":80"), "to 80")
+            spec.assert_eq(act("volume", "press"), 409, "a slider is not pressed")
+            spec.assert_eq(act("volume", "twist"), 400, "nobody knows twist")
+            spec.assert_eq(act("nobody", "press"), 404, "nothing has that id")
+            spec.assert_eq(uidriver.get_status("/canvas/9/semantics"), 404, "nor is there a canvas 9")
+            uidriver.press("button", "Lock the volume")
+            spec.assert_eq(act("volume", "increase"), 409, "a disabled one")
+            spec.assert_true(has("volume", "\"now\":80"), "is as it was")
+            uidriver.press("button", "Lock the volume")
+        }
+
+        spec.it("says what is wrong") callback {
+            uidriver.press("button", "Say it wrong")
+            b = list_()
+            spec.assert_true(string.contains(b, "\"id\":\"volume\",\"problem\":\"used twice\"}") != 0, "an id used twice")
+            spec.assert_true(string.contains(b, "\"id\":\"volume\",\"problem\":\"a button with no name\"}") != 0, "a button with no name")
+            spec.assert_true(string.contains(b, "\"id\":\"odd\",\"problem\":\"no role is called knob\"}") != 0, "a role nobody knows")
+            spec.assert_true(string.contains(b, "\"id\":\"odd\",\"problem\":\"no action is called twist\"}") != 0, "nor the action")
+            spec.assert_true(string.contains(b, "\"id\":\"odd\",\"problem\":\"it has no bounds\"}") != 0, "nor where it is")
+            spec.assert_eq(act("volume", "increase"), 409, "which of the two is not guessed")
+            uidriver.press("button", "Say it wrong")
+        }
+
+        spec.it("has nothing in view on a canvas that is hidden") callback {
+            uidriver.press("button", "Hide it")
+            sleep(300)
+            spec.assert_true(has("volume", "\"visible\":[0,0,0,0]"), "nothing shows")
+            spec.assert_eq(act("volume", "increase"), 409, "nor can be worked")
+            uidriver.press("button", "Show it")
+            sleep(300)
+            spec.assert_eq(act("volume", "decrease"), 200, "until it is back")
+        }
+
+        spec.it("leaves a sealed canvas alone") callback {
+            uidriver.press("button", "Seal it")
+            spec.assert_eq(act("volume", "decrease"), 403, "sealed")
+        }
+    }
+    return spec.run_summary(fw)
+}

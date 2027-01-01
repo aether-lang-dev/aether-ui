@@ -19,6 +19,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pop-up beside a widget that a press outside closes, with nothing dimmed
   (`overlay_material`'s new `"clear"`). `widget_window(w)` is the window a
   widget is in, and `sheet_color(sel, prop)` what the current sheet says.
+- **What is drawn on a canvas can be found by name.** `canvas_semantics(cv)
+  callback |all| { … }` says what the controls an app draws are, in the words of
+  `ui.semantics`: role, name, state, value, place, what can be done with them.
+  `canvas_on_semantics` hears what is asked of one. It is run only when somebody
+  asks. The driver answers `GET /canvas/{id}/semantics`, does
+  `POST /canvas/{id}/semantics/action?id=&do=`, refusing what is disabled, out
+  of view or sealed, and finds widgets and drawn things alike by
+  `GET /find?role=&name=`. The specs' client has `press("button", "Save")`.
+  `apps/inspector` lists them under their canvas and marks those with no name.
+  A screen reader is not told of them yet. By example: `semantics_demo`. The
+  list is after Moi's, as its ports set it out.
 - **A board of cards in columns**, `ui.board`: `board() callback |id, card, wide|
   { … }` fills a card, `board_column` and `board_cards` say which are where, and
   `on_drop(b) callback |id, column, before| { … }` hears where one was dragged,

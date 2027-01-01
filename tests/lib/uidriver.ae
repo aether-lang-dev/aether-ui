@@ -17,6 +17,7 @@ exports(
     url_of, get_body, get_status, post_ok, post_status, post_body, post_answer,
     text_width, text_width_in, font_ascent,
     click, click_widget, click_widget_mods, toggle_widget, key, move_to, right_press, right_release, pointer_delta, canvas_key_down, canvas_key_up, pointer_captured, native_view_pixel, native_view_size, frame_view_pixel, frame_view_size, resize_window, drag_window, wait_int_field_change,
+    found, press, semantics_do,
     hover_widget, unhover, press_widget, release_widget,
     window_key, type_key, wait_text_of, focus_widget, focused_widget, focus_move, focus_move_body, focus_next, focus_prev,
     set_state, state_value_int,
@@ -144,6 +145,46 @@ click_widget(id: int) { post_ok("/widget/${id}/click", "POST widget click") }
 // as modifiers() reads them in its handler.
 click_widget_mods(id: int, mods: int) { post_ok("/widget/${id}/click?mods=${mods}", "POST widget click with mods ${mods}") }
 toggle_widget(id: int) { post_ok("/widget/${id}/toggle", "POST widget toggle") }
+
+// ── By role and name ──
+// What has that role and that accessible name ("" for any), a widget or a
+// thing drawn on a canvas whose app says what it is (ui.canvas_semantics): how
+// many, and the canvas and the id of the first drawn one, or 0 and the widget's
+// number.
+found(role: string, name: string) -> (int, int, string) {
+    root, bad = json.parse(get_body("/find?role=${url.encode(role)}&name=${url.encode(name)}"))
+    if string.length(bad) > 0 { return 0, 0, "" }
+    n = json.json_array_size(root)
+    cv = 0
+    id = ""
+    if n > 0 {
+        hit = json.json_array_get_raw(root, 0)
+        cv = field_int(hit, "canvas")
+        if cv > 0 { id = string.concat(field_str(hit, "id"), "") } else { cv = 0; id = "${field_int(hit, "widget")}" }
+    }
+    json.free(root)
+    return n, cv, id
+}
+
+// Has an action done to a drawn thing, as a person would: the driver's status,
+// 200 for done, 404 for no such thing, 409 for disabled, out of view or not
+// one it takes.
+semantics_do(cid: int, id: string, action: string, value: string) -> int {
+    return post_status("/canvas/${cid}/semantics/action?id=${url.encode(id)}&do=${action}&value=${url.encode(value)}")
+}
+
+// Presses the one thing of that role and name, real or drawn; fails when there
+// is none, or more than one, or it will not be pressed.
+press(role: string, name: string) {
+    n, cv, id = found(role, name)
+    spec.assert_eq(n, 1, "one ${role} is called ${name}")
+    if n != 1 { return }
+    if cv > 0 { spec.assert_eq(semantics_do(cv, id, "press", ""), 200, "${name} is pressed") }
+    else {
+        w, _e = string.to_int(id)
+        click_widget(w)
+    }
+}
 
 // Put the pointer over a widget — for asserting :hover styling, tooltips
 // and hover-revealed affordances without a real pointer (so it works on a

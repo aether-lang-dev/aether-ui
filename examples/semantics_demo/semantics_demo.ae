@@ -1,0 +1,129 @@
+// semantics_demo — controls drawn on a canvas, and what they are said to be.
+//
+// The to-do list, the slider and the field are only pictures: canvas_semantics
+// is what lets a test find "Walk" and tick it with no coordinates, and the
+// inspector list them. The button under the canvas is a real one, and is found
+// the same way.
+import ui
+import ui (window, vstack, text, btn, set_text, canvas_create, canvas_widget, canvas_clear,
+    canvas_fill_rect, canvas_fill_text, canvas_redraw, canvas_on_click, canvas_semantics, canvas_on_semantics, set_hidden, seal_widget, enable_test_server)
+import ui.semantics (*)
+import std.string
+import std.os (os_getenv)
+
+const TASKS[] = ["Walk", "Write", "Read", "Rest", "Cook", "Call"]
+const COUNT = 6
+const ROW = 30
+const TOP = 20
+const HIGH = 100       // of the list, which scrolls: three rows and a bit
+
+struct App {
+    cv: int
+    done: int          // a bit for each
+    down: int          // how far the list is scrolled
+    volume: int
+    locked: int
+    broken: int
+}
+
+var app: *App = null
+
+draw() {
+    canvas_clear(app.cv)
+    canvas_fill_rect(app.cv, 0.0, 0.0, 320.0, 240.0, 1.0, 1.0, 1.0, 1.0)
+    for (i = 0; i < COUNT; i++) {
+        y = TOP + i * ROW - app.down
+        if y >= TOP && y + ROW <= TOP + HIGH {
+            shade = if (app.done & (1 << i)) != 0 { 0.2 } else { 0.85 }
+            canvas_fill_rect(app.cv, 20.0, (y + 5) as float, 20.0, 20.0, shade, shade, 0.9, 1.0)
+            canvas_fill_text(app.cv, TASKS[i], 50.0, (y + 20) as float, 14.0, 0, "", 0.1, 0.1, 0.1, 1.0)
+        }
+    }
+    canvas_fill_rect(app.cv, 20.0, 150.0, 200.0, 8.0, 0.85, 0.85, 0.9, 1.0)
+    canvas_fill_rect(app.cv, 20.0, 150.0, (app.volume * 2) as float, 8.0, 0.2, 0.4, 0.9, 1.0)
+    canvas_fill_rect(app.cv, 20.0, 180.0, 200.0, 24.0, 0.95, 0.95, 0.95, 1.0)
+    canvas_fill_text(app.cv, "••••••", 26.0, 197.0, 14.0, 0, "", 0.1, 0.1, 0.1, 1.0)
+    canvas_redraw(app.cv)
+}
+
+// What is there, in the order it would be read out.
+says(all: ptr) {
+    semantics(all, "tasks", "scroll", "Tasks") {
+        semantics_bounds(0.0, TOP as float, 320.0, HIGH as float)
+        semantics_takes("scroll")
+        for (i = 0; i < COUNT; i++) {
+            semantics("task/${TASKS[i]}", "checkbox", TASKS[i]) {
+                semantics_bounds(20.0, (TOP + i * ROW - app.down) as float, 200.0, ROW as float)
+                semantics_state("checked", (app.done >> i) & 1)
+                semantics_place(i, COUNT)
+                semantics_takes("press show")
+            }
+        }
+    }
+    semantics(all, "volume", "slider", "Volume") {
+        semantics_bounds(20.0, 146.0, 200.0, 16.0)
+        semantics_value("${app.volume} %")
+        semantics_range(0.0, 100.0, app.volume as float, 10.0)
+        semantics_state("disabled", app.locked)
+        semantics_takes("increase decrease set_value")
+    }
+    semantics(all, "secret", "textbox", "Password") {
+        semantics_bounds(20.0, 180.0, 200.0, 24.0)
+        semantics_value("hunter2")
+        semantics_state("protected", 1)
+        semantics_takes("focus")
+    }
+    if app.broken == 1 {
+        semantics(all, "volume", "button", "") { semantics_bounds(230.0, 146.0, 20.0, 16.0) }
+        semantics(all, "odd", "knob", "Odd") { semantics_takes("twist") }
+    }
+}
+
+at_most(v: int, most: int) -> int { if v < 0 { return 0 }; if v > most { return most }; return v }
+
+asked(id: string, action: string, value: string) {
+    if string.equals(id, "volume") == 1 {
+        if string.equals(action, "increase") == 1 { app.volume = at_most(app.volume + 10, 100) }
+        if string.equals(action, "decrease") == 1 { app.volume = at_most(app.volume - 10, 100) }
+        if string.equals(action, "set_value") == 1 {
+            n, bad = string.to_int(value)
+            if string.length(bad) == 0 { app.volume = at_most(n, 100) }
+        }
+    }
+    for (i = 0; i < COUNT; i++) {
+        if string.equals(id, "task/${TASKS[i]}") == 1 {
+            if string.equals(action, "press") == 1 { app.done = app.done ^ (1 << i) }
+            if string.equals(action, "show") == 1 { app.down = at_most(i * ROW, COUNT * ROW - HIGH) }
+        }
+    }
+    draw()
+}
+
+main() {
+    app = heap.new(App)
+    app.volume = 40
+    app.done = 2
+    window("Drawn, and said", 360, 560) {
+        vstack(8) {
+            told = text("nothing yet")
+            app.cv = canvas_create(320, 240)
+            canvas_semantics(app.cv) callback |all: ptr| { says(all) }
+            canvas_on_semantics(app.cv) callback |id: string, action: string, value: string| {
+                set_text(told, "${action} ${id} ${value}")
+                asked(id, action, value)
+            }
+            canvas_on_click(app.cv) callback |x: float, y: float| {
+                i = (y as int - TOP + app.down) / ROW
+                if y >= 20.0 && y < 120.0 && i < COUNT { asked("task/${TASKS[i]}", "press", "") }
+            }
+            btn("Lock the volume") callback { app.locked = 1 - app.locked }
+            btn("Say it wrong") callback { app.broken = 1 - app.broken }
+            btn("Hide it") callback { set_hidden(canvas_widget(app.cv), 1) }
+            btn("Show it") callback { set_hidden(canvas_widget(app.cv), 0) }
+            btn("Seal it") callback { seal_widget(canvas_widget(app.cv)) }
+        }
+        draw()
+        if os_getenv("SEMANTICS_WRONG") != null { app.broken = 1 }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}

@@ -1,0 +1,89 @@
+// tests/pure_helpers/test_semantics.ae — ui.semantics: what an entry is told,
+// what the list then says, and what may be done with it.
+//
+// Pure Aether: links libaether only.
+
+import ui.semantics (*)
+import std.string
+
+extern exit(code: int)
+
+var failed: int = 0
+var passed: int = 0
+
+eq(label: string, got: string, want: string) {
+    if got == want { passed++ } else {
+        failed++
+        println("  FAIL: ${label}: got '${got}' want '${want}'")
+    }
+}
+// The one entry of a list, without its first brackets.
+only(l: *SemList) -> string { return sem_list_entries(l) }
+has(s: string, what: string) -> string { if string.contains(s, what) != 0 { return "1" }; return "0" }
+may(l: *SemList, id: string, action: string) -> string {
+    status, why = sem_list_act(l, id, action)
+    return "${status} ${why}"
+}
+
+main() {
+    // Every word, and a quote, a line's end and an emoji in a name.
+    l = sem_list_new()
+    eq("an empty one", sem_list_entries(l), "[]")
+    semantics(sem_list_root(l), "a\"b", "slider", "Say \"no\"\n🙂") {
+        semantics_bounds(-1.5, 2.0, 10.25, 4.05)
+        semantics_description("how loud")
+        semantics_value("half")
+        semantics_range(-1.0, 1.0, 0.0, 0.5)
+        semantics_state("focused", 1)
+        semantics_state("checked", 2)
+        semantics_place(3, 200)
+        semantics_takes("focus  press")
+    }
+    eq("all of it", only(l), "[{\"id\":\"a\\\"b\",\"parent\":\"\",\"role\":\"slider\",\"name\":\"Say \\\"no\\\"\\n🙂\",\"description\":\"how loud\",\"value\":\"half\",\"min\":-1,\"max\":1,\"now\":0,\"step\":0.5,\"states\":{\"focused\":true,\"checked\":\"mixed\"},\"index\":3,\"count\":200,\"bounds\":[-1.5,2,10.25,4.05],\"visible\":[-1.5,2,10.25,4.05],\"actions\":[\"press\",\"focus\"]}]")
+    eq("nothing wrong", sem_list_errors(l), "[]")
+    sem_list_free(l)
+
+    // Who is in whom: the nearest that holds others, past a "none" and past a
+    // control. By handles, as an app with a tree of its own does it.
+    m = sem_list_new()
+    outer = semantics(sem_list_root(m), "outer", "group", "")
+    semantics_bounds(outer, 0.0, 0.0, 100.0, 100.0)
+    skin = semantics(outer, "skin", "none", "")
+    b = semantics(skin, "b", "button", "B")
+    semantics_bounds(b, 0.0, 0.0, 10.0, 10.0)
+    semantics_takes(b, "press")
+    t = semantics(b, "t", "text", "in B")
+    semantics_bounds(t, 1.0, 1.0, 5.0, 5.0)
+    out = only(m)
+    eq("none is not there", "${string.contains(out, "skin")} ${sem_list_size(m)}", "0 3")
+    eq("B is in outer", has(out, "\"id\":\"b\",\"parent\":\"outer\""), "1")
+    eq("so is what is in B", has(out, "\"id\":\"t\",\"parent\":\"outer\""), "1")
+    eq("press", may(m, "b", "press"), "200 ")
+    eq("the one not there", may(m, "skin", "press"), "404 nothing is called skin")
+    sem_list_clip(m, 50.0, 50.0, 50.0, 50.0)
+    eq("when that corner is not shown", may(m, "b", "press"), "409 b is not in view")
+    eq("what is found", sem_list_hits(m, "", "B", 4, 100.0, 7.5), "{\"canvas\":4,\"id\":\"b\",\"role\":\"button\",\"name\":\"B\",\"visible\":false,\"x\":100,\"y\":7.5,\"w\":10,\"h\":10}")
+    sem_list_free(m)
+
+    // A scrolling area in a scrolling area cuts what is in both, and what an
+    // app says shows is taken at its word.
+    n = sem_list_new()
+    semantics(sem_list_root(n), "far", "scroll", "") {
+        semantics_bounds(0.0, 0.0, 100.0, 50.0)
+        semantics("near", "scroll", "") {
+            semantics_bounds(10.0, 20.0, 50.0, 60.0)
+            semantics("x", "text", "x") { semantics_bounds(0.0, 40.0, 30.0, 30.0) }
+            semantics("y", "text", "y") {
+                semantics_bounds(0.0, 40.0, 30.0, 30.0)
+                semantics_visible(1.0, 2.0, 3.0, 4.0)
+            }
+        }
+    }
+    out2 = only(n)
+    eq("cut by both", has(out2, "\"visible\":[10,40,20,10]"), "1")
+    eq("as said", has(out2, "\"visible\":[1,2,3,4]"), "1")
+    sem_list_free(n)
+
+    println("semantics: ${passed} passed, ${failed} failed")
+    if failed > 0 { exit(1) }
+}

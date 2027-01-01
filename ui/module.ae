@@ -14,7 +14,7 @@ exports (
     DIST_FILL, DIST_FILL_EQUALLY,
     root_vstack, root_hstack,
     window, window_run, render_to, record, surface_diagnostics, flush_deferred,
-    register_deferred_flush, canvas_on_resize, canvas_on_click, canvas_on_right_click, canvas_on_double_click, canvas_on_move, canvas_on_key,
+    register_deferred_flush, canvas_on_resize, canvas_semantics, canvas_on_semantics, canvas_on_click, canvas_on_right_click, canvas_on_double_click, canvas_on_move, canvas_on_key,
     canvas_on_key_release, canvas_on_text, canvas_on_release,
     canvas_on_right_press, canvas_on_right_release, canvas_pass_press, canvas_on_pointer_delta,
     canvas_capture_pointer, canvas_pointer_captured,
@@ -300,6 +300,8 @@ import std.worker  // background(): work off the UI thread, completion back on i
 import std.mem
 import std.bytes (string_from_slice)   // clipboard_read_png
 import std.encoding (base64_decode)   // datagrid_cell_picture's pictures
+import ui.semantics (SemList, sem_list_new, sem_list_free, sem_list_root, sem_list_clip, sem_list_entries,
+    sem_list_errors, sem_list_hits, sem_list_act, sem_quoted)    // canvas_semantics
 import ui.contrast (contrast_ratio)    // scheme_contrast_issues
 import ui.keys (key_canon, keys_canon, key_is_plain, key_mods, key_is_modifier_name, key_event_name,
                 context_canon, path_canon, path_depth, predicate_parse, predicate_error, predicate_free, predicate_depth)
@@ -325,6 +327,8 @@ extern aether_ui_surface_diag_count_impl(container_handle: Widget) -> int
 extern aether_ui_register_deferred_flush_impl(boxed_closure: ptr)
 extern aether_ui_surface_flush_deferred_impl()
 extern aether_ui_canvas_on_resize_impl(canvas_id: int, boxed_closure: ptr)
+extern aether_ui_semantics_reader(boxed: ptr)
+extern aether_ui_semantics_answer(status: int, json: string)
 extern aether_ui_canvas_on_click_impl(canvas_id: int, boxed_closure: ptr)
 extern aether_ui_canvas_on_right_click_impl(canvas_id: int, boxed_closure: ptr)
 extern aether_ui_canvas_on_double_click_impl(canvas_id: int, boxed_closure: ptr)
@@ -1605,6 +1609,168 @@ canvas_on_text(cid: int, cb: fn) {
 //   canvas_on_text(cv) callback |t: string| { ... }
 canvas_waits_for_focus(cid: int) {
     aether_ui_canvas_waits_for_focus_impl(cid)
+}
+
+const SEM_ASK_LIST = 1
+const SEM_ASK_ACT = 2
+const SEM_ASK_FIND = 3
+when target.platform == "linux" || target.platform == "freebsd" { const SEM_UNMAPPED = 1 } else { const SEM_UNMAPPED = 0 }
+
+struct SemCanvas {
+    canvas: int
+    fill: fn
+    hear: fn
+    hears: int
+    laid: int
+    last: string         // the entries as they were last time, and how many
+    frame: int           // times they have been others
+}
+
+var _sem_all: ptr = null
+
+_sem_of(canvas: int) -> *SemCanvas {
+    n = if _sem_all == null { 0 } else { list.size(_sem_all) }
+    for (i = 0; i < n; i++) {
+        s = list.list_get_raw(_sem_all, i) as *SemCanvas
+        if s.canvas == canvas { return s }
+    }
+    return null
+}
+
+// Those whose canvas has gone.
+_sem_drop_gone() {
+    for (i = list.size(_sem_all) - 1; i >= 0; i--) {
+        s = list.list_get_raw(_sem_all, i) as *SemCanvas
+        if aether_ui_canvas_get_widget(s.canvas) == NO_WIDGET {
+            list.remove(_sem_all, i)
+            heap.free(s)
+        }
+    }
+}
+
+// canvas_semantics — what the things drawn on a canvas are. To everyone but the
+// person looking, a canvas is one box: a test cannot find the button drawn on
+// it, nor say whether a box is ticked. So an app that draws its own controls
+// says what they are:
+//
+//   canvas_semantics(cv) callback |all: ptr| {
+//       for (i = 0; i < tasks.len; i++) {
+//           semantics(all, "task/${key(i)}", "checkbox", title(i)) {
+//               semantics_bounds(20.0, (40 + 30 * i) as float, 200.0, 24.0)
+//               semantics_state("checked", done(i))
+//               semantics_takes("press")
+//           }
+//       }
+//   }
+//   canvas_on_semantics(cv) callback |id: string, action: string, value: string| {
+//       if string.equals(action, "press") == 1 { toggle(id) }
+//   }
+//
+// The first is asked each time someone wants to know, and never otherwise, so
+// it costs an app nothing and can be no older than the app: it says what is
+// there now, in the order it would be read out. It must change nothing. The
+// words in the block are ui.semantics's: import ui.semantics (*).
+//
+// The second is told what was asked to be done with one of them, by its id. It
+// is there, shown and not disabled, and takes the action: that has been looked
+// at again since. `value` is set_value's. Give it after the first.
+//
+// Who asks, today, is the driver: GET /canvas/{id}/semantics, GET /find and
+// POST /canvas/{id}/semantics/action (docs/design/accessibility.md). Nothing
+// here reaches the system's accessibility yet, so a screen reader is no wiser:
+// a11y_label on canvas_widget(cv) still names the whole.
+canvas_semantics(canvas: int, fill: @keep fn) {
+    if _sem_all == null {
+        _sem_all = list.new()
+        aether_ui_semantics_reader(box_closure(|what: int, cv: int, a: string, b: string, c: string| { _sem_asked(what, cv, a, b, c) }))
+    }
+    _sem_drop_gone()
+    s = _sem_of(canvas)
+    if s == null {
+        s = heap.new(SemCanvas)
+        s.canvas = canvas
+        s.laid = 0
+        s.last = ""
+        s.frame = 0
+        _ = list.add(_sem_all, s as ptr)
+    }
+    s.fill = fill
+    s.hear = fill
+    s.hears = 0
+}
+
+canvas_on_semantics(canvas: int, hear: @keep fn) {
+    s = _sem_of(canvas)
+    if s == null { return }
+    s.hear = hear
+    s.hears = 1
+}
+
+// What is on it now, cut to what of the canvas shows.
+_sem_made(s: *SemCanvas) -> *SemList {
+    l = sem_list_new()
+    call(s.fill, sem_list_root(l))
+    w = aether_ui_canvas_get_widget(s.canvas)
+    x, y, wide, high = widget_rect(w)
+    if wide > 0 { s.laid = 1 }
+    // Never laid out, nobody knows; after that, no width is none of it shown.
+    if s.laid == 1 {
+        sx, sy, sw, sh = widget_shown_rect(w)
+        // A GTK window that is never put on a screen (AETHER_UI_HEADLESS) is
+        // laid out and shows nothing: then it is the whole canvas.
+        if SEM_UNMAPPED == 1 && wide > 0 && sw == 0 && os_getenv("AETHER_UI_HEADLESS") != null {
+            sx = x
+            sy = y
+            sw = wide
+            sh = high
+        }
+        sem_list_clip(l, (sx - x) as float, (sy - y) as float, sw as float, sh as float)
+    }
+    return l
+}
+
+_sem_no(status: int, why: string) { aether_ui_semantics_answer(status, "{\"error\":${sem_quoted(why)}}") }
+
+_sem_asked(what: int, canvas: int, a: string, b: string, c: string) {
+    _sem_drop_gone()
+    if what == SEM_ASK_FIND { _sem_find(a, b); return }
+    s = _sem_of(canvas)
+    if s == null { _sem_no(404, "nothing says what is on this canvas"); return }
+    l = _sem_made(s)
+    if what == SEM_ASK_LIST {
+        now = sem_list_entries(l)
+        if string.equals(now, s.last) == 0 {
+            s.last = string.concat(now, "")
+            s.frame = s.frame + 1
+        }
+        x, y, w, h = widget_rect(aether_ui_canvas_get_widget(canvas))
+        aether_ui_semantics_answer(200, "{\"canvas\":${canvas},\"frame\":${s.frame},\"at\":[${x},${y},${w},${h}],\"entries\":${now},\"errors\":${sem_list_errors(l)}}")
+        sem_list_free(l)
+        return
+    }
+    status, why = sem_list_act(l, a, b)
+    sem_list_free(l)
+    if status != 200 { _sem_no(status, why); return }
+    if s.hears == 0 { _sem_no(409, "nothing hears what is asked of this canvas"); return }
+    // Before the app is told: what it does may take the canvas away.
+    aether_ui_semantics_answer(200, "{\"ok\":true}")
+    hear = s.hear
+    call(hear, string.concat(a, ""), string.concat(b, ""), string.concat(c, ""))
+}
+
+_sem_find(role: string, name: string) {
+    out = ""
+    for (i = 0; i < list.size(_sem_all); i++) {
+        s = list.list_get_raw(_sem_all, i) as *SemCanvas
+        l = _sem_made(s)
+        x, y, _w, _h = widget_rect(aether_ui_canvas_get_widget(s.canvas))
+        hits = sem_list_hits(l, role, name, s.canvas, x as float, y as float)
+        sem_list_free(l)
+        if string.length(hits) > 0 {
+            if string.length(out) > 0 { out = "${out},${hits}" } else { out = hits }
+        }
+    }
+    aether_ui_semantics_answer(200, out)
 }
 
 // canvas_on_release(cid, cb) — fire cb(x, y) (canvas-local px) when the pointer

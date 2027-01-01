@@ -65,6 +65,7 @@ The in-block words and their handle forms are tabled in
 | A sidebar row: a button with its words at the left | `examples/button_content_demo`: `text_anchor(row, "start")` |
 | Keep the display on, look at the battery, tap the hand, know a copy was made | `examples/device_demo`: `keep_screen_on(1)`, `battery_level()`, `plugged_in()`, `haptic("tap")`, `clipboard_write(text)` |
 | One of the toolkit's icons: search, play, folder, trash … | `examples/icons_demo`: `icon(ICON_PLAY, 24, "#333")`, `icon_button` |
+| Say what the controls drawn on a canvas are, so that a test finds them by name and presses them with no coordinates | `examples/semantics_demo`: `canvas_semantics(cv) callback \|all\| { semantics(all, "save", "button", "Save") { semantics_bounds(…); semantics_takes("press") } }`, `canvas_on_semantics`; then the driver's `/find?role=button&name=Save` ([accessibility](../design/accessibility.md)) |
 | Show a board: columns of cards that are dragged from one to another | `examples/board_demo`: `board() callback \|id, card, wide\| { … }`, `board_column`, `board_cards`, `on_drop`; `ui.lanes` is its arithmetic, for a board drawn otherwise |
 | Show a long list whose rows are of different heights (messages, notes) | `examples/rowlist_demo`: `row_list(60, count) callback \|i, row\| { … }`, `row_list_set`, `row_list_added`, `row_list_to` |
 | Draw a line of text with emoji, Japanese or Arabic in it | `examples/text_line_demo`: `text_line(x, y, 24, "Hi 👋 there") { fill(…) }`, `text_line_width` |

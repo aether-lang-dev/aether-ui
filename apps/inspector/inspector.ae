@@ -7,12 +7,17 @@
 // inspected by something built with the toolkit.
 //
 // Usage:
-//   inspector [port]        (default 9222 -- what AETHER_UI_TEST_PORT arms)
+//   inspector [port]        (default $INSPECT_PORT, else 9222 -- what
+//                            AETHER_UI_TEST_PORT arms)
 //
 // Point it at any app started with the driver enabled, press Refresh, and
 // browse. The detail pane shows the SAME JSON the spec harness reads, so what
 // you see here is exactly what a spec would assert on -- if a widget looks
 // wrong in the inspector, the spec sees it wrong too.
+//
+// What is drawn on a canvas is listed under it, when its app says what that is
+// (ui.canvas_semantics): role, name, state. A control with no name, an id used
+// twice and the like are marked "!", and the status line counts them.
 //
 // v1 scope per TODO.md: browse the tree, inspect a node, and reach the
 // windows/overlays routes. Read-only: nothing here mutates the target app,
@@ -182,10 +187,83 @@ detail_text(port: int, root: ptr, idx: int) -> string {
     return out
 }
 
+// ─── what is drawn on a canvas ───────────────────────────────────────
+
+// How deep in the canvas's list the entry is.
+drawn_depth(entries: ptr, parent: string) -> int {
+    d = 0
+    up = parent
+    while string.length(up) > 0 && d < 64 {
+        d++
+        next = ""
+        for (i = 0; i < json.json_array_size(entries); i++) {
+            e = json.json_array_get_raw(entries, i)
+            if string.equals(str_of(e, "id"), up) == 1 { next = str_of(e, "parent") }
+        }
+        up = next
+    }
+    return d
+}
+
+// What is wrong with entry k, each after a "! ".
+problems_of(errors: ptr, k: int) -> string {
+    out = ""
+    for (i = 0; i < json.json_array_size(errors); i++) {
+        e = json.json_array_get_raw(errors, i)
+        if int_of(e, "entry") == k { out = "${out}! ${str_of(e, "problem")}  " }
+    }
+    return out
+}
+
+// "checked", "not checked", "disabled": what can be either is said both ways.
+states_of(entry: ptr) -> string {
+    st = json.json_object_get_raw(entry, "states")
+    out = ""
+    const WORDS[] = ["checked", "selected", "expanded", "focused", "disabled", "invalid", "protected"]
+    for (i = 0; i < 7; i++) {
+        v = json.json_object_get_raw(st, WORDS[i])
+        if v != null {
+            if string.equals(str_of(st, WORDS[i]), "mixed") == 1 { out = "${out}  partly ${WORDS[i]}" }
+            else if json.json_get_bool(v) == 1 { out = "${out}  ${WORDS[i]}" }
+            else if i < 3 { out = "${out}  not ${WORDS[i]}" }
+        }
+    }
+    return out
+}
+
+// The rows of what is drawn on a canvas, `deep` in; how many things are wrong.
+add_drawn(nodes: ptr, port: int, canvas: int, deep: int) -> int {
+    body = driver_get(port, "/canvas/${canvas}/semantics")
+    root, bad = json.parse(body)
+    if string.length(bad) > 0 { return 0 }
+    entries = json.json_object_get_raw(root, "entries")
+    if entries == null { json.free(root); return 0 }     // its app says nothing
+    errors = json.json_object_get_raw(root, "errors")
+    for (i = 0; i < json.json_array_size(entries); i++) {
+        e = json.json_array_get_raw(entries, i)
+        wrong = problems_of(errors, i)
+        value = str_of(e, "value")
+        if string.length(value) > 0 { value = "  = ${value}" }
+        away = ""
+        seen = json.json_object_get_raw(e, "visible")
+        if json.json_get_number(json.json_array_get_raw(seen, 2)) <= 0.0 { away = "  (out of view)" }
+        label = "${indent_for(deep + drawn_depth(entries, str_of(e, "parent")))}${wrong}${str_of(e, "role")} \"${str_of(e, "name")}\"${value}${states_of(e)}${away}"
+        raw, _e1 = json.encode(e)
+        shown, _e2 = json.pretty(raw, 2)
+        _ = list.add(nodes, mk_node(label, "on canvas ${canvas}\n${wrong}\n${shown}"))
+    }
+    n = json.json_array_size(errors)
+    json.free(root)
+    return n
+}
+
 main() {
     port = 9222
     if aether_args_count() >= 2 {
         v, ok = string.to_int(aether_args_get(1))
+        if ok == "" { port = v }
+    } else if os_getenv("INSPECT_PORT") != null {
+        v, ok = string.to_int(os_getenv("INSPECT_PORT"))
         if ok == "" { port = v }
     }
 
@@ -232,15 +310,19 @@ main() {
                         } else {
                             list.clear(nodes)
                             n = json.json_array_size(root)
-                            i = 0
-                            while i < n {
+                            wrong = 0
+                            for (i = 0; i < n; i++) {
                                 _ = list.add(nodes, mk_node(row_label(root, i),
                                                             detail_text(port, root, i)))
-                                i = i + 1
+                                cv = int_of(json.json_array_get_raw(root, i), "canvas")
+                                if cv > 0 { wrong += add_drawn(nodes, port, cv, depth_of(root, i) + 1) }
                             }
                             listbox_update(tree, nodes)
-                            ui.set_text(status,
-                                string.concat(string.from_int(n), " widgets"))
+                            drawn = list.size(nodes) - n
+                            says = "${n} widgets"
+                            if drawn > 0 { says = "${says}, ${drawn} things drawn on canvases" }
+                            if wrong > 0 { says = "${says}, ${wrong} problems" }
+                            ui.set_text(status, says)
                         }
                     }
                 }

@@ -91,7 +91,43 @@ Grid, Table, GridItem and TableItem patterns. `/widgets` reports `a11y_rows`
 / `a11y_cols` (a grid), `a11y_row` (a row) and `a11y_row` / `a11y_col` /
 `a11y_header` (a cell). `datagrid` uses them.
 
+## What is drawn on a canvas
+
+`canvas_semantics(cv) callback |all| { … }` says what the things on a canvas
+are, and `canvas_on_semantics(cv) callback |id, action, value| { … }` hears
+what is asked of one. The words are `ui.semantics`'s:
+
+| Word | Says |
+|---|---|
+| `semantics(all, id, role, name) { … }` | one thing. Its `id` is the app's own key, never its position. Its role is one of those above, or `switch`, `text`, `scroll`. One made in another's block is in it; a role of `none` is passed over |
+| `semantics_bounds(x, y, w, h)` | where it is, in points from the canvas's top left |
+| `semantics_visible(x, y, w, h)` | how much shows, when that is not what the scrolling areas round it and the canvas leave |
+| `semantics_state(word, 1)` | `focused`, `disabled`, `selected`, `checked`, `expanded`, `invalid`, `protected`: 1, 0, or 2 for mixed. To say 0 is to say it could be |
+| `semantics_value("40 %")`, `semantics_range(min, max, now, step)` | what it holds, in words and in numbers. A protected one's words are never given out |
+| `semantics_place(i, n)` | the i-th from 0 of n, when not all are there |
+| `semantics_takes("press focus")` | of `press`, `increase`, `decrease`, `set_value`, `scroll`, `focus`, `expand`, `collapse`, `show` |
+| `semantics_description(words)` | more, after the name |
+
+An action's `value` is `set_value`'s new value, or for `scroll` the place to
+scroll to, in the units of the entry's range; empty is a screenful on and `-` a
+screenful back.
+
+The callback runs when somebody asks and not otherwise, so there is nothing to
+keep up to date. What is scrolled away is listed, with an empty `visible`, and
+takes `show`. What is hidden, behind a dialog or only decoration is left out.
+Only the driver asks as yet: no backend gives the list to the system.
+
 ## Driver surface (both servers)
+
+- `GET /canvas/{id}/semantics` →
+  `{"canvas":1,"frame":2,"at":[x,y,w,h],"entries":[…],"errors":[{"entry":3,"id":"…","problem":"used twice"}]}`.
+  `frame` goes up when the entries are others than the last time it was asked;
+  `at` is the canvas in its window.
+- `POST /canvas/{id}/semantics/action?id=&do=&value=` → 200 the app was told;
+  404 nothing has the id; 409 disabled, out of view, or it does not take it;
+  400 no such action; 403 the canvas is sealed.
+- `GET /find?role=&name=` → `[{"widget":7,…},{"canvas":1,"id":"save",…}]`, each
+  with `role`, `name`, `visible` and where it is in the window.
 
 - `GET /widget/{id}/a11y` → `{"role":"button","name":"Delete","description":"","announced":"","announcements":0}`
 - `/widgets` entries gain `"role"`/`"a11y_name"` fields (empty when unset,
