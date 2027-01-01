@@ -128,7 +128,7 @@ exports (
     window_on_close, window_may_close, window_on_nav, window_on_resize, window_is_open, window_min_size,
     window_minimize, window_maximize, window_restore, window_fullscreen,
     window_state, window_keep_on_top, window_is_on_top,
-    window_titlebar, window_own_titlebar, window_titlebar_room, window_drag_area, widget_drag_area,
+    window_titlebar, window_own_titlebar, window_titlebar_room, window_titlebar_buttons, window_drag_area, widget_drag_area,
     on_app_pause, on_app_resume, app_is_paused, on_open_link,
     set_width, set_height, set_min_width, set_min_height, min_width, min_height, detach,
     get_width, get_height, get_min_width, get_min_height,
@@ -691,6 +691,7 @@ extern aether_ui_window_state_impl(win_handle: int) -> int
 extern aether_ui_window_set_on_top_impl(win_handle: int, on: int)
 extern aether_ui_window_on_top_impl(win_handle: int) -> int
 extern aether_ui_window_own_titlebar_impl(win_handle: int, height: int) -> int
+extern aether_ui_window_titlebar_buttons_impl(win_handle: int, shown: int)
 extern aether_ui_window_titlebar_room_impl(win_handle: int, side: int) -> float
 extern aether_ui_widget_drag_area_impl(handle: Widget)
 extern aether_ui_app_quit_impl()
@@ -7750,11 +7751,20 @@ window_titlebar(_ctx: ptr, win: int, height: int) -> Widget {
     widget_drag_area(row)
     kept_clear = ui_state_i(-1)
     _titlebar_clear(row, win, kept_clear)
+    if _titlebar_rows == null { _titlebar_rows = list.new() }
+    t = heap.new(TitlebarRow)
+    t.row = row
+    t.win = win
+    t.last = kept_clear
+    _e = list.add(_titlebar_rows, t as ptr)
     // The buttons go in full screen, and on Linux are known once the window is
     // up: either way the row gets another width.
     on_layout(row, |_w: int, _h: int| { _titlebar_clear(row, win, kept_clear) })
     return row
 }
+struct TitlebarRow { row: Widget, win: int, last: int }
+var _titlebar_rows: ptr = null
+
 _titlebar_clear(row: Widget, win: int, last: int) {
     l = window_titlebar_room(win, "left")
     r = window_titlebar_room(win, "right")
@@ -7787,6 +7797,23 @@ window_titlebar_room(win: int, side: string) -> float {
     id = aether_ui_window_ref_impl(win)
     if id == 0 { return 0.0 }
     return aether_ui_window_titlebar_room_impl(id, string.equals(side, "right"))
+}
+
+// Whether the system's close, minimise and zoom buttons are in such a title
+// bar: 0 for an app that draws its own there, on every system, and the row then
+// has the whole width; 1, as it is at first, to have them back. What an app's own do:
+// window_close(win), window_minimize(win), window_maximize(win) and
+// window_restore(win).
+window_titlebar_buttons(win: int, shown: int) {
+    id = aether_ui_window_ref_impl(win)
+    if id == 0 { return }
+    aether_ui_window_titlebar_buttons_impl(id, shown)
+    n = if _titlebar_rows == null { 0 } else { list.size(_titlebar_rows) }
+    for (i = 0; i < n; i++) {
+        it, _e = list.get(_titlebar_rows, i)
+        t = it as *TitlebarRow
+        if t.win == win { _titlebar_clear(t.row, win, t.last) }
+    }
 }
 
 // The container of the block moves the window when it is dragged, by itself or
@@ -7976,6 +8003,10 @@ overlay_anchor_code(anchor: string) -> int {
 }
 
 // overlay(win, content, anchor, dx, dy) -> overlay handle. win 0 = main window.
+// The window has to be up: in the main window's own window(...) block there is
+// none yet, so the answer is 0 and the content stays where it was made. There,
+// open it from a callback or a timer. (A strip along the top needs no overlay:
+// window_titlebar.)
 overlay(win_handle: int, content_handle: Widget, anchor: string, dx: int, dy: int) -> int {
     code = overlay_anchor_code(anchor)
     return aether_ui_overlay_open_impl(win_handle, content_handle, code, dx, dy, 0)

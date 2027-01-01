@@ -6884,6 +6884,7 @@ void aether_ui_window_apply_impl(int win_handle, int what) { (void)win_handle; (
 int  aether_ui_window_state_now_impl(int win_handle) { (void)win_handle; return AEUI_WINDOW_NORMAL; }
 int  aether_ui_window_on_top_now_impl(int win_handle) { (void)win_handle; return 0; }
 int  aether_ui_window_own_titlebar_impl(int win_handle, int height) { (void)win_handle; (void)height; return 0; }
+void aether_ui_window_titlebar_buttons_impl(int win_handle, int shown) { (void)win_handle; (void)shown; }
 double aether_ui_window_titlebar_room_impl(int win_handle, int side) { (void)win_handle; (void)side; return 0; }
 void aether_ui_widget_drag_area_impl(int handle) { (void)handle; }
 void aether_ui_window_close_impl(int win_handle) { (void)win_handle; }

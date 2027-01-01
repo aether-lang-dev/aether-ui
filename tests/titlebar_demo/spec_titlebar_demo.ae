@@ -78,7 +78,7 @@ main() {
 
         spec.it("moves it from a drag area further down, and from nowhere else") callback {
             spec.assert_str_eq(press_on(lower), "drag", "the row that is one")
-            spec.assert_str_eq(press(wide / 2, 250), "content", "the ground")
+            spec.assert_str_eq(press(wide / 2, 325), "content", "the ground")
         }
 
         spec.it("leaves the buttons to the system") callback {
@@ -90,6 +90,21 @@ main() {
         spec.it("leaves a control in it working") callback {
             uidriver.click_widget(share)
             spec.assert_true(uidriver.wait_body_contains("/widgets", "\"text\":\"shared\"", 40), "Share was heard")
+        }
+
+        spec.it("goes without the system's buttons, and has them back") callback {
+            uidriver.click_widget(uidriver.widget_id_by_text("No system buttons"))
+            spec.assert_true(ends_short_by(share, 12), "the row goes to the right edge")
+            spec.assert_eq(of_window("room_left") + of_window("room_right"), 0, "no room is kept")
+            x = wide - 6
+            if left > right { x = 4 }
+            spec.assert_str_eq(press(x, 22), "drag", "there is no button at ${x}")
+            uidriver.click_widget(uidriver.widget_id_by_text("System buttons"))
+            if right < 12 { spec.assert_true(ends_short_by(share, 12), "as before") } else {
+                spec.assert_true(ends_short_by(share, right), "clear of them again")
+            }
+            spec.assert_eq(of_window("room_left"), left, "the left ones are back")
+            spec.assert_eq(of_window("room_right"), right, "and the right ones")
         }
 
         states = os_getenv("WINDOW_STATES")

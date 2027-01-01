@@ -18765,7 +18765,7 @@ static LRESULT w32_title_hit(HWND top, POINT screen) {
             return screen.x < r.left + 2 * edge ? HTTOPLEFT : screen.x >= r.right - 2 * edge ? HTTOPRIGHT : HTTOP;
         HWND strip = (HWND)GetPropW(top, W32_TITLE_BUTTONS);
         RECT b;
-        if (strip && GetWindowRect(strip, &b) && PtInRect(&b, screen)) {
+        if (strip && !aether_ui_window_wants(id, 7) && GetWindowRect(strip, &b) && PtInRect(&b, screen)) {
             static const LRESULT which[3] = { HTMINBUTTON, HTMAXBUTTON, HTCLOSE };
             int i = (int)((screen.x - b.left) * 3 / (b.right - b.left));
             return which[i < 0 ? 0 : i > 2 ? 2 : i];
@@ -18871,7 +18871,7 @@ static void w32_titlebar_place(HWND hwnd) {
     HWND strip = w32_any_titlebar ? (HWND)GetPropW(hwnd, W32_TITLE_BUTTONS) : NULL;
     if (!strip) return;
     int h = w32_titlebar_px(hwnd), wide = MulDiv(3 * W32_TITLE_BUTTON_W, (int)GetDpiForWindow(hwnd), 96);
-    if (!h) { ShowWindow(strip, SW_HIDE); return; }
+    if (!h || aether_ui_window_wants(w32_window_id(hwnd), 7)) { ShowWindow(strip, SW_HIDE); return; }
     for (HWND c = GetWindow(hwnd, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) {
         LONG_PTR st = GetWindowLongPtrW(c, GWL_STYLE);
         if (c != strip && !(st & WS_CLIPSIBLINGS)) SetWindowLongPtrW(c, GWL_STYLE, st | WS_CLIPSIBLINGS);
@@ -18926,8 +18926,12 @@ int aether_ui_window_own_titlebar_impl(int id, int height) {
     if (there) w32_titlebar_take(w32_windows[id - 1].hwnd);
     return 1;
 }
+void aether_ui_window_titlebar_buttons_impl(int id, int shown) {
+    aeui_window_no_buttons_note(id, !shown);
+    if (id >= 1 && id <= w32_window_count && w32_windows[id - 1].live) w32_titlebar_place(w32_windows[id - 1].hwnd);
+}
 double aether_ui_window_titlebar_room_impl(int id, int side) {
-    if (!side || !aether_ui_window_wants(id, 6)) return 0;
+    if (!side || aether_ui_window_wants(id, 7) || !aether_ui_window_wants(id, 6)) return 0;
     if (id <= w32_window_count && !w32_titlebar_px(w32_windows[id - 1].hwnd)) return 0;
     return 3 * W32_TITLE_BUTTON_W;
 }

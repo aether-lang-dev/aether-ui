@@ -974,7 +974,8 @@ int  aether_ui_window_on_top_impl(int win_handle);
 void aether_ui_window_resized(int win_handle, int w, int h);
 void aether_ui_window_closed(int win_handle);
 /* What was asked for (what: 0 min width, 1 min height, 2 state, 3 on top,
- * 6 the height of a title bar of the app's own) and the size last told
+ * 6 the height of a title bar of the app's own, 7 whether it is without the
+ * system's buttons) and the size last told
  * (4 width, 5 height; 0 before the first). */
 int  aether_ui_window_wants(int win_handle, int what);
 /* A title bar the app draws: the window's content goes up to its top edge,
@@ -988,6 +989,10 @@ int  aether_ui_window_own_titlebar_impl(int win_handle, int height);
  * left (side 0) or right (1) edge. 0 in full screen and with no such title
  * bar. GTK4 before its window is up: about what it will be. */
 double aether_ui_window_titlebar_room_impl(int win_handle, int side);
+/* Whether those buttons are there, 1 unless told otherwise: with 0 the app
+ * draws its own, and they take no room. For such a title bar only; before the
+ * window is made or after. */
+void aether_ui_window_titlebar_buttons_impl(int win_handle, int shown);
 /* A press on the widget, or on anything in it that takes no press itself, moves
  * the window, and a double click does what the system's title bar does for one.
  * Nothing on a phone. */

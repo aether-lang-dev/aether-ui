@@ -286,6 +286,7 @@ void aeui_scroll_note(int points, int natural);
 // What a backend keeps of a title bar the app draws: its height (read back with
 // aether_ui_window_wants(id, 6)), and which widgets move the window.
 void aeui_window_titlebar_note(int win_handle, int height);
+void aeui_window_no_buttons_note(int win_handle, int none);
 void aeui_drag_area_note(int handle);
 int  aeui_is_drag_area(int handle);
 

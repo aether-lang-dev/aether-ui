@@ -7778,6 +7778,11 @@ static void aeui_titlebar_buttons(GtkWindow* w, int height) {
         gtk_widget_set_margin_end(c, 6);
         g_object_bind_property(w, "fullscreened", c, "visible",
                                G_BINDING_SYNC_CREATE | G_BINDING_INVERT_BOOLEAN);
+        // With no buttons at this end its margins would still take presses.
+        g_object_bind_property(c, "empty", c, "can-target",
+                               G_BINDING_SYNC_CREATE | G_BINDING_INVERT_BOOLEAN);
+        if (aether_ui_window_wants(aeui_window_id(w), 7))
+            gtk_window_controls_set_decoration_layout(GTK_WINDOW_CONTROLS(c), "");
         gtk_overlay_add_overlay(over, c);
         g_object_set_data(G_OBJECT(w), end ? "aeui-controls-1" : "aeui-controls-0", c);
     }
@@ -7792,8 +7797,18 @@ int aether_ui_window_own_titlebar_impl(int id, int height) {
     return 1;
 }
 
+// None is a layout without any; NULL is the person's own again.
+void aether_ui_window_titlebar_buttons_impl(int id, int shown) {
+    aeui_window_no_buttons_note(id, !shown);
+    GtkWindow* w = aeui_window_by_id(id);
+    for (int end = 0; w && end < 2; end++) {
+        GtkWidget* c = g_object_get_data(G_OBJECT(w), end ? "aeui-controls-1" : "aeui-controls-0");
+        if (c) gtk_window_controls_set_decoration_layout(GTK_WINDOW_CONTROLS(c), shown ? NULL : "");
+    }
+}
+
 double aether_ui_window_titlebar_room_impl(int id, int side) {
-    if (!aether_ui_window_wants(id, 6)) return 0;
+    if (!aether_ui_window_wants(id, 6) || aether_ui_window_wants(id, 7)) return 0;
     if (gtk_widget_get_default_direction() == GTK_TEXT_DIR_RTL) side = !side;
     GtkWindow* w = aeui_window_by_id(id);
     GtkWidget* c = w ? g_object_get_data(G_OBJECT(w), side ? "aeui-controls-1" : "aeui-controls-0") : NULL;
@@ -7825,7 +7840,7 @@ double aether_ui_window_titlebar_room_impl(int id, int side) {
 static GtkWidget* aeui_pick_at(GtkWidget* top, GtkWidget* in, double x, double y) {
     if (gtk_widget_get_mapped(top)) return gtk_widget_pick(top, x, y, GTK_PICK_DEFAULT);
     graphene_rect_t box;
-    if (!gtk_widget_get_visible(in) || !gtk_widget_compute_bounds(in, top, &box)
+    if (!gtk_widget_get_visible(in) || !gtk_widget_get_can_target(in) || !gtk_widget_compute_bounds(in, top, &box)
         || !graphene_rect_contains_point(&box, &GRAPHENE_POINT_INIT((float)x, (float)y))) return NULL;
     for (GtkWidget* c = gtk_widget_get_last_child(in); c; c = gtk_widget_get_prev_sibling(c)) {
         GtkWidget* v = aeui_pick_at(top, c, x, y);

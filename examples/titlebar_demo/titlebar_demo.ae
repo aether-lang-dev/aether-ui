@@ -7,7 +7,7 @@
 //   GET /window/1/titlebar?x=&y= says what a press in it is for.
 
 import ui
-import ui (weight, window, window_titlebar, vstack, hstack, text, btn, spacer, textfield,
+import ui (weight, window, window_titlebar, window_titlebar_buttons, vstack, hstack, text, btn, spacer, textfield,
     bind_text, ui_state_s, ui_set_s, window_fullscreen, window_drag_area,
     enable_test_server)
 import std.os (os_getenv)
@@ -28,6 +28,8 @@ main() {
                 btn("Full screen") callback { window_fullscreen(0, 1) }
                 btn("Leave full screen") callback { window_fullscreen(0, 0) }
                 hstack(8) { window_drag_area(); text("This moves the window too") }
+                btn("No system buttons") callback { window_titlebar_buttons(0, 0) }
+                btn("System buttons") callback { window_titlebar_buttons(0, 1) }
                 spacer()
             }
         }

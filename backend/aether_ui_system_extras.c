@@ -2535,6 +2535,7 @@ typedef struct {
     int min_w, min_h, state, on_top;
     int w, h;
     int titlebar;
+    int no_buttons;   // the title bar is without the system's
     void* on_close;
     void* on_resize;
     void* ask_close;
@@ -2568,6 +2569,7 @@ int aether_ui_window_wants(int id, int what) {
         case 4: return w->w;
         case 5: return w->h;
         case 6: return w->titlebar;
+        case 7: return w->no_buttons;
     }
     return 0;
 }
@@ -2619,6 +2621,10 @@ void aether_ui_window_set_min_size_impl(int id, int mw, int mh) {
 void aeui_window_titlebar_note(int id, int height) {
     WindowWants* w = window_wants(id);
     if (w) w->titlebar = height > 0 ? height : 0;
+}
+void aeui_window_no_buttons_note(int id, int none) {
+    WindowWants* w = window_wants(id);
+    if (w) w->no_buttons = none ? 1 : 0;
 }
 static unsigned char* g_drag_areas = NULL;   // by widget handle
 static int g_drag_areas_n = 0;

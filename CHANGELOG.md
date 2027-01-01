@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pop-up beside a widget that a press outside closes, with nothing dimmed
   (`overlay_material`'s new `"clear"`). `widget_window(w)` is the window a
   widget is in, and `sheet_color(sel, prop)` what the current sheet says.
+- **A title bar without the system's buttons**, for an app that draws its own:
+  `window_titlebar_buttons(win, 0)`, on macOS, Linux and Windows. The row then
+  has the whole width.
 - **27 more icons** in `ui.icons`, from moi-icons: `ICON_PLAY`, `ICON_FOLDER`,
   `ICON_TRASH` and the rest. An icon may now have a part that is filled and a
   part that is stroked: `icon_fill(id)`, `icon_stroke(id)` and

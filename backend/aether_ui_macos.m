@@ -14238,6 +14238,7 @@ static void aeui_titlebar_place(NSWindow* w) {
         NSRect r = [b frame];
         r.origin.y = round((h - r.size.height) / 2);
         [b setFrameOrigin:r.origin];
+        [b setHidden:aether_ui_window_wants(aeui_window_id(w), 7) != 0];
     }
 }
 
@@ -14258,7 +14259,13 @@ int aether_ui_window_own_titlebar_impl(int id, int height) {
     return 1;
 }
 
+void aether_ui_window_titlebar_buttons_impl(int id, int shown) {
+    aeui_window_no_buttons_note(id, !shown);
+    if (aether_ui_window_is_open_impl(id)) aeui_titlebar_place(mac_window_for_handle(id));
+}
+
 double aether_ui_window_titlebar_room_impl(int id, int side) {
+    if (aether_ui_window_wants(id, 7)) return 0;
     if (id == 1 && !primary_window && aether_ui_window_wants(1, 6)) return side ? 0 : 78;   // as it will be
     NSWindow* w = aether_ui_window_is_open_impl(id) ? mac_window_for_handle(id) : nil;
     if (!w || !aether_ui_window_wants(id, 6) || ([w styleMask] & NSWindowStyleMaskFullScreen)) return 0;
