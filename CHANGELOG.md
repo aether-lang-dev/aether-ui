@@ -1231,7 +1231,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   square, and takes `opacity`, `fill-opacity` and `stroke-opacity`; of several
   stops at one offset the last is what comes after it. `mix-blend-mode` is
   drawn, `currentColor` is the `color` where it is, and a path that goes on
-  after a `Z` with no `M` begins where the closed part did. From RexxAE's list.
+  after a `Z` with no `M` begins where the closed part did. A gradient has what
+  it does not say itself from the one it refers to: units, transform, spread and
+  coordinates, and not its stops alone. From RexxAE's list.
 - **An italic the family has no face for leans**, where vg draws the letters
   itself; it was upright.
 - **A wide blur no longer costs more than a narrow one.** An 800-pixel logo with
