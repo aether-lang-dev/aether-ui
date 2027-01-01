@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **An AeVG scene is written as SVG, and an SVG is read as a scene.**
+  `svg, left_out = scene_svg(scene)` nests the scene's `g()`s as they were made,
+  with `css_id` as `id`, and says what SVG had no word for. `load_svg_into(svg)`
+  reads one as shapes to be changed and written again; what there is no verb
+  for stays as it was written. `css_style("font-weight: bold")` gives a shape
+  or a `g()` any of SVG's properties that has no verb. Asked for by RexxAE.
+- **`kept("hills", version) callback |at| { … }`** in a scene that is made again
+  each frame: its shapes are made the first time, and when the version is
+  another one. Drawing any scene takes about 0.6 of the time it did. Asked for
+  by moi.
+- **AeVG text turns with its `transform`** on every backend, and a text may have
+  `<tspan>`s, or follow a path, in an SVG that is loaded.
+- **More of SVG is read**: markers (arrow heads), CSS's filter functions, the
+  size of a `<symbol>`, an `<svg>` inside another, `<switch>`, `display="none"`, `#rgba`, `stroke-miterlimit` on vg's
+  own renderer, flags run together in an arc, character references.
 - **`AETHER_UI_HEADLESS=window`: headless, with the windows up.** On Linux a
   headless window is never put up, so a test could drop nothing on it and no
   real key reached it; without the variable its dialogs and links opened for
@@ -1153,6 +1168,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A text with `fill("none")` was filled black**; it is its outline alone.
+- **A loaded SVG's group opacity was put on each of its shapes**, so that one
+  showed through another; and a `<use>` of itself crashed.
 - **`on_drag` hears a press that does not move on macOS and iOS.** It was told
   nothing until the pointer had gone 3 points (10 on iOS), so a click on a
   button or a tab drawn by the app, heard through `on_drag`, did nothing. Now

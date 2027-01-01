@@ -8,9 +8,9 @@ under 40 ok.
 
 ## The vendored files (checked in ci.sh)
 
-`svg-scores-pixels.csv`, 2026-12-27: the 228 W3C tests of
-`w3c-svg11-testsuite` and the 7 files of `vg/test/svg`. 195 good, 17 ok, 21
-diff, 2 not drawn; mean 13.71. `ci.sh` fails when a file scores more than 1.0
+`svg-scores-pixels.csv`, 2027-01-01: the 228 W3C tests of
+`w3c-svg11-testsuite` and the 7 files of `vg/test/svg`. 205 good, 14 ok, 15
+diff, 1 not drawn; mean 11.60. `ci.sh` fails when a file scores more than 1.0
 worse than its line. The diffs are gaps, kept in sight and not looked into one
 by one: patterns, `switch`, `symbol`, some images, and
 styling-css-04-f (specificity) are the worst. styling-css-03-b is worse than it

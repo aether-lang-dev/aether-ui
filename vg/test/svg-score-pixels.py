@@ -113,6 +113,8 @@ def main():
             bad.append(f'{n}: not in {a.csv.name} (run with --update)')
         elif v < 0 <= want[n]:
             bad.append(f'{n}: no longer drawn (was {want[n]:.1f})')
+        elif want[n] < 0 <= v:
+            better.append(f'{n}: {v:.1f}, was not drawn')
         elif v > want[n] + a.slack:
             bad.append(f'{n}: {v:.1f}, was {want[n]:.1f}')
         elif v < want[n] - a.slack:

@@ -65,6 +65,8 @@ The in-block words and their handle forms are tabled in
 | A sidebar row: a button with its words at the left | `examples/button_content_demo`: `text_anchor(row, "start")` |
 | Keep the display on, look at the battery, tap the hand, know a copy was made | `examples/device_demo`: `keep_screen_on(1)`, `battery_level()`, `plugged_in()`, `haptic("tap")`, `clipboard_write(text)` |
 | Draw an SVG icon in any colour inside a scene; turn or mirror a picture | `examples/vgicon_demo`: `icon_open(svg)`, `icon(doc, x, y, w, h) { fill(…) }`, `image(…) { transform("rotate(…)") }` |
+| Save a drawing as an SVG, and open one to change it | ae2d's `vg/test/test_scene_svg.ae`: `svg, left_out = scene_svg(scene)`, `g() { e = load_svg_into(svg) }`, `css_id` and `css_style` |
+| A drawing made again each frame, most of it as it was | ae2d's `vg/test/test_kept.ae`: `kept("hills", version) callback \|at\| { … }` |
 | Know when a window closes or changes size; a least size, maximised, full screen, minimised, kept on top | `examples/windowstate_demo`: `window_on_close(win, cb)`, `window_on_resize`, `window_min_size`, `window_maximize`, `window_state` |
 | Open and save dialogs, for some kinds of file or for several at once, answerable from a test | `examples/prompt_demo`: `open_file`, `open_files`, `save_file_types`, and the driver's queued answers |
 | Keyboard shortcuts, chords, shortcuts in a scope | `examples/shortcut_demo` |
