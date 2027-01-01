@@ -14458,12 +14458,17 @@ on_hover(handle: Widget, handler: fn) -> Widget {
 // still reads the drag right. Units are the ones width() and the driver's
 // geometry use.
 //
+// A press that does not move is a 0 and then a 2 at (0, 0), so a widget the
+// app draws can take its clicks from here. A widget with on_click as well hears
+// both, in either order. A press on a button or a field inside the widget is
+// that control's (on macOS and iOS the widget hears of it if it is dragged).
+//
 // GTK4 GtkGestureDrag; AppKit and UIKit a pan gesture recogniser; Win32 a
 // press captured by the window that gets the mouse (a label's parent, since
 // a STATIC is transparent to hits); Android the view's touch stream. The
 // driver's POST /widget/{id}/drag?x=&y=&dx=&dy= plays a press at (x, y), two
 // moves and a release at offset (dx, dy) through the same closure, with
-// mods=N held as a click's.
+// mods=N held as a click's; &real=1 sends real mouse events on macOS.
 //   on_drag(edge) callback |phase: int, x: float, y: float| {
 //       if phase == 2 { set_panel_width(w0 + x) }
 //   }

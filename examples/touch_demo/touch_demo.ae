@@ -13,7 +13,7 @@
 import ui
 import ui (window, text, root_vstack, canvas_create, canvas_on_click, canvas_on_release,
     canvas_on_double_click, canvas_on_move, canvas_widget, on_drag, drag_cancelled,
-    zstack, zstack_place, canvas_fill_rect,
+    zstack, zstack_place, hstack, btn, canvas_fill_rect,
     ui_state_s, ui_set_s, bind_text, enable_test_server_root)
 import std.os (os_getenv)
 
@@ -31,6 +31,11 @@ main() {
     moved = ui_state_s("moves 0")
     dragged = ui_state_s("drags began 0 ended 0 called off 0")
     box_moved = ui_state_s("box moved 0,0")
+    both_said = ui_state_s("both: ")
+    row_said = ui_state_s("row: ")
+    both_log = ""
+    both = ui.NO_WIDGET
+    row = ui.NO_WIDGET
     cv = 0
     pad = 0
     box = 0
@@ -51,6 +56,14 @@ main() {
             canvas_create(300, 120)
             box = canvas_create(50, 50)
         }
+        // A click and a drag on one widget, and a button in a dragged row.
+        both = text("both")
+        bind_text(text(""), both_said)
+        row = hstack(6) {
+            text("row")
+            btn("in the row") callback { ui_set_s(row_said, "row: button") }
+        }
+        bind_text(text(""), row_said)
     }
     canvas_fill_rect(box, 0.0, 0.0, 50.0, 50.0, 0.2, 0.5, 0.9, 1.0)
     canvas_fill_rect(box, 25.0, 0.0, 0.5, 50.0, 1.0, 1.0, 1.0, 1.0)   // one pixel, at scale 2
@@ -92,7 +105,20 @@ main() {
         }
     }
 
-    app = ui.app_create("Touch demo", 340, 600)
+    ui.on_click(both) callback {
+        both_log = "${both_log}c"
+        ui_set_s(both_said, "both: ${both_log}")
+    }
+    on_drag(both) callback |phase: int, x: float, y: float| {
+        both_log = "${both_log}${phase}"
+        if phase > 0 { both_log = "${both_log}(${x as int},${y as int})" }
+        ui_set_s(both_said, "both: ${both_log}")
+    }
+    on_drag(row) callback |phase: int, _x: float, _y: float| {
+        ui_set_s(row_said, "row: drag ${phase}")
+    }
+
+    app = ui.app_create("Touch demo", 340, 700)
     if os_getenv("AETHER_UI_TEST_PORT") != null {
         enable_test_server_root(9222, main_root)
     }

@@ -2144,6 +2144,14 @@ if [ "$SPEC_OK" -eq 1 ]; then
                     "$SCRIPT_DIR/tests/run_spec.sh" canvasover_demo || FAIL=$((FAIL + 1))
 fi
 
+# A press that does not move, by real mouse events (AppKit's driver; the spec
+# skips itself elsewhere, where mouse_x11.py below has a real mouse).
+if [ "$SPEC_OK" -eq 1 ] && [ "$PLATFORM" = "macos" ]; then
+    UI_SPEC=touch_demo/spec_still_press \
+    run_server_test "$(EX_BIN touch_demo)" \
+                    "$SCRIPT_DIR/tests/run_spec.sh" touch_demo || FAIL=$((FAIL + 1))
+fi
+
 # Touch: a finger on a canvas and on an on_drag widget. Xvfb has no touch
 # screen, so touch_demo runs on GTK's Broadway backend and the script is the
 # browser, sending the touch events a tablet would: they reach the app as

@@ -43,14 +43,14 @@ def app_window():
 
 def widgets():
     return json.loads(url.urlopen(f"http://127.0.0.1:{PORT}/widgets", timeout=5).read())
-def box_says():
-    return next((w["text"] for w in widgets() if str(w.get("text")).startswith("box ")), None)
+def box_says(head="box "):
+    return next((w["text"] for w in widgets() if str(w.get("text")).startswith(head)), None)
 
 bad = []
-def expect(what, want):
+def expect(what, want, head="box "):
     end, got = time.time() + 3.0, None
     while time.time() < end:
-        got = box_says()
+        got = box_says(head)
         if got == want: return
         time.sleep(0.05)
     bad.append(f"{what}: want '{want}', got '{got}'")
@@ -71,6 +71,10 @@ try:
         expect(f"step {i}", f"box moved {10 * i},{3 * i}")
     button(0)
     expect("let go", "box moved 100,30")
+    # A press that does not move, on the canvas above: a 0 and a 2.
+    pad = [w for w in widgets() if w.get("type") == "canvas"][1]
+    move(ox + pad["x"] + 20, oy + pad["y"] + 20); button(1); button(0)
+    expect("a still press", "drags began 1 ended 1 called off 0", "drags ")
 finally:
     app.terminate(); app.wait()
 for b in bad: print("  FAIL " + b)

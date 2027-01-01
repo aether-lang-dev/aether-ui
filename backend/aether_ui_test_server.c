@@ -1509,6 +1509,7 @@ static void handle_request_inner(AeuiReply* out,
                && strstr(path, "/drag")) {
         // POST /widget/{id}/drag?x=&y=&dx=&dy= -- press at (x, y) inside the
         // widget, drag by (dx, dy), release: the widget's on_drag closure.
+        // &real=1 (AppKit): real mouse events, which the recogniser hears.
         AetherDriverActionCtx ctx = {0};
         ctx.action = AETHER_DRV_DRAG;
         ctx.handle = extract_id_from_path(path, "/widget/");
@@ -1546,7 +1547,10 @@ static void handle_request_inner(AeuiReply* out,
         // ?mods=N: the modifier keys the handler reads, as a click's.
         // The driver's pointer is not a real one: files it drags are recorded.
         aether_ui_driver_dragging = 1;
+        const char* rq = extract_query_param(path, "real");
+        aether_ui_driver_real_events_now = rq && atoi(rq) ? 1 : 0;   // as /click's (AppKit)
         dispatch_and_reply(out, h, &ctx, "dragged");
+        aether_ui_driver_real_events_now = 0;
         aether_ui_driver_dragging = 0;
     } else if (method == 1 && strncmp(path, "/widget/", 8) == 0
                && strstr(path, "/text_click")) {

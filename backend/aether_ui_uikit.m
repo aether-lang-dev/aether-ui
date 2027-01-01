@@ -6429,11 +6429,42 @@ static void aeui_drag_call(AeClosure* c, int phase, double x, double y) {
 @property (nonatomic) AeClosure* closure;
 @property (nonatomic) CGPoint downAt;   // in the view
 @property (nonatomic) CGPoint lead;
+@property (nonatomic) BOOL told;    // phase 0 was given and phase 2 is owed
 @end
-@implementation AeuiWidgetDrag
+@implementation AeuiWidgetDrag {
+    UITouch* _first;
+}
+- (void)tell:(int)phase x:(double)x y:(double)y {
+    self.told = phase != 2;
+    aeui_drag_call(self.closure, phase, x, y);
+}
+// The touch and its end are told from here, moved or not, as on the other
+// platforms: a tap is a 0 and a 2. A control inside the widget has the touch
+// for its own, and the widget hears of it only if it becomes a drag.
 - (void)touchesBegan:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
-    if (self.numberOfTouches == 0) self.downAt = [touches.anyObject locationInView:self.view];
+    __strong AeuiWidgetDrag* me = self;   // the closure may take the widget down
+    BOOL first = self.numberOfTouches == 0;
+    if (first) {
+        _first = touches.anyObject;
+        self.downAt = [_first locationInView:self.view];
+    }
     [super touchesBegan:touches withEvent:event];
+    if (!first || me.told) return;
+    for (UIView* p = _first.view; p && p != me.view; p = p.superview)
+        if ([p isKindOfClass:[UIControl class]] || [p isKindOfClass:[UITextView class]]) return;
+    [me tell:0 x:me.downAt.x y:me.downAt.y];
+}
+// Over, and no drag had begun (a drag's end is told by its target): the finger
+// came up, or the touch was taken away, by a scroll or a drag further in.
+- (void)reset {
+    __strong AeuiWidgetDrag* me = self;
+    UITouch* t = _first;
+    _first = nil;
+    [super reset];
+    if (!me.told) return;
+    aether_ui_drag_end_called_off(t.phase != UITouchPhaseEnded);
+    [me tell:2 x:0 y:0];
+    aether_ui_drag_end_called_off(0);
 }
 @end
 
@@ -6452,19 +6483,19 @@ static void aeui_drag_call(AeClosure* c, int phase, double x, double y) {
     t.x += g.lead.x; t.y += g.lead.y;
     switch (g.state) {
         case UIGestureRecognizerStateBegan: {
-            aeui_drag_call(g.closure, 0, g.downAt.x, g.downAt.y);
-            aeui_drag_call(g.closure, 1, t.x, t.y);
+            if (!g.told) [g tell:0 x:g.downAt.x y:g.downAt.y];
+            [g tell:1 x:t.x y:t.y];
             break;
         }
         case UIGestureRecognizerStateChanged:
-            aeui_drag_call(g.closure, 1, t.x, t.y);
+            [g tell:1 x:t.x y:t.y];
             break;
         case UIGestureRecognizerStateEnded:
-            aeui_drag_call(g.closure, 2, t.x, t.y);
+            [g tell:2 x:t.x y:t.y];
             break;
         case UIGestureRecognizerStateCancelled:   // a call coming in, the system's own gesture
             aether_ui_drag_end_called_off(1);
-            aeui_drag_call(g.closure, 2, t.x, t.y);
+            [g tell:2 x:t.x y:t.y];
             aether_ui_drag_end_called_off(0);
             break;
         default:

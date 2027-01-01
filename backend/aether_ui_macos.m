@@ -9388,8 +9388,15 @@ int aether_ui_canvas_render_range_rgba_impl(int canvas_id, int start, int end,
     return need;
 }
 
+// The first press on a window that is not the key one only brings it forward,
+// as everywhere on macOS. The driver's own are let through: a headless window
+// is never key. (A label takes such a press in any case.)
+static int aeui_driver_mouse_now = 0;
 @implementation AetherCanvasView
 - (BOOL)isFlipped { return YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent*)e {
+    return aeui_driver_mouse_now ? YES : [super acceptsFirstMouse:e];
+}
 
 - (void)drawRect:(NSRect)dirtyRect {
     (void)dirtyRect;
@@ -11191,19 +11198,67 @@ static void aeui_drag_call(AeClosure* c, int phase, double x, double y) {
 
 @interface AeuiWidgetDrag : NSPanGestureRecognizer
 @property (nonatomic) AeClosure* closure;
+@property (nonatomic) BOOL told;   // phase 0 was given and phase 2 is owed
 @end
+static __weak AeuiWidgetDrag* aeui_panning = nil;   // the one whose closure runs
 @implementation AeuiWidgetDrag {
     NSPoint _downAt;
     BOOL _moved;
+}
+- (void)tell:(int)phase x:(double)x y:(double)y {
+    self.told = phase != 2;
+    aeui_panning = self;   // aether_ui_drag_files, from the closure
+    aeui_drag_call(self.closure, phase, x, y);
+    aeui_panning = nil;
+}
+// A control inside the widget (a button in a dragged row) has the press for
+// its own, as on GTK4; the widget hears of it only if it becomes a drag.
+- (BOOL)pressIsAControls:(NSEvent*)e {
+    NSView* top = [[[self view] window] contentView];
+    NSView* hit = [top hitTest:[[top superview] convertPoint:[e locationInWindow] fromView:nil]];
+    for (NSView* p = hit; p && p != [self view]; p = [p superview]) {
+        if ([p isKindOfClass:[NSTextView class]]) return YES;
+        if (![p isKindOfClass:[NSControl class]] || ![(NSControl*)p isEnabled]) continue;
+        if ([p isKindOfClass:[NSImageView class]]) continue;
+        if ([p isKindOfClass:[NSTextField class]]
+            && ![(NSTextField*)p isEditable] && ![(NSTextField*)p isSelectable]) continue;   // a label
+        return YES;
+    }
+    return NO;
 }
 // A pan recogniser begins at the first point of movement, and beginning takes
 // the press away from a click recogniser: a click whose pointer slipped by a
 // point was no click. Movement counts from 3 points on, about what the
 // platform allows a click. The offsets are still from the press.
+// The press and the release are told from here, moved or not, so that a still
+// click is a 0 and a 2 as on the other platforms, and a click recogniser on the
+// same widget has its click as well.
 - (void)mouseDown:(NSEvent*)e {
+    __strong AeuiWidgetDrag* me = self;   // the closure may take the widget down
     _downAt = [e locationInWindow];
     _moved = NO;
     [super mouseDown:e];
+    NSView* v = [me view];
+    if (!v || me.told || [me pressIsAControls:e]) return;
+    NSPoint at = [v convertPoint:_downAt fromView:nil];
+    [me tell:0 x:at.x y:[v isFlipped] ? at.y : [v bounds].size.height - at.y];
+}
+- (void)mouseUp:(NSEvent*)e {
+    __strong AeuiWidgetDrag* me = self;
+    [super mouseUp:e];
+    if (me.told && !_moved) [me tell:2 x:0 y:0];
+}
+// Over without a release heard. A click taken by another recogniser ends this
+// one on the button's way up; anything else (a drag begun further in, the
+// recogniser turned off) called it off.
+- (void)reset {
+    __strong AeuiWidgetDrag* me = self;
+    [super reset];
+    if (!me.told) return;
+    int off = [[NSApp currentEvent] type] != NSEventTypeLeftMouseUp && ([NSEvent pressedMouseButtons] & 1);
+    aether_ui_drag_end_called_off(off);
+    [me tell:2 x:0 y:0];
+    aether_ui_drag_end_called_off(0);
 }
 - (void)mouseDragged:(NSEvent*)e {
     if (!_moved) {
@@ -11215,17 +11270,13 @@ static void aeui_drag_call(AeClosure* c, int phase, double x, double y) {
 }
 @end
 
-static __weak AeuiWidgetDrag* aeui_panning = nil;
 @interface AeuiWidgetDragTarget : NSObject
 + (void)pan:(AeuiWidgetDrag*)g;
 @end
 @implementation AeuiWidgetDragTarget
 + (void)pan:(AeuiWidgetDrag*)g {
     NSView* v = [g view];
-    if (!v) return;
-    aeui_panning = g;   // aether_ui_drag_files, from the closure
-    [self tell:g in:v];
-    aeui_panning = nil;
+    if (v) [self tell:g in:v];
 }
 + (void)tell:(AeuiWidgetDrag*)g in:(NSView*)v {
     NSPoint t = [g translationInView:v];
@@ -11235,16 +11286,16 @@ static __weak AeuiWidgetDrag* aeui_panning = nil;
             NSPoint at = [g locationInView:v];
             double sx = at.x - t.x, sy = at.y - t.y;
             if (![v isFlipped]) sy = [v bounds].size.height - sy;
-            aeui_drag_call(g.closure, 0, sx, sy);
-            aeui_drag_call(g.closure, 1, t.x, ty);
+            if (!g.told) [g tell:0 x:sx y:sy];
+            [g tell:1 x:t.x y:ty];
             break;
         }
         case NSGestureRecognizerStateChanged:
-            aeui_drag_call(g.closure, 1, t.x, ty);
+            [g tell:1 x:t.x y:ty];
             break;
         case NSGestureRecognizerStateEnded:
         case NSGestureRecognizerStateCancelled:
-            aeui_drag_call(g.closure, 2, t.x, ty);
+            [g tell:2 x:t.x y:ty];
             break;
         default:
             break;
@@ -13343,7 +13394,9 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
                         [NSApp sendEvent:e];
                         break;
                     }
+                    aeui_driver_mouse_now = 1;
                     [NSApp sendEvent:e];
+                    aeui_driver_mouse_now = 0;
                 }
                 if (hidden) {
                     [w orderOut:nil];
@@ -13376,6 +13429,41 @@ static void driver_perform(AetherDriverActionCtx* ctx) {
                     ctx->result = 0; return;
                 }
                 ctx->result = 3; return;
+            }
+            if (aeui_driver_real_events() && [v window]) {
+                // Real events, at the press and along the way: the recogniser
+                // hears them, not its closure. (As /click: a window that is
+                // not up is put up unseen for it.)
+                NSWindow* w = [v window];
+                double py = [v isFlipped] ? ctx->dval2 : [v bounds].size.height - ctx->dval2;
+                NSPoint at = [v convertPoint:NSMakePoint(ctx->dval, py) toView:nil];
+                BOOL hidden = ![w isVisible];
+                CGFloat alpha = [w alphaValue];
+                BOOL ignores = [w ignoresMouseEvents];
+                if (hidden) {
+                    [w setAlphaValue:0.0];
+                    [w setIgnoresMouseEvents:YES];
+                    [w orderFrontRegardless];
+                }
+                int still = ctx->dval3 == 0 && ctx->dval4 == 0;
+                for (int k = 0; k < 4; k++) {
+                    if (still && (k == 1 || k == 2)) continue;
+                    double f = k == 0 ? 0.0 : k == 1 ? 0.5 : 1.0;
+                    NSEvent* ev = [NSEvent mouseEventWithType:(k == 0 ? NSEventTypeLeftMouseDown : k == 3 ? NSEventTypeLeftMouseUp : NSEventTypeLeftMouseDragged)
+                        location:NSMakePoint(at.x + ctx->dval3 * f, at.y - ctx->dval4 * f) modifierFlags:0
+                        timestamp:[[NSProcessInfo processInfo] systemUptime] windowNumber:[w windowNumber]
+                        context:nil eventNumber:0 clickCount:1 pressure:(k == 3 ? 0.0f : 1.0f)];
+                    aeui_driver_mouse_now = 1;
+                    [NSApp sendEvent:ev];
+                    aeui_driver_mouse_now = 0;
+                }
+                if (hidden) {
+                    [w orderOut:nil];
+                    [w setIgnoresMouseEvents:ignores];
+                    [w setAlphaValue:alpha];
+                }
+                ctx->result = 0;
+                return;
             }
             aeui_drag_call(c, 0, ctx->dval, ctx->dval2);
             aeui_drag_call(c, 1, ctx->dval3 / 2.0, ctx->dval4 / 2.0);

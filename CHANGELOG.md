@@ -1153,6 +1153,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`on_drag` hears a press that does not move on macOS and iOS.** It was told
+  nothing until the pointer had gone 3 points (10 on iOS), so a click on a
+  button or a tab drawn by the app, heard through `on_drag`, did nothing. Now
+  a 0 as it lands and a 2 as it is let go, as on the other platforms; a click
+  on the same widget is still a click. Found by the Schevana port.
 - **A key typed at a sheet stays with it in a hidden window on Windows.** The
   focus was left in the window behind, so what goes by the focus, a grid's keys
   among it, still heard it there. Only tests saw it. Found by Grove.
