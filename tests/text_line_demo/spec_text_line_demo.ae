@@ -1,0 +1,54 @@
+// spec_text_line_demo.ae -- a drawn line in several scripts: which runs are the
+// font's outlines and which the system's text, each where the last one ended.
+import std.spec
+import uidriver
+import std.string
+
+// The node whose words are `text`: its JSON, "" when there is none.
+node_of(nodes: string, text: string) -> string {
+    at = string.index_of(nodes, "\"text\":\"${text}\"")
+    if at < 0 { return "" }
+    from = at
+    while from > 0 && string.char_at(nodes, from) != 123 { from = from - 1 }
+    return string.substring(nodes, from, at)
+}
+// One of its whole numbers.
+of(node: string, name: string) -> int {
+    key = "\"${name}\":"
+    i = string.index_of(node, key)
+    if i < 0 { return -1 }
+    n = 0
+    for (i = i + string.length(key); string.char_at(node, i) >= 48 && string.char_at(node, i) <= 57; i++) {
+        n = n * 10 + string.char_at(node, i) - 48
+    }
+    return n
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    nodes = uidriver.get_body("/canvas/1/nodes")
+
+    spec.describe(fw, "a line of text in more than one script, over AetherUIDriver") {
+        spec.it("is the font's where it can be, and the system's where not") callback {
+            spec.assert_contains(node_of(nodes, "Hi "), "\"kind\":\"path\"", "letters")
+            spec.assert_contains(node_of(nodes, "👋"), "\"kind\":\"text\"", "an emoji")
+            spec.assert_contains(node_of(nodes, " there"), "\"kind\":\"path\"", "letters again")
+            spec.assert_contains(node_of(nodes, "日本語"), "\"kind\":\"text\"", "Japanese")
+            spec.assert_contains(node_of(nodes, "Ελλάδα, Привет, x² ≤ ½"), "\"kind\":\"path\"", "Greek and Cyrillic, one run")
+        }
+        spec.it("leaves the whole of a line with Arabic in it to the system") callback {
+            spec.assert_contains(node_of(nodes, "Note: سلام (3) ok"), "\"kind\":\"text\"", "one run")
+        }
+        spec.it("puts each run where the last one ends") callback {
+            hi = node_of(nodes, "Hi ")
+            hand = node_of(nodes, "👋")
+            there = node_of(nodes, " there")
+            spec.assert_gt(of(hand, "w"), 8, "the emoji has a width")
+            spec.assert_true(of(hand, "x") >= of(hi, "x") + of(hi, "w"), "it is past the word before")
+            spec.assert_true(of(there, "x") >= of(hand, "x") + of(hand, "w") - 1, "the next word is past it")
+            spec.assert_true(of(there, "x") < of(hand, "x") + of(hand, "w") + 20, "and not far")
+        }
+    }
+    return spec.run_summary(fw)
+}

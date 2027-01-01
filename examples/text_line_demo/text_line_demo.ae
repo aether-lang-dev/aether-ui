@@ -1,0 +1,31 @@
+// A drawn line in whatever it is written in: text_line draws what the font
+// has as outlines, and leaves the rest (emoji, Japanese, Arabic) to the
+// system's text, which finds a font that has it.
+//
+//   AetherUIDriver: set AETHER_UI_TEST_PORT; GET /canvas/1/nodes has the runs.
+
+import ui
+import ui (window, vstack, enable_test_server)
+import vg
+import vg.live
+import vg.live (vg)
+import vg (view_box, text_line, text_line_width, line, fill, stroke)
+import std.os (os_getenv)
+
+main() {
+    lines = ["Hi 👋 there", "A family 👨‍👩‍👧 and a flag 🇬🇧!", "日本語 text", "Ελλάδα, Привет, x² ≤ ½",
+             "שלום עולם", "Note: سلام (3) ok", "नमस्ते and สวัสดี"]
+    window("Text in any script", 420, 340) {
+        vstack(0) {
+            vg(view_box(0, 0, 420, 340), 420, 340) {
+                for (i = 0; i < 7; i++) {
+                    y = 44.0 + i * 44.0
+                    text_line(20, y, 24, lines[i]) { fill("#2a4d69") }
+                    // As far as it is measured to go.
+                    line(20, y + 9.0, 20.0 + text_line_width(lines[i], 24.0), y + 9.0) { stroke("#d9534f", 1) }
+                }
+            }
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}

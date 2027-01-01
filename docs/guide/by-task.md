@@ -64,6 +64,8 @@ The in-block words and their handle forms are tabled in
 | Which bookmark or folder dropped files were let go over | `examples/filedrop_demo`: `on_file_drop(…)`, then `drop_position()` against `widget_shown_rect(h)` |
 | A sidebar row: a button with its words at the left | `examples/button_content_demo`: `text_anchor(row, "start")` |
 | Keep the display on, look at the battery, tap the hand, know a copy was made | `examples/device_demo`: `keep_screen_on(1)`, `battery_level()`, `plugged_in()`, `haptic("tap")`, `clipboard_write(text)` |
+| One of the toolkit's icons: search, play, folder, trash … | `examples/icons_demo`: `icon(ICON_PLAY, 24, "#333")`, `icon_button` |
+| Draw a line of text with emoji, Japanese or Arabic in it | `examples/text_line_demo`: `text_line(x, y, 24, "Hi 👋 there") { fill(…) }`, `text_line_width` |
 | Draw an SVG icon in any colour inside a scene; turn or mirror a picture | `examples/vgicon_demo`: `icon_open(svg)`, `icon(doc, x, y, w, h) { fill(…) }`, `image(…) { transform("rotate(…)") }` |
 | Save a drawing as an SVG, and open one to change it | ae2d's `vg/test/test_scene_svg.ae`: `svg, left_out = scene_svg(scene)`, `g() { e = load_svg_into(svg) }`, `css_id` and `css_style` |
 | A drawing made again each frame, most of it as it was | ae2d's `vg/test/test_kept.ae`: `kept("hills", version) callback \|at\| { … }` |

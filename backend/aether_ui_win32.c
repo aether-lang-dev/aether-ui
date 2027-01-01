@@ -15886,10 +15886,39 @@ __declspec(dllimport) int __stdcall GdipCloneStringFormat(const GpStringFormat* 
 __declspec(dllimport) int __stdcall GdipGetStringFormatFlags(const GpStringFormat* format, int* flags);
 __declspec(dllimport) int __stdcall GdipSetStringFormatFlags(GpStringFormat* format, int flags);
 #define GDIP_FORMAT_MEASURE_TRAILING 0x800
-double aether_ui_canvas_text_width_impl(double font_size, const char* text,
-                                        int font_flags, const char* font_family) {
-    (void)font_flags;   /* the draw takes no weight, slant or pitch from them either */
-    if (!text || !text[0] || font_size <= 0) return 0.0;
+/* GDI+ finds a font for the Japanese in a run but none for an emoji, which it
+   draws as a box: those go to Segoe UI Emoji (Windows' own; in one colour, as
+   GDI+ has no other). The length of the run that begins at w, all of the one
+   kind or all of the other. An emoji is one by its codepoint, or by U+FE0F
+   after it; what joins two or tints one goes with them. */
+static int w32_emoji_at(const wchar_t* w, int n, int i, int* units) {
+    unsigned c = w[i];
+    *units = 1;
+    if (c >= 0xD800 && c < 0xDC00 && i + 1 < n) {
+        c = 0x10000 + ((c - 0xD800) << 10) + ((unsigned)w[i + 1] - 0xDC00);
+        *units = 2;
+    }
+    if (i + *units < n && w[i + *units] == 0xFE0F) { *units += 1; return 1; }
+    return (c >= 0x1F000 && c < 0x1FB00) || (c >= 0xE0020 && c < 0xE0080);
+}
+static int w32_text_run(const wchar_t* w, int n, int* emoji) {
+    int i = 0, units;
+    *emoji = n > 0 && w32_emoji_at(w, n, 0, &units);
+    while (i < n) {
+        int is = w32_emoji_at(w, n, i, &units);
+        if (*emoji && !is && (w[i] == 0x200D || w[i] == 0x20E3 || w[i] == 0xFE0F)) is = 1;
+        if (is != *emoji) break;
+        i += units;
+    }
+    return i;
+}
+static GpFontFamily* w32_run_family(const char* stack, int emoji) {
+    GpFontFamily* fam = NULL;
+    if (emoji && GdipCreateFontFamilyFromName((const unsigned short*)L"Segoe UI Emoji", NULL, &fam) == 0 && fam)
+        return fam;
+    return gdip_resolve_family(stack);
+}
+static double w32_drawn_width(const wchar_t* w, int n, const char* stack, int emoji, double font_size) {
     static GpGraphics* g = NULL;
     static GpStringFormat* fmt = NULL;
     if (!g) {
@@ -15907,17 +15936,30 @@ double aether_ui_canvas_text_width_impl(double font_size, const char* text,
         }
     }
     double out = 0.0;
-    GpFontFamily* fam = gdip_resolve_family(font_family);
-    if (!fam) return 0.0;
+    GpFontFamily* fam = w32_run_family(stack, emoji);
     GpFont* font = NULL;
+    if (!fam) return 0.0;
     if (GdipCreateFont(fam, (float)font_size, GDIP_FONTSTYLE_REGULAR, GDIP_UNIT_PIXEL, &font) == 0 && font) {
-        wchar_t* w = utf8_to_wide(text);
         GpRectF layout = {0, 0, 0, 0}, box = {0, 0, 0, 0};
-        if (w && GdipMeasureString(g, (const unsigned short*)w, -1, font, &layout, fmt, &box, NULL, NULL) == 0)
+        if (GdipMeasureString(g, (const unsigned short*)w, n, font, &layout, fmt, &box, NULL, NULL) == 0)
             out = box.Width;
         GdipDeleteFont(font);
     }
     GdipDeleteFontFamily(fam);
+    return out;
+}
+double aether_ui_canvas_text_width_impl(double font_size, const char* text,
+                                        int font_flags, const char* font_family) {
+    (void)font_flags;   /* the draw takes no weight, slant or pitch from them either */
+    if (!text || !text[0] || font_size <= 0) return 0.0;
+    double out = 0.0;
+    wchar_t* whole = _wcsdup(utf8_to_wide(text));   // finding a family uses its buffers too
+    const wchar_t* w = whole;
+    for (int left = w ? (int)wcslen(w) : 0, n, emoji; left > 0; w += n, left -= n) {
+        n = w32_text_run(w, left, &emoji);
+        out += w32_drawn_width(w, n, font_family, emoji, font_size);
+    }
+    free(whole);
     return out;
 }
 
@@ -17220,9 +17262,13 @@ static void canvas_replay_gdiplus(Canvas* cv, GpGraphics* base, int start, int e
                    GdipGetFontHeight, but matching legacy's geometry EXACTLY
                    is what keeps this comparison about RENDERING rather than
                    about layout drift. */
-                wchar_t* w = utf8_to_wide(cmd->text);
+                wchar_t* whole = _wcsdup(utf8_to_wide(cmd->text));   /* its buffers are used again below */
+                const wchar_t* w = whole;
                 if (!w) break;
-                GpFontFamily* fam = gdip_resolve_family(cmd->font_family);
+                double at = cmd->p0;
+                for (int left = (int)wcslen(w), run, emoji; left > 0; w += run, left -= run) {
+                run = w32_text_run(w, left, &emoji);
+                GpFontFamily* fam = w32_run_family(cmd->font_family, emoji);
                 if (!fam) {
                     /* Family unavailable. Draw NOTHING rather than guess a
                        substitute: a wrong font would read as a rendering
@@ -17239,7 +17285,7 @@ static void canvas_replay_gdiplus(Canvas* cv, GpGraphics* base, int start, int e
                     if (GdipCreateSolidFill(gdip_argb(cmd), &br) == 0 && br) {
                         GdipSetTextRenderingHint(g, GDIP_TEXT_ANTIALIAS);
                         GpRectF layout;
-                        layout.X = (float)cmd->p0;
+                        layout.X = (float)at;
                         /* THE BASELINE, from the font's own metrics.
                            GdipDrawString's layoutRect.Y is the TOP of the line
                            box, while SVG's y is the BASELINE, so the ascent has
@@ -17275,7 +17321,7 @@ static void canvas_replay_gdiplus(Canvas* cv, GpGraphics* base, int start, int e
                         GpStringFormat* fmt = NULL;
                         GdipStringFormatGetGenericTypographic(&fmt);
                         GpMatrix* level = w32_turn_about(g, cmd->p0, cmd->p1, cmd->a0);
-                        GdipDrawString(g, (const unsigned short*)w, -1, font,
+                        GdipDrawString(g, (const unsigned short*)w, run, font,
                                        &layout, fmt, br);
                         w32_turn_back(g, level);
                         GdipDeleteBrush(br);
@@ -17283,6 +17329,9 @@ static void canvas_replay_gdiplus(Canvas* cv, GpGraphics* base, int start, int e
                     GdipDeleteFont(font);
                 }
                 GdipDeleteFontFamily(fam);
+                if (run < left) at += w32_drawn_width(w, run, cmd->font_family, emoji, cmd->p2);
+                }
+                free(whole);
                 break;
             }
             case CV_STROKE_TEXT: {

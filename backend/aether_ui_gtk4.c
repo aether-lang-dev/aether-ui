@@ -8926,6 +8926,50 @@ static void canvas_select_font_family(cairo_t* cr, int flags, const char* fam) {
     cairo_select_font_face(cr, family, slant, weight);
 }
 
+// Cairo's own text takes every glyph from the one font, one after another: a
+// character the font has not got is a box, and Arabic or Devanagari comes out
+// in its separate letters. A run with either goes to Pango, which finds a font
+// for each character and shapes them. The rest stays as it was, pixel for
+// pixel. NULL when cairo (its face and size set) can draw the run itself.
+static PangoLayout* canvas_pango_run(cairo_t* cr, const char* text, int flags, const char* fam, double size) {
+    int shaped = 0, far = 0;
+    if (!text || !g_utf8_validate(text, -1, NULL)) return NULL;
+    for (const char* p = text; *p && !shaped; p = g_utf8_next_char(p)) {
+        gunichar c = g_utf8_get_char(p);
+        if (c >= 0x300) far = 1;
+        shaped = (c >= 0x590 && c < 0x1200) || (c >= 0x1700 && c < 0x1D00) || c == 0x200D || c == 0xFE0F
+              || (c >= 0xA800 && c < 0xAC00) || (c >= 0xFB1D && c < 0xFE00) || (c >= 0xFE70 && c < 0xFEFF)
+              || (c >= 0x10800 && c < 0x12000) || (c >= 0x1E800 && c < 0x1F000);
+    }
+    if (!far && !shaped) return NULL;
+    if (!shaped) {
+        cairo_glyph_t* glyphs = NULL;
+        int n = 0, missing = 0;
+        if (cairo_scaled_font_text_to_glyphs(cairo_get_scaled_font(cr), 0, 0, text, -1, &glyphs, &n,
+                                             NULL, NULL, NULL) != CAIRO_STATUS_SUCCESS) return NULL;
+        for (int i = 0; i < n && !missing; i++) missing = glyphs[i].index == 0;
+        cairo_glyph_free(glyphs);
+        if (!missing) return NULL;
+    }
+    PangoLayout* lay = pango_cairo_create_layout(cr);
+    pango_context_set_round_glyph_positions(pango_layout_get_context(lay), FALSE);
+    PangoFontDescription* d = pango_font_description_new();
+    gchar* names = g_strdup(fam && fam[0] ? fam : (flags & 1) ? "monospace" : "sans-serif");
+    g_strdelimit(names, "\"'", ' ');
+    pango_font_description_set_family(d, names);
+    pango_font_description_set_absolute_size(d, size * PANGO_SCALE);
+    pango_font_description_set_weight(d, (flags & 2) ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL);
+    pango_font_description_set_style(d, (flags & 4) ? PANGO_STYLE_ITALIC : PANGO_STYLE_NORMAL);
+    pango_layout_set_font_description(lay, d);
+    pango_font_description_free(d);
+    g_free(names);
+    // From the left whatever the script, as cairo's is: x is where the run begins.
+    pango_layout_set_auto_dir(lay, FALSE);
+    pango_layout_set_single_paragraph_mode(lay, TRUE);
+    pango_layout_set_text(lay, text, -1);
+    return lay;
+}
+
 // Replay a RANGE [start, end) of the command buffer. Stage 3 (per-frame
 // surfaces) needs this: frames emit their commands sequentially into the
 // shared buffer, so one frame's drawing is a contiguous slice, and rendering
@@ -9033,7 +9077,7 @@ static void canvas_replay_range(cairo_t* cr, CanvasState* cs,
                 cairo_fill(cr);
                 cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING);
                 break;
-            case CANVAS_FILL_TEXT:
+            case CANVAS_FILL_TEXT: {
                 canvas_select_font_family(cr, c->iw, c->font_family);
                 cairo_set_source_rgba(cr, c->r, c->g, c->b, c->a);
                 cairo_set_font_size(cr, c->w);
@@ -9041,10 +9085,15 @@ static void canvas_replay_range(cairo_t* cr, CanvasState* cs,
                 cairo_translate(cr, c->x, c->y);
                 if (c->a0 != 0.0) cairo_rotate(cr, c->a0 * G_PI / 180.0);
                 cairo_move_to(cr, 0, 0);
-                if (c->text) cairo_show_text(cr, c->text);
+                PangoLayout* run = canvas_pango_run(cr, c->text, c->iw, c->font_family, c->w);
+                if (run) {
+                    pango_cairo_show_layout_line(cr, pango_layout_get_line_readonly(run, 0));
+                    g_object_unref(run);
+                } else if (c->text) cairo_show_text(cr, c->text);
                 cairo_restore(cr);
                 cairo_new_path(cr); // show_text leaves a path; clear it
                 break;
+            }
             case CANVAS_STROKE_TEXT: {
                 // Outline the glyphs: convert to a path, then stroke. Emitted
                 // AFTER the fill for the same run, so the outline sits on top.
@@ -9064,7 +9113,11 @@ static void canvas_replay_range(cairo_t* cr, CanvasState* cs,
                 cairo_translate(cr, c->x, c->y);
                 if (c->a0 != 0.0) cairo_rotate(cr, c->a0 * G_PI / 180.0);
                 cairo_move_to(cr, 0, 0);
-                if (c->text) cairo_text_path(cr, c->text);
+                PangoLayout* run = canvas_pango_run(cr, c->text, c->iw, c->font_family, c->w);
+                if (run) {
+                    pango_cairo_layout_line_path(cr, pango_layout_get_line_readonly(run, 0));
+                    g_object_unref(run);
+                } else if (c->text) cairo_text_path(cr, c->text);
                 cairo_stroke(cr);   // consumes the path
                 cairo_restore(cr);
                 cairo_set_line_join(cr, pj);
@@ -11262,9 +11315,19 @@ double aether_ui_canvas_text_width_impl(double font_size, const char* text,
     cairo_save(cr);
     canvas_select_font_family(cr, font_flags, font_family);
     cairo_set_font_size(cr, font_size);
-    cairo_text_extents(cr, text, &ext);
+    double wide;
+    PangoLayout* run = canvas_pango_run(cr, text, font_flags, font_family, font_size);
+    if (run) {
+        PangoRectangle box;
+        pango_layout_line_get_extents(pango_layout_get_line_readonly(run, 0), NULL, &box);
+        wide = (double)box.width / PANGO_SCALE;
+        g_object_unref(run);
+    } else {
+        cairo_text_extents(cr, text, &ext);
+        wide = ext.x_advance;
+    }
     cairo_restore(cr);
-    return ext.x_advance;
+    return wide;
 }
 
 // The file fontconfig has for a family stack: the matcher cairo's own face

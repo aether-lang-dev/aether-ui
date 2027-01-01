@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A title bar without the system's buttons**, for an app that draws its own:
   `window_titlebar_buttons(win, 0)`, on macOS, Linux and Windows. The row then
   has the whole width.
+- **A drawn line in any script**: `vg.text_line(x, y, size, "Hi 👋 there")`.
+  What the outline font has is drawn as `text_path` draws it, and emoji,
+  Japanese, Arabic and the like by the system's text; `text_line_width` measures
+  it. By example: `text_line_demo`.
 - **27 more icons** in `ui.icons`, from moi-icons: `ICON_PLAY`, `ICON_FOLDER`,
   `ICON_TRASH` and the rest. An icon may now have a part that is filled and a
   part that is stroked: `icon_fill(id)`, `icon_stroke(id)` and
@@ -1202,6 +1206,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   follows them, where it was cut off at each.
 - GTK4: a pop-up opened beside a widget is placed by its size with its padding
   and its outline, which were not counted when they had just been set.
+- **Text on a canvas that its font has not got.** On Linux Japanese, Hebrew,
+  Thai or an emoji in a `text()` was a row of boxes whatever fonts the machine
+  had, and Arabic came out in separate letters: such a run is Pango's now. On
+  Windows emoji were boxes: they are Segoe UI Emoji's, in the text's colour.
 - **`alignment(h, n)` does something on Windows, and on Linux reaches the
   children added after it.** 10 puts a row's children in its middle, 9 a
   column's, on every backend, and a button in a tall row is no longer pulled to
