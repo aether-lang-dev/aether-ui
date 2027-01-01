@@ -17,8 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or a `g()` any of SVG's properties that has no verb. Asked for by RexxAE.
 - **`kept("hills", version) callback |at| { … }`** in a scene that is made again
   each frame: its shapes are made the first time, and when the version is
-  another one. Drawing any scene takes about 0.6 of the time it did. Asked for
-  by moi.
+  another one. With it moi's Daybreak, its sky moving, went from 45% of a core
+  to 31%. Asked for by moi.
+- **A large picture drawn small and turned takes half the time**, which one that
+  turns a little each frame pays every frame. And a colour written `rgb(…)`,
+  or with an opacity, is read without a regex.
 - **AeVG text turns with its `transform`** on every backend, and a text may have
   `<tspan>`s, or follow a path, in an SVG that is loaded.
 - **More of SVG is read**: markers (arrow heads), CSS's filter functions, the
