@@ -1218,6 +1218,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   follows them, where it was cut off at each.
 - GTK4: a pop-up opened beside a widget is placed by its size with its padding
   and its outline, which were not counted when they had just been set.
+- macOS: with `window_titlebar_buttons(win, 0)` a press where the system's
+  buttons had been did not move the window. Found by moi's Sona.
 - **GTK4: `on_layout` left a stack's border out** of the size it gave, which
   `widget_rect` and the other platforms count: 4 points with a border of 2.
 - **GTK4: `zstack_place` on the first child** of a `zstack` placed nothing: the

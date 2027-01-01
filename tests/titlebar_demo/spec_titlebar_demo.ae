@@ -35,6 +35,13 @@ of_window(name: string) -> int {
     return n
 }
 
+// At how many places along the row a press is one of the system's buttons'.
+system_buttons(wide: int) -> int {
+    n = 0
+    for (x = 2; x < wide; x += 8) { if string.equals(press(x, 22), "button") == 1 { n++ } }
+    return n
+}
+
 main() {
     fw = spec.init()
     uidriver.wait_server()
@@ -99,7 +106,9 @@ main() {
             x = wide - 6
             if left > right { x = 4 }
             spec.assert_str_eq(press(x, 22), "drag", "there is no button at ${x}")
+            spec.assert_eq(system_buttons(wide), 0, "nor anywhere along the row")
             uidriver.click_widget(uidriver.widget_id_by_text("System buttons"))
+            if left + right > 24 { spec.assert_gt(system_buttons(wide), 0, "a press finds them again") }
             if right < 12 { spec.assert_true(ends_short_by(share, 12), "as before") } else {
                 spec.assert_true(ends_short_by(share, right), "clear of them again")
             }

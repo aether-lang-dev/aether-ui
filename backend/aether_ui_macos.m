@@ -14344,7 +14344,7 @@ static int hook_titlebar_hit(int id, int x, int y) {
     NSPoint at = NSMakePoint(x, [[w contentView] bounds].size.height - y);
     for (NSNumber* n in @[@(NSWindowCloseButton), @(NSWindowMiniaturizeButton), @(NSWindowZoomButton)]) {
         NSButton* b = [w standardWindowButton:[n integerValue]];
-        if (b && aether_ui_window_wants(id, 6) && NSPointInRect(at, [b convertRect:[b bounds] toView:nil])) return 2;
+        if (b && ![b isHidden] && aether_ui_window_wants(id, 6) && NSPointInRect(at, [b convertRect:[b bounds] toView:nil])) return 2;
     }
     return aeui_drag_area_at(w, at) ? 1 : 0;
 }
