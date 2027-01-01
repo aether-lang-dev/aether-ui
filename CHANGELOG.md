@@ -1223,6 +1223,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An SVG drawn by AeVG is nearer to a browser's** (ae2d). A gradient is turned,
+  mirrored and slanted with the shape it paints, lies right in a box that is not
+  square, and takes `opacity`, `fill-opacity` and `stroke-opacity`; of several
+  stops at one offset the last is what comes after it. `mix-blend-mode` is
+  drawn, `currentColor` is the `color` where it is, and a path that goes on
+  after a `Z` with no `M` begins where the closed part did. From RexxAE's list.
+- **An italic the family has no face for leans**, where vg draws the letters
+  itself; it was upright.
+- **A wide blur no longer costs more than a narrow one.** An 800-pixel logo with
+  two soft shadows took 2.2 seconds and takes 0.3.
 - Win32: a pop-up's card is measured as it is laid out. Each row nested in it
   added 16 px and a width it was given was passed over, so a card of many rows
   opened as wide as the window. The outline of a container with round corners
