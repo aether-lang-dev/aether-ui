@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pop-up beside a widget that a press outside closes, with nothing dimmed
   (`overlay_material`'s new `"clear"`). `widget_window(w)` is the window a
   widget is in, and `sheet_color(sel, prop)` what the current sheet says.
+- **27 more icons** in `ui.icons`, from moi-icons: `ICON_PLAY`, `ICON_FOLDER`,
+  `ICON_TRASH` and the rest. An icon may now have a part that is filled and a
+  part that is stroked: `icon_fill(id)`, `icon_stroke(id)` and
+  `icon_stroke_width(id)`; `icon_path(id)` is both. Given by moi's ports.
 - **A title bar the app draws.** `window_titlebar(0, 44) { text("Sona"); spacer();
   btn("Share") callback { … } }`, first in a window, is its title bar: the
   system's close, minimise and zoom buttons stay, the row keeps clear of them,

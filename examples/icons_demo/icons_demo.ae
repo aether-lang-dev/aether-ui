@@ -18,7 +18,7 @@ import ui (
     style_border, style_hover
 )
 import ui.icons (
-    icon, icon_path,
+    icon, icon_path, ICON_ADD, ICON_TRASH,
     ICON_CLOSE, ICON_SEARCH, ICON_HEART, ICON_HEART_OUTLINE,
     ICON_CHECK, ICON_SORT, ICON_FILTER, ICON_CHEVRON_DOWN, ICON_CHEVRON_UP
 )
@@ -29,7 +29,7 @@ const ACCENT: string = "#1a73e8"
 const MUTED: string = "#5f6368"
 
 main() {
-    window("Icons — drawn, not loaded", 520, 300) {
+    window("Icons — drawn, not loaded", 520, 420) {
         vstack(10) {
             text("The icon vocabulary a picker dialog needs:")
 
@@ -42,6 +42,14 @@ main() {
                 icon(ICON_CLOSE, 20, MUTED)
                 icon(ICON_CHEVRON_DOWN, 20, MUTED)
                 icon(ICON_CHEVRON_UP, 20, MUTED)
+            }
+
+            // moi's, by their ids: ICON_ADD (9) to ICON_TRASH (35).
+            text("And moi's: add, back, calendar … trash")
+            for (from = ICON_ADD; from <= ICON_TRASH; from += 14) {
+                hstack(12) {
+                    for (i = from; i < from + 14 && i <= ICON_TRASH; i++) { icon(i, 24, MUTED) }
+                }
             }
 
             text("In context — a search row and a chip with a leading glyph:")

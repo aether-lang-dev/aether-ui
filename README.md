@@ -74,6 +74,9 @@ source; the summary:
 - **The month a calendar shows, and where its keys go** (`ui/month.ae`, which
   `ui/datefield.ae` draws) is Schevana's `sch_month` (MIT, Copyright (c) 2026
   Pavel Uvarov; `ui/LICENSE-schevana`).
+- **27 of the icons** (`ui/icons.ae`, `ICON_ADD` to `ICON_TRASH`) are
+  moi-icons 0.5.0 (MIT, Copyright (c) 2026 Mohammadreza Hajianpour;
+  `ui/LICENSE-moi`), made into path data on a 24 by 24 grid by moi's ports.
 - **The toolbar's keyboard rules, keycaps, quiet surfaces and the inline
   notice** (`toolbar`, `kbd`, `quiet_surfaces`, and a recipe in
   `docs/guide/by-task.md`) follow TokitoUI's `layout/toolbar.rs`,

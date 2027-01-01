@@ -21,9 +21,9 @@ main() {
         spec.it("draws every icon as a real widget") callback {
             body = uidriver.get_body("/widgets")
             spec.assert_contains(body, "\"canvas\"", "icons are canvases")
-            // 8 in the vocabulary row + 1 search + 3 sizes = 12 canvases.
+            // 8 in the vocabulary row + 27 of moi's + 1 search + 3 sizes.
             n = count_canvases(body)
-            spec.assert_eq(n, 12, "one canvas per icon")
+            spec.assert_eq(n, 39, "one canvas per icon")
         }
 
         spec.it("icons compose with the controls they annotate") callback {
@@ -45,7 +45,7 @@ main() {
             // canvases for three sizes — not specific pixel dimensions.
             body = uidriver.get_body("/widgets")
             n = count_canvases(body)
-            spec.assert_eq(n, 12, "all three sizes are separate canvases")
+            spec.assert_eq(n, 39, "all three sizes are separate canvases")
         }
 
         spec.it("icon path data is queryable geometry") callback {
