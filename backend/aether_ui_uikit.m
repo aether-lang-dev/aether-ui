@@ -6883,6 +6883,9 @@ int  aether_ui_window_ref_impl(int win) { return win == 0 || win == 1 ? 1 : 0; }
 void aether_ui_window_apply_impl(int win_handle, int what) { (void)win_handle; (void)what; }
 int  aether_ui_window_state_now_impl(int win_handle) { (void)win_handle; return AEUI_WINDOW_NORMAL; }
 int  aether_ui_window_on_top_now_impl(int win_handle) { (void)win_handle; return 0; }
+int  aether_ui_window_own_titlebar_impl(int win_handle, int height) { (void)win_handle; (void)height; return 0; }
+double aether_ui_window_titlebar_room_impl(int win_handle, int side) { (void)win_handle; (void)side; return 0; }
+void aether_ui_widget_drag_area_impl(int handle) { (void)handle; }
 void aether_ui_window_close_impl(int win_handle) { (void)win_handle; }
 void aether_ui_close_window_by_handle_impl(int win_handle) { (void)win_handle; }
 void aether_ui_window_set_title_impl(int win_handle, const char* title) {

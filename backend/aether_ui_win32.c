@@ -478,6 +478,13 @@ static int w32_window_id(HWND hwnd) {
     return 0;
 }
 static void w32_window_report(HWND hwnd);
+// A title bar the app draws (beside the driver's window, further down).
+static int  w32_titlebar_px(HWND hwnd);              // its height, 0 when the system's is there
+static LRESULT w32_title_hit(HWND top, POINT screen);
+static int  w32_title_passes(HWND hwnd, LPARAM lp);  // a press there is the window's, not hwnd's
+static void w32_titlebar_take(HWND hwnd);
+static void w32_titlebar_place(HWND hwnd);
+static int  w32_titlebar_msg(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, LRESULT* out);
 static SIZE w32_window_min_frame(HWND hwnd);
 static int w32_live_window_count(void) {
     int n = 0;
@@ -2478,7 +2485,7 @@ static LRESULT CALLBACK stack_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             return 0;
         }
         case WM_NCHITTEST:
-            if (w32_click_through(hwnd)) return HTTRANSPARENT;
+            if (w32_click_through(hwnd) || w32_title_passes(hwnd, lp)) return HTTRANSPARENT;
             break;
         case AE_WM_FLUSH_LAYOUT:
             // The wake w32_request_layout posts reaches the holder (a stack
@@ -3070,6 +3077,7 @@ static LRESULT CALLBACK spacer_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         w32_erase_ground(hwnd, (HDC)wp, &bg);
         return 1;
     }
+    if (msg == WM_NCHITTEST && w32_title_passes(hwnd, lp)) return HTTRANSPARENT;
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
@@ -3182,6 +3190,8 @@ static LRESULT CALLBACK app_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         if (w32_dark_menubar_draw(hwnd, msg, wp, lp)) return 0;
         return DefWindowProcW(hwnd, msg, wp, lp);
     }
+    LRESULT done;
+    if (w32_titlebar_msg(hwnd, msg, wp, lp, &done)) return done;
     if (msg == WM_NCPAINT || msg == WM_NCACTIVATE) {
         LRESULT r = DefWindowProcW(hwnd, msg, wp, lp);
         w32_dark_menubar_underline(hwnd);
@@ -3266,6 +3276,7 @@ static LRESULT CALLBACK app_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                                  SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
                 }
             }
+            w32_titlebar_place(hwnd);
             w32_window_report(hwnd);
             return 0;
         }
@@ -3851,6 +3862,7 @@ void aether_ui_app_run_raw(int app_handle) {
     if (!e->hwnd) return;
     apply_window_theme(e->hwnd);
     w32_window_register(e->hwnd, wide_to_utf8(e->title));  // primary = handle 1
+    w32_titlebar_take(e->hwnd);
 
     // Reparent the root widget into the app window.
     if (e->root_handle > 0) {
@@ -3878,6 +3890,7 @@ void aether_ui_app_run_raw(int app_handle) {
     if (e->pending_menu) {
         SetMenu(e->hwnd, e->pending_menu);
     }
+    w32_titlebar_place(e->hwnd);   // over the root, which has just come in
 
     // Honor AETHER_UI_HEADLESS for CI and unattended scenarios. The window
     // is still created, the message loop still pumps, and the test server
@@ -9624,7 +9637,12 @@ void aether_ui_set_distribution(int handle, int distribution) {
 
 void aether_ui_set_alignment(int handle, int alignment) {
     Widget* w = widget_at(handle);
-    if (w) w->stack.alignment = alignment;
+    if (!w) return;
+    // AppKit's layout attributes, which the three backends take: 9 and 10 the
+    // middle, 4 and 6 the far side (1 and 2 are this backend's own, kept).
+    w->stack.alignment = alignment == 1 || alignment == 9 || alignment == 10 || alignment == 12 ? 1
+                       : alignment == 2 || alignment == 4 || alignment == 6 ? 2 : 0;
+    w32_request_layout(w->hwnd);
 }
 
 void aether_ui_match_parent_width(int handle) {
@@ -11138,6 +11156,7 @@ static SIZE w32_window_min_frame(HWND hwnd) {
     RECT rc = { 0, 0, MulDiv(mw, (int)dpi, 96), MulDiv(mh, (int)dpi, 96) };
     AdjustWindowRectExForDpi(&rc, (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE), GetMenu(hwnd) != NULL,
                              (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE), dpi);
+    if (w32_titlebar_px(hwnd)) rc.top = 0;
     if (mw) out.cx = rc.right - rc.left;
     if (mh) out.cy = rc.bottom - rc.top;
     return out;
@@ -11288,6 +11307,7 @@ void aether_ui_window_set_body_impl(int win_handle, int root_handle) {
     SetWindowPos(root->hwnd, NULL, 0, 0,
                  cr.right - cr.left, cr.bottom - cr.top,
                  SWP_NOZORDER | SWP_SHOWWINDOW);
+    w32_titlebar_place(win->hwnd);
 }
 
 // ---------------------------------------------------------------------------
@@ -17792,7 +17812,7 @@ static LRESULT CALLBACK canvas_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             canvas_gone(canvas_id_for_hwnd(hwnd));
             break;
         case WM_NCHITTEST:
-            if (w32_click_through(hwnd)) return HTTRANSPARENT;
+            if (w32_click_through(hwnd) || w32_title_passes(hwnd, lp)) return HTTRANSPARENT;
             break;
         case WM_SIZE: {
             // Canvas rescale: record the new size + fire the app's on_resize
@@ -18664,6 +18684,307 @@ static int w32_focus_move(int back) {
 // dispatch_action: sends the ctx to the UI thread via AE_WM_DRIVER and
 // blocks until the WndProc fills in ctx->result. Runs on the server
 // thread — SendMessageW is synchronous so no explicit wait is needed.
+// ---- A title bar the app draws (aether_ui_backend.h) -----------------------
+// The client area is given the title bar's room, so Windows' own close,
+// maximise and minimise buttons go with the bar. Ours are a small window at
+// the top right that is drawn on and nothing else: the pointer passes through
+// it to the app's window, which answers that there is a close button there,
+// and so on, and Windows treats them as its own (Snap's choices over the
+// maximise button, a screen reader). Presses on them are acted on here, since
+// DefWindowProc would draw the buttons of another age.
+#define W32_TITLE_BUTTONS L"AeuiTitleButtons"   // the window's class, and where its handle is kept
+#define W32_TITLE_BUTTON_W 46
+static int w32_any_titlebar = 0;   // one, or a drag area: presses are looked at
+static int w32_title_hot = 0, w32_title_down = 0;   // HTCLOSE and so on, of w32_title_of
+static HWND w32_title_of = NULL;
+
+static int w32_titlebar_px(HWND hwnd) {
+    int id = w32_any_titlebar ? w32_window_id(hwnd) : 0;
+    int h = aether_ui_window_wants(id, 6);
+    if (!h || w32_windows[id - 1].full || GetMenu(hwnd)) return 0;
+    return MulDiv(h, (int)GetDpiForWindow(hwnd), 96);
+}
+static int w32_frame_px(HWND hwnd) {   // the edge a window is resized by
+    UINT dpi = GetDpiForWindow(hwnd);
+    return GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+}
+
+// The widget a press at a point is for takes none itself, and is in a drag area.
+static int w32_in_drag_area(HWND top, POINT screen) {
+    HWND deepest = top;
+    for (;;) {
+        POINT at = screen;
+        ScreenToClient(deepest, &at);
+        HWND child = w32_child_at(deepest, at);
+        if (child && GetPropW(child, W32_TITLE_BUTTONS)) return 0;
+        if (!child) break;
+        deepest = child;
+    }
+    for (HWND h = deepest; h && h != top; h = GetAncestor(h, GA_PARENT)) {
+        int handle = handle_for_hwnd(h);
+        Widget* w = widget_at(handle);
+        if (!w) return 0;
+        if (aeui_is_drag_area(handle)) return 1;
+        if (w->on_click || w->on_drag || w->on_double_click || w->reorder || w->drag_armed) return 0;
+        if (!w32_is_stack(w->kind) && w->kind != WK_TEXT && w->kind != WK_SPACER
+            && w->kind != WK_IMAGE && w->kind != WK_DIVIDER && w->kind != WK_WRAP) return 0;
+    }
+    return 0;
+}
+
+static LRESULT w32_title_hit(HWND top, POINT screen) {
+    int id = w32_window_id(top);
+    RECT r;
+    if (!id || w32_windows[id - 1].full || !GetClientRect(top, &r)) return HTCLIENT;
+    MapWindowPoints(top, NULL, (POINT*)&r, 2);
+    if (!PtInRect(&r, screen)) return HTCLIENT;
+    if (w32_titlebar_px(top)) {
+        int edge = w32_frame_px(top) / 2;
+        if (!IsZoomed(top) && screen.y < r.top + edge)
+            return screen.x < r.left + 2 * edge ? HTTOPLEFT : screen.x >= r.right - 2 * edge ? HTTOPRIGHT : HTTOP;
+        HWND strip = (HWND)GetPropW(top, W32_TITLE_BUTTONS);
+        RECT b;
+        if (strip && GetWindowRect(strip, &b) && PtInRect(&b, screen)) {
+            static const LRESULT which[3] = { HTMINBUTTON, HTMAXBUTTON, HTCLOSE };
+            int i = (int)((screen.x - b.left) * 3 / (b.right - b.left));
+            return which[i < 0 ? 0 : i > 2 ? 2 : i];
+        }
+    }
+    return w32_in_drag_area(top, screen) ? HTCAPTION : HTCLIENT;
+}
+static int w32_title_passes(HWND hwnd, LPARAM lp) {
+    if (!w32_any_titlebar) return 0;
+    POINT at = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+    return w32_title_hit(GetAncestor(hwnd, GA_ROOT), at) != HTCLIENT;
+}
+static int hook_titlebar_hit(int id, int x, int y) {
+    if (id < 1 || id > w32_window_count || !w32_windows[id - 1].live) return 0;
+    HWND top = w32_windows[id - 1].hwnd;
+    int dpi = (int)GetDpiForWindow(top);
+    POINT at = { MulDiv(x, dpi, 96), MulDiv(y, dpi, 96) };
+    ClientToScreen(top, &at);
+    LRESULT hit = w32_title_hit(top, at);
+    return hit == HTCAPTION ? 1 : hit == HTMINBUTTON || hit == HTMAXBUTTON || hit == HTCLOSE ? 2 : 0;
+}
+
+static void w32_title_buttons_paint(HWND hwnd) {
+    PAINTSTRUCT ps;
+    HDC hdc = BeginPaint(hwnd, &ps);
+    HWND top = GetAncestor(hwnd, GA_ROOT);
+    RECT all;
+    GetClientRect(hwnd, &all);
+    // The ground of what is beside them, so they look like part of the row.
+    HWND beside = top;
+    POINT at = { -2, all.bottom / 2 };
+    ClientToScreen(hwnd, &at);
+    for (;;) {
+        POINT p = at;
+        ScreenToClient(beside, &p);
+        HWND c = w32_child_at(beside, p);
+        if (!c || c == hwnd) break;
+        beside = c;
+    }
+    COLORREF ground;
+    if (beside == top || !w32_ground_behind(beside, &ground)) ground = w32_system_ground();
+    COLORREF ink = w32_legible_text(ground);
+    int dark = ink != GetSysColor(COLOR_WINDOWTEXT), k = w32_px(hwnd, 10), wide = (all.right + 1) / 3;
+    if (GetActiveWindow() != top) ink = RGB(0x8A, 0x8A, 0x8A);
+    ensure_gdiplus();
+    GpGraphics* g = NULL;
+    if (gdiplus_started) GdipCreateFromHDC(hdc, &g);
+    static const int which[3] = { HTMINBUTTON, HTMAXBUTTON, HTCLOSE };
+    for (int i = 0; i < 3; i++) {
+        RECT b = { i * wide, 0, i == 2 ? all.right : (i + 1) * wide, all.bottom };
+        int hot = w32_title_of == top && w32_title_hot == which[i];
+        int down = hot && w32_title_down == which[i];
+        COLORREF face = ground, line = ink;
+        if (hot && i == 2) {
+            face = down ? RGB(0xB3, 0x27, 0x1C) : RGB(0xC4, 0x2B, 0x1C);
+            line = RGB(255, 255, 255);
+        } else if (hot) {
+            int by = (dark ? 1 : -1) * (down ? 12 : 22);
+            face = RGB(max(0, min(255, GetRValue(ground) + by)), max(0, min(255, GetGValue(ground) + by)),
+                       max(0, min(255, GetBValue(ground) + by)));
+            line = w32_legible_text(ground);
+        }
+        FillRect(hdc, &b, w32_ground_brush(face));
+        int x = (b.left + b.right - k) / 2, y = (b.bottom - k) / 2;
+        HBRUSH ib = w32_ground_brush(line);
+        if (i == 0) {
+            RECT bar = { x, y + k / 2, x + k, y + k / 2 + w32_px(hwnd, 1) };
+            FillRect(hdc, &bar, ib);
+        } else if (i == 1 && IsZoomed(top)) {
+            int s = k / 5;
+            RECT front = { x, y + s, x + k - s, y + k };
+            RECT over = { x + s, y, x + k, y + 1 }, side = { x + k - 1, y, x + k, y + k - s };
+            FrameRect(hdc, &front, ib);
+            FillRect(hdc, &over, ib);
+            FillRect(hdc, &side, ib);
+        } else if (i == 1) {
+            RECT box = { x, y, x + k, y + k };
+            FrameRect(hdc, &box, ib);
+        } else if (g) {
+            GpPen* pen = NULL;
+            ARGB c = 0xFF000000u | ((ARGB)GetRValue(line) << 16) | ((ARGB)GetGValue(line) << 8) | GetBValue(line);
+            if (GdipCreatePen1(c, (float)w32_px(hwnd, 1), 2, &pen) == 0 && pen) {
+                GdipSetSmoothingMode(g, GDIP_SMOOTHING_AA);
+                GdipDrawLineI(g, pen, x, y, x + k, y + k);
+                GdipDrawLineI(g, pen, x + k, y, x, y + k);
+                GdipDeletePen(pen);
+            }
+        }
+    }
+    if (g) GdipDeleteGraphics(g);
+    EndPaint(hwnd, &ps);
+}
+static LRESULT CALLBACK w32_title_buttons_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_NCHITTEST) return HTTRANSPARENT;
+    if (msg == WM_ERASEBKGND) return 1;
+    if (msg == WM_PAINT) { w32_title_buttons_paint(hwnd); return 0; }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+// Where the buttons go: over the content's top right corner, and nowhere in
+// full screen. What is in the window is told to keep out from under them.
+static void w32_titlebar_place(HWND hwnd) {
+    HWND strip = w32_any_titlebar ? (HWND)GetPropW(hwnd, W32_TITLE_BUTTONS) : NULL;
+    if (!strip) return;
+    int h = w32_titlebar_px(hwnd), wide = MulDiv(3 * W32_TITLE_BUTTON_W, (int)GetDpiForWindow(hwnd), 96);
+    if (!h) { ShowWindow(strip, SW_HIDE); return; }
+    for (HWND c = GetWindow(hwnd, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) {
+        LONG_PTR st = GetWindowLongPtrW(c, GWL_STYLE);
+        if (c != strip && !(st & WS_CLIPSIBLINGS)) SetWindowLongPtrW(c, GWL_STYLE, st | WS_CLIPSIBLINGS);
+    }
+    RECT r;
+    GetClientRect(hwnd, &r);
+    SetWindowPos(strip, HWND_TOP, r.right - wide, 0, wide, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    InvalidateRect(strip, NULL, FALSE);
+}
+
+static void w32_titlebar_take(HWND hwnd) {
+    if (!w32_titlebar_px(hwnd)) return;
+    if (!GetPropW(hwnd, W32_TITLE_BUTTONS)) {
+        static int made = 0;
+        if (!made) {
+            WNDCLASSEXW wc;
+            memset(&wc, 0, sizeof wc);
+            wc.cbSize = sizeof wc;
+            wc.lpfnWndProc = w32_title_buttons_proc;
+            wc.hInstance = GetModuleHandleW(NULL);
+            wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+            wc.lpszClassName = W32_TITLE_BUTTONS;
+            RegisterClassExW(&wc);
+            made = 1;
+        }
+        HWND strip = CreateWindowExW(0, W32_TITLE_BUTTONS, L"", WS_CHILD | WS_CLIPSIBLINGS,
+                                     0, 0, 0, 0, hwnd, NULL, GetModuleHandleW(NULL), NULL);
+        if (!strip) return;
+        SetPropW(strip, W32_TITLE_BUTTONS, strip);   // it is one (w32_in_drag_area)
+        SetPropW(hwnd, W32_TITLE_BUTTONS, strip);
+    }
+    // The size asked for is the content's, title bar and all.
+    RECT was, now, frame;
+    UINT keep = SWP_NOMOVE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE;
+    GetClientRect(hwnd, &was);
+    SetWindowPos(hwnd, NULL, 0, 0, 0, 0, keep | SWP_NOSIZE | SWP_FRAMECHANGED);
+    GetClientRect(hwnd, &now);
+    GetWindowRect(hwnd, &frame);
+    if (!IsZoomed(hwnd) && now.bottom != was.bottom)
+        SetWindowPos(hwnd, NULL, 0, 0, frame.right - frame.left,
+                     frame.bottom - frame.top - (now.bottom - was.bottom), keep);
+    w32_titlebar_place(hwnd);
+}
+
+int aether_ui_window_own_titlebar_impl(int id, int height) {
+    if (id < 1 || height < 1) return 0;
+    int there = id <= w32_window_count && w32_windows[id - 1].live;
+    if (there && GetMenu(w32_windows[id - 1].hwnd)) return 0;
+    if (!there && id == 1 && w32_pending_bar) return 0;
+    w32_any_titlebar = 1;
+    aeui_window_titlebar_note(id, height);
+    if (there) w32_titlebar_take(w32_windows[id - 1].hwnd);
+    return 1;
+}
+double aether_ui_window_titlebar_room_impl(int id, int side) {
+    if (!side || !aether_ui_window_wants(id, 6)) return 0;
+    if (id <= w32_window_count && !w32_titlebar_px(w32_windows[id - 1].hwnd)) return 0;
+    return 3 * W32_TITLE_BUTTON_W;
+}
+void aether_ui_widget_drag_area_impl(int handle) {
+    w32_any_titlebar = 1;
+    aeui_drag_area_note(handle);
+}
+
+static void w32_title_heat(HWND hwnd, int hit) {
+    if (w32_title_of == hwnd && w32_title_hot == hit) return;
+    HWND was = w32_title_of;
+    w32_title_of = hwnd;
+    w32_title_hot = hit;
+    HWND strip = (HWND)GetPropW(hwnd, W32_TITLE_BUTTONS);
+    if (strip) InvalidateRect(strip, NULL, FALSE);
+    if (was && was != hwnd && (strip = (HWND)GetPropW(was, W32_TITLE_BUTTONS))) InvalidateRect(strip, NULL, FALSE);
+}
+
+// The app window's own messages that such a title bar changes: 1 when answered.
+static int w32_titlebar_msg(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, LRESULT* out) {
+    if (!w32_any_titlebar) return 0;
+    if (msg == WM_NCHITTEST) {
+        POINT at = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+        LRESULT hit = w32_title_hit(hwnd, at);
+        *out = hit;
+        return hit != HTCLIENT;
+    }
+    if (!w32_titlebar_px(hwnd)) return 0;
+    int button = wp == HTMINBUTTON || wp == HTMAXBUTTON || wp == HTCLOSE ? (int)wp : 0;
+    switch (msg) {
+        case WM_NCCALCSIZE: {
+            // The first rectangle is the window's, and becomes the client area's.
+            // Maximised, a window stands a frame's width off the screen all round.
+            RECT* r = wp ? &((NCCALCSIZE_PARAMS*)lp)->rgrc[0] : (RECT*)lp;
+            LONG top = r->top;
+            *out = DefWindowProcW(hwnd, msg, wp, lp);
+            r->top = top + (IsZoomed(hwnd) ? w32_frame_px(hwnd) : 0);
+            return 1;
+        }
+        case WM_ACTIVATE: {
+            HWND strip = (HWND)GetPropW(hwnd, W32_TITLE_BUTTONS);
+            if (strip) InvalidateRect(strip, NULL, FALSE);
+            return 0;
+        }
+        case WM_NCMOUSEMOVE: {
+            w32_title_heat(hwnd, button);
+            TRACKMOUSEEVENT t = { sizeof t, TME_LEAVE | TME_NONCLIENT, hwnd, 0 };
+            if (button) TrackMouseEvent(&t);
+            return 0;
+        }
+        case WM_NCMOUSELEAVE:
+            w32_title_down = 0;
+            w32_title_heat(hwnd, 0);
+            return 0;
+        case WM_NCLBUTTONDOWN:
+        case WM_NCLBUTTONDBLCLK:
+            if (!button) return 0;
+            w32_title_down = button;
+            w32_title_hot = 0;
+            w32_title_heat(hwnd, button);
+            *out = 0;
+            return 1;
+        case WM_NCLBUTTONUP: {
+            int was = w32_title_down;
+            w32_title_down = 0;
+            if (!button) return 0;
+            w32_title_hot = 0;
+            w32_title_heat(hwnd, button);
+            if (was == button)
+                PostMessageW(hwnd, WM_SYSCOMMAND, button == HTCLOSE ? SC_CLOSE : button == HTMINBUTTON ? SC_MINIMIZE
+                             : IsZoomed(hwnd) ? SC_RESTORE : SC_MAXIMIZE, lp);
+            *out = 0;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static LRESULT CALLBACK driver_host_proc(HWND hwnd, UINT msg,
                                          WPARAM wp, LPARAM lp) {
     if (msg == AE_WM_FILEDROP) {
@@ -18724,6 +19045,7 @@ static LRESULT CALLBACK driver_host_proc(HWND hwnd, UINT msg,
                 RECT rc = { 0, 0, ctx->ival, ctx->ival2 };
                 AdjustWindowRectExForDpi(&rc, WS_OVERLAPPEDWINDOW, FALSE, 0,
                                          GetDpiForWindow(apps[0].hwnd));
+                if (w32_titlebar_px(apps[0].hwnd)) rc.top = 0;
                 SetWindowPos(apps[0].hwnd, NULL, 0, 0,
                              rc.right - rc.left, rc.bottom - rc.top,
                              SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -19755,6 +20077,7 @@ static const AetherDriverHooks win32_driver_hooks = {
     .widget_pressed       = hook_widget_pressed,
     .screenshot_png       = hook_screenshot_png,
     .native_view_size     = hook_native_view_size,
+    .titlebar_hit         = hook_titlebar_hit,
     .canvas_debug         = hook_canvas_debug,
     .canvas_paint_counters = hook_canvas_paint_counters,
     .run_on_ui_thread     = hook_run_on_ui_thread,
@@ -19789,7 +20112,8 @@ void aether_ui_enable_test_server_impl(int port, int root_handle) {
         SetParent(bw->hwnd, root->hwnd);
         LONG_PTR st = GetWindowLongPtrW(bw->hwnd, GWL_STYLE);
         SetWindowLongPtrW(bw->hwnd, GWL_STYLE, st | WS_CHILD | WS_VISIBLE);
-        SetWindowPos(bw->hwnd, HWND_TOP, 0, 0, 0, 0,
+        // Under a title bar the app draws: that is the window's top edge.
+        SetWindowPos(bw->hwnd, aether_ui_window_wants(1, 6) ? HWND_BOTTOM : HWND_TOP, 0, 0, 0, 0,
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         stack_do_layout(root->hwnd);
     }

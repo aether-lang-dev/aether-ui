@@ -583,6 +583,8 @@ void aether_ui_bind_hidden_impl(int state_handle, int widget_handle, int invert)
 // ---------------------------------------------------------------------------
 
 static void aeui_window_watch(NSWindow* w);
+static void aeui_titlebar_take(NSWindow* w);
+static void aeui_titlebar_presses(void);
 static void aeui_window_report(NSWindow* w);
 static void aeui_app_look(void);
 
@@ -996,6 +998,7 @@ int aether_ui_app_create(const char* title, int width, int height) {
     primary_open = 1;
     [window setReleasedWhenClosed:NO];   // ours to keep, as the extras are
     aeui_window_watch(window);
+    aeui_titlebar_take(window);   // asked for before there was a window
     // on_focus_change: the window's first responder is where focus moved
     // (it does not change when the app is merely deactivated).
     static AeuiFocusObserver* focus_observer;
@@ -6350,7 +6353,14 @@ void aether_ui_set_distribution(int handle, int distribution) {
 void aether_ui_set_alignment(int handle, int alignment) {
     NSView* v = (__bridge NSView*)aether_ui_get_widget(handle);
     if (v && [v isKindOfClass:[NSStackView class]]) {
-        [(NSStackView*)v setAlignment:alignment];
+        NSStackView* s = (NSStackView*)v;
+        [s setAlignment:alignment];
+        // A stack taller than its tallest child pulls the softest of them (a
+        // button) to its height, whatever they are aligned to: let it go.
+        NSLayoutConstraintOrientation across = s.orientation == NSUserInterfaceLayoutOrientationHorizontal
+            ? NSLayoutConstraintOrientationVertical : NSLayoutConstraintOrientationHorizontal;
+        if (alignment == NSLayoutAttributeCenterY && across == NSLayoutConstraintOrientationVertical)
+            [s setHuggingPriority:1 forOrientation:across];
     }
 }
 
@@ -7071,19 +7081,24 @@ static NSMutableArray<NSWindow*>* sheet_windows = nil;
 
 static void unregister_view_tree(NSView* v);
 static int  aeui_window_id(NSWindow* w);
+static void aeui_titlebar_place(NSWindow* w);
+static int  hook_titlebar_hit(int id, int x, int y);
 static void aeui_window_note_state(int id);
 static int aeui_window_id(NSWindow* w);
 
 @interface AetherWindowDelegate : NSObject <NSWindowDelegate>
 @end
 @implementation AetherWindowDelegate
-- (void)windowDidResize:(NSNotification*)n { aeui_window_report([n object]); }
+- (void)windowDidResize:(NSNotification*)n { aeui_titlebar_place([n object]); aeui_window_report([n object]); }
+- (void)windowDidBecomeKey:(NSNotification*)n { aeui_titlebar_place([n object]); }
+- (void)windowDidResignKey:(NSNotification*)n { aeui_titlebar_place([n object]); }
 - (void)windowDidMiniaturize:(NSNotification*)n { (void)n; aeui_app_look(); }
 - (void)windowDidDeminiaturize:(NSNotification*)n { (void)n; aeui_app_look(); }
 - (void)windowDidExitFullScreen:(NSNotification*)n {
     // Leaving full screen takes a moment, and the rest of what was asked for
     // (maximised, say) waits for it.
     aether_ui_window_apply_impl(aeui_window_id([n object]), AEUI_WINDOW_WANT_STATE);
+    aeui_titlebar_place([n object]);
 }
 - (void)windowDidEnterFullScreen:(NSNotification*)n {
     // Entered with its own button: not something to be undone by the above.
@@ -9394,6 +9409,7 @@ int aether_ui_canvas_render_range_rgba_impl(int canvas_id, int start, int end,
 static int aeui_driver_mouse_now = 0;
 @implementation AetherCanvasView
 - (BOOL)isFlipped { return YES; }
+- (BOOL)mouseDownCanMoveWindow { return NO; }   // in a title bar the app draws
 - (BOOL)acceptsFirstMouse:(NSEvent*)e {
     return aeui_driver_mouse_now ? YES : [super acceptsFirstMouse:e];
 }
@@ -13881,6 +13897,7 @@ static const AetherDriverHooks macos_driver_hooks = {
     .widget_pressed       = hook_widget_pressed,
     .screenshot_png       = hook_screenshot_png,
     .native_view_size     = hook_native_view_size,
+    .titlebar_hit         = hook_titlebar_hit,
     .canvas_debug         = hook_canvas_debug,
     .canvas_paint_counters = hook_canvas_paint_counters,
     .run_on_ui_thread     = hook_run_on_ui_thread,
@@ -13909,7 +13926,9 @@ static void inject_remote_control_banner(int root_handle) {
     [banner.heightAnchor constraintEqualToConstant:24].active = YES;
 
     int bh = register_widget_typed((__bridge void*)banner, AUI_BANNER);
-    [(NSStackView*)root insertArrangedSubview:banner atIndex:0];
+    // Under a title bar the app draws: that is the window's top edge.
+    [(NSStackView*)root insertArrangedSubview:banner
+        atIndex:aether_ui_window_wants(1, 6) ? [[(NSStackView*)root arrangedSubviews] count] : 0];
     [banner.leadingAnchor constraintEqualToAnchor:root.leadingAnchor].active = YES;
     [banner.trailingAnchor constraintEqualToAnchor:root.trailingAnchor].active = YES;
 
@@ -14194,6 +14213,130 @@ static NSEvent* aeui_secondary_event(NSEvent* e) {
         }
     }
     return e;
+}
+
+// ---- A title bar the app draws (aether_ui_backend.h) -----------------------
+
+// AppKit's title bar is as high as it likes and its buttons are half way down
+// that: in one of another height they would hang near the top, so the strip
+// they are in is made as high as the app's. AppKit puts it back whenever it
+// lays the window out, and this is called after each time.
+static void aeui_titlebar_place(NSWindow* w) {
+    int h = aether_ui_window_wants(aeui_window_id(w), 6);
+    NSButton* close = [w standardWindowButton:NSWindowCloseButton];
+    NSView* strip = [[close superview] superview];
+    if (!h || !strip || ![strip superview] || ([w styleMask] & NSWindowStyleMaskFullScreen)) return;
+    NSRect f = [strip frame];
+    f.size.height = h;
+    f.origin.y = [[strip superview] bounds].size.height - h;
+    [strip setFrame:f];
+    for (NSNumber* n in @[@(NSWindowCloseButton), @(NSWindowMiniaturizeButton), @(NSWindowZoomButton)]) {
+        NSButton* b = [w standardWindowButton:[n integerValue]];
+        NSRect r = [b frame];
+        r.origin.y = round((h - r.size.height) / 2);
+        [b setFrameOrigin:r.origin];
+    }
+}
+
+static void aeui_titlebar_take(NSWindow* w) {
+    if (!w || !aether_ui_window_wants(aeui_window_id(w), 6)) return;
+    aeui_titlebar_presses();
+    NSSize was = [[w contentView] bounds].size;
+    [w setStyleMask:[w styleMask] | NSWindowStyleMaskFullSizeContentView];
+    [w setTitlebarAppearsTransparent:YES];
+    [w setTitleVisibility:NSWindowTitleHidden];
+    [w setContentSize:was];   // the size asked for is the content's, title bar and all
+    aeui_titlebar_place(w);
+}
+int aether_ui_window_own_titlebar_impl(int id, int height) {
+    if (id < 1 || height < 1) return 0;
+    aeui_window_titlebar_note(id, height);
+    aeui_titlebar_take(aether_ui_window_is_open_impl(id) ? mac_window_for_handle(id) : nil);
+    return 1;
+}
+
+double aether_ui_window_titlebar_room_impl(int id, int side) {
+    if (id == 1 && !primary_window && aether_ui_window_wants(1, 6)) return side ? 0 : 78;   // as it will be
+    NSWindow* w = aether_ui_window_is_open_impl(id) ? mac_window_for_handle(id) : nil;
+    if (!w || !aether_ui_window_wants(id, 6) || ([w styleMask] & NSWindowStyleMaskFullScreen)) return 0;
+    NSButton* close = [w standardWindowButton:NSWindowCloseButton];
+    NSButton* zoom = [w standardWindowButton:NSWindowZoomButton];
+    if (!close || !zoom) return 0;
+    double a = NSMinX([close frame]), b = NSMaxX([zoom frame]), all = [w frame].size.width;
+    // As far past them as they are from the edge. Right to left, they are at
+    // the right, the close button outermost.
+    if (a < all / 2) return side == 0 ? a + b : 0;
+    return side == 1 ? 2 * all - NSMinX([zoom frame]) - NSMaxX([close frame]) : 0;
+}
+
+// The drag area a press at a point of the window is for: the nearest one round
+// what is there, unless something nearer takes presses itself.
+static NSView* aeui_drag_area_at(NSWindow* w, NSPoint inWindow) {
+    NSView* root = [w contentView];
+    if (!root) return nil;
+    NSPoint at = [root.superview ?: root convertPoint:inWindow fromView:nil];
+    for (NSView* v = [root hitTest:at]; v; v = v.superview) {
+        if (aeui_is_drag_area(handle_for_view(v))) return v;
+        if ([v isKindOfClass:[AetherScrimView class]] || [v isKindOfClass:[AetherCanvasView class]]
+            || [v isKindOfClass:[NSTextView class]] || [v isKindOfClass:[NSScroller class]]) return nil;
+        for (NSGestureRecognizer* g in v.gestureRecognizers)   // ours: AppKit's labels have their own
+            if ([g isKindOfClass:[AetherClickRecognizer class]] || [g isKindOfClass:[AeuiWidgetDrag class]]
+                || [g isKindOfClass:[AetherDragRecognizer class]] || [g isKindOfClass:[AetherReorderRecognizer class]]) return nil;
+        if (![v isKindOfClass:[NSControl class]] || [v isKindOfClass:[NSImageView class]]) continue;
+        if ([v isKindOfClass:[NSTextField class]]
+            && ![(NSTextField*)v isEditable] && ![(NSTextField*)v isSelectable]) continue;   // a label
+        return nil;
+    }
+    return nil;
+}
+
+// System Settings, Desktop & Dock: what a double click on a title bar does.
+static void aeui_titlebar_double_click(NSWindow* w) {
+    NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
+    NSString* does = [d stringForKey:@"AppleActionOnDoubleClick"];
+    if ([does isEqualToString:@"None"]) return;
+    if ([does isEqualToString:@"Minimize"]) [w performMiniaturize:nil];
+    else [w performZoom:nil];
+}
+
+static void aeui_titlebar_presses(void) {
+    static id monitor;
+    if (monitor) return;
+    monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown
+        handler:^NSEvent*(NSEvent* e) {
+            NSWindow* w = e.window;
+            int id = aeui_window_id(w);
+            if (!id) return e;
+            int y = (int)([w.contentView bounds].size.height - e.locationInWindow.y);
+            if (hook_titlebar_hit(id, (int)e.locationInWindow.x, y) != 1) {
+                // AppKit still moves the window by what is where its title
+                // bar was, a field being written in too: dragging over its
+                // text has to select it. Held still while this press is given out.
+                if (y < aether_ui_window_wants(id, 6) && w.movable) {
+                    w.movable = NO;
+                    dispatch_async(dispatch_get_main_queue(), ^{ w.movable = YES; });
+                }
+                return e;
+            }
+            if (e.clickCount == 2) aeui_titlebar_double_click(w);
+            else [w performWindowDragWithEvent:e];
+            return nil;
+        }];
+}
+
+void aether_ui_widget_drag_area_impl(int handle) {
+    aeui_drag_area_note(handle);
+    aeui_titlebar_presses();
+}
+
+static int hook_titlebar_hit(int id, int x, int y) {
+    NSWindow* w = mac_window_for_handle(id);
+    NSPoint at = NSMakePoint(x, [[w contentView] bounds].size.height - y);
+    for (NSNumber* n in @[@(NSWindowCloseButton), @(NSWindowMiniaturizeButton), @(NSWindowZoomButton)]) {
+        NSButton* b = [w standardWindowButton:[n integerValue]];
+        if (b && aether_ui_window_wants(id, 6) && NSPointInRect(at, [b convertRect:[b bounds] toView:nil])) return 2;
+    }
+    return aeui_drag_area_at(w, at) ? 1 : 0;
 }
 
 // The other buttons: 2 is the middle one, 3 and 4 a mouse's back and forward.

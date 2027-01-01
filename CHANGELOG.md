@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A title bar the app draws.** `window_titlebar(0, 44) { text("Sona"); spacer();
+  btn("Share") callback { … } }`, first in a window, is its title bar: the
+  system's close, minimise and zoom buttons stay, the row keeps clear of them,
+  and dragging or double clicking it where no control is does what it does on
+  the system's. macOS, Linux and Windows; a phone has none, and a Windows window
+  with a menu bar keeps its own. `window_drag_area()` in any block lets it move
+  the window. `window_own_titlebar` and `window_titlebar_room` are for a bar of
+  another shape. Asked for by moi's Sona.
 - **An AeVG scene is written as SVG, and an SVG is read as a scene.**
   `svg, left_out = scene_svg(scene)` nests the scene's `g()`s as they were made,
   with `css_id` as `id`, and says what SVG had no word for. `load_svg_into(svg)`
@@ -1171,6 +1179,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`alignment(h, n)` does something on Windows, and on Linux reaches the
+  children added after it.** 10 puts a row's children in its middle, 9 a
+  column's, on every backend, and a button in a tall row is no longer pulled to
+  the row's height on macOS.
+- **The driver took the window's frame off its size at every read**, on X11
+  with no compositor, for a window that draws its own frame.
 - **A text with `fill("none")` was filled black**; it is its outline alone.
 - **A loaded SVG's group opacity was put on each of its shapes**, so that one
   showed through another; and a `<use>` of itself crashed.

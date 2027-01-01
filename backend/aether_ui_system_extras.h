@@ -283,6 +283,12 @@ void aeui_drop_note(int x, int y);
  * for it, which canvas_on_scroll's delta is not. */
 void aeui_scroll_note(int points, int natural);
 
+// What a backend keeps of a title bar the app draws: its height (read back with
+// aether_ui_window_wants(id, 6)), and which widgets move the window.
+void aeui_window_titlebar_note(int win_handle, int height);
+void aeui_drag_area_note(int handle);
+int  aeui_is_drag_area(int handle);
+
 /* The stall journal (aether_ui_system_extras.c, "The stall journal"): what
  * kept the UI thread for over_ms or more, since it was asked to watch. */
 void   aether_ui_stall_watch(int over_ms);      /* 0 stops */

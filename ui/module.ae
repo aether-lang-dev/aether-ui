@@ -128,6 +128,7 @@ exports (
     window_on_close, window_may_close, window_on_nav, window_on_resize, window_is_open, window_min_size,
     window_minimize, window_maximize, window_restore, window_fullscreen,
     window_state, window_keep_on_top, window_is_on_top,
+    window_titlebar, window_own_titlebar, window_titlebar_room, window_drag_area, widget_drag_area,
     on_app_pause, on_app_resume, app_is_paused, on_open_link,
     set_width, set_height, set_min_width, set_min_height, min_width, min_height, detach,
     get_width, get_height, get_min_width, get_min_height,
@@ -688,6 +689,9 @@ extern aether_ui_window_set_state_impl(win_handle: int, want: int)
 extern aether_ui_window_state_impl(win_handle: int) -> int
 extern aether_ui_window_set_on_top_impl(win_handle: int, on: int)
 extern aether_ui_window_on_top_impl(win_handle: int) -> int
+extern aether_ui_window_own_titlebar_impl(win_handle: int, height: int) -> int
+extern aether_ui_window_titlebar_room_impl(win_handle: int, side: int) -> float
+extern aether_ui_widget_drag_area_impl(handle: Widget)
 extern aether_ui_app_quit_impl()
 extern aether_ui_set_width_impl(handle: Widget, px: int)
 extern aether_ui_set_height_impl(handle: Widget, px: int)
@@ -7099,6 +7103,8 @@ distribution(handle: Widget, dist: int) -> Widget {
     return handle
 }
 
+// Where a stack's children are across it: 10 in a row's middle, 3 at its top,
+// 4 at its foot; 9 in a column's middle, 5 at its start, 6 at its end.
 alignment(handle: Widget, align: int) -> Widget {
     aether_ui_set_alignment(handle, align)
     return handle
@@ -7709,6 +7715,80 @@ window_is_on_top(win: int) -> int {
     if id == 0 { return 0 }
     return aether_ui_window_on_top_impl(id)
 }
+
+// The window's title bar drawn by the app: a row at the very top, `height`
+// points high, in which the system's close, minimise and zoom buttons stay
+// where the system puts them. The row moves the window, a double click on it
+// zooms it (or does what else the system's settings say), what it holds keeps
+// clear of the buttons, and a control in it works as it does anywhere.
+//
+//   window("Sona", 900, 600) {
+//       vstack(0) {
+//           window_titlebar(0, 40) { text("Sona"); spacer(); btn("Share") callback { share() } }
+//           ...
+//       }
+//   }
+//
+// It goes first in the window, with no margin round it. Where there can be no
+// such title bar (a phone; a window of Windows' with a menu bar, below) the
+// system keeps its own and this is an ordinary row under it. For a second
+// window, ask before window_show. The three functions after it are what it is
+// made of, for a bar of another shape.
+window_titlebar(_ctx: ptr, win: int, height: int) -> Widget {
+    row = hstack(_ctx, 8)
+    _own = window_own_titlebar(win, height)
+    aether_ui_set_height(row, height)
+    _a = alignment(row, 10)
+    widget_drag_area(row)
+    kept_clear = ui_state_i(-1)
+    _titlebar_clear(row, win, kept_clear)
+    // The buttons go in full screen, and on Linux are known once the window is
+    // up: either way the row gets another width.
+    on_layout(row, |_w: int, _h: int| { _titlebar_clear(row, win, kept_clear) })
+    return row
+}
+_titlebar_clear(row: Widget, win: int, last: int) {
+    l = window_titlebar_room(win, "left")
+    r = window_titlebar_room(win, "right")
+    if l < 12.0 { l = 12.0 }
+    if r < 12.0 { r = 12.0 }
+    now = (l as int) * 4096 + (r as int)
+    if now == ui_get_i(last) { return }   // set again, it would be a new layout each time
+    ui_set_i(last, now)
+    _i = edge_insets(row, 0.0, r, 0.0, l)
+}
+
+// The window's content goes up under the system's buttons, the top `height`
+// points of it being the title bar. 1 if it does, or will when the window
+// appears; 0 where that cannot be had: on phones, and on Linux once the window
+// is up. The content then has the whole window: its size and least size count
+// the title bar in. On Linux a menu bar stays above it; on Windows, where a
+// window's menu bar hangs from the system's title bar, a window with one keeps
+// that title bar.
+window_own_titlebar(win: int, height: int) -> int {
+    id = aether_ui_window_ref_impl(win)
+    if id == 0 { return 0 }
+    return aether_ui_window_own_titlebar_impl(id, height)
+}
+
+// How far in from the window's "left" or "right" edge the system's buttons
+// reach, in points: 0 on a side without any, and on both in full screen. Linux's
+// are on either side, as the person has set them, and told exactly only once
+// the window is up; on_layout hears when that is, and full screen too.
+window_titlebar_room(win: int, side: string) -> float {
+    id = aether_ui_window_ref_impl(win)
+    if id == 0 { return 0.0 }
+    return aether_ui_window_titlebar_room_impl(id, string.equals(side, "right"))
+}
+
+// The container of the block moves the window when it is dragged, by itself or
+// by anything in it that takes no press of its own (a label, a gap), and a
+// double click does what one on a title bar does. widget_drag_area(h) says it
+// of h. Any window's: it need not be in a title bar.
+window_drag_area(_ctx: ptr) {
+    if _ctx != null { aether_ui_widget_drag_area_impl(_ambient(_ctx)) }
+}
+widget_drag_area(h: Widget) { aether_ui_widget_drag_area_impl(h) }
 
 // app_quit() — stop the run loop and return from app_run / app_start, so an
 // app can end itself (#93). Safe from any thread and from inside a callback.

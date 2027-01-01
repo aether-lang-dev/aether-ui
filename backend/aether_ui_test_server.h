@@ -257,6 +257,11 @@ typedef struct {
     // One pixel, 0xRRGGBBAA, of the frame a frame view shows, and that frame's
     // size: 1, or 0 where it shows none. NULL where frame views are not.
     int (*frame_view_pixel)(int view_id, int x, int y, unsigned* rgba, int* w, int* h);
+
+    // What a press at a point of a window's content (points from its top left)
+    // is for, where the app draws the title bar: 0 the content, 1 it moves the
+    // window, 2 one of the system's buttons. NULL where there are no windows.
+    int (*titlebar_hit)(int win_handle, int x, int y);
 } AetherDriverHooks;
 
 // Spawn the accept-loop thread. Returns immediately. The server stays up

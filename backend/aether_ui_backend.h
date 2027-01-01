@@ -947,7 +947,8 @@ int  aether_ui_window_mapped_impl(int win_handle);
 #define AEUI_WINDOW_WANT_MIN_SIZE 1
 #define AEUI_WINDOW_WANT_STATE    2
 #define AEUI_WINDOW_WANT_ON_TOP   4
-#define AEUI_WINDOW_WANT_ALL      7
+#define AEUI_WINDOW_WANT_TITLEBAR 8
+#define AEUI_WINDOW_WANT_ALL      15
 /* each backend */
 int  aether_ui_window_ref_impl(int win);
 void aether_ui_window_apply_impl(int win_handle, int what);
@@ -972,9 +973,25 @@ int  aether_ui_window_on_top_impl(int win_handle);
  * app when it differs from the last; and that a window has closed, once. */
 void aether_ui_window_resized(int win_handle, int w, int h);
 void aether_ui_window_closed(int win_handle);
-/* What was asked for (what: 0 min width, 1 min height, 2 state, 3 on top) and
- * the size last told (4 width, 5 height; 0 before the first). */
+/* What was asked for (what: 0 min width, 1 min height, 2 state, 3 on top,
+ * 6 the height of a title bar of the app's own) and the size last told
+ * (4 width, 5 height; 0 before the first). */
 int  aether_ui_window_wants(int win_handle, int what);
+/* A title bar the app draws: the window's content goes up to its top edge,
+ * `height` points of it standing for the title bar, under the system's own
+ * close, minimise and zoom buttons (Win32 has no buttons that outlive its title
+ * bar: the backend draws them). 1 if it is so or will be when the window is
+ * made; 0 where it cannot be (phones, GTK once the window is up), and then
+ * nothing has changed. */
+int  aether_ui_window_own_titlebar_impl(int win_handle, int height);
+/* How much of the title bar those buttons take, in points from the window's
+ * left (side 0) or right (1) edge. 0 in full screen and with no such title
+ * bar. GTK4 before its window is up: about what it will be. */
+double aether_ui_window_titlebar_room_impl(int win_handle, int side);
+/* A press on the widget, or on anything in it that takes no press itself, moves
+ * the window, and a double click does what the system's title bar does for one.
+ * Nothing on a phone. */
+void aether_ui_widget_drag_area_impl(int handle);
 int  aether_ui_widget_window_impl(int widget_handle);   /* widget's window, 0=none */
 
 /* --- The app put aside and taken up again, and opened by a link ---------

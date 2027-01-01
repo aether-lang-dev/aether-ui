@@ -15,26 +15,18 @@ On a platform that has none, each says so (0, or "unavailable") and does
 nothing else, and the driver stands in for it, so that an app is tested
 without the device.
 
-## A title bar the app draws (`sona`)
+## A title bar the app draws (`sona`): built
 
-```aether
-window("Sona", 900, 600) {
-    if own_titlebar(40) == 1 {
-        hstack(8) { window_drag_area(); padding_h(titlebar_room("left"), titlebar_room("right")); text("Sona") }
-    }
-}
-```
-
-- `window_own_titlebar(win, height) -> int`: the content goes up under the
-  system's buttons, which stay the system's. 0 where it cannot be had.
-- `window_titlebar_room(win, side) -> float`: how wide the buttons are on that
-  side, 0 in full screen. Linux's may be on either side.
-- `widget_drag_area(h)`: a press on it that no control takes moves the window,
-  and a double click does what the system does with one.
-
-macOS: a full-size content view, a clear title bar, `performWindowDrag`. GTK4:
-`GtkWindowHandle` and `GtkWindowControls`. Win32: `WM_NCCALCSIZE` and
-`WM_NCHITTEST`, and the three buttons drawn by us, which is half the work.
+`window_titlebar(win, height) { … }` is the whole of it for most apps
+(`examples/titlebar_demo`); `window_own_titlebar`, `window_titlebar_room` and
+`window_drag_area` are what it is made of. The system's buttons stay the
+system's on macOS and Linux (`GtkWindowControls`, over a title bar that shows
+nothing, so GTK still draws the window's frame). On Windows they go with the
+title bar, so aether-ui draws its own and tells Windows what they are
+(`WM_NCHITTEST`), for Snap and screen readers. Full screen has no buttons and
+no room kept for them. Under Wine, run it in Wine's own desktop (`wine explorer
+/desktop=x,1024x768 app.exe`): in a window of X's, Wine leaves out the strip
+where it takes the window manager to draw a title bar.
 
 ## Accelerometer and gyroscope (`hello`)
 
@@ -64,5 +56,4 @@ never a real one.
 
 ## Order
 
-The title bar first: the smallest that a desktop app is waiting for. Then the
-sensors, then media keys. The camera last; only one app wants it.
+The title bar is done. Then the sensors, then media keys. The camera last; only one app wants it.

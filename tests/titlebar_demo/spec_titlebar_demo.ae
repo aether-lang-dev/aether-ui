@@ -1,0 +1,119 @@
+// spec_titlebar_demo.ae -- a title bar the app draws: its height, the room the
+// system's buttons need, and what a press in it is for.
+//
+// WINDOW_STATES=1 (weston) also takes it to full screen and back, which Xvfb
+// has no window manager to do and a Mac refuses while its screen is locked.
+import std.spec
+import uidriver
+import std.string
+import std.os (os_getenv)
+
+// What a press in the main window's content is for: drag, button or content.
+press(x: int, y: int) -> string {
+    b = uidriver.get_body("/window/1/titlebar?x=${x}&y=${y}")
+    if string.contains(b, "drag") == 1 { return "drag" }
+    if string.contains(b, "button") == 1 { return "button" }
+    return "content"
+}
+press_on(id: int) -> string {
+    return press(at(id, "x") + at(id, "w") / 2, at(id, "y") + at(id, "h") / 2)
+}
+at(id: int, what: string) -> int { return uidriver.widget_int_field_by_id(id, what) }
+
+// A whole number of the main window's in GET /windows.
+of_window(name: string) -> int {
+    b = uidriver.get_body("/windows")
+    key = "\"${name}\":"
+    i = string.index_of(b, key)
+    if i < 0 { return -1 }
+    i = i + string.length(key)
+    n = 0
+    for (c = string.char_at(b, i) as int; c >= 48 && c <= 57; c = string.char_at(b, i) as int) {
+        n = n * 10 + c - 48
+        i = i + 1
+    }
+    return n
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    name = uidriver.widget_id_by_text("Sona")
+    share = uidriver.widget_id_by_text("Share")
+    field = name + 1
+    gap = name + 2
+    row = name - 1
+    lower = uidriver.widget_id_by_text("This moves the window too")
+    left = of_window("room_left")
+    right = of_window("room_right")
+    wide = at(row, "w")
+
+    spec.describe(fw, "a title bar the app draws, over AetherUIDriver") {
+        spec.it("is the top of the window, as high as it was asked to be") callback {
+            spec.assert_eq(of_window("titlebar"), 44, "the window says so")
+            spec.assert_eq(at(row, "y"), 0, "nothing above it")
+            spec.assert_eq(at(row, "x"), 0, "from the left edge")
+            spec.assert_eq(wide, at(1, "w"), "to the right one")
+            spec.assert_eq(at(row, "h"), 44, "its height")
+        }
+
+        spec.it("keeps what is in it clear of the system's buttons") callback {
+            spec.assert_true(left + right > 40, "there are buttons: ${left} and ${right}")
+            spec.assert_true(at(name, "x") >= left, "the first thing is past the left ones")
+            spec.assert_true(at(share, "x") + at(share, "w") <= wide - right, "the last is before the right ones")
+        }
+
+        spec.it("has its controls in its middle, at their own height") callback {
+            spec.assert_true(at(share, "h") < 44, "a button is not stretched: ${at(share, \"h\")}")
+            off = at(share, "y") * 2 + at(share, "h") - 44
+            spec.assert_true(off >= -1 && off <= 1, "and is in the middle: off by ${off}")
+        }
+
+        spec.it("moves the window where nothing in it takes the press") callback {
+            spec.assert_str_eq(press_on(gap), "drag", "the gap")
+            spec.assert_str_eq(press_on(name), "drag", "a label")
+            spec.assert_str_eq(press_on(field), "content", "a field")
+            spec.assert_str_eq(press_on(share), "content", "a button")
+        }
+
+        spec.it("moves it from a drag area further down, and from nowhere else") callback {
+            spec.assert_str_eq(press_on(lower), "drag", "the row that is one")
+            spec.assert_str_eq(press(wide / 2, 250), "content", "the ground")
+        }
+
+        spec.it("leaves the buttons to the system") callback {
+            x = wide - right / 2
+            if left > right { x = left / 2 }
+            spec.assert_str_eq(press(x, 22), "button", "at ${x}")
+        }
+
+        spec.it("leaves a control in it working") callback {
+            uidriver.click_widget(share)
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "\"text\":\"shared\"", 40), "Share was heard")
+        }
+
+        states = os_getenv("WINDOW_STATES")
+        if states != null {
+            spec.it("has no buttons to keep clear of in full screen") callback {
+                uidriver.click_widget(uidriver.widget_id_by_text("Full screen"))
+                spec.assert_true(uidriver.wait_body_contains("/windows", "\"state\":\"fullscreen\"", 60), "it filled the screen")
+                spec.assert_eq(of_window("room_left") + of_window("room_right"), 0, "no room is kept")
+                spec.assert_true(ends_short_by(share, 12), "the row goes to the edge")
+                uidriver.click_widget(uidriver.widget_id_by_text("Leave full screen"))
+                spec.assert_true(uidriver.wait_body_contains("/windows", "\"state\":\"normal\"", 60), "and back")
+                spec.assert_true(ends_short_by(share, right), "the row is clear of them again")
+            }
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+// The widget comes to end `short` of the window's right edge.
+ends_short_by(id: int, short: int) -> int {
+    for (i = 0; i < 60; i++) {
+        d = at(id, "x") + at(id, "w") + short - of_window("w")
+        if d >= -1 && d <= 1 { return 1 }
+        sleep(50)
+    }
+    return 0
+}

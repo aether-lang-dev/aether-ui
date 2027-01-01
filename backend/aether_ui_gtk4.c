@@ -5487,34 +5487,24 @@ void aether_ui_set_distribution(int handle, int distribution) {
     }
 }
 
+// Across a stack: AppKit's layout attributes, which the three backends take.
+static void aeui_align_child(GtkWidget* box, GtkWidget* c) {
+    int a = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(box), "aeui-align"));
+    if (!a) return;
+    if (aeui_box_orientation(box) == GTK_ORIENTATION_VERTICAL)
+        gtk_widget_set_halign(c, a == 5 ? GTK_ALIGN_START : a == 9 ? GTK_ALIGN_CENTER
+                                 : a == 6 ? GTK_ALIGN_END : GTK_ALIGN_FILL);
+    else if (!aeui_is_spacer(c))
+        gtk_widget_set_valign(c, a == 3 ? GTK_ALIGN_START : a == 10 || a == 12 ? GTK_ALIGN_CENTER
+                                 : a == 4 ? GTK_ALIGN_END : GTK_ALIGN_FILL);
+}
 void aether_ui_set_alignment(int handle, int alignment) {
     GtkWidget* w = aether_ui_get_widget(handle);
     if (!w || !GTK_IS_BOX(w)) return;
-    int is_vertical = (aeui_box_orientation(w) == GTK_ORIENTATION_VERTICAL);
-    GtkAlign align;
-    if (is_vertical) {
-        switch (alignment) {
-            case 5: align = GTK_ALIGN_START; break;   // Leading
-            case 9: align = GTK_ALIGN_CENTER; break;  // CenterX
-            case 7: align = GTK_ALIGN_FILL; break;    // Fill
-            default: align = GTK_ALIGN_FILL; break;
-        }
-        for (GtkWidget* c = gtk_widget_get_first_child(w); c;
-             c = gtk_widget_get_next_sibling(c)) {
-            gtk_widget_set_halign(c, align);
-        }
-    } else {
-        switch (alignment) {
-            case 3: align = GTK_ALIGN_START; break;   // Top
-            case 12: align = GTK_ALIGN_CENTER; break; // CenterY
-            case 4: align = GTK_ALIGN_END; break;     // Bottom
-            default: align = GTK_ALIGN_FILL; break;
-        }
-        for (GtkWidget* c = gtk_widget_get_first_child(w); c;
-             c = gtk_widget_get_next_sibling(c)) {
-            gtk_widget_set_valign(c, align);
-        }
-    }
+    // Kept, for the children still to come: a block's word runs before them.
+    g_object_set_data(G_OBJECT(w), "aeui-align", GINT_TO_POINTER(alignment));
+    for (GtkWidget* c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c))
+        aeui_align_child(w, c);
 }
 
 void aether_ui_match_parent_width(int handle) {
@@ -7758,8 +7748,156 @@ static void aeui_app_look(void) {
 static gboolean aeui_app_look_idle(gpointer data) { (void)data; aeui_app_look(); return G_SOURCE_REMOVE; }
 static void aeui_app_look_soon(void) { g_idle_add(aeui_app_look_idle, NULL); }
 
+// --- A title bar the app draws (aether_ui_backend.h) ------------------------
+// The window's own title bar is replaced by one that shows nothing, which
+// keeps the frame GTK draws round the window (its shadow, the edges it is
+// resized by), and the system's buttons are laid over the content's corners.
+static void aeui_titlebar_take(GtkWindow* w) {
+    GtkWidget* none = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_visible(none, FALSE);
+    gtk_window_set_titlebar(w, none);
+}
+static void aeui_titlebar_buttons(GtkWindow* w, int height) {
+    if (height < 1 || g_object_get_data(G_OBJECT(w), "aeui-controls-0")) return;
+    GtkOverlay* over = aeui_window_overlay(w);
+    for (int end = 0; end < 2; end++) {
+        GtkWidget* c = gtk_window_controls_new(end ? GTK_PACK_END : GTK_PACK_START);
+        gtk_widget_set_halign(c, end ? GTK_ALIGN_END : GTK_ALIGN_START);
+        gtk_widget_set_valign(c, GTK_ALIGN_START);
+        gtk_widget_set_size_request(c, -1, height);
+        gtk_widget_set_margin_start(c, 6);
+        gtk_widget_set_margin_end(c, 6);
+        g_object_bind_property(w, "fullscreened", c, "visible",
+                               G_BINDING_SYNC_CREATE | G_BINDING_INVERT_BOOLEAN);
+        gtk_overlay_add_overlay(over, c);
+        g_object_set_data(G_OBJECT(w), end ? "aeui-controls-1" : "aeui-controls-0", c);
+    }
+}
+
+int aether_ui_window_own_titlebar_impl(int id, int height) {
+    GtkWindow* w = aeui_window_by_id(id);
+    if (id < 1 || height < 1 || (w && gtk_widget_get_realized(GTK_WIDGET(w)))) return 0;
+    int had = aether_ui_window_wants(id, 6);
+    aeui_window_titlebar_note(id, height);
+    if (w && !had) aeui_titlebar_take(w);
+    return 1;
+}
+
+double aether_ui_window_titlebar_room_impl(int id, int side) {
+    if (!aether_ui_window_wants(id, 6)) return 0;
+    if (gtk_widget_get_default_direction() == GTK_TEXT_DIR_RTL) side = !side;
+    GtkWindow* w = aeui_window_by_id(id);
+    GtkWidget* c = w ? g_object_get_data(G_OBJECT(w), side ? "aeui-controls-1" : "aeui-controls-0") : NULL;
+    if (c) {
+        if (gtk_window_is_fullscreen(w) || gtk_window_controls_get_empty(GTK_WINDOW_CONTROLS(c))) return 0;
+        int wide = 0;
+        gtk_widget_measure(c, GTK_ORIENTATION_HORIZONTAL, -1, NULL, &wide, NULL, NULL);
+        return wide + 6;   // the measure has the margins in it; as much again past them
+    }
+    // No window yet: a button is about 36 wide, and the setting says which
+    // there are: "icon:minimize,close", what is at the start before the colon.
+    gchar* layout = NULL;
+    GtkSettings* s = gtk_settings_get_default();
+    if (s) g_object_get(s, "gtk-decoration-layout", &layout, NULL);
+    const char* colon = layout ? strchr(layout, ':') : NULL;
+    int n = 0;
+    static const char* const names[] = { "minimize", "maximize", "close" };
+    for (int i = 0; layout && i < 3; i++) {
+        const char* at = strstr(layout, names[i]);
+        if (at && (colon && at > colon) == (side != 0)) n++;
+    }
+    g_free(layout);
+    return n ? n * 36 + 12 : 0;
+}
+
+// What a press in `top` at (x, y) moves the window by: the nearest drag area
+// round what is there, unless something nearer takes presses itself.
+// (GTK picks only in a window that is up; a headless one is searched by hand.)
+static GtkWidget* aeui_pick_at(GtkWidget* top, GtkWidget* in, double x, double y) {
+    if (gtk_widget_get_mapped(top)) return gtk_widget_pick(top, x, y, GTK_PICK_DEFAULT);
+    graphene_rect_t box;
+    if (!gtk_widget_get_visible(in) || !gtk_widget_compute_bounds(in, top, &box)
+        || !graphene_rect_contains_point(&box, &GRAPHENE_POINT_INIT((float)x, (float)y))) return NULL;
+    for (GtkWidget* c = gtk_widget_get_last_child(in); c; c = gtk_widget_get_prev_sibling(c)) {
+        GtkWidget* v = aeui_pick_at(top, c, x, y);
+        if (v) return v;
+    }
+    return in;
+}
+static int aeui_drag_area_at(GtkWidget* top, double x, double y) {
+    GtkWidget* v = top ? aeui_pick_at(top, top, x, y) : NULL;
+    for (; v; v = gtk_widget_get_parent(v)) {
+        if (g_object_get_data(G_OBJECT(v), "aeui-drag-area")) return 1;
+        if (!GTK_IS_BOX(v) && !GTK_IS_IMAGE(v) && !GTK_IS_PICTURE(v) && !GTK_IS_OVERLAY(v)
+            && !GTK_IS_SEPARATOR(v) && !(GTK_IS_LABEL(v) && !gtk_label_get_selectable(GTK_LABEL(v)))) return 0;
+        if (g_object_get_data(G_OBJECT(v), "aeui-click-closure") || g_object_get_data(G_OBJECT(v), "aeui-wdrag")
+            || g_object_get_data(G_OBJECT(v), "aeui-dblclick")) return 0;
+    }
+    return 0;
+}
+static int hook_titlebar_hit(int id, int x, int y) {
+    GtkWindow* w = aeui_window_by_id(id);
+    GtkWidget* child = w ? gtk_window_get_child(w) : NULL;
+    if (!child) return 0;
+    for (GtkWidget* v = aeui_pick_at(child, child, x, y); v; v = gtk_widget_get_parent(v))
+        if (GTK_IS_WINDOW_CONTROLS(v)) return 2;
+    return aeui_drag_area_at(child, x, y);
+}
+
+static void on_drag_area_update(GtkGestureDrag* g, double dx, double dy, gpointer data) {
+    (void)data;
+    GtkWidget* w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g));
+    double x, y;
+    if (!gtk_gesture_drag_get_start_point(g, &x, &y) || !gtk_drag_check_threshold(w, 0, 0, (int)dx, (int)dy)) return;
+    GtkNative* native = gtk_widget_get_native(w);
+    GdkSurface* s = native ? gtk_native_get_surface(native) : NULL;
+    if (!s || !GDK_IS_TOPLEVEL(s) || !aeui_drag_area_at(w, x, y)) {
+        gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_DENIED);
+        return;
+    }
+    gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
+    graphene_point_t at, from = GRAPHENE_POINT_INIT((float)x, (float)y);
+    if (!gtk_widget_compute_point(w, GTK_WIDGET(native), &from, &at)) return;
+    double ox, oy;
+    gtk_native_get_surface_transform(native, &ox, &oy);
+    gdk_toplevel_begin_move(GDK_TOPLEVEL(s), gtk_gesture_get_device(GTK_GESTURE(g)),
+                            (int)gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(g)),
+                            at.x + ox, at.y + oy,
+                            gtk_event_controller_get_current_event_time(GTK_EVENT_CONTROLLER(g)));
+    // The window manager has the pointer from here, and its release.
+    gtk_event_controller_reset(GTK_EVENT_CONTROLLER(g));
+}
+static void on_drag_area_pressed(GtkGestureClick* g, int n, double x, double y, gpointer data) {
+    (void)data;
+    GtkWidget* w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g));
+    GtkRoot* root = gtk_widget_get_root(w);
+    if (n != 2 || !GTK_IS_WINDOW(root) || !aeui_drag_area_at(w, x, y)) return;
+    gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
+    gchar* does = NULL;
+    g_object_get(gtk_widget_get_settings(w), "gtk-titlebar-double-click", &does, NULL);
+    GtkWindow* win = GTK_WINDOW(root);
+    if (g_strcmp0(does, "minimize") == 0) gtk_window_minimize(win);
+    else if (!does || g_str_has_prefix(does, "toggle-maximize")) {
+        if (gtk_window_is_maximized(win)) gtk_window_unmaximize(win);
+        else gtk_window_maximize(win);
+    }
+    g_free(does);
+}
+void aether_ui_widget_drag_area_impl(int handle) {
+    GtkWidget* w = aether_ui_get_widget(handle);
+    if (!w || g_object_get_data(G_OBJECT(w), "aeui-drag-area")) return;
+    g_object_set_data(G_OBJECT(w), "aeui-drag-area", GINT_TO_POINTER(1));
+    GtkGesture* drag = gtk_gesture_drag_new();
+    g_signal_connect(drag, "drag-update", G_CALLBACK(on_drag_area_update), NULL);
+    gtk_widget_add_controller(w, GTK_EVENT_CONTROLLER(drag));
+    GtkGesture* twice = gtk_gesture_click_new();
+    g_signal_connect(twice, "pressed", G_CALLBACK(on_drag_area_pressed), NULL);
+    gtk_widget_add_controller(w, GTK_EVENT_CONTROLLER(twice));
+}
+
 static void on_window_realized(GtkWidget* w, gpointer data) {
     (void)data;
+    aeui_titlebar_buttons(GTK_WINDOW(w), aether_ui_window_wants(aeui_window_id(GTK_WINDOW(w)), 6));
     // Soon, not now: in either signal GTK is still taking the change in.
     g_signal_connect(w, "map", G_CALLBACK(aeui_app_look_soon), NULL);
     g_signal_connect(w, "notify::fullscreened", G_CALLBACK(on_window_fullscreened), NULL);
@@ -7773,6 +7911,8 @@ void aether_ui_window_apply_impl(int id, int what) {
     GtkWindow* w = aeui_window_by_id(id);
     if (!w) return;
     if (what & AEUI_WINDOW_WANT_MIN_SIZE) aeui_window_apply_min(w, id);
+    if ((what & AEUI_WINDOW_WANT_TITLEBAR) && aether_ui_window_wants(id, 6)
+        && !gtk_widget_get_realized(GTK_WIDGET(w))) aeui_titlebar_take(w);
     // Kept on top: GTK 4 has no such request, so window_on_top says 0.
     if (!(what & AEUI_WINDOW_WANT_STATE) || aeui_windows_hidden()) return;
     int want = aether_ui_window_wants(id, 2);
@@ -14038,7 +14178,9 @@ static void inject_remote_control_banner(int root_handle) {
     // way: the flip turned testable red because the banner widget existed but
     // reported "banner":false.
     aether_ui_test_server_set_banner(banner_handle);
-    gtk_box_prepend(GTK_BOX(root), banner);
+    // Under a title bar the app draws: that is the window's top edge.
+    if (aether_ui_window_wants(1, 6)) gtk_box_append(GTK_BOX(root), banner);
+    else gtk_box_prepend(GTK_BOX(root), banner);
 }
 
 static int test_server_port = 0;
@@ -14103,6 +14245,14 @@ static void aeui_drv_settle_layout(void) {
             GtkWidget* win = GTK_WIDGET(g_list_model_get_item(tops, i));
             if (!win) continue;
             int ww = gtk_widget_get_width(win), wh = gtk_widget_get_height(win);
+            // Its width and height leave out the frame GTK draws round a window
+            // with a title bar of its own (X11 with no compositor), and what is
+            // allocated has it: without this, every read took a frame off it.
+            graphene_rect_t box;
+            if (ww > 0 && wh > 0 && gtk_widget_compute_bounds(win, win, &box)) {
+                ww = (int)(box.size.width + 0.5f);
+                wh = (int)(box.size.height + 0.5f);
+            }
             // A window AETHER_UI_HEADLESS realized but never presented has no
             // size yet (nothing maps it, so no surface layout gives it one):
             // every widget in it read 0 x 0, a vg canvas included, and a spec
@@ -14769,6 +14919,7 @@ static const AetherDriverHooks gtk4_driver_hooks = {
     // The GTK-specific one macOS and win32 leave NULL.
     .run_on_ui_thread     = hook_run_on_ui_thread,
     .frame_view_pixel     = hook_frame_view_pixel,
+    .titlebar_hit         = hook_titlebar_hit,
     // Still NULL, each for its own reason:
     //
     //   dispatch_action  its own commit. Must be written BY VERB, never by
@@ -14918,6 +15069,7 @@ void aether_ui_widget_add_child_ctx(void* parent_ctx, int child_handle) {
             }
         }
         gtk_box_append(GTK_BOX(parent), child);
+        aeui_align_child(parent, child);
         // Spacers outrank a merely-expanding sibling, which stock GtkBoxLayout
         // cannot express; the flex layout can (aeui_child_weight).
         if (aeui_is_spacer(child)

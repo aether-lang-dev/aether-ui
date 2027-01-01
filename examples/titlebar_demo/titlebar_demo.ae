@@ -1,0 +1,36 @@
+// A title bar the app draws: its name, a button and a field in the strip where
+// the system's own title bar would be, and the system's buttons still there.
+// Drag the strip to move the window; double click it to zoom.
+//
+//   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server
+//   (9222). GET /windows has the title bar's height and the buttons' room, and
+//   GET /window/1/titlebar?x=&y= says what a press in it is for.
+
+import ui
+import ui (weight, window, window_titlebar, vstack, hstack, text, btn, spacer, textfield,
+    bind_text, ui_state_s, ui_set_s, window_fullscreen, window_drag_area,
+    enable_test_server)
+import std.os (os_getenv)
+
+main() {
+    said = ui_state_s("Nothing yet")
+    window("Title bar", 640, 360) {
+        vstack(0) {
+            window_titlebar(0, 44) {
+                text("Sona")
+                textfield("Search") callback |t: string| { ui_set_s(said, "search: ${t}") }
+                spacer()
+                btn("Share") callback { ui_set_s(said, "shared") }
+            }
+            vstack(8) {
+                weight(1)
+                bind_text(text(""), said)
+                btn("Full screen") callback { window_fullscreen(0, 1) }
+                btn("Leave full screen") callback { window_fullscreen(0, 0) }
+                hstack(8) { window_drag_area(); text("This moves the window too") }
+                spacer()
+            }
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}

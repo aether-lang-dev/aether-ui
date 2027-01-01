@@ -2527,6 +2527,7 @@ int aether_ui_key_claim_take(void) { int c = g_key_claimed; g_key_claimed = 0; r
 typedef struct {
     int min_w, min_h, state, on_top;
     int w, h;
+    int titlebar;
     void* on_close;
     void* on_resize;
     void* ask_close;
@@ -2559,6 +2560,7 @@ int aether_ui_window_wants(int id, int what) {
         case 3: return w->on_top;
         case 4: return w->w;
         case 5: return w->h;
+        case 6: return w->titlebar;
     }
     return 0;
 }
@@ -2606,6 +2608,27 @@ void aether_ui_window_set_min_size_impl(int id, int mw, int mh) {
     w->min_w = mw > 0 ? mw : 0;
     w->min_h = mh > 0 ? mh : 0;
     aether_ui_window_apply_impl(id, AEUI_WINDOW_WANT_MIN_SIZE);
+}
+void aeui_window_titlebar_note(int id, int height) {
+    WindowWants* w = window_wants(id);
+    if (w) w->titlebar = height > 0 ? height : 0;
+}
+static unsigned char* g_drag_areas = NULL;   // by widget handle
+static int g_drag_areas_n = 0;
+void aeui_drag_area_note(int handle) {
+    if (handle < 1) return;
+    if (handle >= g_drag_areas_n) {
+        int n = handle + 64;
+        unsigned char* grown = (unsigned char*)realloc(g_drag_areas, (size_t)n);
+        if (!grown) return;
+        memset(grown + g_drag_areas_n, 0, (size_t)(n - g_drag_areas_n));
+        g_drag_areas = grown;
+        g_drag_areas_n = n;
+    }
+    g_drag_areas[handle] = 1;
+}
+int aeui_is_drag_area(int handle) {
+    return handle > 0 && handle < g_drag_areas_n && g_drag_areas[handle];
 }
 void aether_ui_window_set_state_impl(int id, int state) {
     WindowWants* w = window_wants(id);

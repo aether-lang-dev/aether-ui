@@ -2189,7 +2189,7 @@ static void handle_request_inner(AeuiReply* out,
         // Every top-level window: 1=primary, 2..=extras. "live": it exists and is not
         // closed; "mapped": the OS has it on screen (backend hook window_mapped_impl).
         int nw = aether_ui_window_count_impl();
-        char* body = (char*)malloc(64 + nw * 512);
+        char* body = (char*)malloc(64 + nw * 640);
         int pos = sprintf(body, "[");
         for (int i = 1; i <= nw; i++) {
             if (i > 1) pos += sprintf(body + pos, ",");
@@ -2203,16 +2203,34 @@ static void handle_request_inner(AeuiReply* out,
                 mapped < 0 ? "null" : mapped ? "true" : "false");
             pos--;   // into the object again: how it is, and its content's size
             static const char* const states[] = { "normal", "minimized", "maximized", "fullscreen" };
-            pos += snprintf(body + pos, 200,
-                ",\"state\":\"%s\",\"on_top\":%s,\"w\":%d,\"h\":%d,\"min_w\":%d,\"min_h\":%d}",
+            pos += snprintf(body + pos, 300,
+                ",\"state\":\"%s\",\"on_top\":%s,\"w\":%d,\"h\":%d,\"min_w\":%d,\"min_h\":%d"
+                ",\"titlebar\":%d,\"room_left\":%.0f,\"room_right\":%.0f}",
                 states[aether_ui_window_state_impl(i) & 3],
                 aether_ui_window_on_top_impl(i) ? "true" : "false",
                 aether_ui_window_wants(i, 4), aether_ui_window_wants(i, 5),
-                aether_ui_window_wants(i, 0), aether_ui_window_wants(i, 1));
+                aether_ui_window_wants(i, 0), aether_ui_window_wants(i, 1),
+                aether_ui_window_wants(i, 6),
+                aether_ui_window_titlebar_room_impl(i, 0), aether_ui_window_titlebar_room_impl(i, 1));
         }
         sprintf(body + pos, "]");
         send_http(out, 200, "OK", "application/json", body);
         free(body);
+    } else if (method == 0 && strncmp(path, "/window/", 8) == 0 && strstr(path, "/titlebar?")) {
+        // GET /window/{n}/titlebar?x=&y= : what a press there is for, in a
+        // window whose title bar is the app's: "drag", "button" or "content".
+        const char* xs = extract_query_param(path, "x");
+        const char* ys = extract_query_param(path, "y");
+        int px = xs ? atoi(xs) : 0, py = ys ? atoi(ys) : 0;
+        int id = extract_id_from_path(path, "/window/");
+        if (!h->titlebar_hit || !aether_ui_window_is_open_impl(id)) {
+            send_http(out, 404, "Not Found", "application/json", "{\"error\":\"no such window\"}");
+        } else {
+            static const char* const what[] = { "content", "drag", "button" };
+            char body[48];
+            snprintf(body, sizeof body, "{\"press\":\"%s\"}", what[h->titlebar_hit(id, px, py) & 3]);
+            send_http(out, 200, "OK", "application/json", body);
+        }
     } else if (method == 0 && strcmp(path, "/app") == 0) {
         // Whether the app is put aside.
         send_http(out, 200, "OK", "application/json",
