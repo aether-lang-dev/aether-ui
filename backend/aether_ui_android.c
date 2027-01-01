@@ -6162,6 +6162,7 @@ static void aeui_apply_blur(JNIEnv* env, int window) {
 static unsigned int aeui_scrim_argb(const char* material) {
     if (material && strcmp(material, "blur") == 0) return 0x14000000u;   // a faint veil over the frost
     if (material && strcmp(material, "tint") == 0) return 0x59F2F2FAu;
+    if (material && strcmp(material, "clear") == 0) return 0;
     return 0x73000000u;                                                  // 45% black
 }
 
@@ -6313,6 +6314,7 @@ void aether_ui_overlay_set_material_impl(int h, const char* kind) {
     const char* eff = "dim";
     if (kind && strcmp(kind, "blur") == 0) eff = aeui_sdk_int(env) >= 31 ? "blur" : "tint";
     else if (kind && strcmp(kind, "tint") == 0) eff = "tint";
+    else if (kind && strcmp(kind, "clear") == 0) eff = "clear";
     int was_blur = e->material && strcmp(e->material, "blur") == 0;
     free(e->material);
     e->material = strdup(eff);

@@ -7805,6 +7805,7 @@ void aether_ui_overlay_set_material_impl(int overlay_handle, const char* kind) {
     const char* eff = "dim";
     if (kind && strcmp(kind, "blur") == 0)      eff = "blur";
     else if (kind && strcmp(kind, "tint") == 0) eff = "tint";
+    else if (kind && strcmp(kind, "clear") == 0) eff = "clear";   // there, and not seen
     free(e->material);
     e->material = strdup(eff);
 
@@ -7833,6 +7834,8 @@ void aether_ui_overlay_set_material_impl(int overlay_handle, const char* kind) {
         } else if (strcmp(eff, "tint") == 0) {
             scrim.layer.backgroundColor =
                 [[NSColor colorWithRed:0.95 green:0.95 blue:0.98 alpha:0.35] CGColor];
+        } else if (strcmp(eff, "clear") == 0) {
+            scrim.layer.backgroundColor = [[NSColor clearColor] CGColor];
         } else {
             scrim.layer.backgroundColor =
                 [[NSColor colorWithRed:0 green:0 blue:0 alpha:0.45] CGColor];

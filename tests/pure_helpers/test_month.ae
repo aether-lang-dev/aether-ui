@@ -1,0 +1,87 @@
+// tests/pure_helpers/test_month.ae — ui.month: a calendar's days, and where
+// its keys go. From Schevana's spec_month (MIT, Copyright (c) 2026 Pavel
+// Uvarov; ui/LICENSE-schevana), with more of the edges.
+//
+// Pure Aether: links libaether only.
+
+import ui.civildate
+import ui.month (*)
+
+extern exit(code: int)
+
+var failed: int = 0
+var passed: int = 0
+
+eq_s(label: string, got: string, want: string) {
+    if got == want { passed++ } else {
+        failed++
+        println("  FAIL: ${label}: got '${got}' want '${want}'")
+    }
+}
+
+d(y: int, m: int, day: int) -> int { return civildate.date_of(y, m, day) }
+
+// The first and the last of the days shown, and how many.
+shown(day: int, start: int) -> string {
+    days = month_days(day, start)
+    return "${days.len}: ${civildate.date_string(days[0])} ${civildate.date_string(days[days.len - 1])}"
+}
+
+goes(day: int, key: string) -> string {
+    to, known = month_key(day, key, d(2026, 12, 24))
+    if !known { return "not a key" }
+    return civildate.date_string(to)
+}
+
+flags(day: int, cursor: int, chosen: int, today: int) -> string {
+    out = ""
+    f = day_flags(day, cursor, chosen, today)
+    for (i = 0; i < f.len; i++) { out = "${out}${f[i]} " }
+    return out
+}
+
+main() {
+    // Whole weeks from the week's start on or before the first.
+    eq_s("a month from a Tuesday", shown(d(2026, 12, 24), MONDAY), "42: 2026-11-30 2027-01-10")
+    eq_s("one that starts on the week's start", shown(d(2027, 2, 14), MONDAY), "42: 2027-02-01 2027-03-14")
+    eq_s("one that starts on the week's last day", shown(d(2026, 11, 1), MONDAY), "42: 2026-10-26 2026-12-06")
+    eq_s("weeks from Sunday", shown(d(2026, 12, 24), SUNDAY), "42: 2026-11-29 2027-01-09")
+    eq_s("a first that is a Sunday, from Sunday", shown(d(2026, 11, 30), SUNDAY), "42: 2026-11-01 2026-12-12")
+    eq_s("weeks from Saturday", shown(d(2026, 12, 24), 5), "42: 2026-11-28 2027-01-08")
+    eq_s("before 1970", shown(d(1969, 12, 31), MONDAY), "42: 1969-12-01 1970-01-11")
+    days = month_days(d(2028, 2, 10), MONDAY)
+    eq_s("a leap February has its 29th", civildate.date_string(days[29]), "2028-02-29")
+    eq_s("and then March", civildate.date_string(days[30]), "2028-03-01")
+
+    eq_s("title", month_title(d(2026, 12, 24)), "December 2026")
+    eq_s("title, January", month_title(d(2027, 1, 1)), "January 2027")
+    eq_s("words", date_words(d(2026, 12, 24)), "24 December 2026")
+    eq_s("in full", date_words_full(d(2026, 12, 24)), "Thursday 24 December 2026")
+    eq_s("in full, a Sunday", date_words_full(d(2028, 2, 27)), "Sunday 27 February 2028")
+    eq_s("first column", week_day_short(0, MONDAY), "Mo")
+    eq_s("last column", week_day_short(6, MONDAY), "Su")
+    eq_s("first, from Sunday", week_day_short(0, SUNDAY), "Su")
+    eq_s("second, from Sunday", week_day_short(1, SUNDAY), "Mo")
+
+    eq_s("a day on, over the year's end", goes(d(2026, 12, 31), "Right"), "2027-01-01")
+    eq_s("a day back, over it", goes(d(2027, 1, 1), "Left"), "2026-12-31")
+    eq_s("a week back, over a month's start", goes(d(2026, 12, 3), "Up"), "2026-11-26")
+    eq_s("a week on, in a leap year", goes(d(2028, 2, 27), "Down"), "2028-03-05")
+    eq_s("a week on, in a common one", goes(d(2027, 2, 27), "Down"), "2027-03-06")
+    eq_s("a month on from the 31st", goes(d(2027, 1, 31), "Page_Down"), "2027-02-28")
+    eq_s("the same in a leap year", goes(d(2028, 1, 31), "Page_Down"), "2028-02-29")
+    eq_s("a month on, over the year's end", goes(d(2026, 12, 31), "Page_Down"), "2027-01-31")
+    eq_s("a month back, over it", goes(d(2027, 1, 15), "Page_Up"), "2026-12-15")
+    eq_s("today", goes(d(2020, 1, 1), "Home"), "2026-12-24")
+    eq_s("another key", goes(d(2020, 1, 1), "x"), "not a key")
+
+    t = d(2026, 12, 24)
+    eq_s("a plain day", flags(d(2026, 12, 2), t, t, t), "")
+    eq_s("all three at once", flags(t, t, t, t), "today selected cursor ")
+    eq_s("another month's", flags(d(2026, 11, 30), t, NO_DATE, t), "outside ")
+    eq_s("the same month of another year", flags(d(2025, 12, 24), t, NO_DATE, NO_DATE), "outside ")
+    eq_s("chosen, and not in view's month", flags(d(2027, 1, 1), t, d(2027, 1, 1), t), "selected outside ")
+
+    if failed > 0 { println("test_month: ${failed} failed, ${passed} passed"); exit(1) }
+    println("test_month: ${passed} passed")
+}

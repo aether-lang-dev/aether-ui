@@ -71,6 +71,9 @@ source; the summary:
   and `theme.sls` (github.com/moi-meta/moi, MIT, Copyright (c) 2026
   Mohammadreza Hajianpour; `ui/LICENSE-moi`). The motion and contrast tests
   take their expected values from moi's own code, run in its Scheme.
+- **The month a calendar shows, and where its keys go** (`ui/month.ae`, which
+  `ui/datefield.ae` draws) is Schevana's `sch_month` (MIT, Copyright (c) 2026
+  Pavel Uvarov; `ui/LICENSE-schevana`).
 - **The toolbar's keyboard rules, keycaps, quiet surfaces and the inline
   notice** (`toolbar`, `kbd`, `quiet_surfaces`, and a recipe in
   `docs/guide/by-task.md`) follow TokitoUI's `layout/toolbar.rs`,

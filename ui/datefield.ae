@@ -1,0 +1,361 @@
+// ui/datefield.ae — a field that holds a date, and the month it opens.
+//
+//   due = date_field("Due", date_of(2026, 12, 24)) callback |day: int| {
+//       if day == NO_DATE { … } else { ui_set_s(said, date_words(day)) }
+//   }
+//
+// A label and a button that shows the date, or "Choose a date" when it holds
+// none. Pressing it opens a month under it, or over it where there is no room.
+// The callback hears what the person chose, NO_DATE for Clear; nothing when
+// they leave it as it was, and nothing for date_field_set.
+//
+// Days are ui.civildate's numbers; NO_DATE, MONDAY and the words are ui.month's.
+//
+// In the month: the arrow keys move by a day or a week, Page Up and Page Down by
+// a month, Home goes to today, Return or Space chooses, Tab goes round the
+// buttons, Escape or a press outside leaves it. The focus goes back to the
+// field. Today is bold and underlined, the chosen day filled, the keyboard's day
+// outlined, and a day of another month faint and italic, so none of them is
+// told by its colour alone. A screen reader hears the field's name and date, and
+// each day as a full date.
+//
+// Its colours are the app's: the current sheet's for "root", "container" and
+// "button", else light or dark ones. Another sheet or appearance is taken up the
+// next time it opens.
+//
+// What it does follows Schevana's pick_date (MIT, Copyright (c) 2026 Pavel
+// Uvarov; ui/LICENSE-schevana); the arithmetic is ui.month's.
+
+exports (date_field, date_field_day, date_field_set, date_field_week_start,
+         date_field_hint, today)
+
+import ui (Widget, NO_WIDGET, hstack, vstack, root_vstack, text, btn, spacer,
+    set_text, set_button_label, style_width, style_height, style_bg_color,
+    style_text_color, style_font_bold, style_font_weight, style_italic,
+    style_text_decoration, style_border, style_corner_radius, edge_insets,
+    alignment, set_focusable, focus, focused_widget, window_on_key,
+    key_claim, on_click, a11y_role, a11y_next_role, a11y_label, overlay_beside_modal,
+    overlay_is_live, dismiss_overlay, widget_window, is_dark_mode, sheet_color)
+import ui.civildate
+import ui.month (*)
+import std.os
+import std.list
+
+const CELL_W = 36
+const CELL_H = 30
+
+struct DateField {
+    name: string
+    hint: string
+    day: int
+    week_start: int
+    field: Widget
+    answer: fn
+    // while it is open
+    overlay: int
+    now: int
+    cursor: int
+    title: Widget
+    prev: Widget
+    next: Widget
+    to_today: Widget
+    clear: Widget
+    cells: Widget[]
+    labels: Widget[]
+    ground: int
+    ink: int
+    faint: int
+    fill: int
+    on_fill: int
+}
+
+var _fields: ptr = null
+
+_of(field: Widget) -> *DateField {
+    n = if _fields == null { 0 } else { list.size(_fields) }
+    for (i = 0; i < n; i++) {
+        it, _e = list.get(_fields, i)
+        if (it as *DateField).field == field { return it as *DateField }
+    }
+    return null
+}
+
+// The day it is where the person is.
+today() -> int {
+    t = os.now_local()
+    day = civildate.date_of(t.year, t.month, t.day)
+    free(t)
+    return day
+}
+
+// date_field(name, day) callback |day: int| { … }: the field, named `name`, at
+// a day or NO_DATE. The handle is the button's, for style_enabled, focus and
+// the date_field_ calls.
+date_field(_ctx: ptr, name: string, day: int, on_choose: @keep fn) -> Widget {
+    f = heap.new(DateField)
+    f.name = name
+    f.hint = "Choose a date"
+    f.day = day
+    f.week_start = MONDAY
+    f.answer = on_choose
+    f.overlay = 0
+    row = hstack(_ctx, 8)
+    alignment(row, 10)
+    if name != "" { text(row as int, name) }
+    f.field = btn(row as int, "") callback { _open(f) }
+    _show(f)
+    if _fields == null { _fields = list.new() }
+    _ = list.add(_fields, f as ptr)
+    // One for the field's life, doing nothing while the month is shut.
+    window_on_key(|k: string, mods: int| { _key(f, k, mods) })
+    return f.field
+}
+
+// The day it holds, or NO_DATE.
+date_field_day(field: Widget) -> int {
+    f = _of(field)
+    return if f == null { NO_DATE } else { f.day }
+}
+
+// Put another day in it, or NO_DATE. The callback is not run.
+date_field_set(field: Widget, day: int) {
+    f = _of(field)
+    if f == null { return }
+    f.day = day
+    _show(f)
+}
+
+// The day its weeks start on: MONDAY unless it is told another (SUNDAY, or 5
+// for Saturday).
+date_field_week_start(field: Widget, week_start: int) {
+    f = _of(field)
+    if f != null { f.week_start = (week_start % 7 + 7) % 7 }
+}
+
+// What it says while it holds no date.
+date_field_hint(field: Widget, hint: string) {
+    f = _of(field)
+    if f == null { return }
+    f.hint = hint
+    _show(f)
+}
+
+_show(f: *DateField) {
+    empty = f.day == NO_DATE
+    set_button_label(f.field, if empty { f.hint } else { date_words(f.day) })
+    said = if empty { "no date" } else { date_words_full(f.day) }
+    a11y_label(f.field, if f.name == "" { said } else { "${f.name}: ${said}" })
+}
+
+_rgb(c: int) -> (float, float, float) {
+    return ((c >> 16) & 255) / 255.0, ((c >> 8) & 255) / 255.0, (c & 255) / 255.0
+}
+_ground(w: Widget, c: int) { r, g, b = _rgb(c); style_bg_color(w, r, g, b, 1.0) }
+_ink(w: Widget, c: int) { r, g, b = _rgb(c); style_text_color(w, r, g, b) }
+_edge(w: Widget, c: int) { r, g, b = _rgb(c); style_border(w, 2.0, r, g, b) }
+
+// a's and b's colour, `part` in 100 of the way from a.
+_between(a: int, b: int, part: int) -> int {
+    out = 0
+    for (s = 16; s >= 0; s -= 8) {
+        x = (a >> s) & 255
+        out = out | ((x + (((b >> s) & 255) - x) * part / 100) << s)
+    }
+    return out
+}
+_said(first: int, or_else: int) -> int { return if first >= 0 { first } else { or_else } }
+
+_colours(f: *DateField) {
+    dark = is_dark_mode() == 1
+    f.ground = _said(sheet_color("container", "bg"), _said(sheet_color("root", "bg"), if dark { 0x2A2A2D } else { 0xFFFFFF }))
+    f.ink = _said(sheet_color("root", "color"), if dark { 0xF0F0F2 } else { 0x1C1C1E })
+    f.faint = _between(f.ground, f.ink, 62)
+    f.fill = _said(sheet_color("button", "bg"), 0x1F66D0)
+    f.on_fill = _said(sheet_color("button", "color"), 0xFFFFFF)
+}
+
+_open(f: *DateField) {
+    if f.overlay > 0 && overlay_is_live(f.overlay) == 1 { return }
+    f.now = today()
+    f.cursor = if f.day == NO_DATE { f.now } else { f.day }
+    _colours(f)
+    card = root_vstack(6)
+    edge_insets(card, 10.0, 10.0, 10.0, 10.0)
+    _ground(card, f.ground)
+    r, g, b = _rgb(_between(f.ground, f.ink, 22))
+    style_border(card, 1.0, r, g, b)
+    style_corner_radius(card, 10.0)
+    a11y_role(card, "dialog")
+    a11y_label(card, if f.name == "" { "Choose a date" } else { "Choose a date: ${f.name}" })
+
+    head = hstack(card as int, 4)
+    alignment(head, 10)
+    f.prev = btn(head as int, "‹") callback { _turn(f, "Page_Up") }
+    a11y_label(f.prev, "Previous month")
+    spacer(head as int)
+    f.title = text(head as int, "")
+    style_font_bold(f.title)
+    _ink(f.title, f.ink)
+    spacer(head as int)
+    f.next = btn(head as int, "›") callback { _turn(f, "Page_Down") }
+    a11y_label(f.next, "Next month")
+
+    days = vstack(card as int, 2)
+    _row_of_names(f, days)
+    f.cells = make([]Widget, 0)
+    f.labels = make([]Widget, 0)
+    for (line = 0; line < 6; line++) {
+        week = hstack(days as int, 2)
+        for (i = 0; i < 7; i++) { _cell(f, week, line * 7 + i) }
+    }
+
+    foot = hstack(card as int, 4)
+    f.to_today = btn(foot as int, "Today") callback { _choose(f, f.now) }
+    spacer(foot as int)
+    f.clear = btn(foot as int, "Clear") callback { _choose(f, NO_DATE) }
+    set_focusable(f.prev, 1)
+    set_focusable(f.next, 1)
+    set_focusable(f.to_today, 1)
+    set_focusable(f.clear, 1)
+
+    _paint(f)
+    f.overlay = overlay_beside_modal(widget_window(f.field), card, f.field, "bottom", "start") callback {
+        _left(f)
+    }
+    _to_cursor(f)
+}
+
+_row_of_names(f: *DateField, days: Widget) {
+    names = hstack(days as int, 2)
+    a11y_role(names, "none")
+    for (i = 0; i < 7; i++) {
+        column = vstack(names as int, 0)
+        style_width(column, CELL_W)
+        alignment(column, 9)
+        t = text(column as int, week_day_short(i, f.week_start))
+        _ink(t, f.faint)
+        a11y_role(t, "none")
+    }
+}
+
+_cell(f: *DateField, week: Widget, i: int) {
+    a11y_next_role("button")
+    c = vstack(week as int, 0)
+    a11y_role(c, "button")
+    style_width(c, CELL_W)
+    style_height(c, CELL_H)
+    style_corner_radius(c, 6.0)
+    edge_insets(c, 2.0, 2.0, 2.0, 2.0)      // inside its outline
+    alignment(c, 9)
+    spacer(c as int)
+    t = text(c as int, "")
+    a11y_role(t, "none")
+    spacer(c as int)
+    on_click(c) callback { _choose(f, month_days(f.cursor, f.week_start)[i]) }
+    f.cells.push(c)
+    f.labels.push(t)
+}
+
+_paint(f: *DateField) {
+    set_text(f.title, month_title(f.cursor))
+    days = month_days(f.cursor, f.week_start)
+    for (i = 0; i < 42; i++) {
+        c = f.cells[i]
+        t = f.labels[i]
+        flags = day_flags(days[i], f.cursor, f.day, f.now)
+        on_ = day_is(flags, "selected")
+        now = day_is(flags, "today")
+        out = day_is(flags, "outside")
+        here = day_is(flags, "cursor")
+        set_text(t, "${civildate.date_day(days[i])}")
+        ground = if on_ { f.fill } else { f.ground }
+        _ground(c, ground)
+        _ink(t, if on_ { f.on_fill } else if out { f.faint } else { f.ink })
+        _edge(c, if here { f.ink } else { ground })
+        style_font_weight(t, if now || on_ { 1 } else { 0 })
+        style_italic(t, if out { 1 } else { 0 })
+        style_text_decoration(t, if now { 1 } else { 0 }, 0)
+        said = date_words_full(days[i])
+        if now { said = "${said}, today" }
+        if on_ { said = "${said}, chosen" }
+        a11y_label(c, said)
+        // One of them is the keyboard's, and Tab's.
+        set_focusable(c, if here { 1 } else { 0 })
+    }
+}
+
+_to_cursor(f: *DateField) {
+    days = month_days(f.cursor, f.week_start)
+    for (i = 0; i < 42; i++) { if days[i] == f.cursor { focus(f.cells[i]) } }
+}
+
+// Another month from its buttons. Who pressed one from the keyboard stays on it.
+_turn(f: *DateField, key: string) {
+    f.cursor, _k = month_key(f.cursor, key, f.now)
+    at = focused_widget()
+    _paint(f)
+    if at != f.prev && at != f.next { _to_cursor(f) }
+}
+
+_choose(f: *DateField, day: int) {
+    dismiss_overlay(f.overlay)
+    f.day = day
+    _show(f)
+    _left(f)
+    answer = f.answer
+    call(answer, day)
+}
+
+// Shut, whoever shut it.
+_left(f: *DateField) {
+    f.overlay = 0
+    focus(f.field)
+}
+
+_key(f: *DateField, k: string, mods: int) {
+    if f.overlay <= 0 { return }
+    if overlay_is_live(f.overlay) == 0 { _left(f); return }
+    if (mods & 14) != 0 { return }      // Ctrl, Alt, Cmd: a shortcut, not ours
+    at = focused_widget()
+    on_button = at == f.prev || at == f.next || at == f.to_today || at == f.clear
+    match k {
+        "Escape" -> { key_claim(); dismiss_overlay(f.overlay); _left(f) }
+        "Tab" -> { key_claim(); _tab(f, at, if (mods & 1) != 0 { -1 } else { 1 }) }
+        "ISO_Left_Tab" -> { key_claim(); _tab(f, at, -1) }
+        "Return" -> { _press(f, at, on_button) }
+        "KP_Enter" -> { _press(f, at, on_button) }
+        "space" -> { _press(f, at, on_button) }
+        _ -> {
+            to, known = month_key(f.cursor, k, f.now)
+            if known {
+                key_claim()
+                f.cursor = to
+                _paint(f)
+                _to_cursor(f)
+            }
+        }
+    }
+}
+
+_press(f: *DateField, at: Widget, on_button: bool) {
+    key_claim()
+    if !on_button { _choose(f, f.cursor) }
+    if at == f.prev { _turn(f, "Page_Up") }
+    if at == f.next { _turn(f, "Page_Down") }
+    if at == f.to_today { _choose(f, f.now) }
+    if at == f.clear { _choose(f, NO_DATE) }
+}
+
+// Round the day, Today, Clear, and the two months' buttons.
+_tab(f: *DateField, at: Widget, step: int) {
+    stops = make([]Widget, 0)
+    stops.push(NO_WIDGET)
+    stops.push(f.to_today)
+    stops.push(f.clear)
+    stops.push(f.prev)
+    stops.push(f.next)
+    was = 0
+    for (i = 1; i < 5; i++) { if stops[i] == at { was = i } }
+    i = (was + step + 5) % 5
+    if i == 0 { _to_cursor(f) } else { focus(stops[i]) }
+}

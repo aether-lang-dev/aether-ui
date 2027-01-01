@@ -6453,6 +6453,7 @@ static void aeui_overlay_css_once(void) {
         // backdrop-filter): a lighter, frostier-looking scrim. Honestly a
         // tint, not a blur.
         ".aui-overlay-scrim-tint { background-color: rgba(245,245,250,0.35); }"
+        ".aui-overlay-scrim-clear { background-color: transparent; }"
         ".aui-toast {"
         "  background-color: rgba(30,30,30,0.92); color: white;"
         "  padding: 10px 18px; border-radius: 8px; margin: 24px;"
@@ -6675,7 +6676,10 @@ int aether_ui_overlay_geom_impl(int win_handle, int handle, int what) {
     if (!w) return 0;
     if (what == 6 || what == 7) {
         // The natural size, less margins a previous placement left on it
-        // (overlay_open sets them again from the placement).
+        // (overlay_open sets them again from the placement). What the app has
+        // just styled it with is a rule still waiting for its idle: without it
+        // the padding and the edge are missing from the size.
+        if (css_dirty) global_css_flush();
         int mn = 0, nat = 0;
         if (what == 6) {
             gtk_widget_measure(w, GTK_ORIENTATION_HORIZONTAL, -1, &mn, &nat, NULL, NULL);
@@ -6818,6 +6822,7 @@ void aether_ui_overlay_set_material_impl(int overlay_handle, const char* kind) {
     const char* eff = "dim";
     if (kind && (strcmp(kind, "blur") == 0 || strcmp(kind, "tint") == 0))
         eff = "tint";   // no in-window blur on GTK4 — honest degrade
+    if (kind && strcmp(kind, "clear") == 0) eff = "clear";   // there, and not seen
     g_free(e->material);
     e->material = g_strdup(eff);
     if (e->scrim) {
@@ -6825,6 +6830,10 @@ void aether_ui_overlay_set_material_impl(int overlay_handle, const char* kind) {
             gtk_widget_add_css_class(e->scrim, "aui-overlay-scrim-tint");
         else
             gtk_widget_remove_css_class(e->scrim, "aui-overlay-scrim-tint");
+        if (strcmp(eff, "clear") == 0)
+            gtk_widget_add_css_class(e->scrim, "aui-overlay-scrim-clear");
+        else
+            gtk_widget_remove_css_class(e->scrim, "aui-overlay-scrim-clear");
     }
 }
 

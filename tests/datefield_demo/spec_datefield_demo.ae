@@ -1,0 +1,152 @@
+// spec_datefield_demo.ae — ui.datefield over the AetherUIDriver: what only a
+// running field shows. The arithmetic is tests/pure_helpers/test_month.ae's.
+//
+// The keys go the platform's own way to what has the focus (real=1), and the
+// days are found as a screen reader finds them, by the name each one has.
+//
+//   AETHER_UI_TEST_PORT=9222 ./build/datefield_demo &
+//   UI_SPEC=datefield_demo/spec_datefield_demo tests/run_spec.sh
+import std.spec
+import std.json
+import std.string
+import uidriver
+
+// The widget whose accessible name starts with `name`, in the overlay or out
+// of it; 0 for none.
+named(name: string) -> int {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    if v == null { return 0 }
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.starts_with(uidriver.field_str(w, "a11y_name"), name) == 1 {
+            found = uidriver.field_int(w, "id")
+        }
+    }
+    json.json_free(v)
+    return found
+}
+
+f(id: int, name: string) -> int { return uidriver.widget_int_field_by_id(id, name) }
+
+is_open() -> int { return string.contains(uidriver.get_body("/overlays"), "\"live\":1") }
+
+wait_open(want: int) -> int {
+    for (i = 0; i < 20; i++) {
+        if is_open() == want { return 1 }
+        sleep(100)
+    }
+    return 0
+}
+
+// The name of what has the focus, once it is `want`'s.
+focus_on(want: string) -> string {
+    got = ""
+    for (i = 0; i < 20; i++) {
+        got = uidriver.widget_str_field_by_id(uidriver.focused_widget(), "a11y_name")
+        if string.starts_with(got, want) == 1 { return want }
+        sleep(100)
+    }
+    return got
+}
+
+open_it() {
+    uidriver.click_widget(named("Due"))
+    spec.assert_eq(wait_open(1), 1, "the month opened")
+}
+
+field_says(want: string) { spec.assert_eq(uidriver.wait_text_of(named("Due"), want, 20), 1, "the field says ${want}") }
+line_says(want: string) { spec.assert_eq(uidriver.wait_body_contains("/widgets", "\"text\":\"${want}\"", 20), 1, "the line says ${want}") }
+press(k: string) { spec.assert_eq(uidriver.type_key(k), 1, "the app took ${k}") }
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "a date field") {
+        spec.it("says its name and its date") callback {
+            spec.assert_str_eq(uidriver.widget_str_field_by_id(named("Due"), "a11y_name"), "Due: Thursday 24 December 2026", "its name")
+            field_says("24 December 2026")
+        }
+        spec.it("opens its month under it, at its date") callback {
+            open_it()
+            field = named("Due")
+            day = named("Thursday 24 December 2026, chosen")
+            spec.assert_gt(day, 0, "a day is its full date")
+            spec.assert_eq(uidriver.widget_id_by_text("December 2026") > 0, 1, "the month's title")
+            spec.assert_true(f(named("Previous month"), "y") > f(field, "y") + f(field, "h"), "under the field")
+            spec.assert_str_eq(focus_on("Thursday 24 December 2026"), "Thursday 24 December 2026", "the focus is on it")
+            spec.assert_contains(uidriver.get_body("/overlays"), "\"material\":\"clear\"", "nothing is dimmed")
+        }
+        spec.it("Escape shuts it, and nothing has changed") callback {
+            press("Right")
+            press("Escape")
+            spec.assert_eq(wait_open(0), 1, "shut")
+            field_says("24 December 2026")
+            line_says("Nothing chosen yet")
+            spec.assert_str_eq(focus_on("Due"), "Due", "the focus is back on the field")
+        }
+        spec.it("a press on a day chooses it") callback {
+            open_it()
+            uidriver.click_widget(named("Tuesday 15 December 2026"))
+            spec.assert_eq(wait_open(0), 1, "shut")
+            field_says("15 December 2026")
+            line_says("Tuesday 15 December 2026")
+            spec.assert_str_eq(focus_on("Due: Tuesday"), "Due: Tuesday", "the focus is back on the field")
+        }
+        spec.it("the keys go to another day, and Return chooses it") callback {
+            open_it()
+            press("Right")
+            press("Down")
+            spec.assert_str_eq(focus_on("Wednesday 23 December 2026"), "Wednesday 23 December 2026", "a day and a week on")
+            press("Page_Down")
+            spec.assert_str_eq(focus_on("Saturday 23 January 2027"), "Saturday 23 January 2027", "a month on")
+            press("Up")
+            press("Left")
+            press("Return")
+            spec.assert_eq(wait_open(0), 1, "shut")
+            line_says("Friday 15 January 2027")
+        }
+        spec.it("the months' buttons turn it, and Tab goes to Today") callback {
+            open_it()
+            uidriver.click_widget(named("Previous month"))
+            spec.assert_eq(uidriver.wait_body_contains("/widgets", "Tuesday 15 December 2026", 20), 1, "the month before")
+            uidriver.focus_widget(named("Tuesday 15 December 2026"))
+            press("Tab")
+            spec.assert_eq(uidriver.focused_widget(), uidriver.widget_id_of("button", "Today"), "on Today")
+            press("Shift+Tab")
+            spec.assert_str_eq(focus_on("Tuesday 15 December 2026"), "Tuesday 15 December 2026", "and back")
+            press("Escape")
+            spec.assert_eq(wait_open(0), 1, "shut")
+        }
+        spec.it("Clear leaves it with no date") callback {
+            open_it()
+            uidriver.click_widget(uidriver.widget_id_of("button", "Clear"))
+            spec.assert_eq(wait_open(0), 1, "shut")
+            field_says("Choose a date")
+            line_says("No date")
+            spec.assert_str_eq(uidriver.widget_str_field_by_id(named("Due"), "a11y_name"), "Due: no date", "its name")
+        }
+        spec.it("near the window's bottom edge it moves up to be seen whole") callback {
+            // As high as the month and 30 more: less than it needs under the
+            // field. Under Wayland a title bar is part of the window's height.
+            open_it()
+            whole = f(uidriver.widget_id_of("button", "Clear"), "y") + 36 - f(named("Previous month"), "y") + 10
+            press("Escape")
+            spec.assert_eq(wait_open(0), 1, "shut")
+            spec.assert_eq(uidriver.resize_window(420, 420), 1, "the window's height")
+            sleep(300)
+            bar = 420 - f(1, "h")
+            spec.assert_eq(uidriver.resize_window(420, whole + 30 + bar), 1, "the window is shorter")
+            sleep(400)
+            open_it()
+            b = uidriver.widget_id_of("button", "Clear")
+            root = 1
+            spec.assert_true(f(b, "y") + f(b, "h") <= f(root, "y") + f(root, "h") - 8, "all of it is in the window")
+            spec.assert_true(f(named("Previous month"), "y") >= 0, "its top too")
+            press("Escape")
+            spec.assert_eq(wait_open(0), 1, "shut")
+        }
+    }
+    return spec.run_summary(fw)
+}

@@ -2715,8 +2715,15 @@ static LRESULT CALLBACK stack_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
                 // what the insets a bordered panel carries leave room for.
                 if (w && w->border_set && w->border_width > 0) {
                     HBRUSH edge = w32_ground_brush(w->border_color);
+                    // Round where the window is cut round: a square one lost
+                    // its corners to the cut.
+                    int d = w->overlay_card ? w32_px(hwnd, 20) : w->corner_radius * 2;
                     int ring;
-                    for (ring = 0; ring < w->border_width; ring++) {
+                    if (d > 0) {
+                        HRGN rgn = CreateRoundRectRgn(r.left, r.top, r.right + 1, r.bottom + 1, d, d);
+                        FrameRgn(hdc, rgn, edge, w->border_width, w->border_width);
+                        DeleteObject(rgn);
+                    } else for (ring = 0; ring < w->border_width; ring++) {
                         RECT e = { r.left + ring, r.top + ring, r.right - ring, r.bottom - ring };
                         if (e.right <= e.left || e.bottom <= e.top) break;
                         FrameRect(hdc, &e, edge);
@@ -11406,7 +11413,18 @@ static void measure_subtree(HWND hwnd, int* out_w, int* out_h) {
         int total_w = 0, total_h = 0, n = 0;
         for (HWND c = GetWindow(hwnd, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) {
             int cw = 0, ch = 0;
-            measure_subtree(c, &cw, &ch);
+            // A stack inside the card is as large as the layout will make it,
+            // by the layout's own measure: the sizes it was given, and no
+            // slack. With 16 px more for each one nested, and a set width
+            // passed over, a month's grid measured as wide as the window.
+            Widget* in = widget_at(handle_for_hwnd(c));
+            if (in && w32_is_stack(in->kind)) {
+                measure_widget(in, &cw, &ch);
+                cw += in->margin_left + in->margin_right;
+                ch += in->margin_top + in->margin_bottom;
+            } else {
+                measure_subtree(c, &cw, &ch);
+            }
             // By orientation, not kind: a form, a section and a navstack are
             // vertical stacks too.
             if (w->kind == WK_ZSTACK) {
@@ -11886,12 +11904,15 @@ void aether_ui_overlay_set_material_impl(int overlay_handle, const char* kind) {
     const char* eff = "dim";
     if (kind && (strcmp(kind, "blur") == 0 || strcmp(kind, "tint") == 0))
         eff = "tint";   // no in-window blur on win32 — honest degrade
+    if (kind && strcmp(kind, "clear") == 0) eff = "clear";   // there, and not seen
     free(e->material);
     e->material = _strdup(eff);
     if (e->scrim) {
         if (strcmp(eff, "tint") == 0)
             // Heavier, lighter frost: ~78% opacity over a light tint key.
             SetLayeredWindowAttributes(e->scrim, RGB(240, 240, 245), 200, LWA_ALPHA);
+        else if (strcmp(eff, "clear") == 0)
+            SetLayeredWindowAttributes(e->scrim, 0, 1, LWA_ALPHA);   // at 0 it would take no press
         else
             SetLayeredWindowAttributes(e->scrim, 0, 115, LWA_ALPHA);  // default dim
     }

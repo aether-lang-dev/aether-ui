@@ -67,6 +67,7 @@ The in-block words and their handle forms are tabled in
 | Draw an SVG icon in any colour inside a scene; turn or mirror a picture | `examples/vgicon_demo`: `icon_open(svg)`, `icon(doc, x, y, w, h) { fill(…) }`, `image(…) { transform("rotate(…)") }` |
 | Save a drawing as an SVG, and open one to change it | ae2d's `vg/test/test_scene_svg.ae`: `svg, left_out = scene_svg(scene)`, `g() { e = load_svg_into(svg) }`, `css_id` and `css_style` |
 | A drawing made again each frame, most of it as it was | ae2d's `vg/test/test_kept.ae`: `kept("hills", version) callback \|at\| { … }` |
+| Ask for a date, or draw a calendar of your own | `examples/datefield_demo`: `date_field("Due", day) callback \|day: int\| { … }`; `ui.month` has the days, the keys and the words |
 | Draw the window's title bar: tabs, a search field or a name where the system's was, its buttons kept | `examples/titlebar_demo`: `window_titlebar(0, 44) { … }`; `window_drag_area()` for anything else that should move the window |
 | Know when a window closes or changes size; a least size, maximised, full screen, minimised, kept on top | `examples/windowstate_demo`: `window_on_close(win, cb)`, `window_on_resize`, `window_min_size`, `window_maximize`, `window_state` |
 | Open and save dialogs, for some kinds of file or for several at once, answerable from a test | `examples/prompt_demo`: `open_file`, `open_files`, `save_file_types`, and the driver's queued answers |

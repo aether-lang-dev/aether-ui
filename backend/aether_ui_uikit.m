@@ -7508,6 +7508,7 @@ void aether_ui_overlay_set_transition_impl(int h, const char* kind, int ms) {
 void aether_ui_overlay_set_material_impl(int h, const char* kind) {
     OverlayEntry* e = overlay_at(h); if (!e) return;
     free(e->material); e->material = strdup(kind ? kind : "dim");
+    if (e->scrim && strcmp(e->material, "clear") == 0) e->scrim.backgroundColor = [UIColor clearColor];
 }
 const char* aether_ui_overlay_material_effective_impl(int h) {
     OverlayEntry* e = overlay_at(h);

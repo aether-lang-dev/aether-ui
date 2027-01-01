@@ -1,0 +1,24 @@
+// A date field, and a line that says what was chosen.
+//
+//   AetherUIDriver: AETHER_UI_TEST_PORT arms the server (9222).
+
+import ui (window, vstack, text, spacer, content_inset, ui_state_s, ui_set_s, bind_text, enable_test_server)
+import ui.civildate (date_of)
+import ui.datefield (date_field)
+import ui.month (NO_DATE, date_words_full)
+import std.os (os_getenv)
+
+main() {
+    said = ui_state_s("Nothing chosen yet")
+    window("Date field", 420, 420) {
+        page = vstack(12) {
+            date_field("Due", date_of(2026, 12, 24)) callback |day: int| {
+                ui_set_s(said, if day == NO_DATE { "No date" } else { date_words_full(day) })
+            }
+            bind_text(text(""), said)
+            spacer()
+        }
+        content_inset(page)
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}

@@ -88,7 +88,7 @@ exports (
     color_scheme, role, role_of, scheme_sheet, scheme_into, quiet_surfaces,
     scheme_derive, scheme_contrast_issues, scheme_contrast_issue,
     scheme_for_mode, use_scheme_pair,
-    use_styles, current_styles, use_styles_pair, on_appearance_change,
+    use_styles, current_styles, sheet_color, use_styles_pair, on_appearance_change,
     free_styles, free_scheme,
     load_styles,
     add_state, set_state, current_state,
@@ -134,7 +134,7 @@ exports (
     get_width, get_height, get_min_width, get_min_height,
     widget_rect, widget_shown_rect, pixel_scale,
     overlay, overlay_modal, dismiss_overlay, overlay_is_live, toast, style_shadow,
-    place, overlay_beside, overlay_beside_rect, overlay_side,
+    place, overlay_beside, overlay_beside_modal, overlay_beside_rect, widget_window, overlay_side,
     transition_overlay, overlay_is_exiting,
     overlay_material, overlay_material_effective,
     transition,
@@ -532,6 +532,7 @@ extern aether_ui_tabs_title(tabs_handle: Widget, index: int) -> string
 extern aether_ui_set_bg_color(handle: Widget, r: float, g: float, b: float, a: float)
 extern aether_ui_styled_bg_impl(handle: Widget) -> int
 extern aether_ui_styled_fg_impl(handle: Widget) -> int
+extern aether_ui_widget_window_impl(handle: Widget) -> int
 extern aether_ui_set_bg_gradient(handle: Widget,
                                  r1: float, g1: float, b1: float,
                                  r2: float, g2: float, b2: float, vertical: int)
@@ -4941,6 +4942,13 @@ current_styles() -> ptr {
     return aether_ui_current_sheet_get_impl()
 }
 
+// What the current sheet says of `sel` ("root", "button", ".mine"): its "color"
+// or its "bg" as 0xRRGGBB, or -1 where it says nothing or there is no sheet.
+// For a widget drawn by hand that is to look like the app round it.
+sheet_color(sel: string, prop: string) -> int {
+    return _datagrid_sheet_colour(string.equals(prop, "bg"), sel)
+}
+
 // on_appearance_change(cb) — cb(|dark: int|) fires when the OS flips
 // light/dark (GTK settings notify / win32 WM_SETTINGCHANGE / macOS theme
 // notification), or when the driver POSTs /appearance?dark=N. ONE slot:
@@ -7932,6 +7940,19 @@ pixel_scale(handle: Widget) -> float {
     return aether_ui_pixel_scale_impl(handle)
 }
 
+// The window a widget is in, as window_create gave it and the overlay verbs
+// take it: 0 for the main window, and for a widget in none yet.
+widget_window(handle: Widget) -> int {
+    // Windows' windows are widgets themselves, at the head of their own tree.
+    top = handle
+    for (up = handle; up != NO_WIDGET; up = aether_ui_widget_parent_impl(up)) { top = up }
+    if string.equals(aether_ui_widget_kind_impl(top), "window") == 1 { return top as int }
+    if string.equals(aether_ui_backend_name_impl(), "win32") == 1 { return 0 }
+    // The others number the main window 1, and window_create's after it.
+    n = aether_ui_widget_window_impl(handle)
+    return if n > 1 { n - 1 } else { 0 }
+}
+
 widget_shown_rect(handle: Widget) -> (int, int, int, int) {
     return aether_ui_widget_rect_impl(handle, 4), aether_ui_widget_rect_impl(handle, 5), aether_ui_widget_rect_impl(handle, 6), aether_ui_widget_rect_impl(handle, 7)
 }
@@ -8040,6 +8061,24 @@ overlay_beside(win_handle: int, content_handle: Widget, anchor: Widget,
                                          PLACE_GAP, 0)
 }
 
+// The same, and the window under it waits: a press outside closes it and runs
+// on_dismiss, as overlay_modal's does, but nothing is dimmed. For what opens
+// from a field and goes when it has been answered: a list, a date picker.
+// Where there is room on neither side it covers the anchor and is seen whole.
+// Give the card its own padding (edge_insets): a modal's card that has none is
+// given some as it opens, after it has been measured for its place.
+overlay_beside_modal(win_handle: int, content_handle: Widget, anchor: Widget,
+                     side: string, align: string, on_dismiss: fn) -> int {
+    h = aether_ui_overlay_beside_impl(win_handle, content_handle, anchor,
+                                      _place_side_code(side), _place_align_code(align),
+                                      PLACE_GAP, 1)
+    if h > 0 {
+        aether_ui_overlay_set_material_impl(h, "clear")
+        aether_ui_overlay_set_on_dismiss_impl(h, box_closure(on_dismiss))
+    }
+    return h
+}
+
 // The same beside a rect in the window's overlay coordinates: a caret from
 // textarea_point (x, y, 0, line height), or a point (w = h = 0) for a menu
 // opened where the pointer is.
@@ -8078,7 +8117,8 @@ overlay_is_exiting(overlay_handle: int) -> int {
 
 // overlay_material(overlay, kind) — the visual treatment of a modal's scrim.
 // kind: "dim" (default translucent black) | "blur" (frosted backdrop) |
-// "tint" (a stronger lighter tint). A real BACKDROP BLUR is only native on
+// "tint" (a stronger lighter tint) | "clear" (nothing to see, presses outside
+// still close it). A real BACKDROP BLUR is only native on
 // macOS (NSVisualEffectView); win32/GTK4 degrade "blur" to "tint" (there is no
 // in-window blur there). overlay_material_effective reports what was actually
 // applied so a spec can assert the degrade. See docs/design/backdrop-material.md.

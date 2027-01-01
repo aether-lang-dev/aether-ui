@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A date field.** `date_field("Due", day) callback |day: int| { … }`
+  (`ui/datefield.ae`) shows a date, and opens a month to choose another: by
+  press, by the arrow keys, Page Up and Down and Home, with Today and Clear.
+  A screen reader hears each day as a full date. Its arithmetic is
+  `ui/month.ae`, which needs no widget and serves a calendar of another kind.
+  From Schevana (MIT).
+- **`overlay_beside_modal(win, card, anchor, side, align, on_dismiss)`**: a
+  pop-up beside a widget that a press outside closes, with nothing dimmed
+  (`overlay_material`'s new `"clear"`). `widget_window(w)` is the window a
+  widget is in, and `sheet_color(sel, prop)` what the current sheet says.
 - **A title bar the app draws.** `window_titlebar(0, 44) { text("Sona"); spacer();
   btn("Share") callback { … } }`, first in a window, is its title bar: the
   system's close, minimise and zoom buttons stay, the row keeps clear of them,
@@ -1179,6 +1189,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Win32: a pop-up's card is measured as it is laid out. Each row nested in it
+  added 16 px and a width it was given was passed over, so a card of many rows
+  opened as wide as the window. The outline of a container with round corners
+  follows them, where it was cut off at each.
+- GTK4: a pop-up opened beside a widget is placed by its size with its padding
+  and its outline, which were not counted when they had just been set.
 - **`alignment(h, n)` does something on Windows, and on Linux reaches the
   children added after it.** 10 puts a row's children in its middle, 9 a
   column's, on every backend, and a button in a tall row is no longer pulled to

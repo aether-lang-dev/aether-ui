@@ -1485,6 +1485,13 @@ int aether_ui_overlay_beside_rect_impl(int win_handle, int content_handle,
     int x = aether_ui_place_impl(ax, ay, aw, ah, sw, sh, bw, bh, side, align, gap, 0, 8, 1, -2, 0);
     int y = aether_ui_place_impl(ax, ay, aw, ah, sw, sh, bw, bh, side, align, gap, 0, 8, 1, -2, 1);
     int s = aether_ui_place_impl(ax, ay, aw, ah, sw, sh, bw, bh, side, align, gap, 0, 8, 1, -2, 4);
+    // With room on neither side a modal one still shows all of itself, over its
+    // anchor if need be: nothing behind it is being used. One that is not modal
+    // stays off what it points at.
+    if (modal) {
+        if (x > bw - sw - 8) x = bw - sw - 8;
+        if (y > bh - sh - 8) y = bh - sh - 8;
+    }
     // anchor 0 is top-start: x and y are margins from the host's top left.
     int h = aether_ui_overlay_open_impl(win_handle, content_handle, 0,
                                         x > 0 ? x : 0, y > 0 ? y : 0, modal);

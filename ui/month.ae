@@ -1,0 +1,92 @@
+// ui/month.ae — a month laid out in six weeks, and where a key goes from a day
+// of it: what a calendar draws and does, without the calendar.
+//
+// From Schevana's sch_month (MIT, Copyright (c) 2026 Pavel Uvarov;
+// ui/LICENSE-schevana). Pure arithmetic on ui.civildate's days (an int, the
+// days since 1970-01-01): it imports no widget and links no backend, so a
+// program that draws its own calendar uses it as ui.datefield does.
+//
+//   days = month_days(day, MONDAY)            // 42: whole weeks
+//   title = month_title(day)                  // "December 2026"
+//   to, known = month_key(day, "Page_Down", today)
+//   for (i = 0; i < days.len; i++) { look = day_flags(days[i], day, chosen, today) }
+
+exports (NO_DATE, MONDAY, SUNDAY, month_days, month_title, month_key, day_flags,
+         day_is, week_day_short, date_words, date_words_full)
+
+import ui.civildate
+
+// No date at all: what an empty field holds. No day is this number (it is
+// some 5.8 million years ago).
+const NO_DATE = -2147483647
+
+// The day a week starts on, as civildate.date_weekday counts: 0 to 6.
+const MONDAY = 0
+const SUNDAY = 6
+
+const MONTHS[] = ["January", "February", "March", "April", "May", "June", "July",
+                  "August", "September", "October", "November", "December"]
+const WEEK_DAYS[] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
+                     "Saturday", "Sunday"]
+const SHORT_DAYS[] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
+
+// The 42 days that a calendar shows for the month of a day: whole weeks from
+// the week_start (MONDAY, SUNDAY, …) on or before the first.
+month_days(day: int, week_start: int) -> int[] {
+    first = civildate.date_start_of_month(day)
+    from = first - (civildate.date_weekday(first) - week_start + 7) % 7
+    out = make([]int, 0)
+    for (i = 0; i < 42; i++) { out.push(from + i) }
+    return out
+}
+
+// "December 2026"
+month_title(day: int) -> string {
+    return "${MONTHS[civildate.date_month(day) - 1]} ${civildate.date_year(day)}"
+}
+
+// "Mo" to "Su": the head of a calendar's column 0 to 6.
+week_day_short(column: int, week_start: int) -> string {
+    return SHORT_DAYS[(week_start + column) % 7]
+}
+
+// "24 December 2026"
+date_words(day: int) -> string { return "${civildate.date_day(day)} ${month_title(day)}" }
+
+// "Thursday 24 December 2026"
+date_words_full(day: int) -> string {
+    return "${WEEK_DAYS[civildate.date_weekday(day)]} ${date_words(day)}"
+}
+
+// The day that a key goes to, and whether it is a key of the calendar's. Keys
+// are named as on_key names them.
+month_key(day: int, key: string, today: int) -> (int, bool) {
+    match key {
+        "Left" -> { return (day - 1, true) }
+        "Right" -> { return (day + 1, true) }
+        "Up" -> { return (day - 7, true) }
+        "Down" -> { return (day + 7, true) }
+        "Page_Up" -> { return (civildate.date_add_months(day, -1), true) }
+        "Page_Down" -> { return (civildate.date_add_months(day, 1), true) }
+        "Home" -> { return (today, true) }
+        _ -> { }
+    }
+    return (day, false)
+}
+
+// What a day is in a calendar that is at cursor's month: any of "today",
+// "selected", "cursor" and "outside" (of that month).
+day_flags(day: int, cursor: int, chosen: int, today: int) -> string[] {
+    out = make([]string, 0)
+    if day == today { out.push("today") }
+    if day == chosen { out.push("selected") }
+    if day == cursor { out.push("cursor") }
+    if civildate.date_start_of_month(day) != civildate.date_start_of_month(cursor) { out.push("outside") }
+    return out
+}
+
+// Whether flag is one of day_flags'.
+day_is(flags: string[], flag: string) -> bool {
+    for (i = 0; i < flags.len; i++) { if flags[i] == flag { return true } }
+    return false
+}
