@@ -14,7 +14,7 @@ exports (
     DIST_FILL, DIST_FILL_EQUALLY,
     root_vstack, root_hstack,
     window, window_run, render_to, record, surface_diagnostics, flush_deferred,
-    register_deferred_flush, canvas_on_resize, canvas_semantics, canvas_on_semantics, canvas_on_click, canvas_on_right_click, canvas_on_double_click, canvas_on_move, canvas_on_key,
+    register_deferred_flush, canvas_on_resize, canvas_semantics, canvas_on_semantics, canvas_semantics_told, canvas_on_click, canvas_on_right_click, canvas_on_double_click, canvas_on_move, canvas_on_key,
     canvas_on_key_release, canvas_on_text, canvas_on_release,
     canvas_on_right_press, canvas_on_right_release, canvas_pass_press, canvas_on_pointer_delta,
     canvas_capture_pointer, canvas_pointer_captured,
@@ -301,7 +301,8 @@ import std.mem
 import std.bytes (string_from_slice)   // clipboard_read_png
 import std.encoding (base64_decode)   // datagrid_cell_picture's pictures
 import ui.semantics (SemList, sem_list_new, sem_list_free, sem_list_root, sem_list_clip, sem_list_entries,
-    sem_list_errors, sem_list_hits, sem_list_act, sem_quoted)    // canvas_semantics
+    sem_list_errors, sem_list_hits, sem_list_act, sem_quoted,
+    sem_list_all, sem_item_words, sem_item_state, sem_item_more, sem_item_range, sem_item_place)    // canvas_semantics
 import ui.contrast (contrast_ratio)    // scheme_contrast_issues
 import ui.keys (key_canon, keys_canon, key_is_plain, key_mods, key_is_modifier_name, key_event_name,
                 context_canon, path_canon, path_depth, predicate_parse, predicate_error, predicate_free, predicate_depth)
@@ -329,6 +330,14 @@ extern aether_ui_surface_flush_deferred_impl()
 extern aether_ui_canvas_on_resize_impl(canvas_id: int, boxed_closure: ptr)
 extern aether_ui_semantics_reader(boxed: ptr)
 extern aether_ui_semantics_answer(status: int, json: string)
+extern aether_ui_canvas_semantics_impl(canvas_id: int) -> int
+extern aether_ui_semantics_source(boxed: ptr)
+extern aether_ui_semantics_entry(parent: int, id: string, role: string, name: string, description: string, value: string)
+extern aether_ui_semantics_entry_state(which: int, holds: int)
+extern aether_ui_semantics_entry_more(actions: int, live: int, index: int, count: int)
+extern aether_ui_semantics_entry_range(low: float, high: float, now: float, step: float)
+extern aether_ui_semantics_entry_place(x: float, y: float, w: float, h: float, vx: float, vy: float, vw: float, vh: float)
+extern aether_ui_semantics_done(ok: int)
 extern aether_ui_canvas_on_click_impl(canvas_id: int, boxed_closure: ptr)
 extern aether_ui_canvas_on_right_click_impl(canvas_id: int, boxed_closure: ptr)
 extern aether_ui_canvas_on_double_click_impl(canvas_id: int, boxed_closure: ptr)
@@ -1624,6 +1633,7 @@ struct SemCanvas {
     laid: int
     last: string         // the entries as they were last time, and how many
     frame: int           // times they have been others
+    told: int            // whether the system's accessibility hears of them
 }
 
 var _sem_all: ptr = null
@@ -1675,14 +1685,18 @@ _sem_drop_gone() {
 // is there, shown and not disabled, and takes the action: that has been looked
 // at again since. `value` is set_value's. Give it after the first.
 //
-// Who asks, today, is the driver: GET /canvas/{id}/semantics, GET /find and
-// POST /canvas/{id}/semantics/action (docs/design/accessibility.md). Nothing
-// here reaches the system's accessibility yet, so a screen reader is no wiser:
-// a11y_label on canvas_widget(cv) still names the whole.
+// Who asks: the driver (GET /canvas/{id}/semantics, GET /find and POST
+// /canvas/{id}/semantics/action, docs/design/accessibility.md), and on macOS
+// the system's accessibility, so that VoiceOver reads each thing and works it.
+// Once it has asked, it is told after a canvas_redraw what has changed: redraw
+// when what is said does, as when what is drawn does. Elsewhere a screen reader
+// is no wiser yet (canvas_semantics_told says 0), and a11y_label on
+// canvas_widget(cv) still names the whole.
 canvas_semantics(canvas: int, fill: @keep fn) {
     if _sem_all == null {
         _sem_all = list.new()
         aether_ui_semantics_reader(box_closure(|what: int, cv: int, a: string, b: string, c: string| { _sem_asked(what, cv, a, b, c) }))
+        aether_ui_semantics_source(box_closure(|cv: int, id: string, action: string, value: string| { _sem_system(cv, id, action, value) }))
     }
     _sem_drop_gone()
     s = _sem_of(canvas)
@@ -1697,6 +1711,49 @@ canvas_semantics(canvas: int, fill: @keep fn) {
     s.fill = fill
     s.hear = fill
     s.hears = 0
+    s.told = aether_ui_canvas_semantics_impl(canvas)
+}
+
+// 1 when what canvas_semantics says of it reaches the system's accessibility.
+canvas_semantics_told(canvas: int) -> int {
+    s = _sem_of(canvas)
+    if s == null { return 0 }
+    return s.told
+}
+
+// The system's accessibility asks: the list with no action, or one done.
+_sem_system(canvas: int, id: string, action: string, value: string) {
+    _sem_drop_gone()
+    s = _sem_of(canvas)
+    if s == null { return }
+    l = _sem_made(s)
+    if string.length(action) == 0 {
+        n = sem_list_all(l)
+        for (i = 0; i < n; i++) {
+            listed, up, key, role, name, about, holds = sem_item_words(l, i)
+            if listed == 1 {
+                aether_ui_semantics_entry(up, key, role, name, about, holds)
+                for (k = 0; k < 7; k++) { aether_ui_semantics_entry_state(k, sem_item_state(l, i, k)) }
+                actions, live, index, count = sem_item_more(l, i)
+                if s.hears == 0 { actions = 0 }
+                aether_ui_semantics_entry_more(actions, live, index, count)
+                ranged, low, high, now, step = sem_item_range(l, i)
+                if ranged == 1 { aether_ui_semantics_entry_range(low, high, now, step) }
+                x, y, w, h, vx, vy, vw, vh = sem_item_place(l, i)
+                aether_ui_semantics_entry_place(x, y, w, h, vx, vy, vw, vh)
+            }
+        }
+        sem_list_free(l)
+        aether_ui_semantics_done(1)
+        return
+    }
+    status, _why = sem_list_act(l, id, action)
+    sem_list_free(l)
+    if status != 200 || s.hears == 0 { return }
+    hear = s.hear
+    call(hear, string.concat(id, ""), string.concat(action, ""), string.concat(value, ""))
+    // After it: what it does may ask again.
+    aether_ui_semantics_done(1)
 }
 
 canvas_on_semantics(canvas: int, hear: @keep fn) {
@@ -1744,7 +1801,7 @@ _sem_asked(what: int, canvas: int, a: string, b: string, c: string) {
             s.frame = s.frame + 1
         }
         x, y, w, h = widget_rect(aether_ui_canvas_get_widget(canvas))
-        aether_ui_semantics_answer(200, "{\"canvas\":${canvas},\"frame\":${s.frame},\"at\":[${x},${y},${w},${h}],\"entries\":${now},\"errors\":${sem_list_errors(l)}}")
+        aether_ui_semantics_answer(200, "{\"canvas\":${canvas},\"frame\":${s.frame},\"told\":${s.told},\"at\":[${x},${y},${w},${h}],\"entries\":${now},\"errors\":${sem_list_errors(l)}}")
         sem_list_free(l)
         return
     }

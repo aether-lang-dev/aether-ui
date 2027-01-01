@@ -17,7 +17,7 @@ exports(
     url_of, get_body, get_status, post_ok, post_status, post_body, post_answer,
     text_width, text_width_in, font_ascent,
     click, click_widget, click_widget_mods, toggle_widget, key, move_to, right_press, right_release, pointer_delta, canvas_key_down, canvas_key_up, pointer_captured, native_view_pixel, native_view_size, frame_view_pixel, frame_view_size, resize_window, drag_window, wait_int_field_change,
-    found, press, semantics_do,
+    found, press, semantics_do, semantics_do_by_system,
     hover_widget, unhover, press_widget, release_widget,
     window_key, type_key, wait_text_of, focus_widget, focused_widget, focus_move, focus_move_body, focus_next, focus_prev,
     set_state, state_value_int,
@@ -171,6 +171,11 @@ found(role: string, name: string) -> (int, int, string) {
 // one it takes.
 semantics_do(cid: int, id: string, action: string, value: string) -> int {
     return post_status("/canvas/${cid}/semantics/action?id=${url.encode(id)}&do=${action}&value=${url.encode(value)}")
+}
+// The same, through the system's accessibility, as a screen reader would have
+// it done: 501 where it is not told what is on a canvas.
+semantics_do_by_system(cid: int, id: string, action: string, value: string) -> int {
+    return post_status("/canvas/${cid}/semantics/action?via=system&id=${url.encode(id)}&do=${action}&value=${url.encode(value)}")
 }
 
 // Presses the one thing of that role and name, real or drawn; fails when there

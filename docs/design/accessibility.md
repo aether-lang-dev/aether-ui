@@ -107,15 +107,33 @@ what is asked of one. The words are `ui.semantics`'s:
 | `semantics_place(i, n)` | the i-th from 0 of n, when not all are there |
 | `semantics_takes("press focus")` | of `press`, `increase`, `decrease`, `set_value`, `scroll`, `focus`, `expand`, `collapse`, `show` |
 | `semantics_description(words)` | more, after the name |
+| `semantics_live("polite")` | a message: its words are read out when it appears or they change. `assertive` breaks in on what is being read |
 
 An action's `value` is `set_value`'s new value, or for `scroll` the place to
 scroll to, in the units of the entry's range; empty is a screenful on and `-` a
 screenful back.
 
 The callback runs when somebody asks and not otherwise, so there is nothing to
-keep up to date. What is scrolled away is listed, with an empty `visible`, and
+keep up to date but the drawing: redraw when what is said changes, as when what
+is drawn does. What is scrolled away is listed, with an empty `visible`, and
 takes `show`. What is hidden, behind a dialog or only decoration is left out.
-Only the driver asks as yet: no backend gives the list to the system.
+
+The driver asks, and on macOS the system's accessibility does, so VoiceOver
+reads each thing and works it by the same actions. `canvas_semantics_told(cv)`
+is 1 where that is so; on GTK4, Windows, iOS and Android it is 0, and only the
+driver hears. On macOS:
+
+- Each thing is an element of its own, whose parent is the canvas or the thing
+  it is in, and it stays the same one for as long as its id does, so that
+  VoiceOver keeps its place. That is why an id must not be a position.
+- Once the system has asked, a `canvas_redraw` has the list read again, at most
+  ten times a second, and what has changed is told: a value, a name, the focus,
+  what has gone, and a live one's words.
+- What is scrolled away is there with `show` as its one action, which VoiceOver
+  asks for when it goes to it. What is out of view and does not take `show` is
+  left out.
+- A text with no value of its own has its words as its value, as a label has.
+- `invalid` has no counterpart there. Say what is wrong in the description.
 
 ## Driver surface (both servers)
 
@@ -125,7 +143,13 @@ Only the driver asks as yet: no backend gives the list to the system.
   `at` is the canvas in its window.
 - `POST /canvas/{id}/semantics/action?id=&do=&value=` → 200 the app was told;
   404 nothing has the id; 409 disabled, out of view, or it does not take it;
-  400 no such action; 403 the canvas is sealed.
+  400 no such action; 403 the canvas is sealed. With `&via=system` it is done by
+  the system's accessibility, as a screen reader would have it done; 409 is then
+  that it does not offer that.
+- `GET /canvas/{id}/semantics/system` → what the system was given of them, in its
+  own words, read from the window down as it reads them, with `told`, the
+  notifications it was sent since this was last asked. Both are 501 where the
+  system is not told.
 - `GET /find?role=&name=` → `[{"widget":7,…},{"canvas":1,"id":"save",…}]`, each
   with `role`, `name`, `visible` and where it is in the window.
 

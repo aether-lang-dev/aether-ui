@@ -262,6 +262,13 @@ typedef struct {
     // is for, where the app draws the title bar: 0 the content, 1 it moves the
     // window, 2 one of the system's buttons. NULL where there are no windows.
     int (*titlebar_hit)(int win_handle, int x, int y);
+
+    // What the system's accessibility has been given of the things drawn on a
+    // canvas, read through its own objects: JSON, the caller's to free, or NULL.
+    // And one of them worked as a screen reader would work it: 200, 404 or 409.
+    // Both NULL where canvas_semantics does not reach the system.
+    char* (*canvas_semantics_told)(int canvas_id);
+    int (*canvas_semantics_work)(int canvas_id, const char* id, const char* action, const char* value);
 } AetherDriverHooks;
 
 // Spawn the accept-loop thread. Returns immediately. The server stays up

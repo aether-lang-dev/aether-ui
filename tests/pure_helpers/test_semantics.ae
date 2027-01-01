@@ -84,6 +84,33 @@ main() {
     eq("as said", has(out2, "\"visible\":[1,2,3,4]"), "1")
     sem_list_free(n)
 
+    // An entry at a time, as the system is given them.
+    k = sem_list_new()
+    semantics(sem_list_root(k), "in", "group", "In") {
+        semantics_bounds(0.0, 0.0, 100.0, 100.0)
+        semantics("skin", "none", "") {
+            semantics("says", "text", "Saved") {
+                semantics_bounds(1.0, 2.0, 3.0, 4.0)
+                semantics_live("assertive")
+                semantics_value("hunter2")
+                semantics_state("protected", 1)
+            }
+            semantics("odd", "text", "Odd") { semantics_bounds(0.0, 0.0, 1.0, 1.0); semantics_live("loud") }
+        }
+    }
+    eq("live is written", has(sem_list_entries(k), "\"live\":\"assertive\""), "1")
+    eq("and a word nobody knows is wrong", has(sem_list_errors(k), "live is off, polite or assertive, not loud"), "1")
+    eq("all of them", "${sem_list_all(k)}", "4")
+    l1, _u1, i1, _r1, _n1, _a1, _v1 = sem_item_words(k, 1)
+    eq("one passed over", "${l1} ${i1}", "0 ")
+    l2, u2, i2, r2, n2, _a2, v2 = sem_item_words(k, 2)
+    eq("what is in it is in the one round it, its value kept back", "${l2} ${u2} ${i2} ${r2} ${n2} [${v2}]", "1 0 says text Saved []")
+    _t, live, _ix, _ct = sem_item_more(k, 2)
+    eq("how it is said", "${live}", "2")
+    _x, _y, w, h, _vx, _vy, vw, vh = sem_item_place(k, 2)
+    eq("where", "${w as int} ${h as int} ${vw as int} ${vh as int}", "3 4 3 4")
+    sem_list_free(k)
+
     println("semantics: ${passed} passed, ${failed} failed")
     if failed > 0 { exit(1) }
 }

@@ -2,7 +2,7 @@
 //
 // The to-do list, the slider and the field are only pictures: canvas_semantics
 // is what lets a test find "Walk" and tick it with no coordinates, and the
-// inspector list them. The button under the canvas is a real one, and is found
+// inspector list them, and VoiceOver read and work them on macOS. The button under the canvas is a real one, and is found
 // the same way.
 import ui
 import ui (window, vstack, text, btn, set_text, canvas_create, canvas_widget, canvas_clear,
@@ -23,6 +23,8 @@ struct App {
     down: int          // how far the list is scrolled
     volume: int
     locked: int
+    typing: int        // whether the field has the keys
+    note: string       // the line at the foot, which comes and goes
     broken: int
 }
 
@@ -43,6 +45,7 @@ draw() {
     canvas_fill_rect(app.cv, 20.0, 150.0, (app.volume * 2) as float, 8.0, 0.2, 0.4, 0.9, 1.0)
     canvas_fill_rect(app.cv, 20.0, 180.0, 200.0, 24.0, 0.95, 0.95, 0.95, 1.0)
     canvas_fill_text(app.cv, "••••••", 26.0, 197.0, 14.0, 0, "", 0.1, 0.1, 0.1, 1.0)
+    canvas_fill_text(app.cv, app.note, 20.0, 228.0, 12.0, 0, "", 0.3, 0.3, 0.3, 1.0)
     canvas_redraw(app.cv)
 }
 
@@ -71,7 +74,15 @@ says(all: ptr) {
         semantics_bounds(20.0, 180.0, 200.0, 24.0)
         semantics_value("hunter2")
         semantics_state("protected", 1)
+        semantics_state("focused", app.typing)
         semantics_takes("focus")
+    }
+    // Nobody goes looking for it, so it is said when it comes.
+    if string.length(app.note) > 0 {
+        semantics(all, "message", "text", app.note) {
+            semantics_bounds(20.0, 214.0, 280.0, 18.0)
+            semantics_live("polite")
+        }
     }
     if app.broken == 1 {
         semantics(all, "volume", "button", "") { semantics_bounds(230.0, 146.0, 20.0, 16.0) }
@@ -82,6 +93,7 @@ says(all: ptr) {
 at_most(v: int, most: int) -> int { if v < 0 { return 0 }; if v > most { return most }; return v }
 
 asked(id: string, action: string, value: string) {
+    if string.equals(id, "secret") == 1 { app.typing = 1 }
     if string.equals(id, "volume") == 1 {
         if string.equals(action, "increase") == 1 { app.volume = at_most(app.volume + 10, 100) }
         if string.equals(action, "decrease") == 1 { app.volume = at_most(app.volume - 10, 100) }
@@ -92,7 +104,10 @@ asked(id: string, action: string, value: string) {
     }
     for (i = 0; i < COUNT; i++) {
         if string.equals(id, "task/${TASKS[i]}") == 1 {
-            if string.equals(action, "press") == 1 { app.done = app.done ^ (1 << i) }
+            if string.equals(action, "press") == 1 {
+                app.done = app.done ^ (1 << i)
+                app.note = if (app.done & (1 << i)) != 0 { "${TASKS[i]} is done" } else { "" }
+            }
             if string.equals(action, "show") == 1 { app.down = at_most(i * ROW, COUNT * ROW - HIGH) }
         }
     }
@@ -103,6 +118,7 @@ main() {
     app = heap.new(App)
     app.volume = 40
     app.done = 2
+    app.note = ""
     window("Drawn, and said", 360, 560) {
         vstack(8) {
             told = text("nothing yet")

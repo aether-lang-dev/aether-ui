@@ -19,9 +19,10 @@
 // semantics_bounds(w, …), and semantics(w, …) for one that is in it.
 
 exports (semantics, semantics_description, semantics_value, semantics_range, semantics_state,
-         semantics_place, semantics_bounds, semantics_visible, semantics_takes,
+         semantics_place, semantics_bounds, semantics_visible, semantics_takes, semantics_live,
          SemList, sem_list_new, sem_list_free, sem_list_root, sem_list_clip,
-         sem_list_entries, sem_list_errors, sem_list_hits, sem_list_act, sem_list_size, sem_quoted)
+         sem_list_entries, sem_list_errors, sem_list_hits, sem_list_act, sem_list_size, sem_quoted,
+         sem_list_all, sem_item_words, sem_item_state, sem_item_more, sem_item_range, sem_item_place)
 
 import std.string
 import std.strbuilder
@@ -43,6 +44,7 @@ const PROTECTED = 6
 const ACTIONS[] = ["press", "increase", "decrease", "set_value", "scroll", "focus", "expand", "collapse", "show"]
 const ACTION_COUNT = 9
 const SHOW = 8
+const LIVES[] = ["off", "polite", "assertive"]
 
 struct SemList {
     items: ptr           // a list of *SemItem, in the order they were made
@@ -68,6 +70,8 @@ struct SemItem {
     value: string
     states: int[7]       // -1 when it is not one it can have, 0, 1, 2 for mixed
     actions: int         // a bit for each
+    live: int            // which of LIVES
+    nth: int             // which of those listed it is, once they are counted
     ranged: int
     low: float
     high: float
@@ -103,6 +107,8 @@ _item(up: int, at: int, id: string, role: int, name: string) -> *SemItem {
     it.value = ""
     for (i = 0; i < STATE_COUNT; i++) { it.states[i] = -1 }
     it.actions = 0
+    it.live = 0
+    it.nth = -1
     it.ranged = 0
     it.index = -1
     it.count = 0
@@ -245,6 +251,17 @@ semantics_takes(_ctx: ptr, actions: string) {
     }
 }
 
+// Words that come and go without being gone to, a message at the foot of a
+// window: a screen reader says them when they change, or appear. "polite" waits
+// for a pause, and is nearly always the one; "assertive" breaks in. What is said
+// is its value, or its name when it has none.
+semantics_live(_ctx: ptr, how: string) {
+    it = _ctx as *SemItem
+    k = _place_of(LIVES, 3, how)
+    if k < 0 { _say_wrong(it.all, it.at, it.id, "live is off, polite or assertive, not ${how}"); return }
+    it.live = k
+}
+
 // ── What the list says ───────────────────────────────────────────────
 
 _at(l: *SemList, i: int) -> *SemItem { return list.list_get_raw(l.items, i) as *SemItem }
@@ -256,15 +273,61 @@ sem_list_size(l: *SemList) -> int {
     return n
 }
 
-// The id of the nearest one round it that holds others, "" for none.
-_parent(l: *SemList, it: *SemItem) -> string {
+// The nearest one round it that holds others, null for none.
+_holder(l: *SemList, it: *SemItem) -> *SemItem {
     at = it.up
     while at >= 0 {
         up = _at(l, at)
-        if up.role >= CONTROLS && up.role < HOLDERS { return up.id }
+        if up.role >= CONTROLS && up.role < HOLDERS { return up }
         at = up.up
     }
-    return ""
+    return null
+}
+_parent(l: *SemList, it: *SemItem) -> string {
+    up = _holder(l, it)
+    if up == null { return "" }
+    return up.id
+}
+
+// ── An entry at a time, for what hands them to the system ────────────
+
+// How many there are, those passed over too (sem_item_words says which).
+sem_list_all(l: *SemList) -> int {
+    n = 0
+    for (i = 0; i < list.size(l.items); i++) {
+        it = _at(l, i)
+        if _listed(it) {
+            it.nth = n
+            n++
+        }
+    }
+    return list.size(l.items)
+}
+// Whether it is listed, which of those listed it is in (-1 for none), and its
+// id, role, name, description and value. Ask sem_list_all first.
+sem_item_words(l: *SemList, i: int) -> (int, int, string, string, string, string, string) {
+    it = _at(l, i)
+    if !_listed(it) { return 0, -1, "", "", "", "", "" }
+    up = _holder(l, it)
+    nth = -1
+    if up != null { nth = up.nth }
+    value = it.value
+    if it.states[PROTECTED] == 1 { value = "" }
+    return 1, nth, it.id, ROLES[it.role], it.name, it.about, value
+}
+sem_item_state(l: *SemList, i: int, k: int) -> int { it = _at(l, i); return it.states[k] }
+sem_item_more(l: *SemList, i: int) -> (int, int, int, int) { it = _at(l, i); return it.actions, it.live, it.index, it.count }
+sem_item_range(l: *SemList, i: int) -> (int, float, float, float, float) {
+    it = _at(l, i)
+    if it.ranged == 0 { return 0, 0.0, 0.0, 0.0, 0.0 }
+    step = if it.step > 0.0 { it.step } else { 0.0 }
+    return 1, it.low, it.high, it.now, step
+}
+sem_item_place(l: *SemList, i: int) -> (float, float, float, float, float, float, float, float) {
+    it = _at(l, i)
+    if it.placed == 0 { return 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 }
+    vx, vy, vw, vh = _visible(l, it)
+    return it.x, it.y, it.w, it.h, vx, vy, vw, vh
 }
 
 _cut(ax: float, aw: float, bx: float, bw: float) -> (float, float) {
@@ -356,6 +419,7 @@ _write(b: ptr, l: *SemList, it: *SemItem) {
         }
     }
     _put(b, "}")
+    if it.live > 0 { _put(b, ",\"live\":\"${LIVES[it.live]}\"") }
     if it.index >= 0 { _put(b, ",\"index\":${it.index},\"count\":${it.count}") }
     _rect(b, "bounds", it.x, it.y, it.w, it.h)
     vx, vy, vw, vh = _visible(l, it)

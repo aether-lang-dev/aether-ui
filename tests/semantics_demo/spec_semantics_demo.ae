@@ -20,6 +20,19 @@ frame() -> string {
     rest = string.substring(b, at + 8, at + 20)
     return string.substring(rest, 0, string.index_of(rest, ","))
 }
+by_system(id: string, action: string) -> int { return uidriver.semantics_do_by_system(1, id, action, "") }
+given() -> string { return uidriver.get_body("/canvas/1/semantics/system") }
+// The one called `id` as the system has it.
+is_given(id: string, what: string) -> bool {
+    b = given()
+    at = string.index_of(b, "\"id\":\"${id}\"")
+    if at < 0 { return false }
+    from = at
+    while from > 0 && string_char_at(b, from) != 123 { from = from - 1 }
+    rest = string.substring(b, from, string.length(b))
+    return string.contains(string.substring(rest, 0, string.index_of(rest, "}") + 1), what) != 0
+}
+announced() -> string { return uidriver.get_body("/widget/${uidriver.widget_id_of("canvas", "")}/a11y") }
 act(id: string, action: string) -> int { return uidriver.semantics_do(1, id, action, "") }
 
 main() {
@@ -99,6 +112,73 @@ main() {
             spec.assert_true(string.contains(b, "\"id\":\"odd\",\"problem\":\"it has no bounds\"}") != 0, "nor where it is")
             spec.assert_eq(act("volume", "increase"), 409, "which of the two is not guessed")
             uidriver.press("button", "Say it wrong")
+        }
+
+        spec.it("gives it to the system, which works it by its own calls") callback {
+            b = list_()
+            if string.contains(b, "\"told\":1") == 0 {
+                spec.assert_eq(uidriver.get_status("/canvas/1/semantics/system"), 501, "and where it does not, says so")
+                spec.assert_eq(by_system("volume", "increase"), 501, "both ways")
+                println("      (this backend does not give it to the system yet)")
+            } else {
+                _ = given()
+                spec.assert_true(is_given("volume", "\"label\":\"Volume\",\"max\":100,\"min\":0,\"role\":\"AXSlider\""), "a slider")
+                spec.assert_true(is_given("volume", "\"says\":\"80 %\",\"selected\":false,\"value\":80"), "its number, and what it is called")
+                spec.assert_true(is_given("volume", "\"does\":[\"increment\",\"decrement\",\"value\"]"), "and what can be done")
+                spec.assert_true(is_given("task/Call", "\"in\":\"tasks\""), "a task is in the list")
+                spec.assert_true(is_given("task/Call", "\"role\":\"AXCheckBox\",\"selected\":false,\"value\":1"), "ticked")
+                spec.assert_true(is_given("task/Walk", "\"does\":[\"AXScrollToVisible\"]"), "one scrolled away can only be shown")
+                spec.assert_eq(by_system("task/Walk", "press"), 409, "and not pressed")
+                spec.assert_true(is_given("secret", "\"subrole\":\"AXSecureTextField\",\"value\":\"\""), "a password is one, and is not told")
+                spec.assert_true(string.contains(given(), "hunter2") == 0, "nowhere")
+                // Where it is on the screen is where it is drawn in the window.
+                cx = uidriver.widget_int_field_by_id(uidriver.widget_id_of("canvas", ""), "x")
+                cy = uidriver.widget_int_field_by_id(uidriver.widget_id_of("canvas", ""), "y")
+                spec.assert_true(is_given("volume", "\"frame\":[${cx + 20},${cy + 146},200,16]"), "in its place")
+                spec.assert_true(is_given("volume", "\"hit\":\"volume\""), "and is what is found there")
+
+                spec.assert_eq(by_system("task/Walk", "show"), 200, "shown")
+                spec.assert_true(is_given("task/Walk", "\"does\":[\"press\",\"AXScrollToVisible\"]"), "it can be pressed")
+                sleep(300)
+                _ = given()
+                was = has("task/Walk", "\"checked\":true")
+                spec.assert_eq(by_system("task/Walk", "press"), 200, "and is")
+                spec.assert_true(has("task/Walk", "\"checked\":true") != was, "the app did it")
+                sleep(300)
+                spec.assert_true(string.contains(given(), "AXValueChanged task/Walk") != 0, "the system is told so")
+
+                spec.assert_eq(by_system("volume", "set_value"), 200, "no number is no change")
+                spec.assert_eq(uidriver.semantics_do_by_system(1, "volume", "set_value", "70"), 200, "one is set")
+                spec.assert_eq(by_system("volume", "increase"), 200, "and stepped up")
+                spec.assert_true(has("volume", "\"now\":80"), "to 80")
+                spec.assert_eq(by_system("nobody", "press"), 404, "nothing has that id")
+
+                spec.assert_eq(by_system("secret", "focus"), 200, "the field is gone to")
+                spec.assert_true(string.contains(given(), "\"focus\":\"secret\"") != 0, "and has the keys")
+            }
+        }
+
+        spec.it("says a live line when it comes, and not when it goes") callback {
+            if string.contains(list_(), "\"told\":1") != 0 {
+                spec.assert_eq(by_system("task/Walk", "show"), 200, "shown")
+                if has("task/Walk", "\"checked\":true") { _w = by_system("task/Walk", "press") }
+                sleep(300)
+                before = announced()
+                spec.assert_eq(by_system("task/Walk", "press"), 200, "ticked")
+                sleep(300)
+                spec.assert_true(has("message", "\"live\":\"polite\""), "the line is there")
+                spec.assert_true(string.contains(announced(), "\"announced\":\"Walk is done\"") != 0, "and was said (${announced()})")
+                said = announced()
+                spec.assert_true(string.equals(said, before) == 0, "now")
+                spec.assert_eq(by_system("volume", "decrease"), 200, "something else")
+                spec.assert_eq(by_system("volume", "increase"), 200, "happens")
+                sleep(300)
+                spec.assert_str_eq(announced(), said, "and it is not said again")
+                spec.assert_eq(by_system("task/Walk", "press"), 200, "not ticked")
+                sleep(300)
+                spec.assert_str_eq(entry("message"), "", "it goes")
+                spec.assert_str_eq(announced(), said, "with nothing said")
+            }
         }
 
         spec.it("has nothing in view on a canvas that is hidden") callback {

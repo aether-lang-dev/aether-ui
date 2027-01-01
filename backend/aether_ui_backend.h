@@ -642,6 +642,50 @@ void aether_ui_a11y_set_description_impl(int handle, const char* desc);
 void aether_ui_a11y_announce_impl(int handle, const char* text);
 // The widget's latest announcement into buf; how many it has made (0: none).
 int aether_ui_a11y_announced_get_impl(int handle, char* buf, int bufsz);
+// What is drawn on a canvas (ui/semantics.ae), for the system's accessibility:
+// a button called Save, where it is and what can be done with it. The app is
+// asked for it each time and keeps no list, so a backend reads it when the
+// system asks or after a redraw, and never holds an entry past the next read.
+typedef struct {
+    const char *id, *role, *name, *description, *value;   // never NULL
+    int parent;             // the entry it is in, always an earlier one; -1 none
+    int states[7];          // AEUI_SEM_FOCUSED...: 1, 0, 2 mixed, -1 cannot be
+    int actions;            // AEUI_SEM_PRESS...
+    int live;               // said aloud when it changes: 0 no, 1 when there is a pause, 2 at once
+    int index, count;       // its place among all there are, -1 when not said
+    int ranged;             // whether low, high, now and step (0 for none) are said
+    double low, high, now, step;
+    double x, y, w, h;      // points, from the canvas's top left
+    double vx, vy, vw, vh;  // the part that shows, 0 by 0 when none does
+} AeuiSemEntry;
+enum { AEUI_SEM_FOCUSED, AEUI_SEM_DISABLED, AEUI_SEM_SELECTED, AEUI_SEM_CHECKED,
+       AEUI_SEM_EXPANDED, AEUI_SEM_INVALID, AEUI_SEM_PROTECTED };
+enum { AEUI_SEM_PRESS = 1, AEUI_SEM_INCREASE = 2, AEUI_SEM_DECREASE = 4, AEUI_SEM_SET_VALUE = 8,
+       AEUI_SEM_SCROLL = 16, AEUI_SEM_FOCUS = 32, AEUI_SEM_EXPAND = 64, AEUI_SEM_COLLAPSE = 128,
+       AEUI_SEM_SHOW = 256 };
+// The backend's part: the app says what is on this canvas from now on. 1 when
+// the system's accessibility will be told, 0 when this backend cannot yet.
+int aether_ui_canvas_semantics_impl(int canvas_id);
+// Shared (aether_ui_system_extras.c), for the backends, on the UI thread: what
+// is on a canvas now, -1 when the app does not say, the entries good until the
+// next read; and one of the actions, by its word, done to the entry with this
+// id, 1 when the app was told. It is looked at again first: still there,
+// shown, not disabled and taking it.
+int aether_ui_semantics_read(int canvas_id, const AeuiSemEntry** out);
+int aether_ui_semantics_act(int canvas_id, const char* id, const char* action, const char* value);
+// Shared, for ui/module.ae: the boxed closure |canvas, id, action, value| they
+// ask (an empty action: hand the list over), and what it hands over, an entry
+// at a time and its parts after it.
+void aether_ui_semantics_source(void* boxed_closure);
+void aether_ui_semantics_entry(int parent, const char* id, const char* role, const char* name,
+                               const char* description, const char* value);
+void aether_ui_semantics_entry_state(int which, int holds);
+void aether_ui_semantics_entry_more(int actions, int live, int index, int count);
+void aether_ui_semantics_entry_range(double low, double high, double now, double step);
+void aether_ui_semantics_entry_place(double x, double y, double w, double h,
+                                     double vx, double vy, double vw, double vh);
+void aether_ui_semantics_done(int ok);
+
 // Driver readback: fill role/name/description with the widget's EFFECTIVE
 // accessible values (auto when unset). Any buffer may be left empty.
 // A grid's accessible structure (docs/design/data-grid.md, phase 5). kind 0

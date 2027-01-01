@@ -847,6 +847,12 @@ static int path_ends(const char* path, const char* tail) {
     return n >= t && strncmp(path + n - t, tail, t) == 0;
 }
 
+static int path_has_via_system(const char* path) {
+    char via[16];
+    query_param_decoded(path, "via", via, sizeof(via), 1);
+    return strcmp(via, "system") == 0;
+}
+
 /* What the reader answered; 404 where no app says what is on a canvas. */
 static void send_semantics(AeuiReply* out, int status) {
     if (!status || !g_sem_json) {
@@ -1222,10 +1228,21 @@ static void handle_request_inner(AeuiReply* out,
         // it: {"canvas","frame","at","entries":[…],"errors":[…]}. 404 when it
         // says nothing of this canvas.
         send_semantics(out, sem_ask(1, extract_id_from_path(path, "/canvas/"), "", "", ""));
+    } else if (method == 0 && strncmp(path, "/canvas/", 8) == 0 && path_ends(path, "/semantics/system")) {
+        // GET /canvas/{id}/semantics/system -- what the system's accessibility
+        // was given of it, in that system's own words, and the notifications it
+        // was sent since this was last asked. 501 where it is given nothing.
+        char* j = h->canvas_semantics_told ? h->canvas_semantics_told(extract_id_from_path(path, "/canvas/")) : NULL;
+        if (j) send_http(out, 200, "OK", "application/json", j);
+        else if (h->canvas_semantics_told) send_http(out, 404, "Not Found", "application/json", "{\"error\":\"nothing says what is on this canvas\"}");
+        else send_http(out, 501, "Not Implemented", "application/json", "{\"error\":\"the system is not told what is on a canvas here\"}");
+        free(j);
     } else if (strncmp(path, "/canvas/", 8) == 0 && path_ends(path, "/semantics/action")) {
         // POST /canvas/{id}/semantics/action?id=&do=[&value=] -- what a person
         // using it would have done: 200 and the app is told, 404 there is no
         // such thing, 409 it is disabled, out of view or does not take it.
+        // &via=system: through the system's accessibility, as a screen reader
+        // would (501 where there is no such way).
         int cv = extract_id_from_path(path, "/canvas/");
         char id[1024], action[64], value[1024];
         query_param_decoded(path, "id", id, sizeof(id), 1);
@@ -1235,6 +1252,17 @@ static void handle_request_inner(AeuiReply* out,
             send_http(out, 405, "Method Not Allowed", "application/json", "{\"error\":\"POST it\"}");
         } else if (aether_ui_test_server_is_sealed(aether_ui_canvas_get_widget(cv))) {
             send_http(out, 403, "Forbidden", "application/json", "{\"error\":\"widget is sealed\"}");
+        } else if (path_has_via_system(path)) {
+            int st = 501;
+            if (h->canvas_semantics_work) {
+                aether_ui_driver_acting++;
+                st = h->canvas_semantics_work(cv, id, action, value);
+                aether_ui_driver_acting--;
+            }
+            if (st == 200) send_http(out, 200, "OK", "application/json", "{\"ok\":true}");
+            else if (st == 404) send_http(out, 404, "Not Found", "application/json", "{\"error\":\"the system has nothing of that id\"}");
+            else if (st == 409) send_http(out, 409, "Conflict", "application/json", "{\"error\":\"it does not offer that\"}");
+            else send_http(out, 501, "Not Implemented", "application/json", "{\"error\":\"the system is not told what is on a canvas here\"}");
         } else {
             send_semantics(out, sem_ask(2, cv, id, action, value));
         }

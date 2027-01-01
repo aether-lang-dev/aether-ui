@@ -28,8 +28,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of view or sealed, and finds widgets and drawn things alike by
   `GET /find?role=&name=`. The specs' client has `press("button", "Save")`.
   `apps/inspector` lists them under their canvas and marks those with no name.
-  A screen reader is not told of them yet. By example: `semantics_demo`. The
-  list is after Moi's, as its ports set it out.
+  By example: `semantics_demo`. The list is after Moi's, as its ports set it out.
+- **VoiceOver reads and works what is drawn on a canvas** (macOS). What
+  `canvas_semantics` says is given to the system: each thing with its name, role,
+  value, state and place, and its actions, which come to `canvas_on_semantics`.
+  An app that already says what it draws needs no change. `semantics_live` has a
+  message read out when it appears or changes. `canvas_semantics_told` says
+  whether the system hears, which on GTK4, Windows, iOS and Android it does not
+  yet. A test sees what the system was given at
+  `GET /canvas/{id}/semantics/system`, and has it work one with
+  `uidriver.semantics_do_by_system`.
 - **A board of cards in columns**, `ui.board`: `board() callback |id, card, wide|
   { … }` fills a card, `board_column` and `board_cards` say which are where, and
   `on_drop(b) callback |id, column, before| { … }` hears where one was dragged,

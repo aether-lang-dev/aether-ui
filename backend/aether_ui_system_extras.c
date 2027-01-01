@@ -2848,6 +2848,112 @@ char* aether_ui_haptics_log(void) {
 }
 
 // ---------------------------------------------------------------------------
+// What is drawn on a canvas, for the system (see aether_ui_backend.h)
+// ---------------------------------------------------------------------------
+
+typedef struct { void* fn; void* env; } SemSource;
+static SemSource* g_sem_source = NULL;
+static AeuiSemEntry* g_sem_entries = NULL;
+static int g_sem_n = 0, g_sem_cap = 0, g_sem_ok = 0, g_sem_reading = 0;
+
+void aether_ui_semantics_source(void* boxed_closure) { g_sem_source = (SemSource*)boxed_closure; }
+void aether_ui_semantics_done(int ok) { g_sem_ok = ok; }
+
+static void sem_drop(void) {
+    for (int i = 0; i < g_sem_n; i++) {
+        AeuiSemEntry* e = &g_sem_entries[i];
+        free((void*)e->id); free((void*)e->role); free((void*)e->name);
+        free((void*)e->description); free((void*)e->value);
+    }
+    g_sem_n = 0;
+}
+
+static const char* sem_copy(const char* s) {
+    size_t n = s ? strlen(s) : 0;
+    char* c = (char*)malloc(n + 1);
+    if (!c) abort();
+    if (n) memcpy(c, s, n);
+    c[n] = 0;
+    return c;
+}
+
+static int sem_call(int canvas_id, const char* id, const char* action, const char* value) {
+    if (!g_sem_source || !g_sem_source->fn) return 0;
+    g_sem_ok = 0;
+    ((void (*)(void*, int, const char*, const char*, const char*))g_sem_source->fn)(
+        g_sem_source->env, canvas_id, id, action, value);
+    return g_sem_ok;
+}
+
+int aether_ui_semantics_read(int canvas_id, const AeuiSemEntry** out) {
+    if (out) *out = NULL;
+    // An app that asks the system something while it says what is there.
+    if (g_sem_reading) return -1;
+    g_sem_reading = 1;
+    sem_drop();
+    int ok = sem_call(canvas_id, "", "", "");
+    g_sem_reading = 0;
+    if (!ok) return -1;
+    if (out) *out = g_sem_entries;
+    return g_sem_n;
+}
+
+int aether_ui_semantics_act(int canvas_id, const char* id, const char* action, const char* value) {
+    if (g_sem_reading || !id || !action || !action[0]) return 0;
+    return sem_call(canvas_id, id, action, value ? value : "");
+}
+
+void aether_ui_semantics_entry(int parent, const char* id, const char* role, const char* name,
+                               const char* description, const char* value) {
+    if (!g_sem_reading) return;
+    if (g_sem_n == g_sem_cap) {
+        int cap = g_sem_cap ? g_sem_cap * 2 : 64;
+        AeuiSemEntry* more = (AeuiSemEntry*)realloc(g_sem_entries, sizeof(AeuiSemEntry) * (size_t)cap);
+        if (!more) abort();
+        g_sem_entries = more;
+        g_sem_cap = cap;
+    }
+    AeuiSemEntry* e = &g_sem_entries[g_sem_n];
+    memset(e, 0, sizeof *e);
+    e->id = sem_copy(id);
+    e->role = sem_copy(role);
+    e->name = sem_copy(name);
+    e->description = sem_copy(description);
+    e->value = sem_copy(value);
+    e->parent = parent < g_sem_n ? parent : -1;
+    for (int k = 0; k < 7; k++) e->states[k] = -1;
+    e->index = e->count = -1;
+    g_sem_n++;
+}
+
+static AeuiSemEntry* sem_last(void) { return g_sem_reading && g_sem_n ? &g_sem_entries[g_sem_n - 1] : NULL; }
+
+void aether_ui_semantics_entry_state(int which, int holds) {
+    AeuiSemEntry* e = sem_last();
+    if (e && which >= 0 && which < 7) e->states[which] = holds;
+}
+
+void aether_ui_semantics_entry_more(int actions, int live, int index, int count) {
+    AeuiSemEntry* e = sem_last();
+    if (!e) return;
+    e->actions = actions; e->live = live; e->index = index; e->count = count;
+}
+
+void aether_ui_semantics_entry_range(double low, double high, double now, double step) {
+    AeuiSemEntry* e = sem_last();
+    if (!e) return;
+    e->ranged = 1; e->low = low; e->high = high; e->now = now; e->step = step;
+}
+
+void aether_ui_semantics_entry_place(double x, double y, double w, double h,
+                                     double vx, double vy, double vw, double vh) {
+    AeuiSemEntry* e = sem_last();
+    if (!e) return;
+    e->x = x; e->y = y; e->w = w; e->h = h;
+    e->vx = vx; e->vy = vy; e->vw = vw; e->vh = vh;
+}
+
+// ---------------------------------------------------------------------------
 // The driver's pointer (see aether_ui_backend.h)
 // ---------------------------------------------------------------------------
 

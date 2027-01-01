@@ -4391,6 +4391,9 @@ void aether_ui_a11y_set_description_impl(int handle, const char* desc) {
     aeui_unframe(env);
 }
 
+// Not yet: what is drawn on a canvas is not given to an AccessibilityNodeProvider here.
+int aether_ui_canvas_semantics_impl(int canvas_id) { (void)canvas_id; return 0; }
+
 void aether_ui_a11y_announce_impl(int handle, const char* text) {
     AeuiWidget* w = live_widget(handle);
     if (!w || !text) return;

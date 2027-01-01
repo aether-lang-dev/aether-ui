@@ -6264,16 +6264,20 @@ void aether_ui_a11y_set_description_impl(int handle, const char* desc) {
     [v setAccessibilityHelp:[NSString stringWithUTF8String:desc ? desc : ""]];
 }
 
+static void aeui_announce(NSView* v, NSString* s, NSAccessibilityPriorityLevel haste) {
+    // The announcement goes from the view's window (VoiceOver takes it from
+    // any element; the window is always one), or the app when it has none.
+    id element = v.window ? (id)v.window : (id)NSApp;
+    NSAccessibilityPostNotificationWithUserInfo(element, NSAccessibilityAnnouncementRequestedNotification,
+        @{ NSAccessibilityAnnouncementKey: s, NSAccessibilityPriorityKey: @(haste) });
+}
+
 void aether_ui_a11y_announce_impl(int handle, const char* text) {
     NSView* v = (__bridge NSView*)aether_ui_get_widget(handle);
     if (!v || !text) return;
     NSString* s = [NSString stringWithUTF8String:text];
     if (!s) return;
-    // The announcement goes from the view's window (VoiceOver takes it from
-    // any element; the window is always one), or the app when it has none.
-    id element = v.window ? (id)v.window : (id)NSApp;
-    NSAccessibilityPostNotificationWithUserInfo(element, NSAccessibilityAnnouncementRequestedNotification,
-        @{ NSAccessibilityAnnouncementKey: s, NSAccessibilityPriorityKey: @(NSAccessibilityPriorityMedium) });
+    aeui_announce(v, s, NSAccessibilityPriorityMedium);
     aeui_an_store(handle, text);
 }
 
@@ -8856,6 +8860,11 @@ static int aeui_capture_mode = 0;
 @property (assign) int canvasId;
 @property (strong) NSMutableAttributedString* aeuiMarked;   // a dead key's or an IME's text not yet committed
 @property (assign) BOOL aeuiFocusable;   // set_focusable: a canvas drawn as a control is a stop of Tab
+@property (assign) BOOL semSaid;         // canvas_semantics says what is on it
+@property (assign) BOOL semDue, semBusy; // a reading is to come, and is going on
+@property (assign) double semAt;         // when it was last read, 0 never
+@property (strong) NSMutableDictionary* semById;   // the AetherSemElements
+@property (strong) NSArray *semTop, *semOrder;     // those in nothing; each one's place, to see a change
 @end
 
 static void aeui_canvas_set_focusable(NSView* v, int on) {
@@ -9410,8 +9419,513 @@ int aether_ui_canvas_render_range_rgba_impl(int canvas_id, int start, int end,
 // as everywhere on macOS. The driver's own are let through: a headless window
 // is never key. (A label takes such a press in any case.)
 static int aeui_driver_mouse_now = 0;
+// ── What is drawn on a canvas, for VoiceOver ─────────────────────────
+//
+// Each thing canvas_semantics says is an NSAccessibilityElement whose parent is
+// the canvas's view, or the element it is in. They are made when the system
+// first asks the view for its children, and kept by id from one reading to the
+// next: VoiceOver's cursor is on an object, not on a place. Once the system has
+// asked, a redraw has the app's list read again (ten times a second at most)
+// and what changed is told. Before acting on one the list is read again
+// (aether_ui_semantics_act).
+
+#define AEUI_SEM_FRESH 0.05    // a reading this old (seconds) answers the system
+#define AEUI_SEM_PACE  0.1     // between two that follow a redraw
+
+@interface AetherSemElement : NSAccessibilityElement
+@property (weak) AetherCanvasView* view;
+@property (copy) NSString* semId;
+@property (copy) NSString* said;      // its value, or its name: what a live one says
+@property (assign) NSRect place;      // on the canvas
+@property (assign) int takes;
+@property (assign) int live;
+@end
+
+static void aeui_sem_refresh(AetherCanvasView* v, double older);
+
+// What was told to the system, for the driver: the last of them.
+static NSMutableArray<NSString*>* aeui_sem_told = nil;
+
+static void aeui_sem_post(id element, NSString* of, NSAccessibilityNotificationName what) {
+    if (!aeui_sem_told) aeui_sem_told = [NSMutableArray new];
+    if (aeui_sem_told.count >= 64) [aeui_sem_told removeObjectAtIndex:0];
+    [aeui_sem_told addObject:[NSString stringWithFormat:@"%@ %@", what, of]];
+    NSAccessibilityPostNotification(element, what);
+}
+
+@implementation AetherSemElement
+- (BOOL)isAccessibilityElement { return YES; }
+// Asked for, not stored: the view moves, and is scrolled, with no redraw.
+- (NSRect)accessibilityFrame {
+    NSView* v = self.view;
+    if (!v.window) return NSZeroRect;
+    return [v.window convertRectToScreen:[v convertRect:self.place toView:nil]];
+}
+- (BOOL)does:(const char*)action with:(NSString*)value {
+    AetherCanvasView* v = self.view;
+    if (!v || !v.window) return NO;
+    int ok = aether_ui_semantics_act(v.canvasId, self.semId.UTF8String, action, value.UTF8String);
+    // Read at once: what is asked next is what came of it.
+    if (ok) aeui_sem_refresh(v, 0);
+    return ok ? YES : NO;
+}
+// Only what it takes is offered. A thing that opens and takes no press is
+// opened, or shut, by one.
+- (const char*)pressed {
+    if (self.takes & AEUI_SEM_PRESS) return "press";
+    if ((self.takes & AEUI_SEM_COLLAPSE) && self.isAccessibilityExpanded) return "collapse";
+    if ((self.takes & AEUI_SEM_EXPAND) && !self.isAccessibilityExpanded) return "expand";
+    return NULL;
+}
+- (BOOL)isAccessibilitySelectorAllowed:(SEL)s {
+    int t = self.takes;
+    if (s == @selector(accessibilityPerformPress)) return self.pressed != NULL;
+    if (s == @selector(accessibilityPerformIncrement)) return (t & AEUI_SEM_INCREASE) != 0;
+    if (s == @selector(accessibilityPerformDecrement)) return (t & AEUI_SEM_DECREASE) != 0;
+    if (s == @selector(setAccessibilityValue:)) return (t & AEUI_SEM_SET_VALUE) != 0;
+    if (s == @selector(setAccessibilityFocused:)) return (t & AEUI_SEM_FOCUS) != 0;
+    if (s == @selector(setAccessibilityExpanded:)) return (t & (AEUI_SEM_EXPAND | AEUI_SEM_COLLAPSE)) != 0;
+    if (s == @selector(accessibilityPerformConfirm) || s == @selector(accessibilityPerformCancel)
+        || s == @selector(accessibilityPerformDelete) || s == @selector(accessibilityPerformPick)
+        || s == @selector(accessibilityPerformRaise) || s == @selector(accessibilityPerformShowMenu)
+        || s == @selector(accessibilityPerformShowAlternateUI) || s == @selector(accessibilityPerformShowDefaultUI))
+        return NO;
+    return [super isAccessibilitySelectorAllowed:s];
+}
+- (BOOL)accessibilityPerformPress { const char* a = self.pressed; return a ? [self does:a with:@""] : NO; }
+- (BOOL)accessibilityPerformIncrement { return [self does:"increase" with:@""]; }
+- (BOOL)accessibilityPerformDecrement { return [self does:"decrease" with:@""]; }
+@end
+
+// The setters above are the system's to call; the toolkit's own writing goes
+// round them, to the class that stores what they are given.
+@interface AetherSemAsked : AetherSemElement
+@property (assign) BOOL writing;
+@end
+@implementation AetherSemAsked
+- (void)setAccessibilityValue:(id)value {
+    if (self.writing) { [super setAccessibilityValue:value]; return; }
+    NSString* s = [value isKindOfClass:[NSAttributedString class]] ? [value string]
+                : [value respondsToSelector:@selector(stringValue)] ? [value stringValue] : value;
+    if ([s isKindOfClass:[NSString class]]) [self does:"set_value" with:s];
+}
+- (void)setAccessibilityFocused:(BOOL)on {
+    if (self.writing) { [super setAccessibilityFocused:on]; return; }
+    if (!on) return;
+    // The keys go to the canvas, and the app says which of its things has them.
+    AetherCanvasView* v = self.view;
+    if (v.window && v.window.firstResponder != v) [v.window makeFirstResponder:v];
+    [self does:"focus" with:@""];
+}
+- (void)setAccessibilityExpanded:(BOOL)on {
+    if (self.writing) { [super setAccessibilityExpanded:on]; return; }
+    [self does:on ? "expand" : "collapse" with:@""];
+}
+// The newer protocol has no method for the three AXScroll ones, which are
+// actions by name: VoiceOver asks the first of a thing it goes to that is
+// scrolled away. The rest are named too, in case this list is taken for all.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+#pragma clang diagnostic ignored "-Wdeprecated-implementations"
+- (NSArray*)accessibilityActionNames {
+    NSMutableArray* a = [NSMutableArray new];
+    if (self.pressed) [a addObject:NSAccessibilityPressAction];
+    if (self.takes & AEUI_SEM_INCREASE) [a addObject:NSAccessibilityIncrementAction];
+    if (self.takes & AEUI_SEM_DECREASE) [a addObject:NSAccessibilityDecrementAction];
+    if (self.takes & AEUI_SEM_SHOW) [a addObject:@"AXScrollToVisible"];
+    if (self.takes & AEUI_SEM_SCROLL) [a addObjectsFromArray:@[@"AXScrollDownByPage", @"AXScrollUpByPage"]];
+    return a;
+}
+- (NSString*)accessibilityActionDescription:(NSAccessibilityActionName)name {
+    return NSAccessibilityActionDescription(name) ?: @"";
+}
+- (void)accessibilityPerformAction:(NSAccessibilityActionName)name {
+    if ([name isEqualToString:NSAccessibilityPressAction]) [self accessibilityPerformPress];
+    else if ([name isEqualToString:NSAccessibilityIncrementAction]) [self accessibilityPerformIncrement];
+    else if ([name isEqualToString:NSAccessibilityDecrementAction]) [self accessibilityPerformDecrement];
+    else if ([name isEqualToString:@"AXScrollToVisible"]) [self does:"show" with:@""];
+    else if ([name isEqualToString:@"AXScrollDownByPage"]) [self does:"scroll" with:@""];
+    else if ([name isEqualToString:@"AXScrollUpByPage"]) [self does:"scroll" with:@"-"];
+}
+#pragma clang diagnostic pop
+@end
+
+static NSString* aeui_sem_str(const char* s) { return [NSString stringWithUTF8String:s] ?: @""; }
+
+static NSAccessibilityRole aeui_sem_role(const char* role, NSAccessibilitySubrole* sub) {
+    *sub = nil;
+    // Those the widgets' table has otherwise, or not at all. A row of a list
+    // is no table's row, and a dialog drawn on a canvas is not a window's sheet.
+    if (!strcmp(role, "switch")) { *sub = @"AXSwitch"; return NSAccessibilityCheckBoxRole; }
+    if (!strcmp(role, "text")) return NSAccessibilityStaticTextRole;
+    if (!strcmp(role, "scroll")) return NSAccessibilityScrollAreaRole;
+    if (!strcmp(role, "listitem")) return NSAccessibilityGroupRole;
+    if (!strcmp(role, "columnheader")) return NSAccessibilityCellRole;
+    if (!strcmp(role, "dialog")) { *sub = @"AXApplicationDialog"; return NSAccessibilityGroupRole; }
+    if (!strcmp(role, "alert")) { *sub = @"AXApplicationAlert"; return NSAccessibilityGroupRole; }
+    if (!strcmp(role, "tab")) *sub = @"AXTabButton";
+    return aeui_ns_role(role) ?: NSAccessibilityGroupRole;
+}
+
+static BOOL aeui_sem_same(id a, id b) { return a == b || [a isEqual:b]; }
+
+// One entry written to its element. What changed that the system would be told
+// of is added to `news`, unless the element is new.
+static void aeui_sem_write(AetherSemAsked* el, const AeuiSemEntry* e, BOOL isnew, NSMutableArray* news) {
+    NSString *name = aeui_sem_str(e->name), *value = aeui_sem_str(e->value), *about = aeui_sem_str(e->description);
+    NSAccessibilitySubrole sub;
+    NSAccessibilityRole role = aeui_sem_role(e->role, &sub);
+    BOOL text = [role isEqualToString:NSAccessibilityStaticTextRole];
+    BOOL secret = e->states[AEUI_SEM_PROTECTED] == 1;
+    if (secret && !strcmp(e->role, "textbox")) sub = NSAccessibilitySecureTextFieldSubrole;
+
+    // A box's value is whether it is ticked, a tab's whether it is the one, a
+    // slider's its number, and a plain text's the text.
+    id holds = value;
+    NSString* words = nil;
+    int ticked = e->states[AEUI_SEM_CHECKED];
+    if (ticked < 0 && (!strcmp(e->role, "tab") || !strcmp(e->role, "radio"))) ticked = e->states[AEUI_SEM_SELECTED] == 1;
+    if (ticked >= 0) holds = @(ticked);
+    else if (e->ranged) { holds = @(e->now); if (value.length) words = value; }
+    // A text's words are its value, as a label's are, and not its name too:
+    // they would be read twice.
+    else if (text && !value.length) { holds = name; name = @""; }
+    else if (!value.length && !strcmp(e->role, "textbox")) holds = @"";
+    else if (!value.length) holds = nil;
+
+    BOOL was_sel = el.isAccessibilitySelected, was_foc = el.isAccessibilityFocused, was_exp = el.isAccessibilityExpanded;
+    BOOL other_value = !aeui_sem_same(el.accessibilityValue, holds) || !aeui_sem_same(el.accessibilityValueDescription, words);
+    BOOL other_name = !aeui_sem_same(el.accessibilityLabel, name);
+
+    el.writing = YES;
+    [el setAccessibilityRole:role];
+    [el setAccessibilitySubrole:sub];
+    [el setAccessibilityLabel:name];
+    [el setAccessibilityHelp:about.length ? about : nil];
+    [el setAccessibilityValue:holds];
+    [el setAccessibilityValueDescription:words];
+    [el setAccessibilityMinValue:e->ranged ? @(e->low) : nil];
+    [el setAccessibilityMaxValue:e->ranged ? @(e->high) : nil];
+    [el setAccessibilityEnabled:e->states[AEUI_SEM_DISABLED] != 1];
+    [el setAccessibilitySelected:e->states[AEUI_SEM_SELECTED] == 1];
+    [el setAccessibilityExpanded:e->states[AEUI_SEM_EXPANDED] == 1];
+    [el setAccessibilityFocused:e->states[AEUI_SEM_FOCUSED] == 1];
+    [el setAccessibilityProtectedContent:secret];
+    [el setAccessibilityIdentifier:el.semId];
+    if (e->index >= 0) [el setAccessibilityIndex:e->index];
+    el.writing = NO;
+    BOOL shows = e->vw > 0 && e->vh > 0;
+    el.place = shows ? NSMakeRect(e->vx, e->vy, e->vw, e->vh) : NSMakeRect(e->x, e->y, e->w, e->h);
+    // Its own word is asked again when it is done: this is what is offered.
+    el.takes = e->states[AEUI_SEM_DISABLED] == 1 ? 0 : shows ? e->actions : e->actions & AEUI_SEM_SHOW;
+
+    NSString* said = value.length ? value : aeui_sem_str(e->name);
+    BOOL speak = e->live > 0 && said.length && (isnew || !aeui_sem_same(said, el.said));
+    el.live = e->live;
+    el.said = said;
+    if (speak) [news addObject:@[el, @"say", said]];
+    if (isnew) {
+        if (e->states[AEUI_SEM_FOCUSED] == 1) [news addObject:@[el, NSAccessibilityFocusedUIElementChangedNotification]];
+        return;
+    }
+    if (other_value) [news addObject:@[el, NSAccessibilityValueChangedNotification]];
+    if (other_name) [news addObject:@[el, NSAccessibilityTitleChangedNotification]];
+    if ((e->states[AEUI_SEM_SELECTED] == 1) != was_sel) [news addObject:@[el, NSAccessibilitySelectedChildrenChangedNotification]];
+    if ((e->states[AEUI_SEM_EXPANDED] == 1) != was_exp)
+        [news addObject:@[el, was_exp ? NSAccessibilityRowCollapsedNotification : NSAccessibilityRowExpandedNotification]];
+    if (e->states[AEUI_SEM_FOCUSED] == 1 && !was_foc) [news addObject:@[el, NSAccessibilityFocusedUIElementChangedNotification]];
+}
+
+// A grid's or a table's rows and cells by number, which is how VoiceOver goes
+// about one.
+static void aeui_sem_table(AetherSemElement* t) {
+    NSMutableArray* rows = [NSMutableArray new];
+    NSInteger cols = 0, r = 0;
+    for (AetherSemElement* row in t.accessibilityChildren) {
+        if (![row.accessibilityRole isEqualToString:NSAccessibilityRowRole]) continue;
+        [rows addObject:row];
+        [row setAccessibilityIndex:r];
+        NSInteger c = 0;
+        for (AetherSemElement* cell in row.accessibilityChildren) {
+            [cell setAccessibilityRowIndexRange:NSMakeRange((NSUInteger)r, 1)];
+            [cell setAccessibilityColumnIndexRange:NSMakeRange((NSUInteger)c, 1)];
+            c++;
+        }
+        if (c > cols) cols = c;
+        r++;
+    }
+    [t setAccessibilityRows:rows];
+    [t setAccessibilityVisibleRows:rows];
+    [t setAccessibilityRowCount:r];
+    [t setAccessibilityColumnCount:cols];
+}
+
+// The app's list read again, unless it was within `older` seconds, and the
+// elements made to agree with it.
+static void aeui_sem_refresh(AetherCanvasView* v, double older) {
+    if (!v.semSaid || v.semBusy) return;
+    double now = [NSProcessInfo processInfo].systemUptime;
+    if (v.semAt > 0 && now - v.semAt < older) return;
+    v.semBusy = YES;
+    const AeuiSemEntry* all = NULL;
+    int n = aether_ui_semantics_read(v.canvasId, &all);
+    BOOL first = v.semAt == 0;
+    v.semAt = now;
+    NSMutableDictionary<NSString*, AetherSemAsked*>* had = v.semById ?: [NSMutableDictionary new];
+    NSMutableDictionary<NSString*, AetherSemAsked*>* have = [NSMutableDictionary new];
+    NSMutableArray *order = [NSMutableArray new], *top = [NSMutableArray new], *news = [NSMutableArray new];
+    NSMutableArray* kids = [NSMutableArray new];       // of each entry, by its number
+    NSMutableArray* els = [NSMutableArray new];        // its element, or NSNull for one left out
+    for (int i = 0; i < n; i++) {
+        const AeuiSemEntry* e = &all[i];
+        [kids addObject:[NSMutableArray new]];
+        // One that is there and does not show, and that nothing can bring into
+        // view, is not there for anyone.
+        if ((e->vw <= 0 || e->vh <= 0) && !(e->actions & AEUI_SEM_SHOW)) { [els addObject:[NSNull null]]; continue; }
+        NSString *ident = aeui_sem_str(e->id), *key = ident;
+        for (int k = 2; have[key]; k++) key = [NSString stringWithFormat:@"%@\x01%d", ident, k];
+        AetherSemAsked* el = had[key];
+        BOOL isnew = el == nil;
+        if (isnew) {
+            el = [AetherSemAsked new];
+            el.view = v;
+            el.semId = ident;
+        }
+        aeui_sem_write(el, e, isnew, news);
+        have[key] = el;
+        [els addObject:el];
+        int up = e->parent;
+        while (up >= 0 && els[up] == [NSNull null]) up = all[up].parent;
+        NSMutableArray* into = up >= 0 ? kids[up] : top;
+        [into addObject:el];
+        [el setAccessibilityParent:up >= 0 ? els[up] : v];
+        [order addObject:[NSString stringWithFormat:@"%d %@", up, key]];
+        [order addObject:NSStringFromRect(el.place)];
+    }
+    for (int i = 0; i < n; i++) {
+        if (els[i] == [NSNull null]) continue;
+        AetherSemAsked* el = els[i];
+        [el setAccessibilityChildren:kids[i]];
+        if (!strcmp(all[i].role, "grid") || !strcmp(all[i].role, "table")) aeui_sem_table(el);
+    }
+    NSMutableArray* gone = [NSMutableArray new];
+    for (NSString* key in had) if (have[key] != had[key]) [gone addObject:had[key]];
+    BOOL moved = ![v.semOrder isEqual:order];
+    v.semById = have;
+    v.semTop = top;
+    v.semOrder = order;
+    v.semBusy = NO;
+    if (first) return;      // nobody had been told otherwise
+    // Told from the run loop, not from inside what the system is asking.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        for (AetherSemElement* el in gone) aeui_sem_post(el, el.semId, NSAccessibilityUIElementDestroyedNotification);
+        if (moved && v.window) aeui_sem_post(v, @"", NSAccessibilityLayoutChangedNotification);
+        for (NSArray* x in news) {
+            AetherSemElement* el = x[0];
+            if (x.count == 3) {
+                aeui_announce(v, x[2], el.live > 1 ? NSAccessibilityPriorityHigh : NSAccessibilityPriorityMedium);
+                CanvasState* cs = get_canvas_state(v.canvasId);
+                if (cs) aeui_an_store(cs->widget_handle, [x[2] UTF8String]);
+                continue;
+            }
+            // The keys are somewhere else: nothing here has them.
+            if ([x[1] isEqual:NSAccessibilityFocusedUIElementChangedNotification] && v.window.firstResponder != v) continue;
+            // What a list has selected is the list's news.
+            id of = [x[1] isEqual:NSAccessibilitySelectedChildrenChangedNotification] ? el.accessibilityParent ?: el : el;
+            aeui_sem_post(of, el.semId, x[1]);
+        }
+    });
+}
+
+// After a redraw, and only once the system has asked.
+static void aeui_sem_redrawn(NSView* view) {
+    if (![view isKindOfClass:[AetherCanvasView class]]) return;
+    AetherCanvasView* v = (AetherCanvasView*)view;
+    if (!v.semSaid || v.semDue) return;
+    // A message may come before VoiceOver has looked at the canvas.
+    if (v.semAt == 0) {
+        if (![NSWorkspace sharedWorkspace].isVoiceOverEnabled) return;
+        aeui_sem_refresh(v, 0);
+        return;
+    }
+    v.semDue = YES;
+    __weak AetherCanvasView* w = v;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(AEUI_SEM_PACE * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        AetherCanvasView* s = w;
+        if (!s) return;
+        s.semDue = NO;
+        aeui_sem_refresh(s, 0);
+    });
+}
+
+int aether_ui_canvas_semantics_impl(int canvas_id) {
+    CanvasState* cs = get_canvas_state(canvas_id);
+    NSView* v = cs ? (__bridge NSView*)aether_ui_get_widget(cs->widget_handle) : nil;
+    if (![v isKindOfClass:[AetherCanvasView class]]) return 0;
+    [(AetherCanvasView*)v setSemSaid:YES];
+    return 1;
+}
+
+// ── The driver's look at it: what the system is given, from the window down,
+// by the methods it calls.
+
+static void aeui_sem_walk(id at, id up, AetherCanvasView* v, NSMutableArray* out, int deep) {
+    if (deep > 64) return;
+    if ([at isKindOfClass:[AetherSemAsked class]] && ((AetherSemAsked*)at).view == v) [out addObject:@[at, up ?: [NSNull null]]];
+    if (![at respondsToSelector:@selector(accessibilityChildren)]) return;
+    for (id kid in NSAccessibilityUnignoredChildren([at accessibilityChildren] ?: @[])) aeui_sem_walk(kid, at, v, out, deep + 1);
+}
+
+static AetherCanvasView* aeui_sem_view(int canvas_id) {
+    CanvasState* cs = get_canvas_state(canvas_id);
+    NSView* v = cs ? (__bridge NSView*)aether_ui_get_widget(cs->widget_handle) : nil;
+    return [v isKindOfClass:[AetherCanvasView class]] && ((AetherCanvasView*)v).semSaid ? (AetherCanvasView*)v : nil;
+}
+
+static char* hook_canvas_semantics_told(int canvas_id) {
+    AetherCanvasView* v = aeui_sem_view(canvas_id);
+    if (!v || !v.window) return NULL;
+    NSMutableArray *found = [NSMutableArray new], *list = [NSMutableArray new];
+    aeui_sem_walk(v.window, nil, v, found, 0);
+    for (NSArray* f in found) {
+        AetherSemAsked* el = f[0];
+        NSMutableDictionary* d = [NSMutableDictionary new];
+        d[@"id"] = el.semId;
+        d[@"in"] = [f[1] isKindOfClass:[AetherSemAsked class]] ? [f[1] semId] : @"";
+        d[@"role"] = el.accessibilityRole ?: @"";
+        if (el.accessibilitySubrole) d[@"subrole"] = el.accessibilitySubrole;
+        d[@"label"] = el.accessibilityLabel ?: @"";
+        if (el.accessibilityValue) d[@"value"] = el.accessibilityValue;
+        if (el.accessibilityValueDescription) d[@"says"] = el.accessibilityValueDescription;
+        if (el.accessibilityMinValue) { d[@"min"] = el.accessibilityMinValue; d[@"max"] = el.accessibilityMaxValue; }
+        if (el.accessibilityHelp) d[@"help"] = el.accessibilityHelp;
+        d[@"enabled"] = el.isAccessibilityEnabled ? @YES : @NO;
+        d[@"selected"] = el.isAccessibilitySelected ? @YES : @NO;
+        d[@"expanded"] = el.isAccessibilityExpanded ? @YES : @NO;
+        d[@"focused"] = el.isAccessibilityFocused ? @YES : @NO;
+        NSMutableArray* does = [NSMutableArray new];
+        struct { SEL s; NSString* n; } can[] = {
+            { @selector(accessibilityPerformPress), @"press" }, { @selector(accessibilityPerformIncrement), @"increment" },
+            { @selector(accessibilityPerformDecrement), @"decrement" }, { @selector(setAccessibilityValue:), @"value" },
+            { @selector(setAccessibilityFocused:), @"focus" }, { @selector(setAccessibilityExpanded:), @"expand" } };
+        for (int i = 0; i < 6; i++) if ([el isAccessibilitySelectorAllowed:can[i].s]) [does addObject:can[i].n];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        for (NSString* a in el.accessibilityActionNames) if ([a hasPrefix:@"AXScroll"]) [does addObject:a];
+#pragma clang diagnostic pop
+        d[@"does"] = does;
+        // Where it says it is on the screen, back in the window's points from
+        // its content's top left, and what the system finds at its middle.
+        NSRect on = el.accessibilityFrame;
+        NSRect in_win = [v.window convertRectFromScreen:on];
+        double top = NSHeight(v.window.contentView.frame) - NSMaxY(in_win);
+        d[@"frame"] = @[@(round(in_win.origin.x)), @(round(top)), @(round(in_win.size.width)), @(round(in_win.size.height))];
+        id hit = [v.window accessibilityHitTest:NSMakePoint(NSMidX(on), NSMidY(on))];
+        d[@"hit"] = [hit isKindOfClass:[AetherSemAsked class]] ? [hit semId] : @"";
+        [list addObject:d];
+    }
+    // Asked of the window, which has it from the view with the keys.
+    id focus = v.window.firstResponder == v ? [v.window accessibilityFocusedUIElement] : nil;
+    NSDictionary* all = @{ @"canvas": @(canvas_id), @"given": list, @"told": aeui_sem_told ? [aeui_sem_told copy] : @[],
+                           @"focus": [focus isKindOfClass:[AetherSemAsked class]] ? [focus semId] : @"" };
+    [aeui_sem_told removeAllObjects];
+    NSData* j = [NSJSONSerialization dataWithJSONObject:all options:NSJSONWritingSortedKeys | NSJSONWritingWithoutEscapingSlashes error:nil];
+    char* s = (char*)malloc(j.length + 1);
+    if (!s) return NULL;
+    memcpy(s, j.bytes, j.length);
+    s[j.length] = 0;
+    return s;
+}
+
+// What VoiceOver would do, by the method it would call: 200, 404 when the
+// system has nothing with that id, 409 when it does not offer that, or the
+// app, looked at again, does not have it done.
+static int hook_canvas_semantics_work(int canvas_id, const char* ident, const char* action, const char* value) {
+    AetherCanvasView* v = aeui_sem_view(canvas_id);
+    if (!v || !v.window) return 404;
+    NSMutableArray* found = [NSMutableArray new];
+    aeui_sem_walk(v.window, nil, v, found, 0);
+    AetherSemAsked* el = nil;
+    for (NSArray* f in found) if (!el && [[f[0] semId] isEqualToString:aeui_sem_str(ident)]) el = f[0];
+    if (!el) return 404;
+    struct { const char* n; SEL s; } by[] = {
+        { "press", @selector(accessibilityPerformPress) }, { "increase", @selector(accessibilityPerformIncrement) },
+        { "decrease", @selector(accessibilityPerformDecrement) } };
+    for (int i = 0; i < 3; i++) {
+        if (strcmp(action, by[i].n)) continue;
+        if (![el isAccessibilitySelectorAllowed:by[i].s]) return 409;
+        return (i == 0 ? [el accessibilityPerformPress] : i == 1 ? [el accessibilityPerformIncrement] : [el accessibilityPerformDecrement]) ? 200 : 409;
+    }
+    if (!strcmp(action, "set_value") || !strcmp(action, "focus")) {
+        BOOL set = action[0] == 's';
+        if (![el isAccessibilitySelectorAllowed:set ? @selector(setAccessibilityValue:) : @selector(setAccessibilityFocused:)]) return 409;
+        if (set) [el setAccessibilityValue:aeui_sem_str(value)]; else [el setAccessibilityFocused:YES];
+        return 200;
+    }
+    if (!strcmp(action, "expand") || !strcmp(action, "collapse")) {
+        if (![el isAccessibilitySelectorAllowed:@selector(setAccessibilityExpanded:)]) return 409;
+        [el setAccessibilityExpanded:action[0] == 'e'];
+        return 200;
+    }
+    NSString* name = !strcmp(action, "show") ? @"AXScrollToVisible" : strcmp(action, "scroll") ? nil
+                   : value[0] == '-' ? @"AXScrollUpByPage" : @"AXScrollDownByPage";
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    if (!name || ![el.accessibilityActionNames containsObject:name]) return 409;
+    [el accessibilityPerformAction:name];
+#pragma clang diagnostic pop
+    return 200;
+}
+
 @implementation AetherCanvasView
 - (BOOL)isFlipped { return YES; }
+
+// What is on it is the canvas's children, before any real view that is. The
+// canvas itself is passed over, as any view that only holds others is, unless
+// the app named it: then it is a group of that name.
+- (NSArray*)accessibilityChildren {
+    NSArray* views = [super accessibilityChildren] ?: @[];
+    if (!self.semSaid) return views;
+    aeui_sem_refresh(self, AEUI_SEM_FRESH);
+    return self.semTop.count ? [self.semTop arrayByAddingObjectsFromArray:views] : views;
+}
+- (BOOL)isAccessibilityElement {
+    if (!self.semSaid) return [super isAccessibilityElement];
+    return [self accessibilityLabel].length > 0;
+}
+- (NSAccessibilityRole)accessibilityRole {
+    NSAccessibilityRole r = [super accessibilityRole];
+    if (self.semSaid && (!r.length || [r isEqualToString:NSAccessibilityUnknownRole])) return NSAccessibilityGroupRole;
+    return r;
+}
+- (id)accessibilityHitTest:(NSPoint)at {
+    if (self.semSaid && self.window) {
+        aeui_sem_refresh(self, AEUI_SEM_FRESH);
+        NSPoint p = [self convertPoint:[self.window convertPointFromScreen:at] fromView:nil];
+        // The innermost, and of two that overlap the later, which is over it.
+        NSArray* among = self.semTop;
+        AetherSemElement* hit = nil;
+        for (BOOL deeper = YES; deeper;) {
+            deeper = NO;
+            for (AetherSemElement* el in among.reverseObjectEnumerator) {
+                if (!NSPointInRect(p, el.place)) continue;
+                hit = el;
+                among = el.accessibilityChildren;
+                deeper = among.count > 0;
+                break;
+            }
+        }
+        if (hit) return hit;
+    }
+    return [super accessibilityHitTest:at];
+}
+- (id)accessibilityFocusedUIElement {
+    if (self.semSaid) {
+        aeui_sem_refresh(self, AEUI_SEM_FRESH);
+        for (AetherSemElement* el in self.semById.objectEnumerator) if (el.isAccessibilityFocused) return el;
+    }
+    return [super accessibilityFocusedUIElement];
+}
 - (BOOL)mouseDownCanMoveWindow { return NO; }   // in a title bar the app draws
 - (BOOL)acceptsFirstMouse:(NSEvent*)e {
     return aeui_driver_mouse_now ? YES : [super acceptsFirstMouse:e];
@@ -10986,6 +11500,7 @@ void aether_ui_canvas_redraw_impl(int canvas_id) {
     // image buffer it rewrote in place: the next read renders it again.
     cs->gen++;
     aeui_mark_needs_display(cs->widget_handle);
+    aeui_sem_redrawn((__bridge NSView*)aether_ui_get_widget(cs->widget_handle));
 }
 
 // canvas_write_png — off-screen PNG render of the command buffer.
@@ -13901,6 +14416,8 @@ static const AetherDriverHooks macos_driver_hooks = {
     .screenshot_png       = hook_screenshot_png,
     .native_view_size     = hook_native_view_size,
     .titlebar_hit         = hook_titlebar_hit,
+    .canvas_semantics_told = hook_canvas_semantics_told,
+    .canvas_semantics_work = hook_canvas_semantics_work,
     .canvas_debug         = hook_canvas_debug,
     .canvas_paint_counters = hook_canvas_paint_counters,
     .run_on_ui_thread     = hook_run_on_ui_thread,
