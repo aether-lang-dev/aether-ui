@@ -1,0 +1,317 @@
+// ui/rowlist.ae — a scrolled list whose rows are each as high as what is in
+// them: messages, notes, search results. Only those in view are made, and a
+// few beside them, however many there are.
+//
+//   notes = row_list(60, count) callback |i: int, row: Widget| {
+//       text(row as int, title_of(i))
+//       text_wrapped(row as int, words_of(i), 300)
+//   }
+//   style_weight(notes, 1)           // it fills what it is given, and scrolls
+//
+// 60 is a guess at how high a row is, used for those nobody has seen; near is
+// good enough, and the nearer it is the steadier the scroll bar. The callback
+// fills row i, a vstack as wide as the list, whenever it comes near the view,
+// so what a row holds (a field's text, what is ticked) is the app's to keep.
+//
+//   row_list_set(notes, n)        the rows are others now, n of them
+//   row_list_added(notes, n)      n more after the last: the rest as they were
+//   row_list_changed(notes, i)    row i is another: it is made again
+//   row_list_key(notes) callback |i| { … }   what row i is (a string): with it
+//                                 row_list_set finds the row that was at the
+//                                 top, and what was being read stays in view
+//   row_list_to(notes, i), row_list_to_end(notes), row_list_top(notes)
+//
+// A list scrolled to its end stays at its end as rows are added, and one at its
+// start shows what is added there. A row that grows or shrinks by itself (a
+// reply opened in it) is heard, and the rows below it move.
+//
+// The scroll view scrolls a sheet with the rows on it. Windows places nothing
+// further than 32767 pixels away, so there the sheet is a part of a long list
+// that is moved along it as the end of the part comes near, and the scroll bar
+// is one for the whole list. row_list_sheet makes it so elsewhere, for a test.
+//
+// Where the rows are is ui.rowheights'. For rows all of one height, vlist is
+// the lighter thing.
+
+exports (row_list, row_list_set, row_list_added, row_list_changed, row_list_key,
+         row_list_to, row_list_to_end, row_list_top, row_list_sheet)
+
+import ui (Widget, NO_WIDGET, vstack, zstack, scrollview, scrollview_scroll_to,
+    scrollview_pos, scrollview_range, scrollview_on_scroll, style_width, style_height, style_weight,
+    hstack, scrollview_bar, scrollbar, scrollbar_set, set_hidden, zstack_place, zstack_raise, remove_child, on_layout, a11y_role, a11y_next_role)
+import ui.rowheights (*)
+import std.list
+import std.string
+import std.intarr (intarr_new_raw, intarr_get_raw, intarr_set_raw, intarr_free)
+
+const SPARE = 3          // rows made at either end beyond those in view
+when target.platform == "windows" { const SHEET = 12000 } else { const SHEET = 8000000 }
+const LOOKED_AT = 2048   // how far from where it was a row is looked for
+
+struct RowList {
+    box: Widget          // the list, a stack round
+    scroll: Widget       // the scroll view, round
+    sheet: Widget        // what is scrolled, with the rows on it
+    rows: *RowHeights
+    made: ptr            // the widget of row from + k (std.intarr), SEATS of them
+    seats: int
+    from: int
+    to: int
+    base: int            // where in the list the sheet begins
+    most: int            // how high the sheet may be
+    barred: bool
+    bar: Widget          // shown when the list is higher than that
+    wide: int
+    high: int
+    wanted: int          // where it was last scrolled to, until it is there
+    gen: int             // which rows: a layout of earlier ones is no news
+    busy: int
+    fill: fn
+    key: fn
+    keyed: int
+    top_key: string
+}
+
+var _lists: ptr = null
+
+_of(box: Widget) -> *RowList {
+    n = if _lists == null { 0 } else { list.size(_lists) }
+    for (i = 0; i < n; i++) {
+        it, _e = list.get(_lists, i)
+        if (it as *RowList).box == box { return it as *RowList }
+    }
+    return null
+}
+
+row_list(_ctx: ptr, estimate: int, count: int, fill: @keep fn) -> Widget {
+    l = heap.new(RowList)
+    l.rows = rows_new(count, estimate)
+    l.seats = 64
+    l.made = intarr_new_raw(l.seats)
+    l.from = 0
+    l.to = 0
+    l.base = 0
+    l.barred = false
+    l.most = SHEET
+    l.wide = 0
+    l.high = 0
+    l.wanted = -1
+    l.gen = 0
+    l.busy = 0
+    l.fill = fill
+    l.key = fill
+    l.keyed = 0
+    l.top_key = ""
+    l.box = vstack(_ctx, 0)
+    across = hstack(l.box as int, 0)
+    style_weight(across, 1)
+    l.scroll = scrollview(across as int)
+    style_weight(l.scroll, 1)
+    a11y_next_role("list")
+    inner = vstack(l.scroll as int, 0)
+    l.sheet = zstack(inner as int)
+    l.bar = scrollbar(across as int, 1, 0.0, 1.0, 1.0, 0.0, |at: float| {
+        rows_scrolled(l.rows, at as int, l.high)
+        _update(l)
+    })
+    set_hidden(l.bar, 1)
+    if _lists == null { _lists = list.new() }
+    _ = list.add(_lists, l as ptr)
+    // How high the view is, and how wide the rows: a scroll bar may take some.
+    on_layout(l.box, |_w: int, h: int| { if h != l.high { l.high = h; _update(l) } })
+    on_layout(inner, |w: int, _h: int| { if w != l.wide { l.wide = w; _rewidth(l) } })
+    scrollview_on_scroll(l.scroll, |pos: int, range: int| { _scrolled(l, pos, range) })
+    return l.box
+}
+
+row_list_key(box: Widget, key: @keep fn) {
+    l = _of(box)
+    if l == null { return }
+    l.key = key
+    l.keyed = 1
+    _note_top(l)
+}
+
+row_list_set(box: Widget, count: int) {
+    l = _of(box)
+    if l == null { return }
+    r = l.rows
+    held = r.top > 0 || r.into > 0
+    into = r.into
+    at = r.top
+    if l.keyed == 1 && held { at = _find(l, count, at) }
+    _clear(l)
+    rows_reset(r, count)
+    if held && at < count { r.top = at; r.into = into }
+    _update(l)
+}
+// Where the row that was at the top is among the `count` there are now: where it
+// was, or the nearest to that, or there all the same when it is gone.
+_find(l: *RowList, count: int, was: int) -> int {
+    for (d = 0; d < LOOKED_AT; d++) {
+        if was - d < 0 && was + d >= count { return was }
+        if was + d < count && _key_is(l, was + d) { return was + d }
+        if d > 0 && was - d >= 0 && was - d < count && _key_is(l, was - d) { return was - d }
+    }
+    return was
+}
+_key_is(l: *RowList, i: int) -> bool {
+    key = l.key
+    k = call(key, i) as string
+    return string.equals(k, l.top_key) == 1
+}
+
+row_list_added(box: Widget, more: int) {
+    l = _of(box)
+    if l == null { return }
+    rows_grow(l.rows, more)
+    _update(l)
+}
+
+row_list_changed(box: Widget, i: int) {
+    l = _of(box)
+    if l == null || i < l.from || i >= l.to { return }   // not made: nothing to make again
+    remove_child(l.sheet, _row(l, i))
+    _make(l, i)
+    zstack_place(_row(l, i), 0, rows_above(l.rows, i) - l.base)
+    _in_order(l, i + 1)
+}
+
+// The row at the top of the view; put row i there, as near as the end allows.
+row_list_top(box: Widget) -> int {
+    l = _of(box)
+    return if l == null { 0 } else { l.rows.top }
+}
+row_list_to(box: Widget, i: int) {
+    l = _of(box)
+    if l == null { return }
+    rows_to(l.rows, i)
+    _update(l)
+}
+row_list_to_end(box: Widget) {
+    l = _of(box)
+    if l == null { return }
+    rows_to_end(l.rows)
+    _update(l)
+}
+
+// No sheet higher than `px` points, and a scroll bar for the whole list.
+row_list_sheet(box: Widget, px: int) {
+    l = _of(box)
+    if l == null { return }
+    l.most = px
+    _update(l)
+}
+
+_row(l: *RowList, i: int) -> Widget { return intarr_get_raw(l.made, i % l.seats) as Widget }
+
+_make(l: *RowList, i: int) {
+    row = vstack(l.sheet as int, 0)
+    intarr_set_raw(l.made, i % l.seats, row as int)
+    style_width(row, l.wide)
+    zstack_place(row, 0, rows_above(l.rows, i) - l.base)
+    a11y_role(row, "listitem")
+    gen = l.gen
+    fill = l.fill
+    call(fill, i, row)
+    on_layout(row, |_w: int, h: int| {
+        if gen == l.gen && i >= l.from && i < l.to && _row(l, i) == row && rows_set_height(l.rows, i, h) == 1 { _update(l) }
+    })
+}
+
+_clear(l: *RowList) {
+    for (i = l.from; i < l.to; i++) { remove_child(l.sheet, _row(l, i)) }
+    l.from = 0
+    l.to = 0
+    l.gen = l.gen + 1
+}
+
+// Another width: every row may be another height.
+_rewidth(l: *RowList) {
+    _clear(l)
+    r = l.rows
+    rows_reset(r, r.count)
+    _update(l)
+}
+
+// The rows that are wanted made, the others taken away, each where it is.
+_update(l: *RowList) {
+    if l.wide < 1 || l.high < 1 || l.busy == 1 { return }
+    l.busy = 1
+    r = l.rows
+    from, to = rows_view(r, l.high, SPARE)
+    if to - from > l.seats { _seats(l, to - from) }
+    for (i = l.from; i < l.to; i++) { if i < from || i >= to { remove_child(l.sheet, _row(l, i)) } }
+    was_from = l.from
+    was_to = l.to
+    l.from = from
+    l.to = to
+    y = rows_place(r, l.high)
+    _base(l, y)
+    for (i = from; i < to; i++) {
+        if i >= was_from && i < was_to { zstack_place(_row(l, i), 0, rows_above(r, i) - l.base) } else { _make(l, i) }
+    }
+    if from < was_from && was_from < to { _in_order(l, was_from) }
+    _note_top(l)
+    if y - l.base != scrollview_pos(l.scroll) {
+        l.wanted = y - l.base
+        scrollview_scroll_to(l.scroll, l.wanted)
+    }
+    l.busy = 0
+}
+// A row just made is the last of the sheet's children, which is the order the
+// Tab key and a screen reader go in: the rows from `first` on go after it.
+_in_order(l: *RowList, first: int) {
+    for (i = first; i < l.to; i++) { zstack_raise(_row(l, i)) }
+}
+// How high the sheet is and where in the list it begins, for a view at y: where
+// it did, unless the view is near an end of it that is not the list's.
+_base(l: *RowList, y: int) {
+    total = rows_total(l.rows)
+    long_ = total > l.most
+    sheet = if long_ { l.most } else { total }
+    near = l.high * 2
+    last = total - sheet
+    if l.base > last { l.base = last }
+    if (l.base > 0 && y - l.base < near) || (l.base < last && y + l.high - l.base > sheet - near) {
+        l.base = y - sheet / 2
+        if l.base > last { l.base = last }
+        if l.base < 0 { l.base = 0 }
+    }
+    style_height(l.sheet, sheet)
+    if long_ { scrollbar_set(l.bar, 0.0, total as float, l.high as float, y as float) }
+    if long_ != l.barred {
+        l.barred = long_
+        set_hidden(l.bar, if long_ { 0 } else { 1 })
+        scrollview_bar(l.scroll, if long_ { 0 } else { 1 })
+    }
+}
+_seats(l: *RowList, want: int) {
+    n = l.seats
+    while n < want { n = n * 2 }
+    made = intarr_new_raw(n)
+    for (i = l.from; i < l.to; i++) { intarr_set_raw(made, i % n, _row(l, i) as int) }
+    intarr_free(l.made)
+    l.made = made
+    l.seats = n
+}
+_note_top(l: *RowList) {
+    if l.keyed == 0 || l.rows.top >= l.rows.count { return }
+    key = l.key
+    l.top_key = string.copy(call(key, l.rows.top) as string)
+}
+
+// The scroll view has moved, or can go another distance.
+_scrolled(l: *RowList, pos: int, range: int) {
+    if l.wide < 1 || l.high < 1 || l.busy == 1 { return }
+    // It was sent further than it could go yet: the new height is not in it.
+    if l.wanted >= 0 {
+        if pos != l.wanted && range < l.wanted { return }
+        l.wanted = -1
+    }
+    // The end of the sheet is the list's only when the list ends with it.
+    total = rows_total(l.rows)
+    last = l.base + l.most >= total
+    rows_scrolled(l.rows, l.base + pos, if last { total - l.base - range } else { l.high })
+    _update(l)
+}

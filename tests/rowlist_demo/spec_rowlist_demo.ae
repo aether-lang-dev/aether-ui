@@ -1,0 +1,124 @@
+// spec_rowlist_demo.ae -- a list of rows each of its own height: only those
+// near the view are made, each begins where the one above it ends, and what is
+// in view stays when the heights above it turn out to be others.
+import std.spec
+import uidriver
+import std.string
+
+y_of(n: int) -> int {
+    id = uidriver.widget_id_by_text("Message ${n}")
+    if id < 1 { return -100000 }
+    return uidriver.widget_int_field_by_id(id, "y")
+}
+// How high message n's row is, from where the next one is.
+high(n: int) -> int { return y_of(n + 1) - y_of(n) }
+
+press(label: string) { uidriver.click_widget(uidriver.widget_id_by_text(label)) }
+// Which message is at the top, by the app's asking.
+top() -> string {
+    press("Where?")
+    sleep(150)
+    b = uidriver.get_body("/widgets")
+    i = string.index_of(b, "\"text\":\"top: ")
+    if i < 0 { return "" }
+    rest = string.substring(b, i + 13, i + 24)
+    return string.substring(rest, 0, string.index_of(rest, "\""))
+}
+// The rows from `a` to `b` stand one under the other, each as high as its
+// words need (they come round every five messages).
+in_line(a: int, b: int, tall: int[]) -> int {
+    for (n = a; n < b; n++) {
+        off = high(n) - tall[n % 5]
+        if off < -1 || off > 1 { println("      ${n} is ${high(n)}, not ${tall[n % 5]}"); return 0 }
+    }
+    return 1
+}
+made() -> int {
+    b = uidriver.get_body("/widgets")
+    n = 0
+    for (i = string.index_of(b, "\"text\":\"Message "); i >= 0; i = string.string_index_of_from(b, "\"text\":\"Message ", i + 9)) { n++ }
+    return n
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    sleep(500)
+    view = uidriver.widget_id_of("scrollview", "")
+    int[5] tall
+    for (n = 0; n < 5; n++) { tall[n] = high(n) }
+
+    spec.describe(fw, "a list of rows of every height, over AetherUIDriver") {
+        spec.it("makes the rows near the view and no others") callback {
+            spec.assert_gt(made(), 4, "the view is full")
+            spec.assert_true(made() < 25, "of ten thousand: ${made()}")
+            spec.assert_true(tall[2] > tall[0] + 20, "and they are of different heights: ${tall[0]}, ${tall[2]}")
+        }
+
+        spec.it("goes to a row far down it") callback {
+            press("To 5000")
+            sleep(600)
+            spec.assert_str_eq(top(), "5000", "it is at the top")
+            spec.assert_eq(y_of(5000), uidriver.widget_int_field_by_id(view, "y") + 8, "right at the top")
+            spec.assert_true(in_line(5000, 5003, tall), "the rows follow each other")
+            spec.assert_true(made() < 20, "still only a few: ${made()}")
+        }
+
+        spec.it("keeps what is in view while the rows above are found out") callback {
+            // Up by less than a row at a time, as a wheel goes, over rows
+            // nobody has seen: each step moves what is in view by just that.
+            wrong = 0
+            for (k = 0; k < 10; k++) {
+                was = y_of(5000 - k)
+                at = uidriver.widget_int_field_by_id(view, "value")
+                uidriver.post_ok("/widget/${view}/set_value?v=${at - 60}", "60 points up")
+                sleep(250)
+                now = y_of(5000 - k)
+                if was > -10000 && now > -10000 && (now - was < 59 || now - was > 61) { println("      ${5000 - k}: ${was} to ${now}"); wrong++ }
+            }
+            spec.assert_eq(wrong, 0, "no step jumped")
+            spec.assert_true(in_line(4996, 4998, tall), "and the rows follow each other")
+        }
+
+        spec.it("makes room for a row that grows") callback {
+            press("To 5000")
+            sleep(500)
+            was = high(5000)
+            press("Open 5000")
+            sleep(500)
+            spec.assert_gt(high(5000), was + 10, "the next row is further down")
+            spec.assert_eq(y_of(5000), uidriver.widget_int_field_by_id(view, "y") + 8, "it has not moved itself")
+        }
+
+        spec.it("finds the row that was at the top when rows are added above it") callback {
+            was = y_of(5001)
+            press("Older ones")
+            sleep(600)
+            spec.assert_str_eq(top(), "5000", "the same message")
+            spec.assert_eq(y_of(5001), was, "in the same place")
+        }
+
+        spec.it("stays at the end as rows are added there") callback {
+            press("To the end")
+            sleep(600)
+            spec.assert_gt(y_of(9999), 0, "the last is in view")
+            press("Add one")
+            sleep(600)
+            bottom = uidriver.widget_int_field_by_id(view, "y") + uidriver.widget_int_field_by_id(view, "h")
+            spec.assert_eq(bottom - (y_of(10000) - 8), tall[0], "and the one added is, whole, at the bottom")
+        }
+
+        spec.it("holds nothing at the very start") callback {
+            // Where the list is too long for one sheet (Windows), the scroll bar
+            // beside it is the whole list's.
+            uidriver.post_ok("/widget/${view}/set_value?v=0", "to the start")
+            sleep(400)
+            if string.equals(top(), "-20") == 0 { uidriver.post_ok("/widget/${uidriver.widget_id_of(\"scrollbar\", \"\")}/set_value?v=0", "by the bar") }
+            sleep(600)
+            press("Older ones")
+            sleep(600)
+            spec.assert_str_eq(top(), "-40", "the rows added above are seen")
+        }
+    }
+    return spec.run_summary(fw)
+}

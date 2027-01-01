@@ -195,6 +195,7 @@ SUITES=(
   "prompt|examples/prompt_demo|prompt_demo/spec_prompt_demo|AETHER_UI_HEADLESS=1"
   "textpath|examples/textpath_demo|textpath_demo/spec_textpath_demo|"
   "textline|examples/text_line_demo|text_line_demo/spec_text_line_demo|"
+  "rowlist|examples/rowlist_demo|rowlist_demo/spec_rowlist_demo|"
   "pills|examples/pills_demo|pills_demo/spec_pills_demo|"
   "icons|examples/icons_demo|icons_demo/spec_icons_demo|"
   "disclosure|examples/disclosure_demo|disclosure_demo/spec_disclosure_demo|"

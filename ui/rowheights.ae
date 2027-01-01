@@ -1,0 +1,162 @@
+// ui/rowheights.ae — where the rows of a list are when each is a height of its
+// own, known only once it has been made.
+//
+// A list of ten thousand messages cannot make them all to find out how high
+// they are. So a row not made yet is taken to be `estimate` high; one that has
+// been made says what it is, and everything below it moves by the difference.
+//
+// What holds the view still meanwhile is the row at the top of it and how far
+// into that row it starts, never a distance from the list's own top: when a
+// row above is found to be higher than was thought, the same words stay under
+// the reader's eye and it is the distance that changes. A view at the very end
+// stays at the end (what a chat wants), and one at the very start holds
+// nothing: a row added above is seen.
+//
+// Whole points, no widgets: ui.rowlist is the widget. Where a row is and which
+// row is somewhere are found in time that grows with the number of digits in
+// the count (a Fenwick tree of the differences), so a long list costs no more
+// to scroll than a short one.
+//
+// The behaviour is that of moi's ports, described by them (ChezMoi) and written
+// again here.
+
+import std.intarr (intarr_new_raw, intarr_get_unchecked, intarr_set_unchecked, intarr_free)
+
+exports (RowHeights, rows_new, rows_reset, rows_grow, rows_set_height, rows_height, rows_known,
+         rows_above, rows_total, rows_at, rows_view, rows_place, rows_scrolled,
+         rows_to, rows_to_end)
+
+struct RowHeights {
+    count: int
+    estimate: int
+    known: ptr       // (std.intarr) a row's height, 0 while nobody has made it
+    tree: ptr        // of known - estimate, one-based
+    top: int         // the row at the top of the view
+    into: int        // how far into it the view starts
+    at_end: int      // the view is at the list's end and stays there
+}
+
+rows_new(count: int, estimate: int) -> *RowHeights {
+    r = heap.new(RowHeights)
+    r.estimate = if estimate < 1 { 1 } else { estimate }
+    r.top = 0
+    r.into = 0
+    r.at_end = 0
+    r.known = null
+    r.tree = null
+    rows_reset(r, count)
+    return r
+}
+
+// The rows are others, or as many again at another width: nothing is known of
+// any. The view keeps the row it is at, if there is one of that number (the
+// caller that knows where that row has gone says so with r.top).
+rows_reset(r: *RowHeights, count: int) {
+    r.count = if count < 0 { 0 } else { count }
+    if r.known != null { intarr_free(r.known); intarr_free(r.tree) }
+    r.known = intarr_new_raw(r.count)
+    r.tree = intarr_new_raw(r.count + 1)
+    _keep_top(r)
+}
+// `more` rows after the last: what is known of the others still is.
+rows_grow(r: *RowHeights, more: int) {
+    if more < 1 { return }
+    was = r.known
+    n = r.count
+    r.known = null
+    intarr_free(r.tree)
+    rows_reset(r, n + more)
+    for (i = 0; i < n; i++) {
+        px = intarr_get_unchecked(was, i)
+        if px > 0 { _known(r, i, px, r.estimate) }
+    }
+    intarr_free(was)
+}
+_known(r: *RowHeights, i: int, px: int, was: int) {
+    intarr_set_unchecked(r.known, i, px)
+    if px == was { return }
+    for (k = i + 1; k <= r.count; k += k & (0 - k)) { intarr_set_unchecked(r.tree, k, intarr_get_unchecked(r.tree, k) + px - was) }
+}
+_keep_top(r: *RowHeights) {
+    if r.top >= r.count { r.top = if r.count > 0 { r.count - 1 } else { 0 }; r.into = 0 }
+    if r.top < 0 { r.top = 0 }
+}
+
+// Row i has been made and is `px` high: 1 when that is news. A row of no height
+// would leave the view never full, so it is taken to be 1.
+rows_set_height(r: *RowHeights, i: int, px: int) -> int {
+    if i < 0 || i >= r.count { return 0 }
+    if px < 1 { px = 1 }
+    was = rows_height(r, i)
+    fresh = intarr_get_unchecked(r.known, i) == 0
+    _known(r, i, px, was)
+    if px == was { return if fresh { 1 } else { 0 } }
+    // The view starts inside this row, and it has shrunk to less than that.
+    if i == r.top && r.into >= px { r.into = px - 1 }
+    return 1
+}
+rows_height(r: *RowHeights, i: int) -> int {
+    if i < 0 || i >= r.count { return 0 }
+    return if intarr_get_unchecked(r.known, i) > 0 { intarr_get_unchecked(r.known, i) } else { r.estimate }
+}
+rows_known(r: *RowHeights, i: int) -> int { return if i >= 0 && i < r.count && intarr_get_unchecked(r.known, i) > 0 { 1 } else { 0 } }
+
+// How high the rows before row i are, all together; of all of them.
+rows_above(r: *RowHeights, i: int) -> int {
+    if i < 0 { i = 0 }
+    if i > r.count { i = r.count }
+    sum = i * r.estimate
+    for (k = i; k > 0; k -= k & (0 - k)) { sum += intarr_get_unchecked(r.tree, k) }
+    return sum
+}
+rows_total(r: *RowHeights) -> int { return rows_above(r, r.count) }
+
+// The row that is `y` down the list and how far into it that is.
+rows_at(r: *RowHeights, y: int) -> (int, int) {
+    if r.count == 0 || y <= 0 { return 0, 0 }
+    step = 1
+    while step * 2 <= r.count { step = step * 2 }
+    i = 0
+    left = y
+    for (; step > 0; step = step / 2) {
+        if i + step > r.count { continue }
+        wide = step * r.estimate + intarr_get_unchecked(r.tree, i + step)
+        if wide <= left { i += step; left -= wide }
+    }
+    if i >= r.count { return r.count - 1, rows_height(r, r.count - 1) - 1 }
+    return i, left
+}
+
+// How far down the list a view `high` points high starts.
+rows_place(r: *RowHeights, high: int) -> int {
+    most = rows_total(r) - high
+    if most < 0 { most = 0 }
+    if r.at_end == 1 { return most }
+    y = rows_above(r, r.top) + r.into
+    return if y > most { most } else { y }
+}
+
+// The rows in such a view, and `spare` more at either end: from, to (not in it).
+rows_view(r: *RowHeights, high: int, spare: int) -> (int, int) {
+    if r.count == 0 { return 0, 0 }
+    y = rows_place(r, high)
+    first, _a = rows_at(r, y)
+    last, _b = rows_at(r, y + high - 1)
+    first -= spare
+    last += spare + 1
+    return if first < 0 { 0 } else { first }, if last > r.count { r.count } else { last }
+}
+
+// The person has scrolled the view to `y`, or the app to a row, or to the end.
+rows_scrolled(r: *RowHeights, y: int, high: int) {
+    most = rows_total(r) - high
+    r.at_end = if most > 0 && y >= most { 1 } else { 0 }
+    r.top, r.into = rows_at(r, y)
+}
+rows_to(r: *RowHeights, i: int) {
+    r.top = i
+    r.into = 0
+    r.at_end = 0
+    _keep_top(r)
+}
+rows_to_end(r: *RowHeights) { r.at_end = 1 }

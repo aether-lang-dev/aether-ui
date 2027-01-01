@@ -1,0 +1,114 @@
+// tests/pure_helpers/test_rowheights.ae — ui.rowheights: where rows are whose
+// heights are found out one at a time, and what the view holds on to.
+//
+// Pure Aether: links libaether only.
+
+import ui.rowheights (*)
+
+extern exit(code: int)
+
+var failed: int = 0
+var passed: int = 0
+
+eq(label: string, got: string, want: string) {
+    if got == want { passed++ } else {
+        failed++
+        println("  FAIL: ${label}: got '${got}' want '${want}'")
+    }
+}
+view(r: *RowHeights, high: int, spare: int) -> string {
+    from, to = rows_view(r, high, spare)
+    return "${rows_place(r, high)}: ${from}..${to}"
+}
+at(r: *RowHeights, y: int) -> string {
+    i, into = rows_at(r, y)
+    return "${i}+${into}"
+}
+
+main() {
+    r = rows_new(100, 20)
+    eq("all guessed", "${rows_total(r)}", "2000")
+    eq("the first view", view(r, 100, 0), "0: 0..5")
+    eq("with two to spare", view(r, 100, 2), "0: 0..7")
+    eq("a row by its place", at(r, 45), "2+5")
+    eq("the edge is the next row's", at(r, 40), "2+0")
+    eq("before the start", at(r, -5), "0+0")
+    eq("past the end", at(r, 99999), "99+19")
+
+    // One found to be higher than thought.
+    eq("news", "${rows_set_height(r, 1, 50)}", "1")
+    eq("and the same again is not", "${rows_set_height(r, 1, 50)}", "0")
+    eq("as high as was thought is news once", "${rows_set_height(r, 2, 20)}${rows_set_height(r, 2, 20)}", "10")
+    eq("those below move", "${rows_above(r, 1)} ${rows_above(r, 2)} ${rows_total(r)}", "20 70 2030")
+    eq("in it", at(r, 69), "1+49")
+    eq("below it", at(r, 70), "2+0")
+
+    // The view keeps its row when one above is found to be another height.
+    rows_scrolled(r, 1000, 100)
+    eq("scrolled", "${r.top}+${r.into} ${view(r, 100, 0)}", "48+10 1000: 48..54")
+    _ = rows_set_height(r, 10, 80)
+    eq("the same row, further down the list", "${r.top}+${r.into} ${view(r, 100, 0)}", "48+10 1060: 48..54")
+    _ = rows_set_height(r, 60, 80)
+    eq("one below it moves nothing", view(r, 100, 0), "1060: 48..54")
+    _ = rows_set_height(r, 48, 6)
+    eq("its own row shrinks to less than that", "${r.top}+${r.into}", "48+5")
+
+    // At the end it stays there.
+    rows_scrolled(r, rows_total(r) - 100, 100)
+    eq("the end", "${r.at_end}", "1")
+    _ = rows_set_height(r, 99, 200)
+    eq("a row at the end grows", "${rows_total(r) - rows_place(r, 100)}", "100")
+    rows_scrolled(r, 30, 100)
+    eq("and away from it", "${r.at_end} ${rows_place(r, 100)}", "0 30")
+    rows_to_end(r)
+    eq("sent there", "${rows_total(r) - rows_place(r, 100)}", "100")
+
+    rows_to(r, 50)
+    eq("sent to a row", "${rows_place(r, 100) - rows_above(r, 50)}", "0")
+    rows_to(r, 400)
+    eq("to one there is not", "${r.top}", "99")
+
+    // Other rows.
+    rows_to(r, 50)
+    r.into = 7
+    rows_reset(r, 80)
+    eq("nothing known, the same place", "${rows_total(r)} ${r.top}+${r.into}", "1600 50+7")
+    rows_reset(r, 10)
+    eq("fewer than that", "${r.top}+${r.into}", "9+0")
+    eq("all in view", view(r, 400, 3), "0: 0..10")
+    rows_scrolled(r, 0, 400)
+    eq("a list that fits is not at its end", "${r.at_end}", "0")
+    rows_reset(r, 0)
+    eq("none", "${view(r, 100, 2)} ${at(r, 10)} ${rows_total(r)}", "0: 0..0 0+0 0")
+    rows_reset(r, 3)
+    _ = rows_set_height(r, 0, 0)
+    eq("no height is one point", "${rows_height(r, 0)} ${rows_known(r, 0)}${rows_known(r, 1)}", "1 10")
+
+    // More at the end, in a view that is there.
+    g = rows_new(4, 10)
+    _ = rows_set_height(g, 1, 30)
+    _ = rows_set_height(g, 3, 25)
+    rows_scrolled(g, 55, 20)
+    rows_grow(g, 3)
+    eq("what was known still is", "${rows_total(g)} ${rows_above(g, 2)} ${rows_above(g, 4)} ${rows_known(g, 3)}${rows_known(g, 4)}", "105 40 75 10")
+    eq("and the end is where the view is", view(g, 20, 0), "85: 5..7")
+
+    // Against counting, for every row and place of a list of odd heights.
+    n = 77
+    m = rows_new(n, 13)
+    for (i = 0; i < n; i += 3) { _ = rows_set_height(m, i, 1 + (i * 37) % 60) }
+    wrong = 0
+    y = 0
+    for (i = 0; i < n; i++) {
+        if rows_above(m, i) != y { wrong++ }
+        for (k = 0; k < rows_height(m, i); k++) {
+            row, into = rows_at(m, y + k)
+            if row != i || into != k { wrong++ }
+        }
+        y += rows_height(m, i)
+    }
+    eq("as counting has it", "${wrong} ${rows_total(m) - y}", "0 0")
+
+    println("rowheights: ${passed} passed, ${failed} failed")
+    if failed > 0 { exit(1) }
+}

@@ -1,0 +1,62 @@
+// A list whose rows are each as high as what is in them: ten thousand
+// messages, a few dozen of them widgets at any time.
+//
+//   AetherUIDriver: set AETHER_UI_TEST_PORT. POST /widget/{id}/scroll?... on
+//   the scroll view scrolls it.
+
+import ui
+import ui (Widget, window, vstack, hstack, text, text_wrapped, btn, bind_text, style_weight,
+    ui_state_s, ui_set_s, edge_insets, style_font_bold, ui_state_i, ui_get_i, ui_set_i, enable_test_server)
+import ui.rowlist (*)
+import std.os (os_getenv)
+
+const WORDS = "The boat was later than it had been the week before, and nobody on the pier seemed to mind. "
+
+// Message n, the same each time it is asked: from one line to seven.
+words_of(n: int) -> string {
+    out = ""
+    for (i = 0; i <= (n * 7) % 5; i++) { out = "${out}${WORDS}" }
+    return out
+}
+
+main() {
+    first = ui_state_i(0)      // the oldest message there is
+    count = ui_state_i(10000)
+    opened = ui_state_i(-1)
+    said = ui_state_s("")
+    window("Rows of every height", 420, 480) {
+        vstack(0) {
+            messages = row_list(70, ui_get_i(count)) callback |i: int, row: Widget| {
+                n = ui_get_i(first) + i
+                edge_insets(row, 8.0, 8.0, 8.0, 8.0)
+                name = text(row as int, "Message ${n}")
+                style_font_bold(name)
+                text_wrapped(row as int, words_of(n), 360)
+                if n == ui_get_i(opened) { text_wrapped(row as int, "A reply, opened. ${WORDS}", 360) }
+            }
+            style_weight(messages, 1)
+            if os_getenv("ROWLIST_SHEET") != null { row_list_sheet(messages, 12000) }
+            row_list_key(messages) callback |i: int| { return "${ui_get_i(first) + i}" }
+            hstack(6) {
+                btn("Add one") callback {
+                    ui_set_i(count, ui_get_i(count) + 1)
+                    row_list_added(messages, 1)
+                }
+                btn("Older ones") callback {
+                    ui_set_i(first, ui_get_i(first) - 20)
+                    ui_set_i(count, ui_get_i(count) + 20)
+                    row_list_set(messages, ui_get_i(count))
+                }
+                btn("Open 5000") callback {
+                    ui_set_i(opened, 5000)
+                    row_list_changed(messages, 5000 - ui_get_i(first))
+                }
+                btn("To 5000") callback { row_list_to(messages, 5000 - ui_get_i(first)) }
+                btn("To the end") callback { row_list_to_end(messages) }
+                btn("Where?") callback { ui_set_s(said, "top: ${ui_get_i(first) + row_list_top(messages)}") }
+            }
+            bind_text(text(""), said)
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}

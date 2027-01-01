@@ -4023,6 +4023,17 @@ void aether_ui_zstack_place(int handle, int x, int y) {
     if (!w || !p || !GTK_IS_OVERLAY(p)) return;
     int* pl = (int*)g_object_get_data(G_OBJECT(w), "aeui-place");
     if (!pl) {
+        if (gtk_overlay_get_child(GTK_OVERLAY(p)) == w) {
+            // The first child added is the overlay's own one, which fills it
+            // and is never asked where it goes. An empty one takes its place.
+            GtkWidget* none = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+            gtk_widget_set_can_target(none, FALSE);
+            g_object_ref(w);
+            gtk_overlay_set_child(GTK_OVERLAY(p), none);
+            gtk_overlay_add_overlay(GTK_OVERLAY(p), w);
+            gtk_widget_insert_after(w, p, none);   // still under those added since
+            g_object_unref(w);
+        }
         pl = g_new0(int, 2);
         g_object_set_data_full(G_OBJECT(w), "aeui-place", pl, g_free);
         if (!g_object_get_data(G_OBJECT(p), "aeui-place-hooked")) {

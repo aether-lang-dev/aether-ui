@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pop-up beside a widget that a press outside closes, with nothing dimmed
   (`overlay_material`'s new `"clear"`). `widget_window(w)` is the window a
   widget is in, and `sheet_color(sel, prop)` what the current sheet says.
+- **A list whose rows are each of their own height**, `ui.rowlist`:
+  `row_list(60, count) callback |i, row| { … }`. Only the rows near the view are
+  made, of any number, and what is being read stays where it is while rows above
+  it are seen for the first time, grow, or are added. A list at its end stays at
+  its end. By example: `rowlist_demo`. Asked for by the ChezMoi port.
 - **A title bar without the system's buttons**, for an app that draws its own:
   `window_titlebar_buttons(win, 0)`, on macOS, Linux and Windows. The row then
   has the whole width.
@@ -1206,6 +1211,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   follows them, where it was cut off at each.
 - GTK4: a pop-up opened beside a widget is placed by its size with its padding
   and its outline, which were not counted when they had just been set.
+- **GTK4: `zstack_place` on the first child** of a `zstack` placed nothing: the
+  child filled the stack instead.
 - **Text on a canvas that its font has not got.** On Linux Japanese, Hebrew,
   Thai or an emoji in a `text()` was a row of boxes whatever fonts the machine
   had, and Arabic came out in separate letters: such a run is Pango's now. On
