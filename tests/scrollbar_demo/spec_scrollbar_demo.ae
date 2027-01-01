@@ -64,6 +64,29 @@ first_snapshot() -> string {
     return string.trim(dims)
 }
 
+// How far the vertical bar is from the ground beside it, 0 to 255, at its
+// furthest, in a strip across its middle of a picture taken now: little where
+// neither thumb nor a solid track is drawn (AppKit's empty track is 16 off).
+// -1 where there is no picture, or not at a whole scale of the window.
+bar_tones(name: string) -> int {
+    if string.length(snapshot(name)) == 0 { return -1 }
+    png = "target/scrollbar-snapshots/${name}.png"
+    sw, _se = os.exec("python3 -I ../lib/png_pixel.py ${png} width")
+    pw, _pe = string.to_int(string.trim(sw))
+    rw = field(1, "w") + 2 * field(1, "x")
+    if rw <= 0 || pw <= 0 || pw % rw != 0 { return -1 }
+    k = pw / rw
+    v = vbar()
+    top = field(v, "y") + field(v, "h") / 2 - 5
+    out, _e = os.exec("python3 -I ../lib/png_pixel.py ${png} tones ${(field(v, "x") - 3) * k} ${top * k} ${(field(v, "w") + 3) * k} ${10 * k}")
+    parts = string.string_split(string.trim(out), " ")
+    a, _a = string.to_int(string.string_array_get(parts, 0))
+    b, _b = string.to_int(string.string_array_get(parts, 1))
+    string.string_array_free(parts)
+    if a > b { return a - b }
+    return b - a
+}
+
 at(id: int, needle: string) -> int {
     return uidriver.wait_body_contains("/widget/${id}", needle, 20)
 }
@@ -189,6 +212,24 @@ main() {
             spec.assert_true(at(v, "\"value\":0.00") == 1, "stops at the top")
             s = snapshot_like_first("04-dragged")
             spec.assert_str_eq(s, first_snapshot(), "the window keeps its size (${s})")
+        }
+
+        spec.it("with everything in view it draws no thumb or solid band, and keeps its room") callback {
+            v = vbar()
+            w = field(v, "w")
+            h = field(v, "h")
+            x = field(v, "x")
+            uidriver.post_ok("/widget/${v}/set_value?v=475", "the thumb to the middle")
+            _a = at(v, "\"value\":475.00")
+            uidriver.post_ok("/widget/${uidriver.widget_id_by_text("All in view")}/click", "all in view")
+            spec.assert_true(at(v, "\"max\":40.00") == 1, "40 rows")
+            _w, _we = os.exec("sleep 0.5")
+            got = bar_tones("05-all-in-view")
+            if got < 0 { println("      (no screenshot at a whole scale of the window: bar not checked)") }
+            else { spec.assert_true(got < 30, "nothing solid there (${got} from the ground)") }
+            spec.assert_true(field(v, "w") == w && field(v, "h") == h && field(v, "x") == x, "as large, and where it was")
+            uidriver.post_ok("/widget/${v}/scroll?by=page", "page")
+            spec.assert_true(at(v, "\"value\":0.00") == 1, "nowhere to go")
         }
     }
 

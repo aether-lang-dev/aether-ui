@@ -1223,6 +1223,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- GTK4: a scroll bar with nothing to scroll draws nothing, and keeps its room.
+  Its track was a solid band from end to end, which a datagrid showed twice when
+  all its rows and columns fit. Found by Grove.
 - **An SVG drawn by AeVG is nearer to a browser's** (ae2d). A gradient is turned,
   mirrored and slanted with the shape it paints, lies right in a box that is not
   square, and takes `opacity`, `fill-opacity` and `stroke-opacity`; of several

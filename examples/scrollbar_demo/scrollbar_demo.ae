@@ -54,6 +54,11 @@ main() {
                     // the last window's start (10), so it is clamped there.
                     scrollbar_set(hs, 0.0, 20.0, 10.0, 15.0)
                 }
+                _b3 = btn("All in view") callback {
+                    // 40 rows in a window of 50: there is nothing to scroll,
+                    // so the bar draws no thumb, and keeps its room.
+                    scrollbar_set(vs, 0.0, 40.0, 50.0, 0.0)
+                }
                 _b1 = btn("Steps 5/25") callback {
                     scrollbar_steps(vs, 5.0, 25.0)
                 }

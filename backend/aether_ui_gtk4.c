@@ -2800,7 +2800,15 @@ static void aeui_sb_render(AeuiScrollbar* s) {
     gtk_adjustment_configure(a, s->value, s->min, s->max < s->min + s->page ? s->min + s->page : s->max,
                              s->step, aeui_sb_page_step(s), s->page);
     aeui_sb_rendering = 0;
-    gtk_widget_set_sensitive(w, aeui_sb_proportion(s) < 1.0);
+    int scrolls = aeui_sb_proportion(s) < 1.0;
+    gtk_widget_set_sensitive(w, scrolls);
+    // With nothing to scroll the theme still fills the track, a solid band
+    // from end to end. A GtkScrolledWindow takes its bar away then; this one
+    // keeps its room, so nothing is laid out again, and draws nothing in it.
+    // (By a class, whose rule aether_ui_scrollbar_create gave: an opacity set
+    // on the widget would be the app's own.)
+    if (scrolls) gtk_widget_remove_css_class(w, "aui-all-in-view");
+    else gtk_widget_add_css_class(w, "aui-all-in-view");
 }
 
 static void on_scrollbar_changed(GtkAdjustment* a, gpointer data) {
@@ -2820,6 +2828,13 @@ int aether_ui_scrollbar_create(int vertical, double min, double max, double page
     else gtk_widget_set_hexpand(sb, TRUE);
     int h = aether_ui_register_widget(sb);
     s->handle = h;
+    char cls[32], key[64], css[256];
+    snprintf(cls, sizeof(cls), "aui-%d", h);
+    gtk_widget_add_css_class(sb, cls);
+    snprintf(key, sizeof(key), "%s/all-in-view", cls);
+    snprintf(css, sizeof(css), ".%s.aui-all-in-view { background: none; border-color: transparent; box-shadow: none; }"
+                               " .%s.aui-all-in-view > * { opacity: 0; }", cls, cls);
+    widget_css_set(h, key, css);
     aeui_sb_render(s);
     g_signal_connect(adj, "value-changed", G_CALLBACK(on_scrollbar_changed), GINT_TO_POINTER(h));
     return h;
