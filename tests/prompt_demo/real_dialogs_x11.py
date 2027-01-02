@@ -52,6 +52,10 @@ def ask(path, method="GET", wait=5):
 def widgets(): return [w for w in json.loads(ask("/widgets")) if w.get("text")]
 def said(): return [w["text"] for w in widgets()][0]
 
+def focus(new):
+    """There is no window manager to do it."""
+    X.XSetInputFocus(d, UL(max(new)), 1, UL(0)); X.XSync(d, 0); time.sleep(0.4)
+
 def dialog(button, was):
     """Click `button`, and give the keyboard to the dialog it opens."""
     wid = [w for w in widgets() if w["text"] == button][0]["id"]
@@ -61,7 +65,7 @@ def dialog(button, was):
         new = windows() - was
         if new:
             time.sleep(1.2)         # its folder is read in the background
-            X.XSetInputFocus(d, UL(new.pop()), 1, UL(0)); X.XSync(d, 0); time.sleep(0.4)
+            focus(new)
             return True
         time.sleep(0.1)
     return False
@@ -100,7 +104,13 @@ def export_over(dir, was):
     key(ord("a"), CTRL); type_(f"{dir}/c"); key(ENTER)
     time.sleep(1.5)
     if not (windows() - was): return f"c.txt is there, and it was not asked about: {said()}"
+    # The one that comes back is another window. Left without the keyboard it
+    # hears Escape only if it happens to be under the pointer.
+    focus(windows() - was)
     key(ESC)
+    # Its list of names that go on as typed, if open, takes the first Escape.
+    time.sleep(0.5)
+    if windows() - was: key(ESC)
     if not closed(was): return "Escape did not close it"
     time.sleep(0.4)
     return "" if said() == "save: cancelled" else f"got {said()}"
