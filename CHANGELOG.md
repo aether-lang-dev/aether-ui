@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **SVG files: more of what they say is drawn** (`load_svg`, `load_svg_into`,
+  the `icon` of a picture). Style sheets with `g.k > rect`, `rect:first-child`,
+  `[data-a="1"]`, `:not(…)` and `!important`; a sheet or a `style` attribute
+  now overrules `fill="…"` and the like, as in a browser, where it was the
+  other way; `vector-effect="non-scaling-stroke"`; `context-stroke` in a
+  marker; and on `<text>` `paint-order`, `textLength` and `writing-mode`.
 - **The words of a `ui.markdown` page can be selected and copied**, a
   paragraph, heading, list item, table cell or piece of code at a time: each is
   one `richtext`. Code is copied as it was written, with no line broken to fit.
