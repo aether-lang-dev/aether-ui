@@ -1113,6 +1113,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A moving scene costs less where it stands still** (ae2d). A circle,
+  rectangle, line or path that is as it was at the last frame is not styled,
+  measured or written out again, whether `vg.kept` made it or the scene is
+  simply painted again; and a canvas reads a colour once, not once for each of
+  its four parts. Nothing to change in an app. From a port of Moi's Daybreak.
 - **AeVG is in the ae2d package now, and needs no toolkit.** `vg` moved to
   `deps/ae2d/vg` with its history, so that Ae3D, a server or a test can draw
   with it and link nothing of aether-ui. An app's source is as it was
@@ -1234,6 +1239,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - GTK4: the first `/screenshot` of a hidden window (`AETHER_UI_HEADLESS=1`) is of
   all of it. Asked for as the app started, on a busy machine, it could be blank
   or an error. Found by Grove.
+- A shape cut by `clip_rect` or `clip_path` lost a little memory each time it
+  was painted, and had its outline searched for a box that only a clip in units
+  of it asks for (ae2d).
 - GTK4: a scroll bar with nothing to scroll draws nothing, and keeps its room.
   Its track was a solid band from end to end, which a datagrid showed twice when
   all its rows and columns fit. Found by Grove.

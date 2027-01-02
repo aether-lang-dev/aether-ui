@@ -318,30 +318,28 @@ fresh_handle() -> ptr {
 
 // Dividing an int by a float literal promotes to float in Aether
 // (verified: `200 / 255.0` → 0.784). That's the int→float path here.
-color_r01(css: string) -> float {
+//
+// The colour last asked for is kept: a paint wants all four of its parts, and
+// the shapes of a picture come many to a colour.
+var _col_said: string = ""
+var _col_r: float = 0.0
+var _col_g: float = 0.0
+var _col_b: float = 0.0
+var _col_a: float = 0.0
+_colour(css: string) {
+    if string.length(_col_said) > 0 && string.equals(css, _col_said) == 1 { return }
     rgba = rasterize.parse_color_to_rgba(css)
-    v = rasterize.rgba_r(rgba) / 255.0
+    _col_r = rasterize.rgba_r(rgba) / 255.0
+    _col_g = rasterize.rgba_g(rgba) / 255.0
+    _col_b = rasterize.rgba_b(rgba) / 255.0
+    _col_a = rasterize.rgba_a(rgba) / 255.0
     free(rgba as ptr)
-    return v
+    _col_said = string.copy(css)
 }
-color_g01(css: string) -> float {
-    rgba = rasterize.parse_color_to_rgba(css)
-    v = rasterize.rgba_g(rgba) / 255.0
-    free(rgba as ptr)
-    return v
-}
-color_b01(css: string) -> float {
-    rgba = rasterize.parse_color_to_rgba(css)
-    v = rasterize.rgba_b(rgba) / 255.0
-    free(rgba as ptr)
-    return v
-}
-color_a01(css: string) -> float {
-    rgba = rasterize.parse_color_to_rgba(css)
-    v = rasterize.rgba_a(rgba) / 255.0
-    free(rgba as ptr)
-    return v
-}
+color_r01(css: string) -> float { _colour(css); return _col_r }
+color_g01(css: string) -> float { _colour(css); return _col_g }
+color_b01(css: string) -> float { _colour(css); return _col_b }
+color_a01(css: string) -> float { _colour(css); return _col_a }
 
 // ─── canvas_circle ───────────────────────────────────────────────
 //
