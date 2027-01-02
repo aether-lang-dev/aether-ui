@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   colour and a link at once. A `richtext`'s link, pointed at, says where it
   leads (GTK4, macOS, Win32), and on Android a tap calls `richtext_on_link`
   like everywhere else: it always opened the link.
+- **`focus_within(w)`**: 1 when the keyboard focus is on a widget or inside
+  it, which is what an app-wide Primary+C asks before it takes the key from
+  selected words. Asked for by Grove.
 - **A date field.** `date_field("Due", day) callback |day: int| { … }`
   (`ui/datefield.ae`) shows a date, and opens a month to choose another: by
   press, by the arrow keys, Page Up and Down and Home, with Today and Clear.
@@ -1244,6 +1247,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **macOS and Win32: `focus(h)` and the driver's `/widget/{id}/focus` give a `richtext`
+  the keyboard**, as a click does. They did nothing. Found by Grove.
 - **GTK4: wrapped text in a row is as tall as its lines.** It was measured at
   one letter a line: a long list item, or a piece of code in `ui.markdown`, left
   an empty space a screen high.

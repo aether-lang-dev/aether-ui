@@ -42,6 +42,24 @@ main() {
             spec.assert_true(uidriver.wait_body_contains("/opened_urls", "https://example.org/manual", 20), "opened")
         }
 
+        spec.it("the words take the keyboard focus, and focus_within says so") callback {
+            id = uidriver.widget_id_by_text("Copied 12 files and skipped 3 <older> & same ones to Backup with cp -R. Nothing failed.")
+            uidriver.focus_widget(id)
+            spec.assert_eq(uidriver.focused_widget(), id, "the focus is in the words")
+            uidriver.window_key("F8")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "focus: the words", 20), "and the app is told")
+            uidriver.focus_widget(id)
+            spec.assert_eq(uidriver.focused_widget(), id, "given it again, they keep it")
+        }
+
+        spec.it("a textarea is known by its own handle, whatever is inside it") callback {
+            id = uidriver.widget_id_of("textarea", "")
+            spec.assert_gt(id, 0, "the notes")
+            uidriver.focus_widget(id)
+            uidriver.window_key("F8")
+            spec.assert_true(uidriver.wait_body_contains("/widgets", "focus: the notes", 20), "the app is told")
+        }
+
         spec.it("written anew") callback {
             uidriver.click_widget(uidriver.widget_id_by_text("Write it anew"))
             spec.assert_true(uidriver.wait_body_contains("/widgets", "\"text\":\"Done (log)\"", 20), "the new words")

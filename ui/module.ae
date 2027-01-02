@@ -67,7 +67,7 @@ exports (
     set_button_label, set_hidden, set_window_title,
     context_menu_item, context_menu_item_accel,
     shortcut, shortcut_when, shortcut_chord, widget_shortcut,
-    window_on_key, on_key, toolbar, toolbar_vertical, toolbar_active, kbd, on_file_drop, drop_position, draggable, reorderable, reorder_deliver, focus, set_focusable, focused_widget,
+    window_on_key, on_key, toolbar, toolbar_vertical, toolbar_active, kbd, on_file_drop, drop_position, draggable, reorderable, reorder_deliver, focus, set_focusable, focused_widget, focus_within,
     set_slider, get_slider, set_progress,
     bg_color, text_color, font_size, font_bold, corner_radius, flat,
     opacity, enabled, tooltip, onclick,
@@ -3781,25 +3781,27 @@ key_claim() {
 
 on_key(widget: Widget, cb: fn) {
     window_on_key(|k: string, m: int| {
-        if _focus_within(widget) == 1 { cb(k, m) }
+        if focus_within(widget) == 1 { cb(k, m) }
     })
 }
 
-// _focus_within(widget) -> 1 when keyboard focus is ON `widget` or anywhere
-// INSIDE it. focused_widget() names the nearest REGISTERED widget at the
-// focus -- for a field inside a panel that is the field, never the panel -- so
-// an equality test made every container scope dead while one of its children
-// had focus. The ancestry walk is aether_ui_widget_parent_impl, which every
-// backend answers as the nearest registered ancestor.
-_focus_within(widget: Widget) -> int {
+// focus_within(widget) -> 1 when keyboard focus is ON `widget` or anywhere
+// INSIDE it, else 0: what to ask when the question is "is the person in this
+// panel, this text?". An app-wide Primary+C, say, that must leave selected
+// words alone:
+//   shortcut_when("Primary+C", || { return 1 - focus_within(page) }, || { copy_files() })
+// Comparing focused_widget() with the handle is not the same: it names the
+// nearest registered widget at the focus, which for a panel is the field
+// inside it, and on macOS for a textarea is its inner part. The walk up is
+// aether_ui_widget_parent_impl, which every backend answers as the nearest
+// registered ancestor.
+focus_within(widget: Widget) -> int {
     if widget == 0 { return 0 }
     f = focused_widget()
     if f == 0 { return 0 }
     return _style_is_under(f, widget)
 }
 
-// focused_widget() -> the registry handle of the widget with keyboard focus
-// (0 = none). The building block for per-widget shortcut scopes.
 // set_focusable(handle, on) — let a widget take keyboard focus. Native
 // controls decide for themselves; a CONTAINER (a stack used as a list row)
 // accepts none by default on any backend, which is what kept listbox rows
@@ -3808,6 +3810,8 @@ set_focusable(handle: Widget, on: int) {
     aether_ui_set_focusable_impl(handle, on)
 }
 
+// focused_widget() -> the registry handle of the widget with keyboard focus
+// (0 = none). To ask about a widget you have, use focus_within(widget).
 focused_widget() -> Widget {
     return aether_ui_focused_widget()
 }
@@ -3818,7 +3822,7 @@ focused_widget() -> Widget {
 // it's inert (the key propagates) when focus is elsewhere.
 //   widget_shortcut(search_box, "Enter", || run_search())
 widget_shortcut(widget: Widget, combo: string, cb: fn) {
-    shortcut_when(combo, || { return _focus_within(widget) }, cb)
+    shortcut_when(combo, || { return focus_within(widget) }, cb)
 }
 
 // ── toolbar: one Tab stop, arrow keys across it (toolkit-envy T9) ────
@@ -6984,7 +6988,7 @@ command_palette_highlighted(pp: ptr) -> ptr {
 _palette_key(pp: ptr, k: string) {
     p = pp as *Palette
     if command_palette_is_open(pp) == 0 { return }
-    if _focus_within(p.field) == 0 { return }
+    if focus_within(p.field) == 0 { return }
     if string.equals(k, "Down") == 1 {
         _palette_step(pp, 1)
         key_claim()
@@ -14176,7 +14180,7 @@ _datagrid_focus_left(gp: ptr) {
 _datagrid_editing_here(gp: ptr) -> int {
     g = gp as *DataGrid
     if g.edit_field == 0 { return 0 }
-    return _focus_within(g.edit_field)
+    return focus_within(g.edit_field)
 }
 
 // Tab in the editor: commit, and the cursor moves along the row by `dir`.

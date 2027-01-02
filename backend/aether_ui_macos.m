@@ -2172,6 +2172,17 @@ void aether_ui_focus_impl(int handle) {
     // NSTextField's editing first responder is its field editor, so focusing
     // an entry makes the WINDOW's firstResponder an NSTextView whose delegate
     // is the field. focused_widget() below resolves that back to the field.
+    // Words that can be selected but not written in (a richtext) have the focus
+    // through the window's field editor, and say NO to acceptsFirstResponder
+    // all the same: selectText: gives it to them. Nothing is left selected, as
+    // after a click; what is selected already, when they have the focus, stays.
+    if ([v isKindOfClass:[NSTextField class]] && [(NSTextField*)v isSelectable] && ![(NSTextField*)v isEditable]
+        && ![(NSTextField*)v refusesFirstResponder]) {
+        if ([(NSTextField*)v currentEditor]) return;
+        [(NSTextField*)v selectText:nil];
+        [[(NSTextField*)v currentEditor] setSelectedRange:NSMakeRange(0, 0)];
+        return;
+    }
     // A view that does not take the focus is not given it: AppKit let makeFirstResponder:
     // make a stack the first responder after set_focusable(h, 0) took that away, where the
     // other backends' focus() does nothing for a widget that cannot take it.

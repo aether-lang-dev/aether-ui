@@ -436,6 +436,7 @@ typedef struct {
     int rich;             // a richtext: a RichEdit, read only, its own size
     int rich_for, rich_h; // as tall as that when that wide, until written anew
     int rich_late;        // its words are still to be put in
+    int rich_no_focus;    // set_focusable(h, 0): a richtext takes the keyboard unless told not to
     int rich_tip;         // the link whose address is its tip now, from 1; 0: none
     COLORREF rich_ground, rich_ink;   // it is drawn with
 } Widget;
@@ -4925,6 +4926,7 @@ static int aeui_win32_fire_resolved(const char* combo) {
 void aether_ui_set_focusable_impl(int handle, int on) {
     Widget* w = widget_at(handle);
     if (!w || !w->hwnd) return;
+    w->rich_no_focus = !on;
     /* WS_TABSTOP is what makes a window reachable by Tab and focusable by
        SetFocus in a dialog-style chain. */
     LONG_PTR st = GetWindowLongPtrW(w->hwnd, GWL_STYLE);
@@ -4957,6 +4959,9 @@ void aether_ui_on_focus_change_impl(int handle, void* boxed_closure) {
 // both refuse such a widget, but SetFocus takes any window, so a stack that
 // set_focusable(stack, 0) had taken the keyboard from kept taking it.
 static int w32_focus_refused(const Widget* w) {
+    // A text by its kind, but its words are selected and copied: a click gives
+    // it the keyboard, and it is no Tab stop.
+    if (w->rich) return w->rich_no_focus;
     switch (w->kind) {
         case WK_VSTACK: case WK_HSTACK: case WK_ZSTACK: case WK_FORM:
         case WK_FORM_SECTION: case WK_NAVSTACK: case WK_WRAP: case WK_TEXT:

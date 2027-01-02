@@ -1,10 +1,12 @@
 // richtext_demo — a label with several kinds of words in it: richtext(wrap)
 // with span, span_color and span_link in its block. It wraps as one text and
 // is selected and copied as one. A link calls richtext_on_link, or opens. The
-// button writes the first one anew. Driven by tests/richtext_demo.
+// button writes the first one anew. F8 says where the keyboard focus is, by
+// focus_within: what an app's own Primary+C asks before it takes the key from
+// words that are selected. Driven by tests/richtext_demo.
 import ui (window, vstack, text, btn, bind_text, ui_state_s, ui_set_s, richtext,
     span, span_color, span_link, richtext_add, richtext_add_link, richtext_clear,
-    richtext_on_link, font_size, enable_test_server)
+    richtext_on_link, font_size, textarea, shortcut, focus_within, enable_test_server)
 import std.os (os_getenv)
 
 main() {
@@ -31,6 +33,13 @@ main() {
             richtext_on_link(only) callback |to: string| { ui_set_s(said, "followed: ${to}") }
             // No on_link: it opens.
             richtext(300) { span_link("The manual", "https://example.org/manual") }
+            notes = textarea("notes") callback |t: string| { }
+            shortcut("F8") callback {
+                where = "elsewhere"
+                if focus_within(note) == 1 { where = "the words" }
+                if focus_within(notes) == 1 { where = "the notes" }
+                ui_set_s(said, "focus: ${where}")
+            }
             bind_text(text(""), said)
             btn("Write it anew") callback {
                 richtext_clear(note)
