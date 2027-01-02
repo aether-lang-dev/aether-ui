@@ -1,0 +1,19 @@
+// spec_tabs_narrow.ae: tabs_demo with TABS_NARROW=1, five tabs with short
+// titles. A tab is as wide as its title needs, not the 130 or so that GTK's
+// theme gives each, which made these five 650 wide.
+import std.spec
+import uidriver
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    spec.describe(fw, "five short tabs") {
+        spec.it("fit a window 340 wide") callback {
+            tv = uidriver.widget_id_of("tabs", "")
+            spec.assert_gt(tv, 0, "the tabs")
+            wide = uidriver.widget_int_field_by_id(tv, "w")
+            spec.assert_true(wide > 0 && wide <= 340, "no wider than that: ${wide}")
+        }
+    }
+    return spec.run_summary(fw)
+}

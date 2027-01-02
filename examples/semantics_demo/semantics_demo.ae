@@ -2,8 +2,10 @@
 //
 // The to-do list, the slider and the field are only pictures: canvas_semantics
 // is what lets a test find "Walk" and tick it with no coordinates, and the
-// inspector list them, and VoiceOver read and work them on macOS. The button under the canvas is a real one, and is found
-// the same way.
+// inspector list them, VoiceOver (macOS) and Orca (GTK4) read and work them, and
+// the keyboard go from one to the next: Tab to the canvas, then the arrows,
+// Return and Space. The button under the canvas is a real one, and is found the
+// same way.
 import ui
 import ui (window, vstack, text, btn, set_text, canvas_create, canvas_widget, canvas_clear,
     canvas_fill_rect, canvas_fill_text, canvas_redraw, canvas_on_click, canvas_semantics, canvas_on_semantics, set_hidden, seal_widget, enable_test_server)

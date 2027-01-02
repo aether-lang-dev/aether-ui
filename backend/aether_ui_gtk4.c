@@ -1117,9 +1117,22 @@ static void aeui_canvas_area_snapshot(GtkWidget* w, GtkSnapshot* snap) {
     if (t) gtk_snapshot_append_texture(snap, t, &GRAPHENE_RECT_INIT(0, 0, width, height));
     else GTK_WIDGET_CLASS(aeui_canvas_area_parent_class)->snapshot(w, snap);
 }
+// What canvas_semantics says is there is the canvas's children (AeuiSem, below).
+static void aeui_sem_allocate_in(GtkWidget* w, double ox, double oy);
+static void aeui_sem_drop_in(GtkWidget* w);
+static void aeui_canvas_area_allocate(GtkWidget* w, int width, int height, int baseline) {
+    GTK_WIDGET_CLASS(aeui_canvas_area_parent_class)->size_allocate(w, width, height, baseline);
+    aeui_sem_allocate_in(w, 0, 0);
+}
+static void aeui_canvas_area_dispose(GObject* o) {
+    aeui_sem_drop_in(GTK_WIDGET(o));
+    G_OBJECT_CLASS(aeui_canvas_area_parent_class)->dispose(o);
+}
 static void aeui_canvas_area_class_init(AeuiCanvasAreaClass* k) {
     GTK_WIDGET_CLASS(k)->snapshot = aeui_canvas_area_snapshot;
     GTK_WIDGET_CLASS(k)->measure = aeui_canvas_area_measure;
+    GTK_WIDGET_CLASS(k)->size_allocate = aeui_canvas_area_allocate;
+    G_OBJECT_CLASS(k)->dispose = aeui_canvas_area_dispose;
 }
 static void aeui_canvas_area_init(AeuiCanvasArea* a) { (void)a; }
 
@@ -4179,6 +4192,8 @@ static void on_tabs_page_changed(GObject* stack, GParamSpec* pspec, gpointer dat
     }
 }
 
+static void aeui_overlay_css_once(void);
+
 int aether_ui_tabs_create(void* boxed_closure) {
     ensure_gtk_init();
     GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -4191,6 +4206,8 @@ int aether_ui_tabs_create(void* boxed_closure) {
 
     GtkWidget* switcher = gtk_stack_switcher_new();
     gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(switcher), GTK_STACK(stack));
+    aeui_overlay_css_once();
+    gtk_widget_add_css_class(switcher, "aui-tabs");
 
     gtk_box_append(GTK_BOX(box), switcher);
     gtk_box_append(GTK_BOX(box), stack);
@@ -5433,9 +5450,6 @@ void aether_ui_a11y_set_description_impl(int handle, const char* desc) {
                            g_strdup(desc), g_free);
 }
 
-// Not yet: what is drawn on a canvas is not given to GTK here.
-int aether_ui_canvas_semantics_impl(int canvas_id) { (void)canvas_id; return 0; }
-
 void aether_ui_a11y_announce_impl(int handle, const char* text) {
     GtkWidget* w = aether_ui_get_widget(handle);
     if (!w || !text) return;
@@ -6500,6 +6514,9 @@ static void aeui_overlay_css_once(void) {
         // tint, not a blur.
         ".aui-overlay-scrim-tint { background-color: rgba(245,245,250,0.35); }"
         ".aui-overlay-scrim-clear { background-color: transparent; }"
+        // A tab as wide as its title: GTK's theme has each at least 100 px and
+        // its padding, so that five short ones needed 650.
+        "stackswitcher.aui-tabs > button { min-width: 0; }"
         ".aui-toast {"
         "  background-color: rgba(30,30,30,0.92); color: white;"
         "  padding: 10px 18px; border-radius: 8px; margin: 24px;"
@@ -10089,6 +10106,567 @@ int aether_ui_canvas_create_impl(int width, int height) {
     return canvas_id;
 }
 
+/* ---------------------------------------------------------------------------
+ * What is drawn on a canvas, for a screen reader (ui.canvas_semantics).
+ *
+ * GTK tells AT-SPI of widgets, and of other things only from 4.10. So each
+ * entry is a widget, a child of the canvas where the entry is: it draws
+ * nothing, and the pointer and the keys go past it to the canvas. What can be
+ * done to it are the widget's actions, which AT-SPI lists and calls.
+ *
+ * What GTK has no way to say: before 4.10 a slider's numbers (they are in the
+ * description) and which entry has the keys; that a field holds a password
+ * (its words are not given out all the same).
+ * ------------------------------------------------------------------------- */
+#define AEUI_SEM_PACE 100      // ms, between two readings that follow a redraw
+
+typedef struct {
+    GtkWidget parent_instance;
+    int canvas_id;
+    char* id;
+    double x, y, w, h;         // points, from the canvas's top left
+    int takes;                 // AEUI_SEM_PRESS..., what is offered now
+    int live, focused;
+    GtkAccessibleRole role;
+    int ranged;
+    double low, high, now;
+    int st[7];
+    char *name, *about, *words, *said;
+} AeuiSem;
+typedef struct { GtkWidgetClass parent_class; } AeuiSemClass;
+
+static void aeui_sem_due(GtkWidget* canvas, int ms);
+static GPtrArray* aeui_sem_news = NULL;   // for the driver: what the system was told
+
+static int aeui_sem_does(AeuiSem* n, const char* action, const char* value) {
+    // The app may take the canvas away while it answers.
+    g_object_ref(n);
+    GtkWidget* cv = gtk_widget_get_ancestor(GTK_WIDGET(n), aeui_canvas_area_get_type());
+    if (cv) g_object_ref(cv);
+    int ok = aether_ui_semantics_act(n->canvas_id, n->id, action, value);
+    if (ok && cv && gtk_widget_get_parent(cv)) aeui_sem_due(cv, 0);
+    if (cv) g_object_unref(cv);
+    g_object_unref(n);
+    return ok;
+}
+
+// The actions by the names AT-SPI lists them under. GTK lists the last
+// installed first, and the first is what a reader does by default: press.
+static const struct { const char *name, *action; int bit; } AEUI_SEM_DOES[] = {
+    { "drawn.scroll-up", "scroll", AEUI_SEM_SCROLL }, { "drawn.scroll-down", "scroll", AEUI_SEM_SCROLL },
+    { "drawn.focus", "focus", AEUI_SEM_FOCUS }, { "drawn.show", "show", AEUI_SEM_SHOW },
+    { "drawn.decrease", "decrease", AEUI_SEM_DECREASE }, { "drawn.increase", "increase", AEUI_SEM_INCREASE },
+    { "drawn.collapse", "collapse", AEUI_SEM_COLLAPSE }, { "drawn.expand", "expand", AEUI_SEM_EXPAND },
+    { "drawn.press", "press", AEUI_SEM_PRESS } };
+#define AEUI_SEM_DOES_N ((int)G_N_ELEMENTS(AEUI_SEM_DOES))
+
+static gboolean aeui_sem_grab_focus(GtkWidget* w) {
+    AeuiSem* n = (AeuiSem*)w;
+    if (!(n->takes & AEUI_SEM_FOCUS)) return FALSE;
+    // The keys go to the canvas, and the app says which of its things has them.
+    GtkWidget* cv = gtk_widget_get_ancestor(w, aeui_canvas_area_get_type());
+    if (cv && !gtk_widget_has_focus(cv)) gtk_widget_grab_focus(cv);
+    return aeui_sem_does(n, "focus", "") != 0;
+}
+// Tab passes them by: the canvas is the stop.
+static gboolean aeui_sem_no_focus(GtkWidget* w, GtkDirectionType d) { (void)w; (void)d; return FALSE; }
+static void aeui_sem_action(GtkWidget* w, const char* name, GVariant* arg) {
+    (void)arg;
+    if (!strcmp(name, "drawn.focus")) { aeui_sem_grab_focus(w); return; }
+    for (int i = 0; i < AEUI_SEM_DOES_N; i++)
+        if (!strcmp(name, AEUI_SEM_DOES[i].name))
+            aeui_sem_does((AeuiSem*)w, AEUI_SEM_DOES[i].action, !strcmp(name, "drawn.scroll-up") ? "-" : "");
+}
+
+static void aeui_sem_measure(GtkWidget* w, GtkOrientation o, int for_size, int* min, int* nat, int* min_b, int* nat_b) {
+    (void)w; (void)o; (void)for_size;
+    *min = *nat = 0;
+    if (min_b) *min_b = -1;
+    if (nat_b) *nat_b = -1;
+}
+static void aeui_sem_allocate(GtkWidget* w, int width, int height, int baseline) {
+    (void)width; (void)height; (void)baseline;
+    aeui_sem_allocate_in(w, ((AeuiSem*)w)->x, ((AeuiSem*)w)->y);
+}
+static void aeui_sem_snapshot(GtkWidget* w, GtkSnapshot* snap) { (void)w; (void)snap; }
+static void aeui_sem_dispose(GObject* o) {
+    aeui_sem_drop_in(GTK_WIDGET(o));
+    G_OBJECT_CLASS(g_type_class_peek(GTK_TYPE_WIDGET))->dispose(o);
+}
+static void aeui_sem_finalize(GObject* o) {
+    AeuiSem* n = (AeuiSem*)o;
+    g_free(n->id); g_free(n->name); g_free(n->about); g_free(n->words); g_free(n->said);
+    G_OBJECT_CLASS(g_type_class_peek(GTK_TYPE_WIDGET))->finalize(o);
+}
+
+#if GTK_CHECK_VERSION(4, 10, 0)
+static GtkAccessibleInterface* aeui_sem_accessible_was = NULL;
+static gboolean aeui_sem_platform_state(GtkAccessible* a, GtkAccessiblePlatformState which) {
+    AeuiSem* n = (AeuiSem*)a;
+    if (which == GTK_ACCESSIBLE_PLATFORM_STATE_FOCUSED) return n->focused;
+    if (which == GTK_ACCESSIBLE_PLATFORM_STATE_FOCUSABLE) return (n->takes & AEUI_SEM_FOCUS) != 0;
+    return aeui_sem_accessible_was->get_platform_state(a, which);
+}
+static void aeui_sem_accessible_init(GtkAccessibleInterface* i) {
+    aeui_sem_accessible_was = g_type_interface_peek_parent(i);
+    i->get_platform_state = aeui_sem_platform_state;
+}
+static gboolean aeui_sem_set_number(GtkAccessibleRange* r, double v) {
+    AeuiSem* n = (AeuiSem*)r;
+    if (!(n->takes & AEUI_SEM_SET_VALUE)) return FALSE;
+    char t[G_ASCII_DTOSTR_BUF_SIZE];
+    return aeui_sem_does(n, "set_value", g_ascii_formatd(t, sizeof t, "%.15g", v)) != 0;
+}
+static void aeui_sem_range_face(GtkAccessibleRangeInterface* i) { i->set_current_value = aeui_sem_set_number; }
+G_DEFINE_TYPE_WITH_CODE(AeuiSem, aeui_sem, GTK_TYPE_WIDGET,
+                        G_IMPLEMENT_INTERFACE(GTK_TYPE_ACCESSIBLE, aeui_sem_accessible_init))
+#else
+G_DEFINE_TYPE(AeuiSem, aeui_sem, GTK_TYPE_WIDGET)
+#endif
+static void aeui_sem_class_init(AeuiSemClass* k) {
+    GtkWidgetClass* w = GTK_WIDGET_CLASS(k);
+    w->measure = aeui_sem_measure;
+    w->size_allocate = aeui_sem_allocate;
+    w->snapshot = aeui_sem_snapshot;
+    w->grab_focus = aeui_sem_grab_focus;
+    w->focus = aeui_sem_no_focus;
+    G_OBJECT_CLASS(k)->dispose = aeui_sem_dispose;
+    G_OBJECT_CLASS(k)->finalize = aeui_sem_finalize;
+    for (int i = 0; i < AEUI_SEM_DOES_N; i++)
+        gtk_widget_class_install_action(w, AEUI_SEM_DOES[i].name, NULL, aeui_sem_action);
+}
+static void aeui_sem_init(AeuiSem* n) {
+    for (int i = 0; i < 7; i++) n->st[i] = -2;
+    gtk_widget_set_can_target(GTK_WIDGET(n), FALSE);
+}
+
+// One with numbers is a type of its own: AT-SPI gives whatever has the
+// range interface a value, and a button's would be 0.
+typedef AeuiSem AeuiSemRange;
+typedef AeuiSemClass AeuiSemRangeClass;
+#if GTK_CHECK_VERSION(4, 10, 0)
+G_DEFINE_TYPE_WITH_CODE(AeuiSemRange, aeui_sem_range, aeui_sem_get_type(),
+                        G_IMPLEMENT_INTERFACE(GTK_TYPE_ACCESSIBLE_RANGE, aeui_sem_range_face))
+#else
+G_DEFINE_TYPE(AeuiSemRange, aeui_sem_range, aeui_sem_get_type())
+#endif
+static void aeui_sem_range_class_init(AeuiSemRangeClass* k) { (void)k; }
+static void aeui_sem_range_init(AeuiSemRange* n) { (void)n; }
+
+#define AEUI_IS_SEM(w) G_TYPE_CHECK_INSTANCE_TYPE((w), aeui_sem_get_type())
+
+static void aeui_sem_allocate_in(GtkWidget* w, double ox, double oy) {
+    for (GtkWidget* c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) {
+        if (!AEUI_IS_SEM(c)) continue;
+        AeuiSem* n = (AeuiSem*)c;
+        int x = (int)floor(n->x - ox + 0.5), y = (int)floor(n->y - oy + 0.5);
+        GtkAllocation a = { x, y, MAX(1, (int)floor(n->w + 0.5)), MAX(1, (int)floor(n->h + 0.5)) };
+        gtk_widget_measure(c, GTK_ORIENTATION_HORIZONTAL, -1, NULL, NULL, NULL, NULL);
+        gtk_widget_size_allocate(c, &a, -1);
+    }
+}
+static void aeui_sem_drop_in(GtkWidget* w) {
+    for (GtkWidget *c = gtk_widget_get_first_child(w), *next; c; c = next) {
+        next = gtk_widget_get_next_sibling(c);
+        if (AEUI_IS_SEM(c)) gtk_widget_unparent(c);
+    }
+}
+
+// What is kept with a canvas that says what is on it.
+typedef struct {
+    int canvas_id;
+    guint due;                 // the reading that is to come, 0 none
+    int read;                  // it has been read at least once
+    int busy;
+    GHashTable* by_id;         // id -> AeuiSem, each held
+} AeuiSemCanvas;
+static void aeui_sem_canvas_free(gpointer p) {
+    AeuiSemCanvas* k = p;
+    if (k->due) g_source_remove(k->due);
+    g_hash_table_destroy(k->by_id);
+    g_free(k);
+}
+static AeuiSemCanvas* aeui_sem_kept(GtkWidget* w) { return w ? g_object_get_data(G_OBJECT(w), "aeui-sem") : NULL; }
+
+// Whether there is anyone to tell. As Qt and Chromium do, the session is asked
+// (org.a11y.Status): the list is read and the widgets made only when it says
+// that a screen reader, or assistive technology at large, is on.
+// AETHER_UI_ACCESSIBILITY=1 says so for a tool that does not; the driver's
+// asking does too.
+static int aeui_sem_on = -1;
+static GDBusProxy* aeui_sem_status = NULL;
+static void aeui_sem_all_due(void) {
+    for (int i = 0; i < canvas_state_count; i++) {
+        GtkWidget* w = canvas_states[i].gone ? NULL : aether_ui_get_widget(canvas_states[i].widget_handle);
+        if (aeui_sem_kept(w)) aeui_sem_due(w, 0);
+    }
+}
+static void aeui_sem_status_look(void) {
+    const char* ask[] = { "IsEnabled", "ScreenReaderEnabled" };
+    int on = 0;
+    for (int i = 0; i < 2; i++) {
+        GVariant* v = g_dbus_proxy_get_cached_property(aeui_sem_status, ask[i]);
+        if (!v) continue;
+        if (g_variant_is_of_type(v, G_VARIANT_TYPE_BOOLEAN) && g_variant_get_boolean(v)) on = 1;
+        g_variant_unref(v);
+    }
+    if (on && aeui_sem_on != 1) { aeui_sem_on = 1; aeui_sem_all_due(); }
+}
+static void aeui_sem_status_changed(GDBusProxy* p, GParamSpec* s, gpointer u) { (void)p; (void)s; (void)u; aeui_sem_status_look(); }
+static void aeui_sem_status_props(GDBusProxy* p, GVariant* c, GStrv i, gpointer u) { (void)p; (void)c; (void)i; (void)u; aeui_sem_status_look(); }
+static void aeui_sem_status_ready(GObject* src, GAsyncResult* res, gpointer u) {
+    (void)src; (void)u;
+    aeui_sem_status = g_dbus_proxy_new_for_bus_finish(res, NULL);
+    if (!aeui_sem_status) return;      // no session bus: nobody to tell
+    g_signal_connect(aeui_sem_status, "g-properties-changed", G_CALLBACK(aeui_sem_status_props), NULL);
+    g_signal_connect(aeui_sem_status, "notify::g-name-owner", G_CALLBACK(aeui_sem_status_changed), NULL);
+    aeui_sem_status_look();
+}
+static void aeui_sem_ask_status(void) {
+    if (aeui_sem_on >= 0) return;
+    const char* e = getenv("AETHER_UI_ACCESSIBILITY");
+    aeui_sem_on = e && e[0] == '1';
+    if (aeui_sem_on) return;
+    g_dbus_proxy_new_for_bus(G_BUS_TYPE_SESSION, G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START,
+                             NULL, "org.a11y.Bus", "/org/a11y/bus", "org.a11y.Status", NULL,
+                             aeui_sem_status_ready, NULL);
+}
+
+static GtkAccessibleRole aeui_sem_role(const char* role) {
+    // Those the widgets' table has otherwise, or not at all.
+    if (!strcmp(role, "switch")) return GTK_ACCESSIBLE_ROLE_SWITCH;
+    if (!strcmp(role, "text")) return GTK_ACCESSIBLE_ROLE_LABEL;
+    if (!strcmp(role, "scroll")) return GTK_ACCESSIBLE_ROLE_GROUP;
+    for (size_t i = 0; i < sizeof(aeui_a11y_roles) / sizeof(aeui_a11y_roles[0]); i++)
+        if (!strcmp(role, aeui_a11y_roles[i].name)) return aeui_a11y_roles[i].role;
+    return GTK_ACCESSIBLE_ROLE_GROUP;
+}
+
+static int aeui_sem_keep(char** had, const char* now) {
+    if (g_strcmp0(*had, now) == 0) return 0;
+    g_free(*had);
+    *had = g_strdup(now);
+    return 1;
+}
+static void aeui_sem_tell(const char* what, const char* id) {
+    if (!aeui_sem_news) return;      // the driver has not asked
+    if (aeui_sem_news->len > 200) g_ptr_array_remove_index(aeui_sem_news, 0);
+    g_ptr_array_add(aeui_sem_news, g_strdup_printf("%s %s", what, id));
+}
+
+// One entry written to its widget; GTK tells the system what changed.
+static void aeui_sem_write(AeuiSem* n, const AeuiSemEntry* e, int isnew, int keys) {
+    GtkAccessible* a = GTK_ACCESSIBLE(n);
+    if (aeui_sem_keep(&n->name, e->name))
+        gtk_accessible_update_property(a, GTK_ACCESSIBLE_PROPERTY_LABEL, n->name, -1);
+    // What it holds, in words: a slider's beside its number, where GTK can say
+    // that; else before the description, the one place left for it.
+    int apart = 0;
+#if GTK_CHECK_VERSION(4, 10, 0)
+    apart = e->ranged;
+#endif
+    char* about = !apart && e->value[0] && strcmp(e->value, e->name)
+        ? g_strconcat(e->value, e->description[0] ? ". " : "", e->description, NULL) : g_strdup(e->description);
+    if (aeui_sem_keep(&n->about, about)) {
+        if (about[0]) gtk_accessible_update_property(a, GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, about, -1);
+        else gtk_accessible_reset_property(a, GTK_ACCESSIBLE_PROPERTY_DESCRIPTION);
+    }
+    g_free(about);
+    int other = aeui_sem_keep(&n->words, e->value);
+    if (e->ranged) {
+        if (isnew || n->low != e->low || n->high != e->high)
+            gtk_accessible_update_property(a, GTK_ACCESSIBLE_PROPERTY_VALUE_MIN, e->low, GTK_ACCESSIBLE_PROPERTY_VALUE_MAX, e->high, -1);
+        if (other && e->value[0]) gtk_accessible_update_property(a, GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT, e->value, -1);
+        if (isnew || n->now != e->now) {
+            gtk_accessible_update_property(a, GTK_ACCESSIBLE_PROPERTY_VALUE_NOW, e->now, -1);
+            other = 1;
+        }
+        n->low = e->low; n->high = e->high; n->now = e->now;
+    }
+
+    int st[7];
+    memcpy(st, e->states, sizeof st);
+    // A radio button is ticked or not, whichever word the app used.
+    if (st[AEUI_SEM_CHECKED] < 0 && n->role == GTK_ACCESSIBLE_ROLE_RADIO) st[AEUI_SEM_CHECKED] = st[AEUI_SEM_SELECTED] == 1;
+    for (int k = 0; k < 7; k++) {
+        if (st[k] == n->st[k]) continue;
+        int on = st[k] == 1, could = st[k] >= 0;
+        if (k == AEUI_SEM_DISABLED) gtk_accessible_update_state(a, GTK_ACCESSIBLE_STATE_DISABLED, on, -1);
+        if (k == AEUI_SEM_SELECTED) gtk_accessible_update_state(a, GTK_ACCESSIBLE_STATE_SELECTED, could ? on : GTK_ACCESSIBLE_VALUE_UNDEFINED, -1);
+        if (k == AEUI_SEM_EXPANDED) gtk_accessible_update_state(a, GTK_ACCESSIBLE_STATE_EXPANDED, could ? on : GTK_ACCESSIBLE_VALUE_UNDEFINED, -1);
+        if (k == AEUI_SEM_INVALID) gtk_accessible_update_state(a, GTK_ACCESSIBLE_STATE_INVALID, on ? GTK_ACCESSIBLE_INVALID_TRUE : GTK_ACCESSIBLE_INVALID_FALSE, -1);
+        if (k == AEUI_SEM_CHECKED) {
+            if (could) gtk_accessible_update_state(a, GTK_ACCESSIBLE_STATE_CHECKED,
+                st[k] == 2 ? GTK_ACCESSIBLE_TRISTATE_MIXED : on ? GTK_ACCESSIBLE_TRISTATE_TRUE : GTK_ACCESSIBLE_TRISTATE_FALSE, -1);
+            else gtk_accessible_reset_state(a, GTK_ACCESSIBLE_STATE_CHECKED);
+            if (!isnew) other = 1;
+        }
+        n->st[k] = st[k];
+    }
+    if (e->index >= 0 && e->count > 0)
+        gtk_accessible_update_relation(a, GTK_ACCESSIBLE_RELATION_POS_IN_SET, e->index + 1, GTK_ACCESSIBLE_RELATION_SET_SIZE, e->count, -1);
+
+    int shows = e->vw > 0 && e->vh > 0;
+    double x = shows ? e->vx : e->x, y = shows ? e->vy : e->y, w = shows ? e->vw : e->w, h = shows ? e->vh : e->h;
+    if (n->x != x || n->y != y || n->w != w || n->h != h) {
+        n->x = x; n->y = y; n->w = w; n->h = h;
+        gtk_widget_queue_allocate(GTK_WIDGET(n));
+    }
+    // Its own word is asked again when it is done: this is what is offered.
+    int takes = st[AEUI_SEM_DISABLED] == 1 ? 0 : shows ? e->actions : e->actions & AEUI_SEM_SHOW;
+    for (int i = 0; i < AEUI_SEM_DOES_N; i++)
+        if (isnew || ((takes ^ n->takes) & AEUI_SEM_DOES[i].bit))
+            gtk_widget_action_set_enabled(GTK_WIDGET(n), AEUI_SEM_DOES[i].name, (takes & AEUI_SEM_DOES[i].bit) != 0);
+    n->takes = takes;
+    n->live = e->live;
+    if (other && !isnew) aeui_sem_tell("changed", n->id);
+
+    int focused = keys && st[AEUI_SEM_FOCUSED] == 1;
+    if (focused != n->focused) {
+        n->focused = focused;
+#if GTK_CHECK_VERSION(4, 18, 0)
+        gtk_accessible_update_platform_state(a, GTK_ACCESSIBLE_PLATFORM_STATE_FOCUSED);
+#endif
+        if (focused) aeui_sem_tell("focused", n->id);
+    }
+}
+
+static void aeui_sem_scrolled(GtkWidget* canvas) { aeui_sem_due(canvas, AEUI_SEM_PACE); }
+
+// The app's list read again, and the widgets made to agree with it.
+static void aeui_sem_refresh(GtkWidget* cv) {
+    AeuiSemCanvas* k = aeui_sem_kept(cv);
+    if (!k || k->busy || aeui_sem_on != 1) return;
+    g_object_ref(cv);
+    k->busy = 1;
+    const AeuiSemEntry* all = NULL;
+    int n = aether_ui_semantics_read(k->canvas_id, &all);
+    k->busy = 0;
+    if (n < 0) n = 0;
+    int first = !k->read, keys = gtk_widget_has_focus(cv);
+    k->read = 1;
+    // What shows of the canvas is another matter when an area round it scrolls.
+    for (GtkWidget* up = gtk_widget_get_parent(cv); up; up = gtk_widget_get_parent(up)) {
+        if (!GTK_IS_SCROLLED_WINDOW(up)) continue;
+        GtkAdjustment* by[] = { gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(up)),
+                                gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(up)) };
+        for (int i = 0; i < 2; i++)
+            if (by[i] && !g_signal_handler_find(by[i], G_SIGNAL_MATCH_FUNC | G_SIGNAL_MATCH_DATA, 0, 0, NULL, aeui_sem_scrolled, cv))
+                g_signal_connect_object(by[i], "value-changed", G_CALLBACK(aeui_sem_scrolled), cv, G_CONNECT_SWAPPED);
+    }
+
+    GHashTable* have = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_object_unref);
+    AeuiSem** at = g_new0(AeuiSem*, n + 1);         // of each entry, NULL for one left out
+    char* isnew = g_new0(char, n + 1);
+    for (int i = 0; i < n; i++) {
+        const AeuiSemEntry* e = &all[i];
+        // One that is there and does not show, and that nothing can bring into
+        // view, is not there for anyone.
+        if ((e->vw <= 0 || e->vh <= 0) && !(e->actions & AEUI_SEM_SHOW)) continue;
+        char* key = g_strdup(e->id);
+        for (int again = 2; g_hash_table_contains(have, key); again++) {
+            g_free(key);
+            key = g_strdup_printf("%s\x01%d", e->id, again);
+        }
+        GtkAccessibleRole role = aeui_sem_role(e->role);
+        AeuiSem* had = g_hash_table_lookup(k->by_id, key);
+        if (had && had->role == role && had->ranged == e->ranged) at[i] = g_object_ref(had);
+        else {
+            at[i] = g_object_ref_sink(g_object_new(e->ranged ? aeui_sem_range_get_type() : aeui_sem_get_type(), "accessible-role", role, NULL));
+            at[i]->canvas_id = k->canvas_id;
+            at[i]->id = g_strdup(e->id);
+            at[i]->role = role;
+            at[i]->ranged = e->ranged;
+            isnew[i] = 1;
+        }
+        g_hash_table_insert(have, key, at[i]);
+    }
+    // Those that are gone, first: what was in them is held, and put where it is now.
+    GHashTableIter it;
+    gpointer key, was;
+    g_hash_table_iter_init(&it, k->by_id);
+    while (g_hash_table_iter_next(&it, &key, &was)) {
+        if (g_hash_table_lookup(have, key) == was) continue;
+        aeui_sem_tell("gone", ((AeuiSem*)was)->id);
+        if (gtk_widget_get_parent(was)) gtk_widget_unparent(was);
+    }
+    GtkWidget** last = g_new0(GtkWidget*, n + 2);   // the last put in each, the canvas's at n
+    GPtrArray* say = g_ptr_array_new();
+    for (int i = 0; i < n; i++) {
+        AeuiSem* s = at[i];
+        if (!s) continue;
+        int up = all[i].parent;
+        while (up >= 0 && !at[up]) up = all[up].parent;
+        GtkWidget *in = up >= 0 ? GTK_WIDGET(at[up]) : cv, *w = GTK_WIDGET(s), **after = &last[up >= 0 ? up : n];
+        aeui_sem_write(s, &all[i], isnew[i], keys);
+        if (gtk_widget_get_parent(w) != in) {
+            if (gtk_widget_get_parent(w)) gtk_widget_unparent(w);
+            gtk_widget_insert_after(w, in, *after);
+        } else if (gtk_widget_get_prev_sibling(w) != *after) gtk_widget_insert_after(w, in, *after);
+        *after = w;
+        int other = aeui_sem_keep(&s->said, all[i].value[0] ? all[i].value : all[i].name);
+        if (!first && s->live > 0 && s->said[0] && (isnew[i] || other)) g_ptr_array_add(say, g_strdup(s->said));
+    }
+    g_hash_table_destroy(k->by_id);
+    k->by_id = have;
+    g_free(at); g_free(isnew); g_free(last);
+    CanvasState* cs = get_canvas_state(k->canvas_id);
+    for (guint i = 0; i < say->len; i++) {
+        if (cs) aether_ui_a11y_announce_impl(cs->widget_handle, say->pdata[i]);
+        g_free(say->pdata[i]);
+    }
+    g_ptr_array_free(say, TRUE);
+    g_object_unref(cv);
+}
+
+static gboolean aeui_sem_now(gpointer w) {
+    AeuiSemCanvas* k = aeui_sem_kept(w);
+    if (k) { k->due = 0; aeui_sem_refresh(w); }
+    return G_SOURCE_REMOVE;
+}
+static void aeui_sem_due(GtkWidget* canvas, int ms) {
+    AeuiSemCanvas* k = aeui_sem_kept(canvas);
+    if (!k || aeui_sem_on != 1) return;
+    if (k->due) {
+        if (ms > 0) return;
+        g_source_remove(k->due);
+    }
+    k->due = ms > 0 ? g_timeout_add((guint)ms, aeui_sem_now, canvas) : g_idle_add(aeui_sem_now, canvas);
+}
+static void aeui_sem_redrawn(GtkWidget* w) { if (aeui_sem_on == 1) aeui_sem_due(w, AEUI_SEM_PACE); }
+static void aeui_sem_soon(GtkWidget* w) { aeui_sem_due(w, 0); }
+
+int aether_ui_canvas_semantics_impl(int canvas_id) {
+    CanvasState* cs = get_canvas_state(canvas_id);
+    GtkWidget* w = cs ? aether_ui_get_widget(cs->widget_handle) : NULL;
+    if (!w) return 0;
+    if (!aeui_sem_kept(w)) {
+        AeuiSemCanvas* k = g_new0(AeuiSemCanvas, 1);
+        k->canvas_id = canvas_id;
+        k->by_id = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_object_unref);
+        g_object_set_data_full(G_OBJECT(w), "aeui-sem", k, aeui_sem_canvas_free);
+        g_signal_connect(w, "map", G_CALLBACK(aeui_sem_soon), NULL);
+        g_signal_connect(w, "notify::has-focus", G_CALLBACK(aeui_sem_soon), NULL);
+    }
+    aeui_sem_ask_status();
+    aeui_sem_due(w, 0);
+    return 1;
+}
+
+// ── The driver's look at it: the widgets GTK tells the system of, from the
+// canvas down, and its actions called as AT-SPI calls them.
+
+static GtkWidget* aeui_sem_view(int canvas_id) {
+    CanvasState* cs = get_canvas_state(canvas_id);
+    GtkWidget* w = cs ? aether_ui_get_widget(cs->widget_handle) : NULL;
+    if (!aeui_sem_kept(w)) return NULL;
+    aeui_sem_on = 1;
+    if (!aeui_sem_news) aeui_sem_news = g_ptr_array_new_with_free_func(g_free);
+    aeui_sem_refresh(w);
+    return w;
+}
+static void aeui_sem_json(GString* o, const char* s) {
+    g_string_append_c(o, '"');
+    for (const unsigned char* p = (const unsigned char*)(s ? s : ""); *p; p++) {
+        if (*p == '"' || *p == '\\') g_string_append_printf(o, "\\%c", *p);
+        else if (*p < 32) g_string_append_printf(o, "\\u%04x", *p);
+        else g_string_append_c(o, (char)*p);
+    }
+    g_string_append_c(o, '"');
+}
+static const char* aeui_sem_role_name(GtkAccessibleRole role) {
+    if (role == GTK_ACCESSIBLE_ROLE_SWITCH) return "switch";
+    if (role == GTK_ACCESSIBLE_ROLE_LABEL) return "label";
+    for (size_t i = 0; i < sizeof(aeui_a11y_roles) / sizeof(aeui_a11y_roles[0]); i++)
+        if (aeui_a11y_roles[i].role == role) return aeui_a11y_roles[i].name;
+    return "?";
+}
+static void aeui_sem_list(GtkWidget* in, GtkWidget* cv, int cx, int cy, GString* o) {
+    for (GtkWidget* c = gtk_widget_get_first_child(in); c; c = gtk_widget_get_next_sibling(c)) {
+        if (!AEUI_IS_SEM(c)) continue;
+        AeuiSem* n = (AeuiSem*)c;
+        GtkAccessibleRole role = GTK_ACCESSIBLE_ROLE_NONE;
+        g_object_get(c, "accessible-role", &role, NULL);
+        graphene_rect_t at = GRAPHENE_RECT_INIT(0, 0, 0, 0);
+        if (!gtk_widget_compute_bounds(c, cv, &at)) at = GRAPHENE_RECT_INIT(0, 0, 0, 0);
+        // Its frame is its allocation: it has no ink for bounds to follow.
+        g_string_append(o, o->str[o->len - 1] == '[' ? "{" : ",{");
+        g_string_append(o, "\"about\":"); aeui_sem_json(o, n->about);
+        g_string_append(o, ",\"does\":[");
+        for (int i = AEUI_SEM_DOES_N - 1; i >= 0; i--)
+            if (n->takes & AEUI_SEM_DOES[i].bit) { if (o->str[o->len - 1] != '[') g_string_append_c(o, ','); aeui_sem_json(o, AEUI_SEM_DOES[i].name + 6); }
+        g_string_append_printf(o, "],\"enabled\":%s,\"expanded\":%s,\"focused\":%s,\"frame\":[%d,%d,%d,%d],\"id\":",
+            n->st[AEUI_SEM_DISABLED] == 1 ? "false" : "true", n->st[AEUI_SEM_EXPANDED] == 1 ? "true" : "false", n->focused ? "true" : "false",
+            cx + (int)at.origin.x, cy + (int)at.origin.y, (int)at.size.width, (int)at.size.height);
+        aeui_sem_json(o, n->id);
+        g_string_append(o, ",\"in\":"); aeui_sem_json(o, AEUI_IS_SEM(in) ? ((AeuiSem*)in)->id : "");
+        g_string_append(o, ",\"label\":"); aeui_sem_json(o, n->name);
+        if (n->ranged) g_string_append_printf(o, ",\"max\":%g,\"min\":%g", n->high, n->low);
+        g_string_append(o, ",\"role\":"); aeui_sem_json(o, aeui_sem_role_name(role));
+        if (n->ranged) { g_string_append(o, ",\"says\":"); aeui_sem_json(o, n->words); }
+        g_string_append_printf(o, ",\"selected\":%s", n->st[AEUI_SEM_SELECTED] == 1 ? "true" : "false");
+        if (n->ranged) g_string_append_printf(o, ",\"value\":%g", n->now);
+        else if (n->st[AEUI_SEM_CHECKED] >= 0) g_string_append_printf(o, ",\"value\":%d", n->st[AEUI_SEM_CHECKED]);
+        g_string_append_c(o, '}');
+        aeui_sem_list(c, cv, cx, cy, o);
+    }
+}
+static const char* aeui_sem_focus_in(GtkWidget* in) {
+    for (GtkWidget* c = gtk_widget_get_first_child(in); c; c = gtk_widget_get_next_sibling(c)) {
+        if (!AEUI_IS_SEM(c)) continue;
+        if (((AeuiSem*)c)->focused) return ((AeuiSem*)c)->id;
+        const char* deeper = aeui_sem_focus_in(c);
+        if (deeper[0]) return deeper;
+    }
+    return "";
+}
+static int hook_widget_rect(int handle, int* x, int* y, int* w, int* h);
+static char* hook_canvas_semantics_told(int canvas_id) {
+    GtkWidget* cv = aeui_sem_view(canvas_id);
+    if (!cv) return NULL;
+    int x = 0, y = 0, w = 0, h = 0;
+    hook_widget_rect(get_canvas_state(canvas_id)->widget_handle, &x, &y, &w, &h);
+    // Put where they are now, rather than at the next frame.
+    aeui_sem_allocate_in(cv, 0, 0);
+    GString* o = g_string_new(NULL);
+    g_string_append_printf(o, "{\"canvas\":%d,\"focus\":", canvas_id);
+    aeui_sem_json(o, aeui_sem_focus_in(cv));
+    g_string_append(o, ",\"given\":[");
+    aeui_sem_list(cv, cv, x, y, o);
+    g_string_append(o, "],\"told\":[");
+    for (guint i = 0; i < aeui_sem_news->len; i++) { if (i) g_string_append_c(o, ','); aeui_sem_json(o, aeui_sem_news->pdata[i]); }
+    g_string_append(o, "]}");
+    g_ptr_array_set_size(aeui_sem_news, 0);
+    char* out = strdup(o->str);
+    g_string_free(o, TRUE);
+    return out;
+}
+// 200, 404 when the system has nothing with that id, 409 when it does not
+// offer that.
+static int hook_canvas_semantics_work(int canvas_id, const char* id, const char* action, const char* value) {
+    GtkWidget* cv = aeui_sem_view(canvas_id);
+    AeuiSem* n = cv ? g_hash_table_lookup(aeui_sem_kept(cv)->by_id, id) : NULL;
+    if (!n) return 404;
+    if (!strcmp(action, "set_value")) {
+        if (!n->ranged || !(n->takes & AEUI_SEM_SET_VALUE)) return 409;
+        char* end = NULL;
+        double v = g_ascii_strtod(value ? value : "", &end);
+        if (!value || end == value) return 200;       // no number is no change
+#if GTK_CHECK_VERSION(4, 10, 0)
+        return aeui_sem_set_number((GtkAccessibleRange*)n, v) ? 200 : 409;
+#else
+        (void)v;
+        return 409;
+#endif
+    }
+    if (!strcmp(action, "focus")) return gtk_widget_grab_focus(GTK_WIDGET(n)) ? 200 : 409;
+    for (int i = 0; i < AEUI_SEM_DOES_N; i++)
+        if (!strcmp(action, AEUI_SEM_DOES[i].action) && (strcmp(action, "scroll") || (value && value[0] == '-') == (i == 0)))
+            return (n->takes & AEUI_SEM_DOES[i].bit) && gtk_widget_activate_action(GTK_WIDGET(n), AEUI_SEM_DOES[i].name, NULL) ? 200 : 409;
+    return 409;
+}
+
+
 
 /* ---------------------------------------------------------------------------
  * GPU surface (#92) -- GtkGLArea.
@@ -11598,6 +12176,7 @@ void aether_ui_canvas_redraw_impl(int canvas_id) {
             fprintf(stderr, "[redraw] id=%d count=%d\n", canvas_id, cs->count);
         GtkWidget* w = aether_ui_get_widget(cs->widget_handle);
         if (w) gtk_widget_queue_draw(w);
+        if (w) aeui_sem_redrawn(w);
     }
 }
 
@@ -15065,6 +15644,8 @@ static const AetherDriverHooks gtk4_driver_hooks = {
     .run_on_ui_thread     = hook_run_on_ui_thread,
     .frame_view_pixel     = hook_frame_view_pixel,
     .titlebar_hit         = hook_titlebar_hit,
+    .canvas_semantics_told = hook_canvas_semantics_told,
+    .canvas_semantics_work = hook_canvas_semantics_work,
     // Still NULL, each for its own reason:
     //
     //   dispatch_action  its own commit. Must be written BY VERB, never by

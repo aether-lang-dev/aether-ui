@@ -14,7 +14,24 @@ import std.os (os_getenv)
 import std.string
 
 
+// Five short titles in a window no wider than they need.
+narrow() {
+    window("narrow tabs", 240, 200) {
+        vstack(0) {
+            tabs() {
+                tab("All") { text("ALL") }
+                tab("On") { text("ON") }
+                tab("Off") { text("OFF") }
+                tab("New") { text("NEW") }
+                tab("Old") { text("OLD") }
+            }
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}
+
 main() {
+    if os_getenv("TABS_NARROW") != null { narrow(); return }
     status = NO_WIDGET
     tv = NO_WIDGET
     window("tabs demo", 460, 320) {

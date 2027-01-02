@@ -14,7 +14,7 @@ exports (
     DIST_FILL, DIST_FILL_EQUALLY,
     root_vstack, root_hstack,
     window, window_run, render_to, record, surface_diagnostics, flush_deferred,
-    register_deferred_flush, canvas_on_resize, canvas_semantics, canvas_on_semantics, canvas_semantics_told, canvas_on_click, canvas_on_right_click, canvas_on_double_click, canvas_on_move, canvas_on_key,
+    register_deferred_flush, canvas_on_resize, canvas_semantics, canvas_on_semantics, canvas_semantics_told, canvas_semantics_keys, canvas_semantics_at, canvas_on_click, canvas_on_right_click, canvas_on_double_click, canvas_on_move, canvas_on_key,
     canvas_on_key_release, canvas_on_text, canvas_on_release,
     canvas_on_right_press, canvas_on_right_release, canvas_pass_press, canvas_on_pointer_delta,
     canvas_capture_pointer, canvas_pointer_captured,
@@ -724,6 +724,7 @@ extern aether_ui_widget_rect_impl(handle: Widget, part: int) -> int
 extern aether_ui_overlay_open_impl(win_handle: int, content_handle: Widget,
                                    anchor: int, dx: int, dy: int, modal: int) -> int
 extern aether_ui_overlay_close_impl(overlay_handle: int)
+extern aether_ui_overlay_geom_impl(win_handle: int, handle: Widget, what: int) -> int
 extern aether_ui_place_impl(ax: int, ay: int, aw: int, ah: int, sw: int, sh: int,
                             bw: int, bh: int, side: int, align: int, gap: int,
                             align_offset: int, padding: int, flags: int, max_main: int,
@@ -1526,6 +1527,7 @@ canvas_on_click(cid: int, cb: fn) {
     kept = box_closure(cb)
     boxed = box_closure(|x: float, y: float| {
         p.to = 0
+        if _sem_all != null { _sem_pressed(cid, x, y) }
         _press_call(unbox_closure(kept), x, y)
     })
     aether_ui_canvas_on_click_impl(cid, boxed)
@@ -1576,6 +1578,7 @@ canvas_on_move(cid: int, cb: fn) {
 // key-name strings.
 canvas_on_key(cid: int, cb: fn) {
     boxed = box_closure(cb)
+    if _sem_keyed_has(cid) == 0 { _sem_keyed.push(cid) }   // its keys are its own: see canvas_semantics_keys
     aether_ui_canvas_on_key_impl(cid, boxed)
 }
 
@@ -1621,6 +1624,15 @@ canvas_waits_for_focus(cid: int) {
 }
 
 const SEM_ASK_LIST = 1
+// Of ui/semantics.ae's actions, by their bits.
+const SEM_PRESS = 1
+const SEM_INCREASE = 2
+const SEM_DECREASE = 4
+const SEM_FOCUS = 32
+const SEM_EXPAND = 64
+const SEM_COLLAPSE = 128
+const SEM_SHOW = 256
+const SEM_KEYED = 239          // what a key can do or go to: all but scroll and show
 const SEM_ASK_ACT = 2
 const SEM_ASK_FIND = 3
 when target.platform == "linux" || target.platform == "freebsd" { const SEM_UNMAPPED = 1 } else { const SEM_UNMAPPED = 0 }
@@ -1634,6 +1646,16 @@ struct SemCanvas {
     last: string         // the entries as they were last time, and how many
     frame: int           // times they have been others
     told: int            // whether the system's accessibility hears of them
+    keys: int            // whether the arrows go from one to the next: -1 never
+    at: string           // the one the keyboard is at, "" none
+    seen: int            // whether it came there by a key, and is shown to be
+    ring: int            // whether a ring is round it, and where:
+    ring_x: int
+    ring_y: int
+    ring_w: int
+    ring_h: int
+    sides: int[8]        // the overlays that are its sides
+    sides_n: int
 }
 
 var _sem_all: ptr = null
@@ -1652,6 +1674,7 @@ _sem_drop_gone() {
     for (i = list.size(_sem_all) - 1; i >= 0; i--) {
         s = list.list_get_raw(_sem_all, i) as *SemCanvas
         if aether_ui_canvas_get_widget(s.canvas) == NO_WIDGET {
+            _sem_ring_off(s)
             list.remove(_sem_all, i)
             heap.free(s)
         }
@@ -1686,8 +1709,9 @@ _sem_drop_gone() {
 // at again since. `value` is set_value's. Give it after the first.
 //
 // Who asks: the driver (GET /canvas/{id}/semantics, GET /find and POST
-// /canvas/{id}/semantics/action, docs/design/accessibility.md), and on macOS
-// the system's accessibility, so that VoiceOver reads each thing and works it.
+// /canvas/{id}/semantics/action, docs/design/accessibility.md), the keyboard
+// (canvas_semantics_keys), and on macOS and GTK4 the system's accessibility, so
+// that VoiceOver or Orca reads each thing and works it.
 // Once it has asked, it is told after a canvas_redraw what has changed: redraw
 // when what is said does, as when what is drawn does. Elsewhere a screen reader
 // is no wiser yet (canvas_semantics_told says 0), and a11y_label on
@@ -1706,6 +1730,11 @@ canvas_semantics(canvas: int, fill: @keep fn) {
         s.laid = 0
         s.last = ""
         s.frame = 0
+        s.keys = 0
+        s.at = ""
+        s.seen = 0
+        s.ring = 0
+        s.sides_n = 0
         _ = list.add(_sem_all, s as ptr)
     }
     s.fill = fill
@@ -1729,11 +1758,13 @@ _sem_system(canvas: int, id: string, action: string, value: string) {
     l = _sem_made(s)
     if string.length(action) == 0 {
         n = sem_list_all(l)
+        at = _sem_key_at(s, l)
         for (i = 0; i < n; i++) {
             listed, up, key, role, name, about, holds = sem_item_words(l, i)
             if listed == 1 {
                 aether_ui_semantics_entry(up, key, role, name, about, holds)
                 for (k = 0; k < 7; k++) { aether_ui_semantics_entry_state(k, sem_item_state(l, i, k)) }
+                if i == at { aether_ui_semantics_entry_state(0, 1) }
                 actions, live, index, count = sem_item_more(l, i)
                 if s.hears == 0 { actions = 0 }
                 aether_ui_semantics_entry_more(actions, live, index, count)
@@ -1750,6 +1781,8 @@ _sem_system(canvas: int, id: string, action: string, value: string) {
     status, _why = sem_list_act(l, id, action)
     sem_list_free(l)
     if status != 200 || s.hears == 0 { return }
+    // A reader that goes to one takes the keyboard's place with it.
+    if string.equals(action, "focus") == 1 { s.at = string.concat(id, "") }
     hear = s.hear
     call(hear, string.concat(id, ""), string.concat(action, ""), string.concat(value, ""))
     // After it: what it does may ask again.
@@ -1761,6 +1794,293 @@ canvas_on_semantics(canvas: int, hear: @keep fn) {
     if s == null { return }
     s.hear = hear
     s.hears = 1
+    _sem_keys_on(s)
+}
+
+// ── What is drawn on a canvas, by the keyboard ───────────────────────
+// A canvas whose things can be worked (canvas_on_semantics) is one Tab stop,
+// as a toolbar is. Down and Right go to the next thing that can be worked,
+// Up and Left to the one before, Home and End to the first and the last;
+// Return and Space press it, or open and close it. On one that steps (a
+// slider) Right and Left step it. The app is asked with the same actions as a
+// screen reader's: "focus" of one that takes it, "show" of one that is out of
+// view. Shift+arrow, or an arrow with a command key, is not taken.
+//
+// A ring is drawn round the one the keyboard is at, over the canvas, once a
+// key has gone there, and not for a click. canvas_semantics_at(cv) is its id,
+// "" for none: for an app that draws its own mark of it, which then says
+// canvas_semantics_keys(cv, 2).
+//
+// A canvas with its own canvas_on_key keeps its keys and none of this is done.
+// canvas_semantics_keys(cv, 0) leaves them alone too, for an app that hears
+// them another way (window_on_key), 1 puts it back.
+canvas_semantics_keys(canvas: int, how: int) {
+    s = _sem_of(canvas)
+    if s == null { return }
+    s.keys = if how == 0 { -1 } else { how }
+    if how != 1 { _sem_ring_off(s) }
+}
+
+canvas_semantics_at(canvas: int) -> string {
+    s = _sem_of(canvas)
+    if s == null { return "" }
+    if s.seen == 0 || _sem_keys_ours(s) == 0 { return "" }
+    return s.at
+}
+
+// The canvases with a canvas_on_key of their own.
+var _sem_keyed: int[] = []
+var _sem_tab_at: float = -1000.0     // when Tab was last pressed, in ms
+var _sem_keys_heard: int = 0
+
+_sem_keys_ours(s: *SemCanvas) -> int {
+    if s.keys < 0 || s.hears == 0 { return 0 }
+    return 1 - _sem_keyed_has(s.canvas)
+}
+
+_sem_keyed_has(canvas: int) -> int {
+    for (i = 0; i < _sem_keyed.len; i++) { if _sem_keyed[i] == canvas { return 1 } }
+    return 0
+}
+
+// Pressed with the pointer: the ring is for the keyboard and goes, and the
+// arrows go on from what was pressed.
+_sem_pressed(canvas: int, x: float, y: float) {
+    s = _sem_of(canvas)
+    if s == null { return }
+    if _sem_keys_ours(s) == 0 { return }
+    s.seen = 0
+    _sem_ring_off(s)
+    l = _sem_made(s)
+    for (i = sem_list_all(l) - 1; i >= 0; i--) {
+        _x, _y, _w, _h, vx, vy, vw, vh = sem_item_place(l, i)
+        if x >= vx && y >= vy && x < vx + vw && y < vy + vh && _sem_stop(l, i) != 0 {
+            _listed, _up, key, _role, _name, _about, _holds = sem_item_words(l, i)
+            s.at = string.concat(key, "")
+            break
+        }
+    }
+    sem_list_free(l)
+}
+
+_sem_keys_on(s: *SemCanvas) {
+    if _sem_keys_ours(s) == 0 { return }
+    cv = s.canvas
+    w = aether_ui_canvas_get_widget(cv)
+    set_focusable(w, 1)
+    if s.keys != 0 { return }
+    s.keys = 1
+    if _sem_keys_heard == 0 {
+        _sem_keys_heard = 1
+        window_on_key(|k: string, _m: int| {
+            if string.equals(k, "Tab") == 1 || string.equals(k, "ISO_Left_Tab") == 1 { _sem_tab_at = clock_now_ms() }
+        })
+    }
+    on_key(w, |k: string, m: int| { _sem_key(cv, k, m) })
+    _ = on_focus_change(w) callback |inside: int| { _sem_focus(cv, inside) }
+}
+
+// The one the keyboard is at, by its place in the list: where a key went last,
+// else the one the app says has it; -1 none.
+_sem_key_at(s: *SemCanvas, l: *SemList) -> int {
+    said = -1
+    for (i = 0; i < sem_list_all(l); i++) {
+        listed, _up, key, _role, _name, _about, _holds = sem_item_words(l, i)
+        if listed == 1 {
+            if string.length(s.at) > 0 && string.equals(key, s.at) == 1 && _sem_keys_ours(s) == 1 { return i }
+            if said < 0 && sem_item_state(l, i, 0) == 1 { said = i }
+        }
+    }
+    return said
+}
+
+// What can be worked of it, when a key may stop at it: 0 when not.
+_sem_stop(l: *SemList, i: int) -> int {
+    listed, _up, _key, _role, _name, _about, _holds = sem_item_words(l, i)
+    if listed == 0 || sem_item_state(l, i, 1) == 1 { return 0 }
+    actions, _live, _index, _count = sem_item_more(l, i)
+    if (actions & SEM_KEYED) == 0 { return 0 }
+    _x, _y, _w, _h, _vx, _vy, vw, vh = sem_item_place(l, i)
+    if (vw <= 0.0 || vh <= 0.0) && (actions & SEM_SHOW) == 0 { return 0 }
+    return actions
+}
+
+_sem_ask(s: *SemCanvas, id: string, action: string) {
+    hear = s.hear
+    call(hear, string.concat(id, ""), string.concat(action, ""), "")
+}
+
+_sem_key(canvas: int, key: string, mods: int) {
+    s = _sem_of(canvas)
+    if s == null || mods != 0 { return }
+    if _sem_keys_ours(s) == 0 { return }
+    l = _sem_made(s)
+    n = sem_list_all(l)
+    at = _sem_key_at(s, l)
+    takes = if at >= 0 { _sem_stop(l, at) } else { 0 }
+    id = ""
+    open = 0
+    if at >= 0 {
+        _listed, _up, had, _role, _name, _about, _holds = sem_item_words(l, at)
+        id = string.concat(had, "")
+        open = sem_item_state(l, at, 4)
+    }
+    // Something done to the one it is at.
+    action = ""
+    if takes != 0 {
+        if string.equals(key, "Return") == 1 || string.equals(key, "KP_Enter") == 1 || string.equals(key, "space") == 1 {
+            if (takes & SEM_PRESS) != 0 { action = "press" } else {
+                if open == 1 && (takes & SEM_COLLAPSE) != 0 { action = "collapse" }
+                if open != 1 && (takes & SEM_EXPAND) != 0 { action = "expand" }
+            }
+        }
+        if string.equals(key, "Right") == 1 && (takes & SEM_INCREASE) != 0 { action = "increase" }
+        if string.equals(key, "Left") == 1 && (takes & SEM_DECREASE) != 0 { action = "decrease" }
+    }
+    if string.length(action) > 0 {
+        sem_list_free(l)
+        key_claim()
+        s.seen = 1
+        _sem_ask(s, id, action)
+        _sem_key_shown(canvas)
+        return
+    }
+    // Or gone to another.
+    from = at
+    step = 0
+    if string.equals(key, "Down") == 1 || string.equals(key, "Right") == 1 { step = 1 }
+    if string.equals(key, "Up") == 1 || string.equals(key, "Left") == 1 { step = -1 }
+    if string.equals(key, "Home") == 1 { step = 1; from = -1 }
+    if string.equals(key, "End") == 1 { step = -1; from = n }
+    if step == 0 { sem_list_free(l); return }
+    if from < 0 && step < 0 { from = n }
+    to = from + step
+    while to >= 0 && to < n && _sem_stop(l, to) == 0 { to = to + step }
+    // At the end it stays, and is shown to be there.
+    if to < 0 || to >= n {
+        sem_list_free(l)
+        if at >= 0 { key_claim(); s.seen = 1; _sem_key_shown(canvas) }
+        return
+    }
+    key_claim()
+    _sem_go(s, l, to)
+    sem_list_free(l)
+    _sem_key_shown(canvas)
+}
+
+// The keyboard goes to the i-th.
+_sem_go(s: *SemCanvas, l: *SemList, i: int) {
+    _listed, _up, key, _role, _name, _about, _holds = sem_item_words(l, i)
+    actions, _live, _index, _count = sem_item_more(l, i)
+    _x, _y, w, h, _vx, _vy, vw, vh = sem_item_place(l, i)
+    s.at = string.concat(key, "")
+    s.seen = 1
+    id = s.at
+    if (actions & SEM_SHOW) != 0 && (vw < w || vh < h) { _sem_ask(s, id, "show") }
+    if (actions & SEM_FOCUS) != 0 { _sem_ask(s, id, "focus") }
+}
+
+// The keys came to the canvas, or left it.
+_sem_focus(canvas: int, inside: int) {
+    s = _sem_of(canvas)
+    if s == null { return }
+    if inside == 0 {
+        s.seen = 0
+        _sem_ring_off(s)
+        return
+    }
+    if _sem_keys_ours(s) == 0 { return }
+    if clock_now_ms() - _sem_tab_at > 500.0 { return }
+    _sem_tab_at = -1000.0
+    l = _sem_made(s)
+    n = sem_list_all(l)
+    to = _sem_key_at(s, l)
+    if to < 0 || _sem_stop(l, to) == 0 {
+        to = 0
+        while to < n && _sem_stop(l, to) == 0 { to = to + 1 }
+    }
+    if to < n { _sem_go(s, l, to) }
+    sem_list_free(l)
+    _sem_key_shown(canvas)
+}
+
+// Shown where it is now, and the system told. By the canvas's number: what the
+// app did may have taken it away.
+_sem_key_shown(canvas: int) {
+    _sem_drop_gone()
+    s = _sem_of(canvas)
+    if s == null { return }
+    _sem_ring_put(s)
+    aether_ui_canvas_redraw_impl(canvas)
+}
+
+_sem_ring_off(s: *SemCanvas) {
+    for (i = 0; i < s.sides_n; i++) { if s.sides[i] != 0 { dismiss_overlay(s.sides[i]) } }
+    s.sides_n = 0
+    s.ring = 0
+}
+
+// The canvas was drawn again: the thing may be somewhere else, or gone.
+_sem_ring_follow(canvas: int) {
+    s = _sem_of(canvas)
+    if s == null { return }
+    if s.ring != 0 { _sem_ring_put(s) }
+}
+
+// Over the canvas and not on it: what the app draws is the app's, and it does
+// not have to draw again for the keyboard to move. Blue with white inside it,
+// so that one of them shows on whatever is under it; and its four sides apart,
+// so that nothing lies over the thing itself.
+_sem_ring_put(s: *SemCanvas) {
+    x = 0
+    y = 0
+    wide = 0
+    high = 0
+    if s.seen != 0 && s.keys == 1 && _sem_keys_ours(s) == 1 {
+        l = _sem_made(s)
+        at = _sem_key_at(s, l)
+        if at >= 0 {
+            _x, _y, _w, _h, vx, vy, vw, vh = sem_item_place(l, at)
+            if vw > 0.0 && vh > 0.0 {
+                cv = aether_ui_canvas_get_widget(s.canvas)
+                win = widget_window(cv)
+                x = aether_ui_overlay_geom_impl(win, cv, 0) + vx as int - 3
+                y = aether_ui_overlay_geom_impl(win, cv, 1) + vy as int - 3
+                wide = vw as int + 6
+                high = vh as int + 6
+            }
+        }
+        sem_list_free(l)
+    }
+    if s.ring == 1 && x == s.ring_x && y == s.ring_y && wide == s.ring_w && high == s.ring_h { return }
+    _sem_ring_off(s)
+    if wide == 0 { return }
+    s.ring = 1
+    s.ring_x = x
+    s.ring_y = y
+    s.ring_w = wide
+    s.ring_h = high
+    win = widget_window(aether_ui_canvas_get_widget(s.canvas))
+    _sem_ring_side(s, win, x, y, wide, 2, 0)
+    _sem_ring_side(s, win, x, y + high - 2, wide, 2, 0)
+    _sem_ring_side(s, win, x, y + 2, 2, high - 4, 0)
+    _sem_ring_side(s, win, x + wide - 2, y + 2, 2, high - 4, 0)
+    _sem_ring_side(s, win, x + 2, y + 2, wide - 4, 1, 1)
+    _sem_ring_side(s, win, x + 2, y + high - 3, wide - 4, 1, 1)
+    _sem_ring_side(s, win, x + 2, y + 3, 1, high - 6, 1)
+    _sem_ring_side(s, win, x + wide - 3, y + 3, 1, high - 6, 1)
+}
+
+_sem_ring_side(s: *SemCanvas, win: int, x: int, y: int, w: int, h: int, white: int) {
+    if w < 1 || h < 1 { return }
+    b = vstack(null, 0)
+    aether_ui_set_width(b, w)
+    aether_ui_set_height(b, h)
+    if white == 1 { style_bg_color(b, 1.0, 1.0, 1.0, 1.0) } else { style_bg_color(b, 0.10, 0.45, 0.91, 1.0) }
+    _ = a11y_role(b, "none")
+    _ = click_through(b, 1)
+    s.sides[s.sides_n] = overlay(win, b, "top-start", x, y)
+    s.sides_n = s.sides_n + 1
 }
 
 // What is on it now, cut to what of the canvas shows.
@@ -1801,7 +2121,7 @@ _sem_asked(what: int, canvas: int, a: string, b: string, c: string) {
             s.frame = s.frame + 1
         }
         x, y, w, h = widget_rect(aether_ui_canvas_get_widget(canvas))
-        aether_ui_semantics_answer(200, "{\"canvas\":${canvas},\"frame\":${s.frame},\"told\":${s.told},\"at\":[${x},${y},${w},${h}],\"entries\":${now},\"errors\":${sem_list_errors(l)}}")
+        aether_ui_semantics_answer(200, "{\"canvas\":${canvas},\"frame\":${s.frame},\"told\":${s.told},\"key_at\":${sem_quoted(canvas_semantics_at(canvas))},\"at\":[${x},${y},${w},${h}],\"entries\":${now},\"errors\":${sem_list_errors(l)}}")
         sem_list_free(l)
         return
     }
@@ -14749,6 +15069,7 @@ canvas_clear(cid: int) {
 
 canvas_redraw(cid: int) {
     aether_ui_canvas_redraw_impl(cid)
+    if _sem_all != null { _sem_ring_follow(cid) }
 }
 
 // canvas_write_png — render the canvas command buffer to a PNG file off-

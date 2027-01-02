@@ -2591,6 +2591,9 @@ if [ "$SPEC_OK" -eq 1 ]; then
     UI_SPEC=tabs_demo/spec_tabs_demo \
     run_server_test "$(EX_BIN tabs_demo)" \
                     "$SCRIPT_DIR/tests/run_spec.sh" tabs_demo || FAIL=$((FAIL + 1))
+    TABS_NARROW=1 UI_SPEC=tabs_demo/spec_tabs_narrow \
+    run_server_test "$(EX_BIN tabs_demo)" \
+                    "$SCRIPT_DIR/tests/run_spec.sh" tabs_narrow || FAIL=$((FAIL + 1))
     UI_SPEC=tabsfill_demo/spec_tabsfill_demo \
     run_server_test "$(EX_BIN tabsfill_demo)" \
                     "$SCRIPT_DIR/tests/run_spec.sh" tabsfill_demo || FAIL=$((FAIL + 1))
@@ -2876,6 +2879,18 @@ if [ "$SPEC_OK" -eq 1 ]; then
     UI_SPEC=semantics_demo/spec_semantics_demo \
     run_server_test "$(EX_BIN semantics_demo)" \
                     "$SCRIPT_DIR/tests/run_spec.sh" semantics_demo || FAIL=$((FAIL + 1))
+    # As a screen reader gets it, over an accessibility bus of its own.
+    if [ "$PLATFORM" = linux ] && [ "$(uname -s)" = Linux ]; then
+        if command -v dbus-run-session >/dev/null 2>&1 && command -v xvfb-run >/dev/null 2>&1 \
+           && python3 -c 'import gi' 2>/dev/null; then
+            timeout 90 xvfb-run -a dbus-run-session -- python3 "$SCRIPT_DIR/tests/semantics_demo/real_reader_atspi.py" \
+                "$(EX_BIN semantics_demo)" > /tmp/ci_atspi.log 2>&1 \
+                && echo "  PASS: semantics_demo over AT-SPI" \
+                || { echo "  FAIL: semantics_demo over AT-SPI"; grep -E "ok |FAIL|Error" /tmp/ci_atspi.log; FAIL=$((FAIL + 1)); }
+        else
+            echo "  SKIP: semantics_demo over AT-SPI (needs dbus-run-session, xvfb-run and python3's gi)"
+        fi
+    fi
     # The inspector, which looks at another app: the same demo, on the next port.
     SEMANTICS_WRONG=1 AETHER_UI_TEST_PORT=$((PORT + 1)) $LAUNCH_PREFIX "$(EX_BIN semantics_demo)" \
         > /tmp/ci_inspected.app.log 2>&1 &

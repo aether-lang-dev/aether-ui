@@ -11531,12 +11531,25 @@ static void measure_subtree(HWND hwnd, int* out_w, int* out_h) {
         int ph = w->stack.padding_top + w->stack.padding_bottom;
         *out_w = total_w + w->margin_left + w->margin_right + (pw > 0 ? pw : 16);
         *out_h = total_h + w->margin_top + w->margin_bottom + (ph > 0 ? ph : 16);
+        // A width or a height it was given is its own, as on the others.
+        if (w->pref_width > 0 || w->pref_height > 0) {
+            int gw = 0, gh = 0;
+            measure_widget(w, &gw, &gh);
+            if (w->pref_width > 0) *out_w = gw + w->margin_left + w->margin_right;
+            if (w->pref_height > 0) *out_h = gh + w->margin_top + w->margin_bottom;
+        }
         return;
     }
     measure_widget(w, out_w, out_h);
     // Leaves get breathing room the win32 text extent doesn't include.
     *out_w += 12;
     *out_h += 8;
+}
+
+// Room for an overlay that asked for none; a size it was given is its size.
+static void w32_overlay_floor(const Widget* w, int* cw, int* ch) {
+    if (*cw < 40 && w->pref_width <= 0) *cw = 40;
+    if (*ch < 24 && w->pref_height <= 0) *ch = 24;
 }
 
 static LRESULT CALLBACK scrim_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -11764,8 +11777,7 @@ int aether_ui_overlay_geom_impl(int win_handle, int handle, int what) {
     if (what == 6 || what == 7) {
         int cw = 0, ch = 0;
         measure_subtree(w->hwnd, &cw, &ch);
-        if (cw < 40) cw = 40;
-        if (ch < 24) ch = 24;
+        w32_overlay_floor(w, &cw, &ch);
         return what == 6 ? cw : ch;
     }
     RECT r; GetWindowRect(w->hwnd, &r);
@@ -11850,8 +11862,7 @@ int aether_ui_overlay_open_impl(int win_handle, int content_handle,
     }
     int cw = 0, ch = 0;
     measure_subtree(content->hwnd, &cw, &ch);
-    if (cw < 40) cw = 40;
-    if (ch < 24) ch = 24;
+    w32_overlay_floor(content, &cw, &ch);
     if (cw > W) cw = W;
     if (ch > H) ch = H;
     int x, y;
@@ -18828,6 +18839,7 @@ static int w32_focus_move(int back) {
         w32_show_focus_cues();
         SetFocus(chain[next]);
         moved = 1;
+        w32_focus_poll();   // on_focus_change hears it before the next thing asked
     }
     free(chain);
     return moved;

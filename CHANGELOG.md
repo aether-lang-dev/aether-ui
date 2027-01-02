@@ -45,10 +45,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   value, state and place, and its actions, which come to `canvas_on_semantics`.
   An app that already says what it draws needs no change. `semantics_live` has a
   message read out when it appears or changes. `canvas_semantics_told` says
-  whether the system hears, which on GTK4, Windows, iOS and Android it does not
+  whether the system hears, which on Windows, iOS and Android it does not
   yet. A test sees what the system was given at
   `GET /canvas/{id}/semantics/system`, and has it work one with
   `uidriver.semantics_do_by_system`.
+- **Linux screen readers read and work it too** (GTK4): each thing drawn is there
+  on the accessibility bus with its name, role, value, state, place and actions.
+  It costs nothing until the desktop has accessibility on. An app that already
+  says what it draws needs no change.
+- **What is drawn on a canvas can be worked from the keyboard**, everywhere: a
+  canvas with a `canvas_on_semantics` is a Tab stop, the arrows, Home and End go
+  from one thing to the next, Return and Space press it, Right and Left step a
+  slider, and a ring shows where the keyboard is. A canvas with its own
+  `canvas_on_key` is left alone. `canvas_semantics_at(cv)` says which,
+  `canvas_semantics_keys(cv, how)` turns the ring or all of it off.
 - **A board of cards in columns**, `ui.board`: `board() callback |id, card, wide|
   { … }` fills a card, `board_column` and `board_cards` say which are where, and
   `on_drop(b) callback |id, column, before| { … }` hears where one was dragged,
@@ -1247,6 +1257,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A tab on GTK4 is as wide as its title**, not 130 or so whatever it says:
+  five short ones took 650. They still share the width they are given.
+- **Win32: an overlay keeps a width or a height it was given**, where it was
+  never under 40 by 24, and an empty one took no notice of it at all. And
+  `on_focus_change` hears at once when the driver moves the focus on.
 - **macOS and Win32: `focus(h)` and the driver's `/widget/{id}/focus` give a `richtext`
   the keyboard**, as a click does. They did nothing. Found by Grove.
 - **GTK4: wrapped text in a row is as tall as its lines.** It was measured at

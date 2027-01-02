@@ -118,10 +118,49 @@ keep up to date but the drawing: redraw when what is said changes, as when what
 is drawn does. What is scrolled away is listed, with an empty `visible`, and
 takes `show`. What is hidden, behind a dialog or only decoration is left out.
 
-The driver asks, and on macOS the system's accessibility does, so VoiceOver
-reads each thing and works it by the same actions. `canvas_semantics_told(cv)`
-is 1 where that is so; on GTK4, Windows, iOS and Android it is 0, and only the
-driver hears. On macOS:
+The driver asks, the keyboard does, and on macOS and GTK4 the system's
+accessibility, so VoiceOver or Orca reads each thing and works it by the same
+actions. `canvas_semantics_told(cv)` is 1 where the system hears; on Windows,
+iOS and Android it is 0.
+
+### By the keyboard
+
+A canvas with a `canvas_on_semantics` is one Tab stop, as a toolbar is.
+
+| Key | Does |
+|---|---|
+| Down, Right | goes to the next thing that can be worked |
+| Up, Left | goes to the one before |
+| Home, End | goes to the first, the last |
+| Return, Space | `press`; on one that only opens, `expand` or `collapse` |
+| Right, Left on one that steps | `increase`, `decrease` |
+
+What is disabled, or only to be read, is passed over. One that is out of view
+and takes `show` is shown first. One that takes `focus` is asked to, so a drawn
+field can have the keys. A blue ring is drawn over the canvas round the one the
+keyboard is at, from the first key until a press of the pointer or until the
+focus goes elsewhere.
+
+- `canvas_semantics_at(cv)` is the id of the one the keyboard is at, `""` for
+  none. It is the `focused` one to a screen reader, whatever the app says.
+- `canvas_semantics_keys(cv, 2)` leaves the ring out, for an app that draws its
+  own mark; `0` leaves the keys alone altogether; `1` is how it starts.
+- A canvas with its own `canvas_on_key` keeps its keys, and none of this is done.
+
+### On GTK4
+
+- Each thing is a widget of its own under the canvas, which draws nothing and
+  takes no pointer, and stays the same one for as long as its id does.
+- They are there only while the desktop has accessibility on
+  (`org.a11y.Status`), or `AETHER_UI_ACCESSIBILITY=1`, or a test asks, so an app
+  nobody listens to does no work for it.
+- Its actions are AT-SPI ones, `drawn.press` first. A slider is a range from
+  GTK 4.10; before, its number is in its description. Which one has the focus
+  is said from 4.10, and a change of it is told from 4.18.
+- GTK has no role for a password field, and answers a question about a point
+  with the canvas and not with what is drawn there.
+
+### On macOS
 
 - Each thing is an element of its own, whose parent is the canvas or the thing
   it is in, and it stays the same one for as long as its id does, so that
@@ -138,9 +177,9 @@ driver hears. On macOS:
 ## Driver surface (both servers)
 
 - `GET /canvas/{id}/semantics` →
-  `{"canvas":1,"frame":2,"at":[x,y,w,h],"entries":[…],"errors":[{"entry":3,"id":"…","problem":"used twice"}]}`.
+  `{"canvas":1,"frame":2,"key_at":"save","at":[x,y,w,h],"entries":[…],"errors":[{"entry":3,"id":"…","problem":"used twice"}]}`.
   `frame` goes up when the entries are others than the last time it was asked;
-  `at` is the canvas in its window.
+  `at` is the canvas in its window, and `key_at` the one the keyboard is at.
 - `POST /canvas/{id}/semantics/action?id=&do=&value=` → 200 the app was told;
   404 nothing has the id; 409 disabled, out of view, or it does not take it;
   400 no such action; 403 the canvas is sealed. With `&via=system` it is done by

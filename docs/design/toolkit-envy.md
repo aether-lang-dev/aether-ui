@@ -1909,7 +1909,8 @@ opened by mouse show no ring.
 
 **Ours.** Native controls already behave this way. It matters for what vg and
 `ui.chrome` draw themselves, and belongs with G1's semantics tree: the tree
-can carry how focus arrived as well as where it is.
+can carry how focus arrived as well as where it is. **Now so for what
+`canvas_semantics` lists**: the ring comes with a key and goes with a press.
 
 ## T9. Smaller things (landed)
 

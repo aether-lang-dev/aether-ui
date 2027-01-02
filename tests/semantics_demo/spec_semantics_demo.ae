@@ -33,6 +33,14 @@ is_given(id: string, what: string) -> bool {
     return string.contains(string.substring(rest, 0, string.index_of(rest, "}") + 1), what) != 0
 }
 announced() -> string { return uidriver.get_body("/widget/${uidriver.widget_id_of("canvas", "")}/a11y") }
+// The one marked as having the keyboard.
+key_at() -> string {
+    b = list_()
+    at = string.index_of(b, "\"key_at\":\"")
+    if at < 0 { return "?" }
+    rest = string.substring(b, at + 10, string.length(b))
+    return string.substring(rest, 0, string.index_of(rest, "\""))
+}
 act(id: string, action: string) -> int { return uidriver.semantics_do(1, id, action, "") }
 
 main() {
@@ -122,30 +130,42 @@ main() {
                 println("      (this backend does not give it to the system yet)")
             } else {
                 _ = given()
-                spec.assert_true(is_given("volume", "\"label\":\"Volume\",\"max\":100,\"min\":0,\"role\":\"AXSlider\""), "a slider")
-                spec.assert_true(is_given("volume", "\"says\":\"80 %\",\"selected\":false,\"value\":80"), "its number, and what it is called")
-                spec.assert_true(is_given("volume", "\"does\":[\"increment\",\"decrement\",\"value\"]"), "and what can be done")
-                spec.assert_true(is_given("task/Call", "\"in\":\"tasks\""), "a task is in the list")
-                spec.assert_true(is_given("task/Call", "\"role\":\"AXCheckBox\",\"selected\":false,\"value\":1"), "ticked")
-                spec.assert_true(is_given("task/Walk", "\"does\":[\"AXScrollToVisible\"]"), "one scrolled away can only be shown")
+                // macOS's words for it, or GTK's.
+                gtk = string.contains(given(), "\"AXSlider\"") == 0
+                if gtk {
+                    spec.assert_true(is_given("volume", "\"label\":\"Volume\",\"max\":100,\"min\":0,\"role\":\"slider\""), "a slider")
+                    spec.assert_true(is_given("volume", "\"says\":\"80 %\",\"selected\":false,\"value\":80"), "its number, and what it is called")
+                    spec.assert_true(is_given("volume", "\"does\":[\"increase\",\"decrease\"]"), "and what can be done")
+                    spec.assert_true(is_given("task/Call", "\"in\":\"tasks\""), "a task is in the list")
+                    spec.assert_true(is_given("task/Call", "\"role\":\"checkbox\",\"selected\":false,\"value\":1"), "ticked")
+                    spec.assert_true(is_given("task/Walk", "\"does\":[\"show\"]"), "one scrolled away can only be shown")
+                    spec.assert_true(is_given("secret", "\"about\":\"\"") && is_given("secret", "\"role\":\"textbox\""), "a password is not told")
+                } else {
+                    spec.assert_true(is_given("volume", "\"label\":\"Volume\",\"max\":100,\"min\":0,\"role\":\"AXSlider\""), "a slider")
+                    spec.assert_true(is_given("volume", "\"says\":\"80 %\",\"selected\":false,\"value\":80"), "its number, and what it is called")
+                    spec.assert_true(is_given("volume", "\"does\":[\"increment\",\"decrement\",\"value\"]"), "and what can be done")
+                    spec.assert_true(is_given("task/Call", "\"in\":\"tasks\""), "a task is in the list")
+                    spec.assert_true(is_given("task/Call", "\"role\":\"AXCheckBox\",\"selected\":false,\"value\":1"), "ticked")
+                    spec.assert_true(is_given("task/Walk", "\"does\":[\"AXScrollToVisible\"]"), "one scrolled away can only be shown")
+                    spec.assert_true(is_given("secret", "\"subrole\":\"AXSecureTextField\",\"value\":\"\""), "a password is one, and is not told")
+                }
                 spec.assert_eq(by_system("task/Walk", "press"), 409, "and not pressed")
-                spec.assert_true(is_given("secret", "\"subrole\":\"AXSecureTextField\",\"value\":\"\""), "a password is one, and is not told")
                 spec.assert_true(string.contains(given(), "hunter2") == 0, "nowhere")
                 // Where it is on the screen is where it is drawn in the window.
                 cx = uidriver.widget_int_field_by_id(uidriver.widget_id_of("canvas", ""), "x")
                 cy = uidriver.widget_int_field_by_id(uidriver.widget_id_of("canvas", ""), "y")
                 spec.assert_true(is_given("volume", "\"frame\":[${cx + 20},${cy + 146},200,16]"), "in its place")
-                spec.assert_true(is_given("volume", "\"hit\":\"volume\""), "and is what is found there")
+                if !gtk { spec.assert_true(is_given("volume", "\"hit\":\"volume\""), "and is what is found there") }
 
                 spec.assert_eq(by_system("task/Walk", "show"), 200, "shown")
-                spec.assert_true(is_given("task/Walk", "\"does\":[\"press\",\"AXScrollToVisible\"]"), "it can be pressed")
+                spec.assert_true(is_given("task/Walk", if gtk { "\"does\":[\"press\",\"show\"]" } else { "\"does\":[\"press\",\"AXScrollToVisible\"]" }), "it can be pressed")
                 sleep(300)
                 _ = given()
                 was = has("task/Walk", "\"checked\":true")
                 spec.assert_eq(by_system("task/Walk", "press"), 200, "and is")
                 spec.assert_true(has("task/Walk", "\"checked\":true") != was, "the app did it")
                 sleep(300)
-                spec.assert_true(string.contains(given(), "AXValueChanged task/Walk") != 0, "the system is told so")
+                spec.assert_true(string.contains(given(), if gtk { "changed task/Walk" } else { "AXValueChanged task/Walk" }) != 0, "the system is told so")
 
                 spec.assert_eq(by_system("volume", "set_value"), 200, "no number is no change")
                 spec.assert_eq(uidriver.semantics_do_by_system(1, "volume", "set_value", "70"), 200, "one is set")
@@ -179,6 +199,71 @@ main() {
                 spec.assert_str_eq(entry("message"), "", "it goes")
                 spec.assert_str_eq(announced(), said, "with nothing said")
             }
+        }
+
+        spec.it("goes from one to the next by the arrows, and works it by Return") callback {
+            cv = uidriver.widget_id_of("canvas", "")
+            uidriver.focus_widget(cv)
+            spec.assert_eq(uidriver.focused_widget(), cv, "one stop, which takes the keys")
+            spec.assert_str_eq(key_at(), "", "nothing is marked until a key is pressed")
+            uidriver.window_key("Home")
+            spec.assert_str_eq(key_at(), "task/Walk", "the first, which was shown")
+            was = has("task/Walk", "\"checked\":true")
+            uidriver.window_key("Return")
+            spec.assert_true(has("task/Walk", "\"checked\":true") != was, "Return presses it")
+            uidriver.window_key("space")
+            spec.assert_true(has("task/Walk", "\"checked\":true") == was, "and so does Space")
+            uidriver.window_key("Up")
+            spec.assert_str_eq(key_at(), "task/Walk", "there is none before it")
+            uidriver.window_key("Down")
+            spec.assert_str_eq(key_at(), "task/Write", "down to the next")
+            uidriver.window_key("Left")
+            spec.assert_str_eq(key_at(), "task/Walk", "left is back")
+            uidriver.window_key("End")
+            spec.assert_str_eq(key_at(), "secret", "the last, past the line that says nothing")
+            uidriver.window_key("Up")
+            spec.assert_str_eq(key_at(), "volume", "the slider")
+            _v = act("volume", "set_value")
+            _v = uidriver.semantics_do(1, "volume", "set_value", "50")
+            uidriver.window_key("Right")
+            spec.assert_true(has("volume", "\"now\":60"), "right steps it up")
+            uidriver.window_key("Left")
+            spec.assert_true(has("volume", "\"now\":50"), "and left down")
+            uidriver.window_key("Up")
+            spec.assert_str_eq(key_at(), "task/Call", "up goes on")
+            spec.assert_true(!has("task/Call", "\"visible\":[0,0,0,0]"), "and it is brought into view")
+            uidriver.press("button", "Lock the volume")
+            uidriver.focus_widget(cv)
+            uidriver.window_key("Down")
+            spec.assert_str_eq(key_at(), "secret", "what is disabled is passed over")
+            uidriver.press("button", "Lock the volume")
+        }
+
+        spec.it("puts its mark away at a press, and goes on from there") callback {
+            cv = uidriver.widget_id_of("canvas", "")
+            uidriver.focus_widget(cv)
+            uidriver.window_key("Home")
+            spec.assert_str_eq(key_at(), "task/Walk", "by a key")
+            drawn = uidriver.get_body("/widgets")
+            spec.assert_true(string.contains(drawn, "\"w\":206,\"h\":2,") != 0, "a ring is round it, 3 out and 2 thick")
+            uidriver.post_ok("/canvas/1/click?x=30&y=60", "a press on the second")
+            spec.assert_str_eq(key_at(), "", "by the pointer nothing is marked")
+            drawn = uidriver.get_body("/overlays")
+            spec.assert_true(string.contains(drawn, "\"live\":1") == 0, "and no ring is left")
+            uidriver.window_key("Down")
+            spec.assert_str_eq(key_at(), "task/Read", "the one after the one pressed")
+        }
+
+        spec.it("tells the system where the keyboard is, and forgets it elsewhere") callback {
+            cv = uidriver.widget_id_of("canvas", "")
+            uidriver.focus_widget(cv)
+            uidriver.window_key("Home")
+            uidriver.window_key("Down")
+            if string.contains(list_(), "\"told\":1") != 0 {
+                spec.assert_true(string.contains(given(), "\"focus\":\"task/Write\"") != 0, "a screen reader follows it")
+            }
+            uidriver.focus_move(0)
+            spec.assert_str_eq(key_at(), "", "the keys went on, and the mark with them")
         }
 
         spec.it("has nothing in view on a canvas that is hidden") callback {
