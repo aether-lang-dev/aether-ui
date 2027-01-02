@@ -1,0 +1,77 @@
+// spec_nowplaying_demo.ae -- what the app says is playing, and the media keys.
+// The system is not told and no key of the machine's is taken: the driver
+// says what the app said, and presses the keys.
+import std.spec
+import uidriver
+import std.string
+
+click(label: string) { uidriver.click_widget(uidriver.widget_id_by_text(label)) }
+label_is(want: string) {
+    for (i = 0; i < 40; i++) {
+        if uidriver.widget_id_by_text(want) > 0 { break }
+        sleep(50)
+    }
+    spec.assert_true(uidriver.widget_id_by_text(want) > 0, "the label says: ${want}")
+}
+now() -> string { return uidriver.get_body("/now_playing") }
+key(k: string) { uidriver.post_ok("/media_key?key=${k}", k) }
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "now playing over AetherUIDriver") {
+        spec.it("has nothing at first, and no key does anything") callback {
+            spec.assert_contains(now(), "\"shown\":false", "nothing shown")
+            spec.assert_contains(now(), "\"keys\":true", "though it listens")
+            spec.assert_eq(uidriver.post_status("/media_key?key=play"), 409, "nothing to play")
+            label_is("stopped")
+        }
+        spec.it("says what is playing") callback {
+            click("Begin")
+            label_is("Aria plays at 0")
+            b = now()
+            spec.assert_contains(b, "\"shown\":true,\"title\":\"Aria\",\"artist\":\"J. S. Bach\",\"album\":\"Goldberg Variations\"", "its words")
+            spec.assert_contains(b, "\"seconds\":185,\"position\":0,\"playing\":true", "its length, from the start")
+            spec.assert_true(string.contains(b, "\"picture\":0") == 0, "and its cover")
+        }
+        spec.it("goes to a place by the system's slider") callback {
+            key("seek&at=42.5")
+            label_is("Aria plays at 42")
+            spec.assert_contains(now(), "\"position\":42.5,\"playing\":true", "told of it")
+            key("seek&at=9999")
+            label_is("Aria plays at 185")
+            key("seek&at=-3")
+            label_is("Aria plays at 0")
+        }
+        spec.it("pauses and plays, and by the one key that is both") callback {
+            key("seek&at=30")
+            key("pause")
+            label_is("Aria is paused at 30")
+            spec.assert_contains(now(), "\"playing\":false", "told of it")
+            key("toggle")
+            label_is("Aria plays at 30")
+            key("toggle")
+            spec.assert_contains(now(), "\"playing\":false", "and back")
+        }
+        spec.it("goes to the next song and the one before") callback {
+            key("next")
+            label_is("Variation 1 plays at 0")
+            spec.assert_contains(now(), "\"title\":\"Variation 1\"", "the new one is shown")
+            spec.assert_contains(now(), "\"seconds\":66,\"position\":0", "at its start")
+            key("previous")
+            key("previous")
+            label_is("Variation 2 plays at 0")
+        }
+        spec.it("refuses a key there is not") callback {
+            spec.assert_eq(uidriver.post_status("/media_key?key=louder"), 400, "no such key")
+        }
+        spec.it("stops, and lets the keys go") callback {
+            key("stop")
+            label_is("stopped")
+            spec.assert_contains(now(), "\"shown\":false,\"title\":\"\"", "nothing shown")
+            spec.assert_eq(uidriver.post_status("/media_key?key=next"), 409, "not its keys now")
+        }
+    }
+    return spec.run_summary(fw)
+}

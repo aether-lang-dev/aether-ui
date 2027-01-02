@@ -1107,7 +1107,7 @@ The HTTP API exposes `/widgets` (list + filter), `/widget/{id}` (state),
 not closed, `mapped` that the OS has it on screen, so a window that came up
 differs from one `AETHER_UI_HEADLESS` only realized; `null` where a backend
 cannot tell), and what a
-headless app asked of the OS: `/opened_urls`, `/printed`, `/prompts`, and
+headless app asked of the OS: `/opened_urls`, `/printed`, `/now_playing`, `/prompts`, and
 `/prompts/answer?kind=&value=` to script a file dialog's answer. See the full
 reference and end-to-end examples in
 [`tests/test_driver.sh`](tests/test_driver.sh) (curl against every route)

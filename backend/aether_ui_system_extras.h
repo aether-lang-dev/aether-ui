@@ -150,6 +150,25 @@ void         aether_ui_menu_items_forget(int menu_handle);
 // open, in order. Not recorded outside headless: there the URL really opens.
 // ---------------------------------------------------------------------------
 void        aether_ui_opened_url_record(const char* url);
+// What is playing (aether_ui_now_playing and its three in aether_ui_backend.h),
+// as each backend is given it. aeui_media_show is called with what changed,
+// and answers 1 when the system shows it, 0 where there is nowhere for it.
+typedef struct {
+    const char *title, *artist, *album;     // never NULL
+    const unsigned char* png; int png_len;  // its picture, or NULL and 0
+    double seconds, position;
+    int playing, shown, keys;               // keys: the app hears the media keys
+} AeuiNowPlaying;
+#define AEUI_MEDIA_ITEM  0    // another thing is playing (or its words changed)
+#define AEUI_MEDIA_STATE 1    // started, stopped, or jumped
+#define AEUI_MEDIA_KEYS  2    // the app hears the keys now
+#define AEUI_MEDIA_CLEAR 3
+int aeui_media_show(const AeuiNowPlaying* now, int what);
+// A media key, from a backend (on the UI thread) or the driver: "toggle" too,
+// which is play or pause by what goes on. 1 when the app was told, 0 when it
+// does not listen or nothing is playing, -1 for a key not known.
+int aeui_media_key(const char* key, double at);
+const AeuiNowPlaying* aeui_media_now(void);
 // Printing (aether_ui_print_pdf_impl) under a test: a modal print dialog
 // would stop a spec, so a request is recorded, and the driver's GET
 // /printed lists them. aether_ui_print_records() is 1 under a test.

@@ -6080,6 +6080,9 @@ int aether_ui_open_with_impl(const char* path, const char* app) { (void)path; (v
 void aether_ui_keep_screen_on_impl(int on) { UIApplication.sharedApplication.idleTimerDisabled = on != 0; }
 int aether_ui_screen_kept_on_impl(void) { return UIApplication.sharedApplication.idleTimerDisabled; }
 
+// Nowhere for what is playing yet: iOS has MediaPlayer, as macOS.
+int aeui_media_show(const AeuiNowPlaying* now, int what) { (void)now; (void)what; return 0; }
+
 int aether_ui_battery_impl(int* plugged_in) {
     UIDevice* d = UIDevice.currentDevice;
     d.batteryMonitoringEnabled = YES;

@@ -11101,6 +11101,9 @@ void aether_ui_keep_screen_on_impl(int on) {
 }
 int aether_ui_screen_kept_on_impl(void) { return g_keep_on; }
 
+// Nowhere for what is playing yet: Windows has the SystemMediaTransportControls.
+int aeui_media_show(const AeuiNowPlaying* now, int what) { (void)now; (void)what; return 0; }
+
 int aether_ui_battery_impl(int* plugged_in) {
     SYSTEM_POWER_STATUS st;
     *plugged_in = 1;

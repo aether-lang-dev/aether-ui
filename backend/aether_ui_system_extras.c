@@ -2825,6 +2825,91 @@ int aether_ui_plugged_in(void) {
     return plugged;
 }
 
+// What is playing (see the headers).
+static AeuiNowPlaying g_media = { "", "", "", NULL, 0, 0, 0, 0, 0, 0 };
+static void* g_media_boxed = NULL;
+
+const AeuiNowPlaying* aeui_media_now(void) { return &g_media; }
+
+static void media_forget(void) {
+    if (g_media.title[0]) free((void*)g_media.title);
+    if (g_media.artist[0]) free((void*)g_media.artist);
+    if (g_media.album[0]) free((void*)g_media.album);
+    free((void*)g_media.png);
+    g_media.title = g_media.artist = g_media.album = "";
+    g_media.png = NULL;
+    g_media.png_len = 0;
+}
+static const char* media_words(const char* s) {
+    char* c = s && s[0] ? aeui_copy_str(s) : NULL;
+    return c ? c : "";
+}
+// Seconds as they can be shown: a length or a place that is no number, or is
+// before the start, is none.
+static double media_seconds(double s) { return s > 0 && s < 1e9 ? s : 0; }
+static int media_tell(int what) { return aether_ui_print_records() ? 1 : aeui_media_show(&g_media, what); }
+
+int aether_ui_now_playing(const char* title, const char* artist, const char* album,
+                          const void* png, int png_len, double seconds) {
+    AeuiNowPlaying was = g_media;
+    g_media.title = media_words(title);
+    g_media.artist = media_words(artist);
+    g_media.album = media_words(album);
+    g_media.png = NULL;
+    g_media.png_len = 0;
+    if (png && png_len > 8 && memcmp(png, "\x89PNG\r\n\x1a\n", 8) == 0) {
+        unsigned char* copy = (unsigned char*)malloc((size_t)png_len);
+        if (copy) {
+            memcpy(copy, png, (size_t)png_len);
+            g_media.png = copy;
+            g_media.png_len = png_len;
+        }
+    }
+    g_media.seconds = media_seconds(seconds);
+    g_media.position = 0;
+    g_media.shown = 1;
+    // (last: the words given may be those it had)
+    AeuiNowPlaying now = g_media;
+    g_media = was;
+    media_forget();
+    g_media = now;
+    return media_tell(AEUI_MEDIA_ITEM);
+}
+
+void aether_ui_now_playing_state(int playing, double position) {
+    g_media.playing = playing != 0;
+    g_media.position = media_seconds(position);
+    if (g_media.shown) media_tell(AEUI_MEDIA_STATE);
+}
+
+void aether_ui_now_playing_clear(void) {
+    int was = g_media.shown;
+    media_forget();
+    g_media.seconds = g_media.position = 0;
+    g_media.playing = g_media.shown = 0;
+    if (was) media_tell(AEUI_MEDIA_CLEAR);
+}
+
+void aether_ui_on_media_key(void* boxed) {
+    g_media_boxed = boxed;
+    g_media.keys = boxed != NULL;
+    if (g_media.shown) media_tell(AEUI_MEDIA_KEYS);
+}
+
+int aeui_media_key(const char* key, double at) {
+    static const char* const known[] = { "play", "pause", "stop", "next", "previous", "seek" };
+    if (key && strcmp(key, "toggle") == 0) key = g_media.playing ? "pause" : "play";
+    int k = 0;
+    while (key && k < 6 && strcmp(key, known[k]) != 0) k++;
+    if (!key || k == 6) return -1;
+    AeClosureLocal* c = (AeClosureLocal*)g_media_boxed;
+    if (!g_media.shown || !c || !c->fn) return 0;
+    at = k == 5 ? media_seconds(at) : 0;
+    if (k == 5 && g_media.seconds > 0 && at > g_media.seconds) at = g_media.seconds;
+    ((void (*)(void*, const char*, double))c->fn)(c->env, known[k], at);
+    return 1;
+}
+
 static const char* const g_haptic_names[] = { "tap", "selection", "success", "warning", "error" };
 #define HAPTIC_LOG 16
 static int g_haptic_log[HAPTIC_LOG], g_haptic_count = 0;

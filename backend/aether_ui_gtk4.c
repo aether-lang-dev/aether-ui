@@ -6316,6 +6316,9 @@ static int aeui_power_read(const char* name, const char* file, char* out, int si
 #include <sys/types.h>
 #include <sys/sysctl.h>
 #endif
+// Nowhere for what is playing yet: a Linux desktop has MPRIS, over D-Bus.
+int aeui_media_show(const AeuiNowPlaying* now, int what) { (void)now; (void)what; return 0; }
+
 int aether_ui_battery_impl(int* plugged_in) {
     *plugged_in = 1;
 #ifdef __linux__

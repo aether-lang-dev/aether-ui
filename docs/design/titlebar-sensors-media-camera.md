@@ -37,6 +37,10 @@ put aside. The desktops have none.
 
 ## Media keys and Now Playing (`sona`)
 
+Done on macOS (`examples/nowplaying_demo`), with "stop" as a key too, and
+"seek" with its place in seconds. Elsewhere `now_playing` answers 0 so far.
+What was proposed:
+
 `now_playing(title, artist, album, art_png, seconds)`, `now_playing_state(playing,
 position)`, `on_media_key(cb)` ("play", "pause", "next", "previous", "seek"),
 `now_playing_clear()`. MediaPlayer on macOS and iOS, MPRIS over D-Bus on Linux
@@ -56,4 +60,5 @@ never a real one.
 
 ## Order
 
-The title bar is done. Then the sensors, then media keys. The camera last; only one app wants it.
+The title bar is done, and media keys on macOS. Then the sensors, then media
+keys elsewhere. The camera last; only one app wants it.

@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **What an app is playing, and the media keys.** `now_playing(title, artist,
+  album, cover, seconds)` and `now_playing_state(playing, position)` show it in
+  Control Centre; `on_media_key() callback |key: string, at: float| { … }`
+  hears "play", "pause", "stop", "next", "previous" and "seek"; and
+  `now_playing_clear()` lets them go. macOS so far: elsewhere `now_playing`
+  answers 0. In a spec the system is not told: `GET /now_playing`, `POST
+  /media_key?key=seek&at=12.5`. Asked for by the Moi apps, for Sona.
 - **SVG files: more of what they say is drawn** (`load_svg`, `load_svg_into`,
   the `icon` of a picture). Style sheets with `g.k > rect`, `rect:first-child`,
   `[data-a="1"]`, `:not(…)` and `!important`; a sheet or a `style` attribute

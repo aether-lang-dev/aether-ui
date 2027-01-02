@@ -1,0 +1,92 @@
+// What an app plays, shown by the system (Control Centre on macOS), and the
+// media keys. It makes no sound: a song here is a name, a length and a place.
+//
+//   AetherUIDriver: set AETHER_UI_TEST_PORT to arm the HTTP test server
+//   (9222). GET /now_playing says what the app said is playing;
+//   POST /media_key?key=next presses a key. Under it the system is not told.
+
+import ui
+import ui (window, vstack, hstack, text, btn, bind_text, ui_state_s, ui_set_s, enable_test_server,
+    now_playing, now_playing_state, now_playing_clear, on_media_key, clock_now_ms)
+import std.fs
+import std.string
+import std.os (os_getenv)
+
+const SONGS[] = ["Aria", "Variation 1", "Variation 2"]
+const LENGTHS[] = [185.0, 66.0, 97.0]
+const COUNT = 3
+
+struct Player {
+    song: int
+    playing: int
+    from: float        // seconds in, when it was last started, stopped or moved
+    at: float          // and the clock then, in ms
+    line: int
+}
+
+var me: *Player = null
+
+place() -> float {
+    if me.playing == 0 { return me.from }
+    return me.from + (clock_now_ms() - me.at) / 1000.0
+}
+
+// Plays or not, from `seconds` in: the app's own, and the system told.
+set_to(playing: int, seconds: float) {
+    me.playing = playing
+    me.from = seconds
+    me.at = clock_now_ms()
+    now_playing_state(playing, seconds)
+    how = if playing == 1 { "plays" } else { "is paused" }
+    ui_set_s(me.line, "${SONGS[me.song]} ${how} at ${seconds as int}")
+}
+
+begin(song: int) {
+    me.song = (song + COUNT) % COUNT
+    cover, _err = fs.read_bytes("examples/imagefill_demo/swatch.png")
+    shown = now_playing(SONGS[me.song], "J. S. Bach", "Goldberg Variations", cover, LENGTHS[me.song])
+    if shown == 0 { println("the system has nowhere to show it") }
+    set_to(1, 0.0)
+}
+
+stop() {
+    me.playing = 0
+    me.from = 0.0
+    now_playing_clear()
+    ui_set_s(me.line, "stopped")
+}
+
+pressed(key: string, at: float) {
+    match key {
+        "play" -> set_to(1, place())
+        "pause" -> set_to(0, place())
+        "stop" -> stop()
+        "next" -> begin(me.song + 1)
+        "previous" -> begin(me.song - 1)
+        "seek" -> set_to(me.playing, at)
+        _ -> println("no such key: ${key}")
+    }
+}
+
+main() {
+    me = heap.new(Player)
+    me.song = 0
+    me.playing = 0
+    me.from = 0.0
+    me.at = 0.0
+    me.line = ui_state_s("stopped")
+    on_media_key() callback |key: string, at: float| { pressed(key, at) }
+    window("Now Playing", 420, 160) {
+        vstack(8) {
+            bind_text(text(""), me.line)
+            hstack(8) {
+                btn("Begin") callback { begin(0) }
+                btn("Play") callback { pressed("play", 0.0) }
+                btn("Pause") callback { pressed("pause", 0.0) }
+                btn("Next") callback { pressed("next", 0.0) }
+                btn("Stop") callback { stop() }
+            }
+        }
+        if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }
+    }
+}

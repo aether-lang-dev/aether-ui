@@ -2762,6 +2762,36 @@ static void handle_request_inner(AeuiReply* out,
             }
         }
 
+    // --- /now_playing, /media_key ---
+    // GET /now_playing → what the app says is playing: {"shown":bool,"title",
+    // "artist","album","picture":bytes of it,"seconds","position","playing":
+    // bool,"keys":bool, whether it listens for the media keys}.
+    // POST /media_key?key=play|pause|stop|next|previous|toggle, or
+    // key=seek&at=SECONDS → as if it was pressed. 409 when nothing is playing
+    // or the app does not listen.
+    } else if (method == 0 && strcmp(path, "/now_playing") == 0) {
+        const AeuiNowPlaying* now = aeui_media_now();
+        size_t cap = (strlen(now->title) + strlen(now->artist) + strlen(now->album)) * 6 + 256;
+        char* body = (char*)malloc(cap);
+        size_t pos = (size_t)snprintf(body, cap, "{\"shown\":%s,\"title\":", now->shown ? "true" : "false");
+        pos = json_put_str(body, pos, now->title);
+        pos += (size_t)snprintf(body + pos, cap - pos, ",\"artist\":");
+        pos = json_put_str(body, pos, now->artist);
+        pos += (size_t)snprintf(body + pos, cap - pos, ",\"album\":");
+        pos = json_put_str(body, pos, now->album);
+        snprintf(body + pos, cap - pos, ",\"picture\":%d,\"seconds\":%.10g,\"position\":%.10g,\"playing\":%s,\"keys\":%s}",
+                 now->png_len, now->seconds, now->position, now->playing ? "true" : "false", now->keys ? "true" : "false");
+        send_http(out, 200, "OK", "application/json", body);
+        free(body);
+    } else if (method == 1 && strncmp(path, "/media_key?", 11) == 0) {
+        char key[16] = "", at[32] = "0";
+        query_param_decoded(path, "key", key, sizeof(key), 1);
+        query_param_decoded(path, "at", at, sizeof(at), 1);
+        int told = aeui_media_key(key, atof(at));
+        if (told < 0) send_http(out, 400, "Bad Request", "text/plain", "key=play, pause, stop, next, previous, toggle or seek (with at=SECONDS)");
+        else if (!told) send_http(out, 409, "Conflict", "text/plain", "nothing is playing, or the app does not listen for the keys");
+        else send_http(out, 200, "OK", "application/json", "{\"ok\":true}");
+
     // --- /opened_urls ---
     // GET /opened_urls → every URL the app passed to open_url while headless,
     // in order. Headless open_url records instead of launching a browser

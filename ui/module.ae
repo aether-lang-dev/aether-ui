@@ -115,6 +115,7 @@ exports (
     edge_insets, content_inset, width, height, style_width, style_height, distribution, alignment,
     fill_width, fill_height, margin, margin_of,
     keep_screen_on, screen_kept_on, battery_level, plugged_in, haptic,
+    now_playing, now_playing_state, now_playing_clear, on_media_key,
     alert, clipboard_write, clipboard_read, clipboard_write_files, clipboard_read_files, clipboard_cut_files, clipboard_files_cut, clipboard_read_png, clipboard_write_png, reveal, open_url, print_pdf, open_file, save_file,
     open_file_types, open_files, save_file_types,
     pick_folder,
@@ -630,6 +631,10 @@ extern aether_ui_screen_kept_on() -> int
 extern aether_ui_battery_level() -> int
 extern aether_ui_plugged_in() -> int
 extern aether_ui_haptic(kind: string) -> int
+extern aether_ui_now_playing(title: string, artist: string, album: string, png: ptr, png_len: int, seconds: float) -> int
+extern aether_ui_now_playing_state(playing: int, position: float)
+extern aether_ui_now_playing_clear()
+extern aether_ui_on_media_key(boxed_closure: ptr)
 extern aether_ui_clipboard_read_impl() -> string @heap
 extern aether_ui_clipboard_write_files(joined: string) -> int
 extern aether_ui_clipboard_read_files() -> string @heap
@@ -7733,6 +7738,40 @@ plugged_in() -> int { return aether_ui_plugged_in() }
 // something ended. 1 when the platform was asked, 0 where nothing can be
 // felt (Linux, Windows, an iPad), so say it on the screen as well.
 haptic(kind: string) -> int { return aether_ui_haptic(kind) }
+
+// What the app is playing, where the system shows that (Control Centre and the
+// lock screen on macOS), and the media keys: the keyboard's, a headset's, and
+// the buttons the system shows beside it.
+//
+//   on_media_key() callback |key: string, at: float| {
+//       if string.equals(key, "play") == 1 { play() }
+//       if string.equals(key, "seek") == 1 { go_to(at) }
+//   }
+//   now_playing("Aria", "Glenn Gould", "Goldberg Variations", cover, 185.0)
+//   now_playing_state(1, 0.0)
+//
+// now_playing is for each new song, at its start: its length in seconds (0.0
+// for a stream), and its cover as a PNG's bytes, string.bytes("") for none. It
+// answers 1 when the system shows it, 0 where there is nowhere for it: macOS
+// has it so far, the others not yet.
+//
+// now_playing_state(playing, position) goes with every start, pause and jump,
+// the keys' own too; the system counts the seconds on by itself. An app that
+// has stopped for good says now_playing_clear(), and the keys go to the next
+// program that wants them.
+//
+// The keys: "play", "pause", "stop", "next", "previous", and "seek" with `at`
+// the seconds to go to (0.0 for the rest). They come while something is
+// playing or paused; a key that is both play and pause comes as the one it
+// means. In a spec the system is not told and no key is taken: GET
+// /now_playing says what the app said, POST /media_key?key=seek&at=12.5
+// presses one.
+now_playing(title: string, artist: string, album: string, cover: byte[], seconds: float) -> int {
+    return aether_ui_now_playing(title, artist, album, cover, cover.len, seconds)
+}
+now_playing_state(playing: int, position: float) { aether_ui_now_playing_state(playing, position) }
+now_playing_clear() { aether_ui_now_playing_clear() }
+on_media_key(cb: fn) { aether_ui_on_media_key(box_closure(cb)) }
 
 // Read the clipboard's text, "" when it holds none. Pairs with
 // clipboard_write.

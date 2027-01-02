@@ -908,6 +908,31 @@ void aether_ui_battery_pretend(int level, int plugged_in);   // level -2: the re
 int  aether_ui_haptic(const char* kind);                      // 0 too for a kind not known
 // The last haptics asked for, oldest first, "tap,success"; a malloc'd string.
 char* aether_ui_haptics_log(void);
+
+// ---------------------------------------------------------------------------
+// What the app is playing, as the system shows it (macOS: Control Centre and
+// the lock screen), and the media keys: the keyboard's, a headset's, the
+// system's own buttons. Shared (aether_ui_system_extras.c); each backend has
+// one function behind them, aeui_media_show in aether_ui_system_extras.h.
+// Under a test (headless, or the driver armed) the system is not told and no
+// key is taken: they are remembered, for GET /now_playing and POST /media_key.
+// ---------------------------------------------------------------------------
+
+// A song, film or the like begins, at its start; `seconds` is its length, 0
+// for one not known, and `png` its picture, NULL for none. 1 when it is
+// shown, 0 where the system has nowhere for it.
+int  aether_ui_now_playing(const char* title, const char* artist, const char* album,
+                           const void* png, int png_len, double seconds);
+// Whether it plays, and how many seconds in it is: at each start, pause, stop
+// and jump. The system counts on by itself from there.
+void aether_ui_now_playing_state(int playing, double position);
+// Nothing is playing any more; the keys go back to whoever else wants them.
+void aether_ui_now_playing_clear(void);
+// |key: string, at: float| for "play", "pause", "stop", "next", "previous"
+// and "seek" (to `at` seconds; 0 for the others). Taken while something is
+// shown. A key that is both is the one it means now.
+void aether_ui_on_media_key(void* boxed_closure);
+
 /* The system's print dialog for a PDF file (its job named `title`): 1 when
  * it was asked for, 0 when it could not be. Under a test (headless, or with
  * the driver armed) it is recorded instead (GET /printed), never shown. */

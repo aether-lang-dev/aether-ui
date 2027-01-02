@@ -6930,6 +6930,93 @@ void aether_ui_keep_screen_on_impl(int on) {
 }
 int aether_ui_screen_kept_on_impl(void) { return g_keep_on != nil; }
 
+// What is playing, in Control Centre, and the media keys. MediaPlayer is
+// loaded when an app first plays something, so no other links or loads it:
+// its classes and names are looked up, and the header gives only the types.
+#import <MediaPlayer/MediaPlayer.h>
+
+static void* aeui_media_lib(void) {
+    static void* lib = NULL;
+    if (!lib) lib = dlopen("/System/Library/Frameworks/MediaPlayer.framework/MediaPlayer", RTLD_LAZY);
+    return lib;
+}
+// A name of MediaPlayer's, by its symbol.
+static NSString* aeui_media_name(const char* symbol) {
+    void* at = dlsym(aeui_media_lib(), symbol);
+    return at ? *(__unsafe_unretained NSString**)at : nil;
+}
+
+static NSMutableDictionary<NSString*, id>* g_media_info = nil;
+static NSMutableArray<NSArray*>* g_media_targets = nil;   // [command, its target]
+
+static void aeui_media_put(const char* symbol, id value) {
+    NSString* name = aeui_media_name(symbol);
+    if (name) g_media_info[name] = value;
+}
+
+static void aeui_media_take(MPRemoteCommand* c, NSString* key) {
+    if (!c) return;
+    c.enabled = YES;
+    id target = [c addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent* e) {
+        double at = [key isEqualToString:@"seek"] ? ((MPChangePlaybackPositionCommandEvent*)e).positionTime : 0;
+        // The system waits for the answer: the app is told after it.
+        dispatch_async(dispatch_get_main_queue(), ^{ aeui_media_key(key.UTF8String, at); });
+        return MPRemoteCommandHandlerStatusSuccess;
+    }];
+    [g_media_targets addObject:@[c, target]];
+}
+
+static void aeui_media_keys(int on) {
+    if (on == (g_media_targets != nil)) return;
+    if (!on) {
+        for (NSArray* t in g_media_targets) [(MPRemoteCommand*)t[0] removeTarget:t[1]];
+        g_media_targets = nil;
+        return;
+    }
+    g_media_targets = [NSMutableArray new];
+    MPRemoteCommandCenter* all = [NSClassFromString(@"MPRemoteCommandCenter") sharedCommandCenter];
+    aeui_media_take(all.playCommand, @"play");
+    aeui_media_take(all.pauseCommand, @"pause");
+    aeui_media_take(all.togglePlayPauseCommand, @"toggle");
+    aeui_media_take(all.stopCommand, @"stop");
+    aeui_media_take(all.nextTrackCommand, @"next");
+    aeui_media_take(all.previousTrackCommand, @"previous");
+    aeui_media_take(all.changePlaybackPositionCommand, @"seek");
+}
+
+int aeui_media_show(const AeuiNowPlaying* now, int what) {
+    if (!aeui_media_lib()) return 0;
+    MPNowPlayingInfoCenter* centre = [NSClassFromString(@"MPNowPlayingInfoCenter") defaultCenter];
+    if (!centre) return 0;
+    if (what == AEUI_MEDIA_CLEAR) {
+        aeui_media_keys(0);
+        g_media_info = nil;
+        centre.nowPlayingInfo = nil;
+        centre.playbackState = MPNowPlayingPlaybackStateStopped;
+        return 1;
+    }
+    if (what == AEUI_MEDIA_ITEM) {
+        g_media_info = [NSMutableDictionary new];
+        aeui_media_put("MPMediaItemPropertyTitle", @(now->title) ?: @"");
+        if (now->artist[0]) aeui_media_put("MPMediaItemPropertyArtist", @(now->artist) ?: @"");
+        if (now->album[0]) aeui_media_put("MPMediaItemPropertyAlbumTitle", @(now->album) ?: @"");
+        if (now->seconds > 0) aeui_media_put("MPMediaItemPropertyPlaybackDuration", @(now->seconds));
+        NSImage* art = now->png ? [[NSImage alloc] initWithData:[NSData dataWithBytes:now->png length:(NSUInteger)now->png_len]] : nil;
+        if (art && art.size.width > 0) {
+            // (asked for on a thread of the system's own)
+            id pic = [[NSClassFromString(@"MPMediaItemArtwork") alloc] initWithBoundsSize:art.size
+                                                                         requestHandler:^NSImage*(CGSize size) { (void)size; return art; }];
+            if (pic) aeui_media_put("MPMediaItemPropertyArtwork", pic);
+        }
+    }
+    aeui_media_put("MPNowPlayingInfoPropertyElapsedPlaybackTime", @(now->position));
+    aeui_media_put("MPNowPlayingInfoPropertyPlaybackRate", @(now->playing ? 1.0 : 0.0));
+    centre.nowPlayingInfo = g_media_info;
+    centre.playbackState = now->playing ? MPNowPlayingPlaybackStatePlaying : MPNowPlayingPlaybackStatePaused;
+    aeui_media_keys(now->keys);
+    return 1;
+}
+
 // IOKit's power sources. AppKit has IOKit loaded, and looking the three
 // functions up there spares every app that links aether-ui a framework more.
 int aether_ui_battery_impl(int* plugged_in) {

@@ -6616,6 +6616,9 @@ static void aeui_battery_run(void* arg) {
     }
     aeui_unframe(env);
 }
+// Nowhere for what is playing yet: Android has the MediaSession.
+int aeui_media_show(const AeuiNowPlaying* now, int what) { (void)now; (void)what; return 0; }
+
 int aether_ui_battery_impl(int* plugged_in) {
     AeuiBattery b = { -1, 1 };
     aeui_android_run_sync(aeui_battery_run, &b);
