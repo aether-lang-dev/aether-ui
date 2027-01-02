@@ -1496,6 +1496,40 @@ int aether_ui_text_wrapped_create(const char* text, int wrap_width_px) {
     if ([link isKindOfClass:[NSString class]]) aether_ui_richtext_follow(handle_for_view(self), [(NSString*)link intValue]);
     return YES;
 }
+// A link pointed at says where it leads: a tip over each line of it, unless
+// the label has a tip of its own.
+- (void)aeuiTips {
+    if (self.toolTip.length) return;
+    [self removeAllToolTips];
+    int h = handle_for_view(self), any = 0;
+    for (int i = 0; i < aether_ui_richtext_count(h) && !any; i++) any = aether_ui_richtext_link(h, i)[0] != 0;
+    if (!any) return;
+    NSAttributedString* all = self.attributedStringValue;
+    NSRect in = [self.cell titleRectForBounds:self.bounds];
+    NSTextStorage* st = [[NSTextStorage alloc] initWithAttributedString:all];
+    NSLayoutManager* lm = [[NSLayoutManager alloc] init];
+    NSTextContainer* box = [[NSTextContainer alloc] initWithSize:NSMakeSize(in.size.width, CGFLOAT_MAX)];
+    box.lineFragmentPadding = 2;   // a text field's own
+    [lm addTextContainer:box];
+    [st addLayoutManager:lm];
+    [all enumerateAttribute:NSLinkAttributeName inRange:NSMakeRange(0, all.length) options:0
+                 usingBlock:^(id link, NSRange r, BOOL* stop) {
+        (void)stop;
+        if (![link isKindOfClass:[NSString class]]) return;
+        NSRange g = [lm glyphRangeForCharacterRange:r actualCharacterRange:NULL];
+        [lm enumerateEnclosingRectsForGlyphRange:g withinSelectedGlyphRange:NSMakeRange(NSNotFound, 0)
+                                 inTextContainer:box usingBlock:^(NSRect at, BOOL* halt) {
+            (void)halt;
+            [self addToolTipRect:NSOffsetRect(at, in.origin.x, in.origin.y) owner:self
+                        userData:(void*)(intptr_t)[(NSString*)link intValue]];
+        }];
+    }];
+}
+- (NSString*)view:(NSView*)v stringForToolTip:(NSToolTipTag)tag point:(NSPoint)p userData:(void*)data {
+    (void)v; (void)tag; (void)p;
+    return [NSString stringWithUTF8String:aether_ui_richtext_link(handle_for_view(self), (int)(intptr_t)data)] ?: @"";
+}
+- (void)layout { [super layout]; [self aeuiTips]; }
 @end
 
 int aether_ui_richtext_create(int wrap_px) {
@@ -1544,6 +1578,7 @@ void aether_ui_richtext_render_impl(int handle) {
     }
     [l setAttributedStringValue:all];
     [l invalidateIntrinsicContentSize];
+    [l setNeedsLayout:YES];
 }
 
 static void aeui_button_retitle(NSButton* btn);   // below, beside configure_button

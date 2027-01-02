@@ -7,8 +7,9 @@ paragraph long enough to be broken over a few lines.
 - two
   - and [the web](https://example.org/x)
 - [x] done
+- an item that is itself long enough to be broken over two or three lines, and no more than that however it is measured
 
-> Quoted, and fainter.
+> Quoted, and fainter. A bar stands beside it, as tall as all of its lines, however many of them there turn out to be.
 
 ```sh
 ./build.sh examples/markdown_demo/markdown_demo.ae

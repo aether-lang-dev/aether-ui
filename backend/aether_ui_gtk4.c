@@ -996,7 +996,13 @@ void aether_ui_richtext_render_impl(int handle) {
     for (int i = 0; i < aether_ui_richtext_count(handle); i++) {
         int st = aether_ui_richtext_style(handle, i), rgb = aether_ui_richtext_rgb(handle, i);
         int link = aether_ui_richtext_link(handle, i)[0] != 0;
-        if (link) g_string_append_printf(m, "<a href=\"%d\">", i);
+        if (link) {   // pointed at, it says where it leads
+            char* to = g_markup_escape_text(aether_ui_richtext_link(handle, i), -1);
+            char* tip = g_markup_escape_text(to, -1);   // the tip is markup too
+            g_string_append_printf(m, "<a href=\"%d\" title=\"%s\">", i, tip);
+            g_free(tip);
+            g_free(to);
+        }
         g_string_append(m, "<span");
         if (st & AETHER_UI_SPAN_BOLD) g_string_append(m, " weight=\"bold\"");
         if (st & AETHER_UI_SPAN_ITALIC) g_string_append(m, " style=\"italic\"");
@@ -1916,6 +1922,11 @@ static void aeui_flex_layout_measure(GtkLayoutManager* lm, GtkWidget* widget,
         int cmin = 0, cnat = 0;
         int cfor = (orientation == self->orient)
             ? aeui_child_cross(c, self->orient, child_for) : child_for;
+        // A label that wraps is as wide as was asked. Measured for no width in
+        // particular, as a row's height is, it is as tall as one letter a line.
+        if (orientation == GTK_ORIENTATION_VERTICAL && cfor < 0
+            && g_object_get_data(G_OBJECT(c), "aeui-wrap-label"))
+            gtk_widget_get_size_request(c, &cfor, NULL);
         gtk_widget_measure(c, orientation, cfor, &cmin, &cnat, NULL, NULL);
         min_sum += cmin;
         nat_sum += cnat;

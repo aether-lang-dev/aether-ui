@@ -15,8 +15,12 @@ import android.text.Layout;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.TextPaint;
+import android.text.style.ClickableSpan;
+import android.text.style.ForegroundColorSpan;
 import android.text.style.MetricAffectingSpan;
+import android.text.style.URLSpan;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.TextView;
 
 final class AetherText extends TextView {
@@ -57,6 +61,32 @@ final class AetherText extends TextView {
         setGravity(rotation != 0 ? Gravity.CENTER : baseGravity);
         setText(getText().toString());
         invalidate();
+    }
+
+    static final int EV_LINK = 32;   // AEUI_EV_LINK: a = the span's number
+
+    /** A richtext's link: tapped, it is native code that says what becomes of it. */
+    private static final class Link extends ClickableSpan {
+        private final int handle, span;
+        private final boolean inked;
+        Link(int handle, int span, boolean inked) { this.handle = handle; this.span = span; this.inked = inked; }
+        @Override public void onClick(View v) { AetherActivity.nativeEvent(handle, EV_LINK, span, 0, null); }
+        @Override public void updateDrawState(TextPaint p) {
+            if (!inked) p.setColor(p.linkColor);   // else the span's own colour
+            p.setUnderlineText(true);
+        }
+    }
+
+    /** Native code's call (aether_ui_richtext_render_impl). */
+    void rich(Spanned words, int handle) {
+        SpannableString s = new SpannableString(words);
+        for (URLSpan u : s.getSpans(0, s.length(), URLSpan.class)) {
+            int from = s.getSpanStart(u), to = s.getSpanEnd(u);
+            s.removeSpan(u);
+            boolean inked = s.getSpans(from, to, ForegroundColorSpan.class).length > 0;
+            s.setSpan(new Link(handle, Integer.parseInt(u.getURL()), inked), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        setText(s, BufferType.SPANNABLE);
     }
 
     /** Native code's call (aether_ui_text_set_middle_impl): half way down

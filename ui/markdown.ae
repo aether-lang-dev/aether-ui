@@ -13,14 +13,13 @@
 // Nothing is fetched, and HTML's tags are dropped and its words kept (see
 // ui.mdtext). A picture anywhere but beside the document is its words.
 //
-// There is no label with two kinds of word in it yet. So lines are broken
-// here, by the toolkit's own measure of each word, and a line is a row of
-// labels, one for each run. A block that is all of a kind is one label that
-// wraps itself. A long document is drawn a few screens at a time, with a
-// button for more: every widget added has the whole page worked out again.
+// A paragraph, a heading, a list's item, a table's cell and a piece of code
+// are each one richtext, so its words can be selected and copied, a block at
+// a time. A long document is drawn a few screens at a time, with a button for
+// more: every widget added has the whole page worked out again.
 //
-// Not there: selecting the words, going to a "#heading" in the same page,
-// footnotes, and colours in code.
+// Not there: selecting from one block into the next, going to a "#heading" in
+// the same page, footnotes, and colours in code.
 
 exports (
     Markdown, MarkdownInks, markdown, markdown_set, markdown_on_link,
@@ -30,11 +29,13 @@ exports (
 import std.string
 import std.fs
 import ui
-import ui (Widget, vstack, hstack, zstack, scrollview, text, text_wrapped, btn)
+import ui (
+    Widget, vstack, hstack, zstack, scrollview, text, btn,
+    richtext, richtext_add, richtext_add_span, richtext_on_link
+)
 import ui.mdtext
 
 const BODY = 13.0
-const RULER = "mmmm"
 const LEFT = 8
 const STEP = 20            // how far in a list is
 const FIRST = 120          // rows drawn at first
@@ -56,8 +57,6 @@ struct Markdown {
     on_link: fn
     holder: Widget         // all of it
     fonts: Widget          // out of sight, with the probes in it
-    ruler: Widget          // a label nobody sees, laid out with the rest
-    pad: int               // what a label adds to its words' width, -1 unknown
     page: Widget
     width: int             // what it was last laid out for
     rows: int
@@ -90,13 +89,6 @@ markdown(_ctx: ptr, src: string, beside: string) -> *Markdown {
     v.holder = h
     v.fonts = vstack(h as int, 0) { }
     ui.set_hidden(v.fonts, 1)
-    // In a row of its own, which leaves it as wide as it wants to be.
-    rr = hstack(h as int, 0) { }
-    _rh = ui.style_height(rr, 1)
-    v.ruler = text(rr as int, RULER)
-    _rs = ui.style_font_size(v.ruler, BODY)
-    _ro = ui.style_opacity(v.ruler, 0.0)
-    v.pad = -1
     // The page's labels are as wide as they were made, and on a Mac that
     // holds the box to being as wide. In a zstack, at a size it is told,
     // what scrolls them cannot. Elsewhere it is the size that would hold it.
@@ -157,28 +149,7 @@ fit(v: *Markdown, s: Widget, wide: int, tall: int) {
         _w = ui.style_width(s, wide)
         _h = ui.style_height(s, tall)
     }
-    if v.pad < 0 && gauge(v) == 0 {
-        // What is in it is given its room just after it is.
-        _t = ui.timer_once(10, || {
-            if v.page == ui.NO_WIDGET { return }
-            if v.pad < 0 && gauge(v) == 0 { v.pad = 0 }
-            _x, _y, now, _h2 = ui.widget_rect(v.holder)
-            lay_out(v, now)
-        })
-        return
-    }
     lay_out(v, wide)
-}
-
-// A label may be wider than its words: on a Mac by four points or by none,
-// and which is not the same from one system, or build, to another. So it is
-// asked of a label that has been laid out. 0 while there is none.
-gauge(v: *Markdown) -> int {
-    _x, _y, wide, _h = ui.widget_rect(v.ruler)
-    if wide < 1 { return 0 }
-    v.pad = wide - ui.text_measure(v.ruler, RULER)
-    if v.pad < 0 || v.pad > 12 { v.pad = 0 }
-    return 1
 }
 
 on_mac() -> int { return string.equals(ui.backend_name(), "macos") }
@@ -284,7 +255,7 @@ block(v: *Markdown, b: *mdtext.MdBlock, room: int) {
         bar = vstack(row as int, 0) { }
         _w = ui.style_width(bar, 3)
         ground(bar, v.inks.line)
-        ui.fill_height(bar)
+        tall_as_row(bar)
         space(row, 8)
         in_by = in_by + 11
     }
@@ -293,7 +264,7 @@ block(v: *Markdown, b: *mdtext.MdBlock, room: int) {
         if b.depth > 1 { space(row, (b.depth - 1) * STEP) }
         m = vstack(row as int, 0) { }
         _w2 = ui.style_width(m, STEP)
-        ui.fill_height(m)
+        tall_as_row(m)
         t = text(m as int, b.mark)
         wear(t, 0, BODY)
     }
@@ -329,6 +300,11 @@ fill(v: *Markdown, body: Widget, b: *mdtext.MdBlock, room: int) {
     words(v, body, b.runs, room, BODY, 0, b.quote)
 }
 
+// A box in a row is as tall as the row, but on a Mac has to be told. Elsewhere,
+// told, the row wants what room the page has over, which on Android is shared
+// out whatever is in the rows: a long item was cut short.
+tall_as_row(w: Widget) { if on_mac() == 1 { ui.fill_height(w) } }
+
 space(row: Widget, wide: int) {
     s = hstack(row as int, 0) { }
     _w = ui.style_width(s, wide)
@@ -339,37 +315,21 @@ code(v: *Markdown, body: Widget, src: string, room: int) {
     size = 12.0
     one = wide_of(v, "mmmmmmmmmm", mdtext.MONO, size)
     fits = 20
-    if one > 0 { fits = (room - 16 - v.pad) * 10 / one }
+    if one > 0 { fits = (room - 20) * 10 / one }
     if fits < 8 { fits = 8 }
     lines = string.string_split(src, "\n")
-    out = ""
     for (i = 0; i < string.string_array_size(lines); i++) {
-        s = string.string_array_get(lines, i)
-        if i > 0 { out = "${out}\n" }
-        while string.length(s) > fits {
-            k = whole(s, fits)
-            out = "${out}${string.substring(s, 0, k)}\n"
-            s = string.substring(s, k, string.length(s))
-            v.rows = v.rows + 1
-        }
-        out = "${out}${s}"
-        v.rows = v.rows + 1
+        v.rows = v.rows + 1 + string.length(string.string_array_get(lines, i)) / fits
     }
     string.string_array_free(lines)
     ground(body, v.inks.code)
     gap(body, 6)
     r = hstack(body as int, 0) { }
     space(r, 8)
-    t = text_wrapped(r as int, out, room - 16)
-    wear(t, mdtext.MONO, size)
+    t = richtext(r as int, room - 16)
+    _s = ui.style_font_size(t, size)
+    richtext_add(t, src, "mono")
     gap(body, 6)
-}
-
-// `k`, or a little less if that is in the middle of a character.
-whole(s: string, k: int) -> int {
-    n = k
-    while n > 1 && (string.char_at(s, n) & 192) == 128 { n = n - 1 }
-    return n
 }
 
 // ── Tables ───────────────────────────────────────────────────────────
@@ -431,129 +391,49 @@ columns(v: *Markdown, b: *mdtext.MdBlock, room: int) -> int[] {
 
 // ── Words ────────────────────────────────────────────────────────────
 
-// What there is of a run on one line, as it is gathered.
-struct MdLine {
-    row: Widget            // or NO_WIDGET, before there is anything in it
-    x: int
-    held: string           // words of the run not yet put in the row
-    of: *mdtext.MdRun
-}
-
+// The runs as one richtext, or as several with a picture between them.
 words(v: *Markdown, body: Widget, runs: ptr, room: int, size: float, also: int, quote: int) {
     n = mdtext.md_runs(runs)
     if n == 0 { _e = text(body as int, ""); v.rows = v.rows + 1; return }
-    if n == 1 && mdtext.md_run(runs, 0).style < mdtext.LINK && (mdtext.md_run(runs, 0).style & mdtext.MONO) == 0 {
-        // All of a kind: the toolkit can break it.
-        r = mdtext.md_run(runs, 0)
-        t = text_wrapped(body as int, r.text, room)
-        dress(v, t, r, size, also, quote)
-        v.rows = v.rows + 1
-        return
-    }
-    l = heap.new(MdLine)
-    l.row = ui.NO_WIDGET
-    l.x = 0
-    l.held = ""
-    l.of = null
+    t = ui.NO_WIDGET
+    from = 0
     for (i = 0; i < n; i++) {
         r = mdtext.md_run(runs, i)
-        if r.style >= mdtext.BREAK { flush(v, l, size, also, quote); end_line(l); continue }
-        if (r.style & mdtext.PICTURE) != 0 && picture(v, body, l, r, room, size, also, quote) == 1 { continue }
-        flush(v, l, size, also, quote)
-        l.of = r
-        len = string.length(r.text)
-        from = 0
-        while from < len {
-            // One word, and the space that is before it.
-            to = from
-            while to < len && string.char_at(r.text, to) == 32 { to = to + 1 }
-            while to < len && string.char_at(r.text, to) != 32 { to = to + 1 }
-            word = string.substring(r.text, from, to)
-            // With nothing between them, what follows in the next run goes
-            // where this goes.
-            tail = 0
-            if to == len { tail = glued(v, runs, i + 1, size, also) }
-            place(v, body, l, word, tail, room, size, also, quote)
-            from = to
+        if (r.style & mdtext.PICTURE) != 0 && r.style < mdtext.BREAK && picture(v, body, r, room) == 1 {
+            tall(v, runs, from, i, room, size, also)
+            t = ui.NO_WIDGET
+            from = i + 1
+            continue
         }
-    }
-    flush(v, l, size, also, quote)
-    heap.free(l)
-}
-
-// How wide what follows is, up to the first space.
-glued(v: *Markdown, runs: ptr, i: int, size: float, also: int) -> int {
-    if i >= mdtext.md_runs(runs) { return 0 }
-    r = mdtext.md_run(runs, i)
-    if r.style >= mdtext.PICTURE { return 0 }
-    at = string.index_of(r.text, " ")
-    if at == 0 { return 0 }
-    if at < 0 { at = string.length(r.text) }
-    return wide_of(v, string.substring(r.text, 0, at), r.style | also, size)
-}
-
-place(v: *Markdown, body: Widget, l: *MdLine, word: string, tail: int, room: int, size: float, also: int, quote: int) {
-    w = wide_of(v, word, l.of.style | also, size)
-    if l.x > 0 && l.x + w + tail > room - v.pad {
-        flush(v, l, size, also, quote)
-        end_line(l)
-    }
-    if l.x == 0 {
-        while string.starts_with(word, " ") == 1 { word = string.substring(word, 1, string.length(word)) }
-        w = wide_of(v, word, l.of.style | also, size)
-        // Longer than a whole line: an address, mostly.
-        while w > room - v.pad && string.length(word) > 1 {
-            k = whole(word, fitting(v, word, l.of.style | also, size, room - v.pad))
-            begin(v, body, l)
-            l.held = string.substring(word, 0, k)
-            flush(v, l, size, also, quote)
-            end_line(l)
-            word = string.substring(word, k, string.length(word))
-            w = wide_of(v, word, l.of.style | also, size)
+        if t == ui.NO_WIDGET {
+            // Nothing but space beside a picture is not a line of its own.
+            if r.style >= mdtext.BREAK || string.length(string.trim(r.text)) == 0 { continue }
+            t = richtext(body as int, room)
+            _s = ui.style_font_size(t, size)
+            if quote > 0 { ink(t, v.inks.faint) }
+            if v.on_link != null {
+                richtext_on_link(t) callback |to: string| { if v.on_link != null { call(v.on_link, to) } }
+            }
         }
+        put(v, t, r, also)
     }
-    if string.length(word) == 0 { return }
-    begin(v, body, l)
-    l.held = "${l.held}${word}"
-    l.x = l.x + w
+    tall(v, runs, from, n, room, size, also)
 }
 
-// How much of a word there is room for: at least one of it.
-fitting(v: *Markdown, word: string, style: int, size: float, room: int) -> int {
-    low = 1
-    high = string.length(word) - 1
-    while low < high {
-        mid = (low + high + 1) / 2
-        if wide_of(v, string.substring(word, 0, whole(word, mid)), style, size) <= room { low = mid } else { high = mid - 1 }
+// Count the lines some runs take, near enough to know how much is drawn.
+tall(v: *Markdown, runs: ptr, from: int, to: int, room: int, size: float, also: int) {
+    wide = 0
+    for (i = from; i < to; i++) {
+        r = mdtext.md_run(runs, i)
+        if r.style >= mdtext.BREAK { v.rows = v.rows + 1; continue }
+        wide = wide + wide_of(v, r.text, r.style | also, size)
     }
-    return low
+    if to > from { v.rows = v.rows + 1 + wide / room }
 }
 
-begin(v: *Markdown, body: Widget, l: *MdLine) {
-    if l.row != ui.NO_WIDGET { return }
-    l.row = hstack(body as int, 0 - v.pad) { }
-    v.rows = v.rows + 1
-}
-
-end_line(l: *MdLine) {
-    l.row = ui.NO_WIDGET
-    l.x = 0
-}
-
-// Put what has been gathered of a run into the row, as one label.
-flush(v: *Markdown, l: *MdLine, size: float, also: int, quote: int) {
-    if string.length(l.held) == 0 || l.row == ui.NO_WIDGET { l.held = ""; return }
-    t = text(l.row as int, l.held)
-    dress(v, t, l.of, size, also, quote)
-    l.held = ""
-}
-
-dress(v: *Markdown, t: Widget, r: *mdtext.MdRun, size: float, also: int, quote: int) {
-    wear(t, r.style | also, size)
-    if quote > 0 { ink(t, v.inks.faint) }
-    if (r.style & mdtext.MONO) != 0 { ground(t, v.inks.code) }
-    strike = 0
-    if (r.style & mdtext.STRUCK) != 0 { strike = 1 }
+put(v: *Markdown, t: Widget, r: *mdtext.MdRun, also: int) {
+    if r.style >= mdtext.BREAK { richtext_add(t, "\n", ""); return }
+    style = look(r.style | also)
     to = ""
     if (r.style & (mdtext.LINK | mdtext.PICTURE)) != 0 {
         to = r.to
@@ -561,31 +441,32 @@ dress(v: *Markdown, t: Widget, r: *mdtext.MdRun, size: float, also: int, quote: 
     }
     // A place further down this same page: there is no going to one yet.
     if string.starts_with(to, "#") == 1 { to = "" }
-    if string.length(to) == 0 {
-        if strike == 1 { _d = ui.style_text_decoration(t, 0, 1) }
-        return
-    }
-    ink(t, v.inks.link)
-    _d2 = ui.style_text_decoration(t, 1, strike)
-    // Where it really goes, whatever its words say.
-    _t = ui.style_tooltip(t, to)
-    if v.on_link == null { return }
-    goes = string.concat(to, "")
-    _c = ui.on_click(t) callback { if v.on_link != null { call(v.on_link, goes) } }
+    if string.length(to) == 0 { richtext_add(t, r.text, style); return }
+    // With nobody to give it to it leads nowhere: a richtext's link would be
+    // opened, and that is the app's to decide.
+    if v.on_link == null { to = "" }
+    richtext_add_span(t, r.text, "${style} underline", v.inks.link, to)
+}
+
+look(style: int) -> string {
+    out = ""
+    if (style & mdtext.BOLD) != 0 { out = "bold" }
+    if (style & mdtext.ITALIC) != 0 { out = "${out} italic" }
+    if (style & mdtext.MONO) != 0 { out = "${out} mono" }
+    if (style & mdtext.STRUCK) != 0 { out = "${out} strike" }
+    return out
 }
 
 // ── Pictures ─────────────────────────────────────────────────────────
 
 // Show one, on a line of its own. 0 when it is not here to be shown, and
 // its words go with the rest.
-picture(v: *Markdown, body: Widget, l: *MdLine, r: *mdtext.MdRun, room: int, size: float, also: int, quote: int) -> int {
+picture(v: *Markdown, body: Widget, r: *mdtext.MdRun, room: int) -> int {
     if string.length(v.beside) == 0 || string.contains(r.to, ":") == 1 { return 0 }
     if string.starts_with(r.to, "/") == 1 { return 0 }
     path = "${v.beside}/${r.to}"
     k, _s, _m, err = fs.file_stat(path)
     if string.length(err) != 0 || k != 1 { return 0 }
-    flush(v, l, size, also, quote)
-    end_line(l)
     im = ui.image(body as int, path)
     ui.image_fill(im, "contain")
     w, h = png_size(path)

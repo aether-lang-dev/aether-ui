@@ -25,7 +25,7 @@ exports (
     splitview, split_position, split_set_position, on_layout, weight, style_weight, rtl, wrap,
     tabs, tab, on_tab_change, tab_select, tab_selected,
     richtext, span, span_color, span_link, richtext_add, richtext_add_color,
-    richtext_add_link, richtext_clear, richtext_on_link, tab_count, tab_remove, tab_move, tab_title, tab_set_title, open_with,
+    richtext_add_link, richtext_add_span, richtext_clear, richtext_on_link, tab_count, tab_remove, tab_move, tab_title, tab_set_title, open_with,
     nav_push, nav_pop, nav_depth, nav_page,
     text, text_wrapped, text_anchor, text_truncate, button, button_set_content, btn, spacer, divider,
     textfield, textfield_bound, textfield_select, textfield_insert, textfield_caret, securefield, on_submit, onsubmit, vslider,
@@ -2381,8 +2381,8 @@ text(_ctx: ptr, label: string) {
 // A style is any of "bold", "italic", "mono", "strike" and "underline", as
 // "bold italic"; "" is plain. The spans are one text: a space between two is in
 // one of them, and "\n" begins a line. font_size() and text_color() come
-// before the first span. richtext_add, richtext_add_color, richtext_add_link
-// and richtext_clear write it anew later. The driver reports "spans" and
+// before the first span. richtext_add, richtext_add_color, richtext_add_link,
+// richtext_add_span and richtext_clear write it anew later. The driver reports "spans" and
 // follows a link with POST /widget/{id}/follow?i=N.
 richtext(_ctx: ptr, wrap_px: int) {
     if wrap_px <= 0 { wrap_px = 320 }
@@ -2411,10 +2411,15 @@ richtext_add_color(handle: Widget, words: string, style: string, r: float, g: fl
         (r * 255.0) as int * 65536 + (g * 255.0) as int * 256 + (b * 255.0) as int, "")
 }
 // Words that lead somewhere. A click opens it (open_url), or, once there is
-// one, calls richtext_on_link(h) callback |to: string| { … } instead (on
-// Android a tap always opens it).
+// one, calls richtext_on_link(h) callback |to: string| { … } instead. On a
+// desktop, pointed at, it says where it leads.
 richtext_add_link(handle: Widget, words: string, to: string) {
     aether_ui_richtext_add(handle, words, 0, -1, to)
+}
+// Words with any of it at once: a style, a colour as 0xrrggbb or -1 for the
+// text's own, and where they lead, or "" for nowhere.
+richtext_add_span(handle: Widget, words: string, style: string, rgb: int, to: string) {
+    aether_ui_richtext_add(handle, words, _span_style(style), rgb, to)
 }
 richtext_clear(handle: Widget) { aether_ui_richtext_clear(handle) }
 richtext_on_link(handle: Widget, cb: fn) { aether_ui_richtext_on_link(handle, box_closure(cb)) }

@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The words of a `ui.markdown` page can be selected and copied**, a
+  paragraph, heading, list item, table cell or piece of code at a time: each is
+  one `richtext`. Code is copied as it was written, with no line broken to fit.
+  Code inside a paragraph has no ground behind it any more. Asked for by Grove.
+- **`richtext_add_span(h, words, style, rgb, to)`**: words with a style, a
+  colour and a link at once. A `richtext`'s link, pointed at, says where it
+  leads (GTK4, macOS, Win32), and on Android a tap calls `richtext_on_link`
+  like everywhere else: it always opened the link.
 - **A date field.** `date_field("Due", day) callback |day: int| { … }`
   (`ui/datefield.ae`) shows a date, and opens a month to choose another: by
   press, by the arrow keys, Page Up and Down and Home, with Today and Clear.
@@ -462,7 +470,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`richtext(wrap) { … }`**: a label with several kinds of words in it, by
   `span("12 files", "bold")`, `span_color` and `span_link`. It wraps, is
   selected and is copied as one text. A link opens, or calls
-  `richtext_on_link` (on Android a tap always opens it). The driver reports
+  `richtext_on_link`. The driver reports
   `spans`, and `POST /widget/{id}/follow?i=N` follows a link.
   `richtext_demo`.
 - **`file_icon_rgba(path, px)`** and **`image_thumbnail(path, max_px)`**: the
@@ -1236,6 +1244,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **GTK4: wrapped text in a row is as tall as its lines.** It was measured at
+  one letter a line: a long list item, or a piece of code in `ui.markdown`, left
+  an empty space a screen high.
+- **Android: a long list item in `ui.markdown` is not cut short.**
+- **Win32: a `richtext`'s words are written once**, when it is laid out, and not
+  again for every span; and under Wine it has its height.
 - GTK4: the first `/screenshot` of a hidden window (`AETHER_UI_HEADLESS=1`) is of
   all of it. Asked for as the app started, on a busy machine, it could be blank
   or an error. Found by Grove.

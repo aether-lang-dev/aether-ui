@@ -1731,7 +1731,7 @@ static jmethodID g_vseek_init = NULL;
 static jclass g_sbar_class = NULL;     // AetherScrollbar (ui.scrollbar)
 static jclass g_atext_class = NULL;    // AetherText (labels, with typography)
 static jmethodID g_canvas_pass = NULL; // AetherCanvas.setPassThrough(boolean)
-static jmethodID g_atext_init = NULL, g_atext_typo = NULL, g_atext_middle = NULL;
+static jmethodID g_atext_init = NULL, g_atext_typo = NULL, g_atext_middle = NULL, g_atext_rich = NULL;
 static jmethodID g_sbar_init = NULL, g_sbar_set = NULL;
 static jmethodID g_scroll_init = NULL, g_host_init = NULL;
 static jmethodID g_scroll_seek = NULL, g_scroll_range = NULL, g_scroll_watch = NULL;
@@ -1826,7 +1826,7 @@ enum { AEUI_EV_CLICK = 1, AEUI_EV_TEXT = 2, AEUI_EV_CHECK = 3, AEUI_EV_SEEK = 4,
        AEUI_EV_WDRAG = 24, AEUI_EV_FOCUS = 25,
        AEUI_EV_STACK_DRAG = 26, AEUI_EV_STACK_DROP = 27,
        AEUI_EV_TA_SELECT = 28, AEUI_EV_TA_SCROLL = 29,   // AetherTextArea.EV_*
-       AEUI_EV_MIDDLE = 31,
+       AEUI_EV_MIDDLE = 31, AEUI_EV_LINK = 32,           // AetherText.EV_LINK
        AEUI_EV_SCROLLED = 30 };                             // AetherScroll.EV_SCROLLED
 
 static jobject aeui_listener(JNIEnv* env, int handle, int kind) {
@@ -2001,8 +2001,9 @@ int aether_ui_text_wrapped_create(const char* text, int wrap_width_px) {
     return make_text(text, wrap_width_px > 0 ? wrap_width_px : 0);
 }
 
-// The spans as HTML, which the platform makes into styled text. A link opens
-// there by itself: on_link is only the driver's here so far.
+// The spans as HTML, which the platform makes into styled text. A link's
+// address there is its span's number: AetherText.rich makes it one that tells
+// native code it was tapped (AEUI_EV_LINK), which follows it.
 JCLASS(C_Html, "android/text/Html");
 JSTATIC(M_Html_from, C_Html, "fromHtml", "(Ljava/lang/String;I)Landroid/text/Spanned;");
 JCLASS(C_LinkMove, "android/text/method/LinkMovementMethod");
@@ -2042,7 +2043,7 @@ void aether_ui_richtext_render_impl(int handle) {
     int n = aether_ui_richtext_count(handle);
     size_t room = 1;
     for (int i = 0; i < n; i++)
-        room += (strlen(aether_ui_richtext_text(handle, i)) + strlen(aether_ui_richtext_link(handle, i))) * 6 + 160;
+        room += strlen(aether_ui_richtext_text(handle, i)) * 6 + 160;
     char* html = (char*)malloc(room);
     JNIEnv* env = html ? aeui_frame(8) : NULL;
     if (!env) { free(html); return; }
@@ -2051,7 +2052,7 @@ void aether_ui_richtext_render_impl(int handle) {
     for (int i = 0; i < n; i++) {
         int st = aether_ui_richtext_style(handle, i), rgb = aether_ui_richtext_rgb(handle, i);
         const char* to = aether_ui_richtext_link(handle, i);
-        if (to[0]) { o += sprintf(o, "<a href=\""); o = aeui_html_put(o, to); o += sprintf(o, "\">"); }
+        if (to[0]) o += sprintf(o, "<a href=\"%d\">", i);
         if (rgb >= 0) o += sprintf(o, "<font color=\"#%06x\">", rgb & 0xFFFFFF);
         o += sprintf(o, "%s%s%s%s%s", st & AETHER_UI_SPAN_BOLD ? "<b>" : "", st & AETHER_UI_SPAN_ITALIC ? "<i>" : "",
                      st & AETHER_UI_SPAN_MONO ? "<tt>" : "", st & AETHER_UI_SPAN_STRUCK ? "<strike>" : "",
@@ -2064,7 +2065,8 @@ void aether_ui_richtext_render_impl(int handle) {
         if (to[0]) o += sprintf(o, "</a>");
     }
     jobject styled = JSO(M_Html_from, aeui_jstring(env, html), (jint)0);
-    if (styled) (*env)->CallVoidMethod(env, w->view, J.TextView_setText, styled);
+    if (styled && g_atext_rich && (*env)->IsInstanceOf(env, w->view, g_atext_class))
+        (*env)->CallVoidMethod(env, w->view, g_atext_rich, styled, (jint)handle);
     aeui_check(env, "richtext");
     aeui_unframe(env);
     free(html);
@@ -11672,6 +11674,9 @@ static void JNICALL native_event(JNIEnv* env, jclass cls, jint handle, jint kind
             if (b == 1) aeui_ctx_fire(handle, a - 1);   // a context menu: handle = the widget
             else aeui_menu_fire_id(a);                 // the options menu, a popup
             return;
+        case AEUI_EV_LINK:
+            aether_ui_richtext_follow(handle, a);
+            return;
         case AEUI_EV_MENU_OPEN: {
             // A dialog window's menu-bar title: its menu, anchored to the
             // bar it is in.
@@ -11934,6 +11939,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
         g_atext_init = M(g_atext_class, "<init>", "(Landroid/content/Context;)V");
         g_atext_typo = M(g_atext_class, "typography", "(IIIIF)V");
         g_atext_middle = M(g_atext_class, "middle", "()V");
+        g_atext_rich = M(g_atext_class, "rich", "(Landroid/text/Spanned;I)V");
     }
     g_sbar_class = aeui_find_class(env, "dev/aether/ui/AetherScrollbar");
     if (g_sbar_class) {

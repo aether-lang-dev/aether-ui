@@ -434,6 +434,9 @@ typedef struct {
     // see "a textarea as an editor's text view". NULL for every other kind.
     struct W32Textarea* ta;
     int rich;             // a richtext: a RichEdit, read only, its own size
+    int rich_for, rich_h; // as tall as that when that wide, until written anew
+    int rich_late;        // its words are still to be put in
+    int rich_tip;         // the link whose address is its tip now, from 1; 0: none
     COLORREF rich_ground, rich_ink;   // it is drawn with
 } Widget;
 static int w32_paint_decor_ground(HWND child, Widget* cw, HDC hdc, COLORREF ground);
@@ -4275,6 +4278,13 @@ static void w32_refit_text(Widget* w) {
     if (!w || !w->hwnd) return;
     if (w->kind != WK_TEXT && w->kind != WK_BUTTON) return;
     if (w->pref_width > 0 && w->pref_height > 0) return;
+    if (w->rich) {
+        // Its height is asked when its column is laid out, once, and not for
+        // its font and each of its spans on the way.
+        Widget* pw = widget_at(handle_for_hwnd(GetAncestor(w->hwnd, GA_PARENT)));
+        if (pw && w32_is_stack(pw->kind)) w32_request_layout(pw->hwnd);
+        return;
+    }
     measure_widget(w, &nat_w, &nat_h);
     if (GetWindowRect(w->hwnd, &r) &&
         (nat_w != r.right - r.left || nat_h != r.bottom - r.top)) {
@@ -6633,20 +6643,43 @@ int aether_ui_textarea_create(const char* placeholder, void* boxed_closure) {
 
 /* A richtext is a RichEdit too: read only, no frame, no scrolling, as tall as
    its lines come out at the width it wraps at. */
+static void w32_rich_write(Widget* w);
 static int w32_rich_height(Widget* w, int width) {
+    if (w->rich_late) w32_rich_write(w);
+    if (w->rich_h > 0 && w->rich_for == width) return w->rich_h;
     HDC dc = GetDC(w->hwnd);
     int dpi = GetDeviceCaps(dc, LOGPIXELSX);
+    const LONG no_end = 0x7FFFFFF;
     FORMATRANGE fr;
     memset(&fr, 0, sizeof(fr));
     fr.hdc = fr.hdcTarget = dc;
     fr.rc.right = MulDiv(width, 1440, dpi);
-    fr.rc.bottom = 0x7FFFFFF;
+    fr.rc.bottom = no_end;
     fr.rcPage = fr.rc;
     fr.chrg.cpMax = -1;
     SendMessageW(w->hwnd, EM_FORMATRANGE, FALSE, (LPARAM)&fr);
     SendMessageW(w->hwnd, EM_FORMATRANGE, FALSE, 0);
     ReleaseDC(w->hwnd, dc);
-    return MulDiv(fr.rc.bottom, dpi, 1440) + 2;
+    int high = MulDiv(fr.rc.bottom, dpi, 1440) + 2;
+    if (fr.rc.bottom >= no_end) {
+        // Wine does not say where the text ended. At that width, its last
+        // character begins as far down as all lines but one.
+        RECT at;
+        GetWindowRect(w->hwnd, &at);
+        if (at.right - at.left != width)
+            SetWindowPos(w->hwnd, NULL, 0, 0, width, at.bottom - at.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW);
+        POINTL first = { 0, 0 }, last = { 0, 0 };
+        SendMessageW(w->hwnd, EM_POSFROMCHAR, (WPARAM)&first, 0);
+        SendMessageW(w->hwnd, EM_POSFROMCHAR, (WPARAM)&last, GetWindowTextLengthW(w->hwnd));
+        CHARFORMAT2W cf;
+        memset(&cf, 0, sizeof(cf));
+        cf.cbSize = sizeof(cf);
+        SendMessageW(w->hwnd, EM_GETCHARFORMAT, SCF_DEFAULT, (LPARAM)&cf);
+        high = (int)(last.y - first.y) + MulDiv(cf.yHeight, dpi, 1440) * 4 / 3 + 2;
+    }
+    w->rich_for = width;
+    w->rich_h = high;
+    return high;
 }
 
 // The span with a link at a point of the control, or -1.
@@ -6672,6 +6705,81 @@ static void w32_rich_colors(Widget* w, COLORREF* ground, COLORREF* ink) {
     *ink = w->fg.has_value ? w->fg.color : w32_legible_text(*ground);
 }
 
+static char* w32_rich_words(int handle) {
+    size_t len = 1;
+    int n = aether_ui_richtext_count(handle);
+    for (int i = 0; i < n; i++) len += strlen(aether_ui_richtext_text(handle, i));
+    char* all = (char*)calloc(len, 1);
+    char* end = all;
+    for (int i = 0; all && i < n; i++) {
+        size_t k = strlen(aether_ui_richtext_text(handle, i));
+        memcpy(end, aether_ui_richtext_text(handle, i), k);
+        end += k;
+    }
+    return all;
+}
+
+static void w32_rich_write(Widget* w) {
+    HWND h = w->hwnd;
+    int handle = handle_for_hwnd(h);
+    w->rich_late = 0;
+    w->rich_h = 0;
+    w32_rich_colors(w, &w->rich_ground, &w->rich_ink);
+    int dark = GetRValue(w->rich_ground) + GetGValue(w->rich_ground) + GetBValue(w->rich_ground) < 384;
+    char* all = w32_rich_words(handle);
+    LONG units = 0;
+    wchar_t* t = all ? w32_wide_heap(all, &units) : NULL;
+    free(all);
+    if (!t) return;
+    SendMessageW(h, WM_SETREDRAW, FALSE, 0);
+    SendMessageW(h, EM_SETBKGNDCOLOR, 0, (LPARAM)w->rich_ground);
+    SETTEXTEX st = { ST_DEFAULT, 1200 };
+    SendMessageW(h, EM_SETTEXTEX, (WPARAM)&st, (LPARAM)t);
+    free(t);
+    CHARFORMAT2W plain;
+    memset(&plain, 0, sizeof(plain));
+    plain.cbSize = sizeof(plain);
+    SendMessageW(h, EM_GETCHARFORMAT, SCF_DEFAULT, (LPARAM)&plain);
+    plain.cbSize = sizeof(plain);
+    plain.dwMask = CFM_BOLD | CFM_ITALIC | CFM_STRIKEOUT | CFM_UNDERLINE | CFM_COLOR | CFM_FACE | CFM_SIZE;
+    plain.dwEffects &= ~(DWORD)CFE_AUTOCOLOR;
+    plain.crTextColor = w->rich_ink;
+    SendMessageW(h, EM_SETCHARFORMAT, SCF_ALL, (LPARAM)&plain);
+    LONG from = 0;
+    int n = aether_ui_richtext_count(handle);
+    for (int i = 0; i < n; i++) {
+        int style = aether_ui_richtext_style(handle, i), rgb = aether_ui_richtext_rgb(handle, i);
+        int link = aether_ui_richtext_link(handle, i)[0] != 0;
+        CHARRANGE at = { from, from + MultiByteToWideChar(CP_UTF8, 0, aether_ui_richtext_text(handle, i), -1, NULL, 0) - 1 };
+        from = at.cpMax;
+        if (!style && !link && rgb < 0) continue;
+        CHARFORMAT2W cf = plain;
+        if (style & AETHER_UI_SPAN_BOLD) cf.dwEffects |= CFE_BOLD;
+        if (style & AETHER_UI_SPAN_ITALIC) cf.dwEffects |= CFE_ITALIC;
+        if (style & AETHER_UI_SPAN_STRUCK) cf.dwEffects |= CFE_STRIKEOUT;
+        if (link || (style & AETHER_UI_SPAN_UNDER)) cf.dwEffects |= CFE_UNDERLINE;
+        if (style & AETHER_UI_SPAN_MONO) wcscpy(cf.szFaceName, L"Consolas");
+        cf.crTextColor = rgb >= 0 ? RGB((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255)
+                       : link ? (dark ? RGB(0x60, 0xCD, 0xFF) : RGB(0x00, 0x5F, 0xB8)) : w->rich_ink;
+        SendMessageW(h, EM_EXSETSEL, 0, (LPARAM)&at);
+        SendMessageW(h, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
+    }
+    CHARRANGE top = { 0, 0 };
+    SendMessageW(h, EM_EXSETSEL, 0, (LPARAM)&top);
+    SendMessageW(h, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(h, NULL, TRUE);
+}
+
+// A link pointed at says where it leads, unless the label has a tip of its own.
+static void w32_rich_tip(int handle, int link) {
+    Widget* w = widget_at(handle);
+    if (!w) return;
+    int now = link >= 0 ? link + 1 : 0;
+    if (now == w->rich_tip || (w->tooltip && !w->rich_tip)) return;
+    w->rich_tip = now;
+    aether_ui_set_tooltip(handle, now ? aether_ui_richtext_link(handle, link) : "");
+}
+
 static LRESULT CALLBACK w32_rich_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
                                       UINT_PTR id, DWORD_PTR ref) {
     int handle = (int)ref;
@@ -6684,7 +6792,7 @@ static LRESULT CALLBACK w32_rich_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
             COLORREF ground, ink;
             if (w) {
                 w32_rich_colors(w, &ground, &ink);
-                if (ground != w->rich_ground || ink != w->rich_ink) aether_ui_richtext_render_impl(handle);
+                if (w->rich_late || ground != w->rich_ground || ink != w->rich_ink) w32_rich_write(w);
             }
             break;
         }
@@ -6704,7 +6812,9 @@ static LRESULT CALLBACK w32_rich_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
             POINT p;
             GetCursorPos(&p);
             ScreenToClient(hwnd, &p);
-            if (LOWORD(lp) == HTCLIENT && w32_rich_link_at(handle, hwnd, p.x, p.y) >= 0) {
+            int link = LOWORD(lp) == HTCLIENT ? w32_rich_link_at(handle, hwnd, p.x, p.y) : -1;
+            w32_rich_tip(handle, link);
+            if (link >= 0) {
                 SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_HAND));
                 return TRUE;
             }
@@ -6742,56 +6852,20 @@ int aether_ui_richtext_create(int wrap_px) {
     return handle;
 }
 
+// The words are put in once they are all known, when the column is laid out or
+// the label is painted: each call to a RichEdit costs, and written as they came
+// three spans were written six times over.
 void aether_ui_richtext_render_impl(int handle) {
     Widget* w = widget_at(handle);
     if (!w || w->kind != WK_TEXT || !w->hwnd) return;
-    size_t len = 1;
-    int n = aether_ui_richtext_count(handle);
-    for (int i = 0; i < n; i++) len += strlen(aether_ui_richtext_text(handle, i));
-    char* all = (char*)calloc(len, 1);
+    char* all = w32_rich_words(handle);
     if (!all) return;
-    for (int i = 0; i < n; i++) strcat(all, aether_ui_richtext_text(handle, i));
     if (!w->rich) { w32_set_text(w, all); free(all); return; }   // no RichEdit: the words
     w32_cache_text(w, all);
     free(all);
-    HWND h = w->hwnd;
-    w32_rich_colors(w, &w->rich_ground, &w->rich_ink);
-    SendMessageW(h, WM_SETREDRAW, FALSE, 0);
-    SendMessageW(h, EM_SETBKGNDCOLOR, 0, (LPARAM)w->rich_ground);
-    SETTEXTEX st = { ST_DEFAULT, 1200 };
-    SendMessageW(h, EM_SETTEXTEX, (WPARAM)&st, (LPARAM)L"");
-    CHARFORMAT2W plain;
-    memset(&plain, 0, sizeof(plain));
-    plain.cbSize = sizeof(plain);
-    SendMessageW(h, EM_GETCHARFORMAT, SCF_DEFAULT, (LPARAM)&plain);
-    for (int i = 0; i < n; i++) {
-        int style = aether_ui_richtext_style(handle, i), rgb = aether_ui_richtext_rgb(handle, i);
-        int link = aether_ui_richtext_link(handle, i)[0] != 0;
-        CHARFORMAT2W cf = plain;
-        cf.cbSize = sizeof(cf);
-        cf.dwMask = CFM_BOLD | CFM_ITALIC | CFM_STRIKEOUT | CFM_UNDERLINE | CFM_COLOR | CFM_FACE | CFM_SIZE;
-        cf.dwEffects &= ~(DWORD)CFE_AUTOCOLOR;
-        if (style & AETHER_UI_SPAN_BOLD) cf.dwEffects |= CFE_BOLD;
-        if (style & AETHER_UI_SPAN_ITALIC) cf.dwEffects |= CFE_ITALIC;
-        if (style & AETHER_UI_SPAN_STRUCK) cf.dwEffects |= CFE_STRIKEOUT;
-        if (link || (style & AETHER_UI_SPAN_UNDER)) cf.dwEffects |= CFE_UNDERLINE;
-        if (style & AETHER_UI_SPAN_MONO) wcscpy(cf.szFaceName, L"Consolas");
-        int dark = GetRValue(w->rich_ground) + GetGValue(w->rich_ground) + GetBValue(w->rich_ground) < 384;
-        cf.crTextColor = rgb >= 0 ? RGB((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255)
-                       : link ? (dark ? RGB(0x60, 0xCD, 0xFF) : RGB(0x00, 0x5F, 0xB8)) : w->rich_ink;
-        LONG units = 0;
-        wchar_t* t = w32_wide_heap(aether_ui_richtext_text(handle, i), &units);
-        if (!t) continue;
-        CHARRANGE end = { 0x7FFFFFFE, 0x7FFFFFFE };
-        SendMessageW(h, EM_EXSETSEL, 0, (LPARAM)&end);
-        SendMessageW(h, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
-        SendMessageW(h, EM_REPLACESEL, FALSE, (LPARAM)t);
-        free(t);
-    }
-    CHARRANGE top = { 0, 0 };
-    SendMessageW(h, EM_EXSETSEL, 0, (LPARAM)&top);
-    SendMessageW(h, WM_SETREDRAW, TRUE, 0);
-    InvalidateRect(h, NULL, TRUE);
+    w->rich_h = 0;
+    w->rich_late = 1;
+    InvalidateRect(w->hwnd, NULL, TRUE);
     w32_refit_text(w);
 }
 
