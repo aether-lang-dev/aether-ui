@@ -1764,7 +1764,10 @@ _sem_system(canvas: int, id: string, action: string, value: string) {
             if listed == 1 {
                 aether_ui_semantics_entry(up, key, role, name, about, holds)
                 for (k = 0; k < 7; k++) { aether_ui_semantics_entry_state(k, sem_item_state(l, i, k)) }
+                // One has the focus: where the keyboard is, whatever the app
+                // still says of another.
                 if i == at { aether_ui_semantics_entry_state(0, 1) }
+                if i != at && sem_item_state(l, i, 0) == 1 { aether_ui_semantics_entry_state(0, 0) }
                 actions, live, index, count = sem_item_more(l, i)
                 if s.hears == 0 { actions = 0 }
                 aether_ui_semantics_entry_more(actions, live, index, count)

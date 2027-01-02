@@ -33,6 +33,15 @@ is_given(id: string, what: string) -> bool {
     return string.contains(string.substring(rest, 0, string.index_of(rest, "}") + 1), what) != 0
 }
 announced() -> string { return uidriver.get_body("/widget/${uidriver.widget_id_of("canvas", "")}/a11y") }
+times(text: string, what: string) -> int {
+    n = 0
+    rest = text
+    while string.index_of(rest, what) >= 0 {
+        n++
+        rest = string.substring(rest, string.index_of(rest, what) + string.length(what), string.length(rest))
+    }
+    return n
+}
 // The one marked as having the keyboard.
 key_at() -> string {
     b = list_()
@@ -261,6 +270,8 @@ main() {
             uidriver.window_key("Down")
             if string.contains(list_(), "\"told\":1") != 0 {
                 spec.assert_true(string.contains(given(), "\"focus\":\"task/Write\"") != 0, "a screen reader follows it")
+                // (the demo still says the password field has the keys)
+                spec.assert_eq(times(given(), "\"focused\":true"), 1, "and is told of one")
             }
             uidriver.focus_move(0)
             spec.assert_str_eq(key_at(), "", "the keys went on, and the mark with them")

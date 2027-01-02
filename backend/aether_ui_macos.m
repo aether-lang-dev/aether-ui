@@ -8908,6 +8908,7 @@ static int aeui_capture_mode = 0;
 @property (assign) BOOL aeuiFocusable;   // set_focusable: a canvas drawn as a control is a stop of Tab
 @property (assign) BOOL semSaid;         // canvas_semantics says what is on it
 @property (assign) BOOL semDue, semBusy; // a reading is to come, and is going on
+@property (nonatomic) BOOL semOld;                  // drawn again since it was read
 @property (assign) double semAt;         // when it was last read, 0 never
 @property (strong) NSMutableDictionary* semById;   // the AetherSemElements
 @property (strong) NSArray *semTop, *semOrder;     // those in nothing; each one's place, to see a change
@@ -9711,7 +9712,8 @@ static void aeui_sem_table(AetherSemElement* t) {
 static void aeui_sem_refresh(AetherCanvasView* v, double older) {
     if (!v.semSaid || v.semBusy) return;
     double now = [NSProcessInfo processInfo].systemUptime;
-    if (v.semAt > 0 && now - v.semAt < older) return;
+    if (v.semAt > 0 && !v.semOld && now - v.semAt < older) return;
+    v.semOld = NO;
     v.semBusy = YES;
     const AeuiSemEntry* all = NULL;
     int n = aether_ui_semantics_read(v.canvasId, &all);
@@ -9787,7 +9789,9 @@ static void aeui_sem_refresh(AetherCanvasView* v, double older) {
 static void aeui_sem_redrawn(NSView* view) {
     if (![view isKindOfClass:[AetherCanvasView class]]) return;
     AetherCanvasView* v = (AetherCanvasView*)view;
-    if (!v.semSaid || v.semDue) return;
+    if (!v.semSaid) return;
+    v.semOld = YES;      // asked before the time below, it is read again then
+    if (v.semDue) return;
     // A message may come before VoiceOver has looked at the canvas.
     if (v.semAt == 0) {
         if (![NSWorkspace sharedWorkspace].isVoiceOverEnabled) return;
