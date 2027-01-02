@@ -1800,6 +1800,11 @@ if [ "$SPEC_OK" -eq 1 ]; then
     UI_SPEC=imagefill_demo/spec_imagefill_demo \
     run_server_test "$(EX_BIN imagefill_demo)" \
                     "$SCRIPT_DIR/tests/run_spec.sh" imagefill_demo || FAIL=$((FAIL + 1))
+    # GTK says so there, and only there, when it refuses what it is told.
+    if grep -m2 "Gdk-CRITICAL\|Gtk-CRITICAL" /tmp/ci_imagefill_demo.app.log; then
+        echo "  FAIL: imagefill_demo: GTK refused a call"
+        FAIL=$((FAIL + 1))
+    fi
 fi
 
 echo

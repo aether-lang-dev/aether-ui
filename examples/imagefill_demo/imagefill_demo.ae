@@ -11,11 +11,11 @@
 
 import ui
 import ui (window, vstack, hstack, text, image, image_size, image_fill,
-    divider, enable_test_server)
+    divider, btn, enable_test_server)
 import std.os (os_getenv)
 
 main() {
-    window("image fill", 460, 520) {
+    window("image fill", 460, 620) {
         vstack(8) {
             text("one 4x2 picture, four ways of filling a 96x96 box (default is contain)")
             divider()
@@ -43,6 +43,12 @@ main() {
                 image_size(d, 96, 96)
                 image_fill(d, "stretch")
                 text("stretch")
+            }
+            hstack(10) {
+                late = image("examples/imagefill_demo/swatch.png")
+                image_size(late, 96, 96)
+                text("changed")
+                btn("Stretch it") callback { image_fill(late, "stretch") }
             }
         }
         if os_getenv("AETHER_UI_TEST_PORT") != null { enable_test_server(9222) }

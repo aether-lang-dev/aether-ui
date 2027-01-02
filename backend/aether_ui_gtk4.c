@@ -8340,10 +8340,9 @@ static void aeui_fit_snapshot(GdkPaintable* self_p, GdkSnapshot* snap, double w,
 static int aeui_fit_iw(GdkPaintable* p) { AeuiFitPaintable* s = (AeuiFitPaintable*)p; return s->bw ? s->bw : s->child ? gdk_paintable_get_intrinsic_width(s->child) : 0; }
 static int aeui_fit_ih(GdkPaintable* p) { AeuiFitPaintable* s = (AeuiFitPaintable*)p; return s->bh ? s->bh : s->child ? gdk_paintable_get_intrinsic_height(s->child) : 0; }
 static double aeui_fit_ar(GdkPaintable* p) { AeuiFitPaintable* s = (AeuiFitPaintable*)p; return s->bw ? (double)s->bw / s->bh : s->child ? gdk_paintable_get_intrinsic_aspect_ratio(s->child) : 0.0; }
-static GdkPaintableFlags aeui_fit_flags(GdkPaintable* p) {
-    AeuiFitPaintable* s = (AeuiFitPaintable*)p;
-    return s->child ? (gdk_paintable_get_flags(s->child) & GDK_PAINTABLE_STATIC_CONTENTS) : 0;
-}
+// Neither static, whatever it wraps: the mode and the size asked for change,
+// and GTK refuses to be told of a change by one that said it has none.
+static GdkPaintableFlags aeui_fit_flags(GdkPaintable* p) { (void)p; return 0; }
 static void aeui_fit_paintable_iface_init(GdkPaintableInterface* i) {
     i->snapshot = aeui_fit_snapshot;
     i->get_intrinsic_width = aeui_fit_iw;
@@ -8398,6 +8397,7 @@ static void aeui_picture_set_fill(GtkPicture* p, int mode) {
 #endif
     GdkPaintable* cur = gtk_picture_get_paintable(p);
     if (cur && AEUI_IS_FIT_PAINTABLE(cur)) {
+        if (((AeuiFitPaintable*)cur)->mode == mode) return;
         ((AeuiFitPaintable*)cur)->mode = mode;
         gdk_paintable_invalidate_contents(cur);
     } else if (cur) {

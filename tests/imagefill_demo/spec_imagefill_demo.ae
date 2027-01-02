@@ -59,7 +59,7 @@ main() {
         spec.it("the picture actually loaded") callback {
             b = uidriver.get_body("/widgets")
             n = uidriver.count_occurrences(b, "\"has_image\":true")
-            spec.assert_eq(n, 4, "all four images carry a picture")
+            spec.assert_eq(n, 5, "every image carries a picture")
         }
 
         spec.it("each mode round-trips") callback {
@@ -80,8 +80,8 @@ main() {
                 "one stretch")
             spec.assert_eq(uidriver.count_occurrences(b, "\"fill\":\"original\""), 1,
                 "one original")
-            spec.assert_eq(uidriver.count_occurrences(b, "\"fill\":\"contain\""), 1,
-                "one contain")
+            spec.assert_eq(uidriver.count_occurrences(b, "\"fill\":\"contain\""), 2,
+                "one contain, and the one nobody has changed yet")
         }
 
         // The reported mode is only worth what is on screen: the picture
@@ -115,6 +115,26 @@ main() {
                 }
                 i = i + 1
             }
+        }
+
+        // Of a picture that is on the screen already, with nothing else done
+        // to it that would have it drawn again.
+        spec.it("a mode changed later is drawn") callback {
+            png = snapshot("before")
+            if string.length(png) == 0 { return }
+            root = uidriver.widget_int_field_by_id(1, "w")
+            sw, _se = os.exec("python3 -I ../lib/png_pixel.py ${png} width")
+            pw, _pe = string.to_int(string.trim(sw))
+            img = image_beside("changed")
+            x = (uidriver.widget_int_field_by_id(img, "x") + uidriver.widget_int_field_by_id(img, "w") / 2) * pw / root
+            y = (uidriver.widget_int_field_by_id(img, "y") + 3) * pw / root
+            bg = px(png, pw - 6, y)
+            spec.assert_str_eq(px(png, x, y), bg, "contain leaves the top of the box empty")
+            uidriver.press("button", "Stretch it")
+            sleep(300)
+            spec.assert_str_eq(uidriver.widget_str_field_by_id(img, "fill"), "stretch", "it says so")
+            png = snapshot("after")
+            spec.assert_true(string.equals(px(png, x, y), bg) == 0, "and the top of the box is painted")
         }
     }
     return spec.run_summary(fw)

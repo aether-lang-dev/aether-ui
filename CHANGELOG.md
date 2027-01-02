@@ -1263,6 +1263,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **GTK4: `image_fill` on a picture already shown is drawn** at once. GTK
+  refused to be told of the change, with a `gdk_paintable_invalidate_contents`
+  line in the log for each picture. Reported by Grove.
 - **A tab on GTK4 is as wide as its title**, not 130 or so whatever it says:
   five short ones took 650. They still share the width they are given.
 - **Win32: an overlay keeps a width or a height it was given**, where it was
