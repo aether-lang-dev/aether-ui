@@ -14117,6 +14117,8 @@ static void screenshot_wait_for_paint(GtkWidget* toplevel) {
     g_signal_handler_disconnect(clock, b);
 }
 
+static void aeui_drv_settle_for(gint64 budget_us);
+
 static gboolean screenshot_idle_cb(gpointer data) {
     (void)data;
     ss_result_data = NULL;
@@ -14154,6 +14156,14 @@ static gboolean screenshot_idle_cb(gpointer data) {
     GtkWidget* shot_mapped[8];
     int shot_mapped_n = 0;
     int unpresented = GTK_IS_WINDOW(toplevel) && !gtk_widget_get_mapped(toplevel);
+    // The first picture of one may be asked for before it has been laid out
+    // and its on_layout handlers and canvases have had their sizes, which on a
+    // busy machine is more than a request's usual settling: it was blank under
+    // the menu bar. As long as a window that is shown gets for a frame.
+    if (unpresented && !g_object_get_data(G_OBJECT(toplevel), "aeui-pictured")) {
+        g_object_set_data(G_OBJECT(toplevel), "aeui-pictured", GINT_TO_POINTER(1));
+        aeui_drv_settle_for(1000000);
+    }
     if (unpresented) {
         for (GtkWidget* c = gtk_widget_get_first_child(toplevel); c; c = gtk_widget_get_next_sibling(c)) {
             if (gtk_widget_get_visible(c) && !gtk_widget_get_mapped(c) && shot_mapped_n < 8) {
@@ -14358,7 +14368,7 @@ typedef struct { void (*fn)(void*); void* arg; volatile int done; } AeuiUiCall;
 // after AEUI_SETTLE_BUDGET_US once the allocation has been made and one round
 // has run.
 #define AEUI_SETTLE_BUDGET_US 30000
-static void aeui_drv_settle_layout(void) {
+static void aeui_drv_settle_for(gint64 budget_us) {
     gint64 started = g_get_monotonic_time();
     for (int pass = 0; pass < 32; pass++) {
         GListModel* tops = gtk_window_get_toplevels();
@@ -14424,9 +14434,11 @@ static void aeui_drv_settle_layout(void) {
             if (cwid > 0 && chei > 0) canvas_fire_resize(cs, cwid, chei);
         }
         if (!g_main_context_iteration(NULL, FALSE)) break;
-        if (g_get_monotonic_time() - started > AEUI_SETTLE_BUDGET_US) break;
+        if (g_get_monotonic_time() - started > budget_us) break;
     }
 }
+
+static void aeui_drv_settle_layout(void) { aeui_drv_settle_for(AEUI_SETTLE_BUDGET_US); }
 
 static gboolean aeui_ui_call_idle(gpointer data) {
     AeuiUiCall* c = (AeuiUiCall*)data;

@@ -1231,6 +1231,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- GTK4: the first `/screenshot` of a hidden window (`AETHER_UI_HEADLESS=1`) is of
+  all of it. Asked for as the app started, on a busy machine, it could be blank
+  or an error. Found by Grove.
 - GTK4: a scroll bar with nothing to scroll draws nothing, and keeps its room.
   Its track was a solid band from end to end, which a datagrid showed twice when
   all its rows and columns fit. Found by Grove.
