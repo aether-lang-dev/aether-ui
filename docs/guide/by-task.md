@@ -71,6 +71,7 @@ The in-block words and their handle forms are tabled in
 | Show a board: columns of cards that are dragged from one to another | `examples/board_demo`: `board() callback \|id, card, wide\| { … }`, `board_column`, `board_cards`, `on_drop`; `ui.lanes` is its arithmetic, for a board drawn otherwise |
 | Show a long list whose rows are of different heights (messages, notes) | `examples/rowlist_demo`: `row_list(60, count) callback \|i, row\| { … }`, `row_list_set`, `row_list_added`, `row_list_to` |
 | Draw a line of text with emoji, Japanese or Arabic in it | `examples/text_line_demo`: `text_line(x, y, 24, "Hi 👋 there") { fill(…) }`, `text_line_width` |
+| Know where a word of a drawn line lies, or find a face for another script | `text_paths_spans(line, from, to, size)`, `face_with(0x5D0, 0, 0)` with `text_path_in`; [ae2d's README](../../deps/ae2d/README.md) |
 | Draw an SVG icon in any colour inside a scene; turn or mirror a picture | `examples/vgicon_demo`: `icon_open(svg)`, `icon(doc, x, y, w, h) { fill(…) }`, `image(…) { transform("rotate(…)") }` |
 | Save a drawing as an SVG, and open one to change it | ae2d's `vg/test/test_scene_svg.ae`: `svg, left_out = scene_svg(scene)`, `g() { e = load_svg_into(svg) }`, `css_id` and `css_style` |
 | A drawing made again each frame, most of it as it was | ae2d's `vg/test/test_kept.ae`: `kept("hills", version) callback \|at\| { … }` |

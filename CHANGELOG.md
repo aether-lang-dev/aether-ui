@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Text drawn as outlines may go from the right** (`text_path` and its kin,
+  in `vg`). A line with Hebrew in it comes out in the order it is read in, with
+  its numbers, brackets and English words where they belong, where it was
+  backwards. `text_paths_spans(txt, from, to, size)` says where a part of a
+  line lies, and `face_with(cp, bold, italic)` finds a face that has a
+  character. Letters that join (Arabic, Hindi) are not joined yet: `text_line`
+  has the system draw those. Asked for by the Slint ports, for Concaet.
 - **What an app is playing, and the media keys.** `now_playing(title, artist,
   album, cover, seconds)` and `now_playing_state(playing, position)` show it in
   Control Centre; `on_media_key() callback |key: string, at: float| { … }`
